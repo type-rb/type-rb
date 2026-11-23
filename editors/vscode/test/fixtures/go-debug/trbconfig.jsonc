@@ -1,0 +1,11 @@
+{
+  "name": "go-debug-fixture",
+  "mode": "go",
+  "sourceDir": "src",
+  "outDir": "build",
+  "packageManagement": "external",
+  "go": {
+    "module": "example.com/go-debug-fixture",
+    "version": "1.27"
+  }
+}

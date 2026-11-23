@@ -1,6 +1,6 @@
 "use strict";
 
-const { mkdirSync } = require("node:fs");
+const { copyFileSync, mkdirSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -11,6 +11,11 @@ const binaryDirectory = path.join(extensionRoot, ".vscode-test", "bin");
 const binaryPath = path.join(binaryDirectory, process.platform === "win32" ? "trb.exe" : "trb");
 
 mkdirSync(binaryDirectory, { recursive: true });
+const testCompiler = process.env.TYPERB_VSCODE_TEST_TRB;
+if (testCompiler) {
+	copyFileSync(path.resolve(testCompiler), binaryPath);
+	return;
+}
 const result = spawnSync("go", ["build", "-o", binaryPath, "./cmd/trb"], {
 	cwd: repositoryRoot,
 	env: {
