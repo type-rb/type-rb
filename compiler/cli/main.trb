@@ -48,7 +48,7 @@ def cli_compile_state(mut state: CompilerState, path: String, mode: String, file
 			return 0
 		end
 		if mode == "emit-go"
-			output := emit_go_source(state)
+			output := emit_go_source(state, false)
 			if !has_diagnostic(state)
 				native_cli_write(output, 1)
 				return 0
@@ -85,6 +85,7 @@ record CliOptions
 	mode: Array<String>
 	output: Array<String>
 	compile: Array<Integer>
+	debug: Array<Integer>
 	stdout: Array<Integer>
 	frozen: Array<Integer>
 	offline: Array<Integer>
@@ -175,6 +176,10 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		options.compile[0] = 1
 		return
 	end
+	if argument == "--debug"
+		options.debug[0] = 1
+		return
+	end
 	if argument == "--stdout"
 		options.stdout[0] = 1
 		return
@@ -242,7 +247,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 end
 
 def cli_parse(arguments: Array<String>): CliOptions
-	mut options := CliOptions.new(command: [""], source: [""], config: [""], mode: [""], output: [""], compile: [0], stdout: [0], frozen: [-1], offline: [-1], arguments: [], error: [""])
+	mut options := CliOptions.new(command: [""], source: [""], config: [""], mode: [""], output: [""], compile: [0], debug: [0], stdout: [0], frozen: [-1], offline: [-1], arguments: [], error: [""])
 	mut index := [0]
 	while index[0] < arguments.size()
 		cli_parse_argument(options, arguments, index)
@@ -451,6 +456,14 @@ def native_cli_main(): Integer
 	if !project_config_declared_mode(mode)
 		return cli_error("mode must be go, ruby, typescript, or trb")
 	end
+	if options.debug[0] == 1
+		if command != "build" || options.compile[0] == 0 || options.stdout[0] == 1
+			return cli_error("--debug requires build --compile without --stdout")
+		end
+		if mode != "go"
+			return cli_error("--debug is only available for mode go")
+		end
+	end
 	if command == "install"
 		if config == ""
 			return cli_error("no trbconfig.jsonc found")
@@ -638,7 +651,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 	end
 	mut contents := ""
 	if !has_diagnostic(state)
-		contents = emit_go_source(state)
+		contents = emit_go_source(state, options.debug[0] == 1)
 	end
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, source, 0) + "\n", 2)
@@ -683,7 +696,14 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 			return cli_error("cannot create temporary executable")
 		end
 	end
-	mut status := native_cli_execute([go, "-C", workspace, "build", "-o", binary, "."], 0)
+	mut build := [go, "-C", workspace, "build"]
+	if options.debug[0] == 1
+		build.push("-gcflags=all=-N -l")
+	end
+	build.push("-o")
+	build.push(binary)
+	build.push(".")
+	mut status := native_cli_execute(build, 0)
 	if status == 0
 		if command == "run"
 			mut arguments := [binary]

@@ -60,11 +60,32 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     destination = project / "bin with spaces" / "program"
     run([native, "build", "--compile", "--outfile", destination], project)
     assert run([destination], project).stdout == "42\n"
+    debug_destination = project / "bin with spaces" / "debug program"
+    run([native, "build", "--config", project / "trbconfig.jsonc",
+         "--compile", "--debug", "--outfile", debug_destination], project)
+    assert run([debug_destination], project).stdout == "42\n"
+    locations = run(["go", "tool", "objdump", "-s", r"main\.function[0-9]+$", debug_destination], project).stdout
+    assert str(main) in locations and "main.trb:4" in locations, locations
+    assert str(source / "totals.trb") in locations and "totals.trb:2" in locations, locations
+
+    for flags, problem in (
+        (["build", "--debug"], "--debug requires build --compile"),
+        (["build", "--compile", "--debug", "--stdout"], "--debug requires build --compile"),
+    ):
+        result = run([native, *flags], project, check=False)
+        assert result.returncode == 1 and problem in result.stderr, result
+
+    original_debug_binary = debug_destination.read_bytes()
     original_binary = destination.read_bytes()
     main.write_text("def main()\n    puts(missing)\nend\n")
     failure = run([native, "build", "--compile", "--outfile", destination], project, check=False)
     assert failure.returncode == 1 and "main.trb:2:" in failure.stderr, failure
     assert destination.read_bytes() == original_binary
+    failure = run([native, "build", "--compile", "--debug", "--outfile", debug_destination],
+                  project, check=False)
+    assert failure.returncode == 1 and "main.trb:2:" in failure.stderr, failure
+    assert debug_destination.read_bytes() == original_debug_binary
+    assert sorted(p.name for p in debug_destination.parent.iterdir()) == ["debug program", "program"]
 
     control = root / "control.trb"
     control.write_text(
@@ -84,3 +105,14 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     standalone.write_text('def main()\n    puts("日本語")\n    puts(true)\nend\n')
     result = run([native, "run", "--mode", "go", standalone], root)
     assert result.stdout == "日本語\ntrue\n", result
+
+    standalone_debug = root / "standalone debug"
+    run([native, "build", "--mode", "go", "--compile", "--debug",
+         "--outfile", standalone_debug, standalone], root)
+    locations = run(["go", "tool", "objdump", "-s", r"main\.function[0-9]+$", standalone_debug], root).stdout
+    assert str(standalone) in locations and "standalone.trb:2" in locations, locations
+    assert run([standalone_debug], root).stdout == result.stdout
+
+    unavailable = run([native, "build", "--mode", "trb", "--compile", "--debug", standalone],
+                      root, check=False)
+    assert unavailable.returncode == 1 and "--debug is only available for mode go" in unavailable.stderr, unavailable

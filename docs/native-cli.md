@@ -118,8 +118,18 @@ Go mode currently supports modules with ordinary functions, imported scalar
 functions, scalar control flow and output, and selected Integer, Boolean and
 String operations. Unsupported operations report a source diagnostic before
 the Go tool is launched. Project assets and external package integrations
-are outside this subset. Source-mode test runners and Go debugging remain
-unavailable.
+are outside this subset. Source-mode test runners are still in development.
+
+For a Go-mode application, add `--debug` to `build --compile` to retain
+authored statement locations in the executable. The binary can be opened with
+Delve after the temporary Go module is removed. Use `--outfile` to give each
+debugger session its own executable. Authored variable names and debugging
+compiled test runners remain part of the Go debugger work.
+
+```sh
+trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug
+trb build --mode go --compile --debug --outfile bin/file-debug example.trb
+```
 
 Compiled programs and the retained REPL support `trb/std/process`. `argv`
 returns a fresh array, `environment` distinguishes empty and absent values,

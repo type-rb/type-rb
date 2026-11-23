@@ -12,6 +12,7 @@ import { compiler_source_slice } from frontend/syntax/lexer
 import { binary_add, binary_divide, binary_equal, binary_greater, binary_greater_equal, binary_less, binary_less_equal, binary_multiply, binary_not_equal, binary_remainder, binary_subtract, unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string, number_without_underscores } from support/literals
+import { load_string } from support/storage
 
 def go_source_type(name: String): String
 	if name == "Integer"
@@ -175,7 +176,26 @@ def go_source_diagnostic(mut state: CompilerState, source: Integer, line: Intege
 	diagnostic(state, "TRBN4004", line, message)
 end
 
-def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>): String
+# Go records these directives in DWARF even after the generated module is removed.
+def go_source_debug_line(state: CompilerState, source: Integer, line: Integer): String
+	if source < 0 || source >= state.module_graph.module_count[0] || line < 1
+		return "//line main.go:1:1"
+	end
+	path := load_string(state.module_graph.module_files, source)
+	if path == "" || path[0] != "/"
+		return "//line main.go:1:1"
+	end
+	mut index := 0
+	while index < path.size()
+		if path[index] == "\n" || path[index] == "\r"
+			return "//line main.go:1:1"
+		end
+		index += 1
+	end
+	return "//line " + path + ":" + integer_string(line) + ":1"
+end
+
+def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, debug: Boolean): String
 	native_module := state.scalar_mir
 	signature := native_module.signatures[function.id]
 	mut parameters: Array<String> := []
@@ -196,7 +216,14 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	if signature.result_type != "Void" && result == ""
 		go_source_diagnostic(state, function.source_id, function.line, "Go source output does not support return type " + signature.result_type)
 	end
-	mut lines := ["func function" + integer_string(function.id) + "(" + parameters.join(", ") + ") " + result + " {"]
+	mut lines: Array<String> := []
+	if debug
+		lines.push(go_source_debug_line(state, function.source_id, function.line))
+	end
+	lines.push("func function" + integer_string(function.id) + "(" + parameters.join(", ") + ") " + result + " {")
+	if debug
+		lines.push("//line main.go:1:1")
+	end
 	values.each do |value|
 		if !parameter_values.include?(value.id)
 			name := mir_storage_type_name(native_module, value.type_id)
@@ -224,11 +251,20 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 				if text == ""
 					go_source_diagnostic(state, instruction.source_id, instruction.line, "Go source output does not support operation " + integer_string(instruction.kind))
 				else
+					if debug
+						lines.push(go_source_debug_line(state, instruction.source_id, instruction.line))
+					end
 					lines.push(text)
 				end
 				position += 1
 			end
+			if debug
+				lines.push(go_source_debug_line(state, block.source_id, block.line))
+			end
 			lines.push(go_source_terminator(native_module, function, block))
+			if debug
+				lines.push("//line main.go:1:1")
+			end
 		end
 		index += 1
 	end
@@ -236,7 +272,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	return lines.join("\n")
 end
 
-def emit_go_source(mut state: CompilerState): String
+def emit_go_source(mut state: CompilerState, debug: Boolean): String
 	native_module := state.scalar_mir
 	error := mir_program_error(native_module)
 	if error != ""
@@ -266,7 +302,7 @@ def emit_go_source(mut state: CompilerState): String
 	while index < native_module.functions.size() && !has_diagnostic(state)
 		function := native_module.functions[index]
 		if native_module.signatures[function.id].kind == mir_signature_ordinary()
-			output.push(go_source_function(state, function, grouped[index]))
+			output.push(go_source_function(state, function, grouped[index], debug))
 		end
 		index += 1
 	end
