@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
 
     for flags, problem in (
         (["build", "--debug"], "--debug requires build --compile"),
-        (["build", "--compile", "--debug", "--stdout"], "--debug requires build --compile"),
+        (["build", "--compile", "--debug", "--stdout"], "--compile cannot be combined with --stdout"),
     ):
         result = run([native, *flags], project, check=False)
         assert result.returncode == 1 and problem in result.stderr, result
