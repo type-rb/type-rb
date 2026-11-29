@@ -188,6 +188,27 @@ end
     guarded = emitted.replace(marker, ' call $exit(w 42)\n' + marker)
     assert run([compile_il(guarded)]).stdout == '雪😀\n\n'
 
+    # The repeated copy keeps a heap-created fragment live across allocation.
+    source.write_text("""def repeated(text: String): String
+mut values: Array<String> := []
+(0...17).each { |_index| values.push(text) }
+return values.join("")
+end
+def main()
+result := repeated("β" + (12345).to_s())
+puts(result)
+puts(result.size())
+end
+""")
+    emitted = run([binary, '--internal-driver', 'emit-qbe', source]).stdout
+    repeated_entry = '@repeat_first\n'
+    assert emitted.count(marker) == 1 and emitted.count(repeated_entry) == 1
+    forced = emitted.replace(marker, ' call $trbn_gc_collect(w 0)\n' + marker)
+    forced = forced.replace(repeated_entry, repeated_entry + ' call $putchar(w 126)\n')
+    result = run([compile_il(forced)], stats=True)
+    assert result.stdout.count('~') == 1 and result.stdout.replace('~', '') == 'β12345' * 17 + '\n102\n'
+    assert statistics(result)['collections'] > 0
+
     # Bound total copying/allocation without a wall-clock performance assertion.
     source.write_text('''def main()
 mut values: Array<String> := []
@@ -200,14 +221,15 @@ end
     assert result.stdout == '20479\n', result
     assert statistics(result)['allocated-bytes'] < 512 * 1024, result.stderr
 
-    # A reduced capacity exercises first-fragment, later-fragment and separator overflow.
-    for expression in ('["1234567"].join("")', '["aaaa", "bbb"].join("")', '["aa", "bb"].join("---")'):
+    # A reduced capacity exercises first-fragment, later-fragment, separator and repeat overflow.
+    for expression in ('["1234567"].join("")', '["aaaa", "bbb"].join("")',
+                       '["aa", "bb"].join("---")', '["aaaa", "aaaa"].join("")'):
         source.write_text('def main()\nputs(' + expression + ')\nend\n')
         emitted = run([binary, '--internal-driver', 'emit-qbe', source])
         start = emitted.stdout.index('function l $trbn_join_fragments(')
         end = emitted.stdout.index('\n}', start) + 2
         runtime = emitted.stdout[start:end]
-        assert runtime.count('9007199254740991') == 3
+        assert runtime.count('9007199254740991') == 4
         limited = runtime.replace('9007199254740991', '6')
         program = compile_il(emitted.stdout[:start] + limited + emitted.stdout[end:])
         failed = run([program], code=2)
