@@ -161,6 +161,8 @@ with tempfile.TemporaryDirectory(prefix='native-json-') as temporary:
         (b'"\xe2\x82"', quoted('\ufffd\ufffd')),
         (b'"/\xe2\x82"', quoted('/\ufffd\ufffd')),
         (b'["\xe2\x82",/*\xff*/"\xed\xa0\x80"]', '["\ufffd\ufffd","\ufffd\ufffd\ufffd"]'),
+        (b'["","\\u00e9","' + 'β😀'.encode() + b'","\xe2\x82","plain"]',
+         '["","é","β😀","\ufffd\ufffd","plain"]'),
     ]:
         literal = '"' + ''.join(f'\\x{octet:02x}' for octet in document) + '"'
         statements.append(f'parse_jsonc_and_display({literal})')
@@ -385,6 +387,12 @@ def main()
     assert span[0].count(root_hook) == 1
     forced = forced.replace(span[0], span[0].replace(
         root_hook, root_hook + ' call $trbn_gc_collect(w 0)\n'))
+    # The single-copy close path keeps the original byte range alive.
+    snapshot = re.search(r'^function l \$trbn_builder_snapshot_bytes\([^\n]*\) \{.*?^\}', forced, re.M | re.S)
+    snapshot_hook = ' call $trbn_gc_temp_push(l %bytes)\n'
+    assert snapshot and snapshot[0].count(snapshot_hook) == 1
+    forced = forced.replace(snapshot[0], snapshot[0].replace(
+        snapshot_hook, snapshot_hook + ' call $trbn_gc_collect(w 0)\n'))
     ssa.write_text(forced)
     run([binary.with_name('qbe'), '-o', assembly, ssa])
     run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
