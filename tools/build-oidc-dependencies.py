@@ -9,16 +9,13 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-import socket
 import subprocess
-import sys
 import tarfile
 import tempfile
 import time
-import urllib.error
-import urllib.request
 
 from network_artifacts import embed_identity, target_name, verify
+from source_download import download_source
 
 crypto_spec = importlib.util.spec_from_file_location('crypto_builder', Path(__file__).with_name('build-crypto-dependencies.py'))
 crypto_builder = importlib.util.module_from_spec(crypto_spec)
@@ -30,31 +27,6 @@ DISABLED = ('ALTSVC', 'COOKIES', 'BEARER_AUTH', 'DIGEST_AUTH', 'KERBEROS_AUTH', 
             'TELNET', 'TFTP')
 
 SOURCE_MAX_BYTES = 64 * 1024 * 1024
-SOURCE_DOWNLOAD_ATTEMPTS = 3
-
-
-def transient_download_error(error):
-    if isinstance(error, urllib.error.HTTPError):
-        return error.code in (408, 429, 500, 502, 503, 504)
-    reason = error.reason if isinstance(error, urllib.error.URLError) else error
-    return isinstance(reason, (socket.gaierror, TimeoutError, ConnectionError))
-
-
-def download_source(url):
-    for attempt in range(1, SOURCE_DOWNLOAD_ATTEMPTS + 1):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                return response.read(SOURCE_MAX_BYTES + 1)
-        except OSError as error:
-            print(f'source download attempt {attempt}/{SOURCE_DOWNLOAD_ATTEMPTS} failed: '
-                  f'{url}: {error}', file=sys.stderr)
-            if attempt == SOURCE_DOWNLOAD_ATTEMPTS or not transient_download_error(error):
-                raise
-            if isinstance(error, urllib.error.HTTPError):
-                error.close()
-            # Retry the same pinned URL after one, then two seconds. Certificate
-            # failures and archive validation never enter the retry path.
-            time.sleep(attempt)
 
 
 # Compile-time ABI observations, not a repository-owned C runtime.
@@ -116,7 +88,7 @@ def extract(pin, directory, archives):
     if cached:
         data = archive.read_bytes()
     else:
-        data = download_source(pin['url'])
+        data = download_source(pin['url'], SOURCE_MAX_BYTES)
     actual = hashlib.sha256(data).hexdigest()
     if len(data) > SOURCE_MAX_BYTES or actual != pin['sha256']:
         origin = 'cache' if cached else 'download'
