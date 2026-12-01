@@ -8,7 +8,7 @@ import { MirFunction, MirModule, MirStringSplit, MirValue } from mir/model/modul
 # Reuse the same incoming-edge and instruction operand checks as local Array
 # analysis. A merge with another owner, even on just one edge, can expose a
 # field through an alias we could no longer follow.
-def mir_observed_split_fields(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, values: Array<MirValue>, split: Integer, mut plans: Array<MirStringSplit>)
+def mir_readonly_split_uses(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, values: Array<MirValue>, split: Integer): Array<Integer>
 	owner := native_module.instructions[split].result
 	mut names: Array<Integer> := []
 	values.each do |value|
@@ -16,53 +16,68 @@ def mir_observed_split_fields(native_module: MirModule, function: MirFunction, f
 			mir_live_add(names, value.id)
 		end
 	end
-	mut first_field := -1
-	mut last_field := -1
+	mut reads: Array<Integer> := []
 	mut at := function.block_start
 	while at < function.block_start + function.block_count
 		block := native_module.blocks[at]
 		if mir_flow_alias(aliases, block.return_value) == owner || mir_flow_alias(aliases, block.condition) == owner
-			return
+			return []
 		end
 		if !mir_array_forwarding_safe(native_module, function, flow, aliases, owner, block.first_target, block.first_argument_start, block.first_argument_count)
-			return
+			return []
 		end
 		if !mir_array_forwarding_safe(native_module, function, flow, aliases, owner, block.second_target, block.second_argument_start, block.second_argument_count)
-			return
+			return []
 		end
 		mut index := block.instruction_start
 		while index < block.instruction_start + block.instruction_count
 			use := native_module.instructions[index]
 			if mir_live_before(native_module, names, use, []).size() > 0
 				if mir_flow_alias(aliases, use.first) != owner
-					return
+					return []
 				end
-				if use.kind == mir_op_array_load()
-					definition := mir_flow_position(flow, mir_flow_alias(aliases, use.second))
-					if definition < 0
-						return
-					end
-					literal := native_module.instructions[definition]
-					if literal.kind != mir_op_scalar_literal() || literal.payload < 0 || literal.payload >= native_module.literal_texts.size()
-						return
-					end
-					field := mir_scalar_literal(native_module.literal_texts[literal.payload])
-					if field < 0
-						return
-					end
-					if first_field < 0 || first_field > field
-						first_field = field
-					end
-					if field > last_field
-						last_field = field
-					end
-				elsif use.kind != mir_op_array_size()
-					return
+				if use.kind != mir_op_array_load() && use.kind != mir_op_array_size()
+					return []
 				end
+				reads.push(index)
 			end
 			index += 1
 		end
 		at += 1
+	end
+	return reads
+end
+
+def mir_observed_split_fields(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, values: Array<MirValue>, split: Integer, mut plans: Array<MirStringSplit>)
+	reads := mir_readonly_split_uses(native_module, function, flow, aliases, values, split)
+	mut first_field := -1
+	mut last_field := -1
+	mut index := 0
+	while index < reads.size()
+		read := native_module.instructions[reads[index]]
+		if read.kind == mir_op_array_size()
+			index += 1
+			next
+		end
+		definition := mir_flow_position(flow, mir_flow_alias(aliases, read.second))
+		if definition < 0
+			return
+		end
+		literal := native_module.instructions[definition]
+		if literal.kind != mir_op_scalar_literal() || literal.payload < 0 || literal.payload >= native_module.literal_texts.size()
+			return
+		end
+		field := mir_scalar_literal(native_module.literal_texts[literal.payload])
+		if field < 0
+			return
+		end
+		if first_field < 0 || first_field > field
+			first_field = field
+		end
+		if field > last_field
+			last_field = field
+		end
+		index += 1
 	end
 	if first_field >= 0
 		plans.push(MirStringSplit.new(instruction: split, fragments: [], first_field: first_field, last_field: last_field))

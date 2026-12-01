@@ -92,7 +92,10 @@ not a performance improvement.
   Integer, Boolean or Float result and is reset on loop reentry. A String equality
   or inequality against a literal can share this first-use cache when the other
   String keeps its identity on every backedge. Unrelated writes and allocations
-  preserve the bytes of both immutable Strings.
+  preserve the bytes of both immutable Strings. A String split can reuse its
+  first result when both strings keep their values, the Array is observed only
+  through size and element reads, and the split is the only allocating operation
+  on every backedge path. Its first execution uses the ordinary root plan.
 - `compiler/src/mir/analysis/array_loops.trb`: verified natural-loop plans, composed
   from separate header, bounds, append and value analyses. Stable storage alone
   permits header reuse; it does not prove an index safe. A dominating successful
