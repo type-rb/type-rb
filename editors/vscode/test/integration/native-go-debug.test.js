@@ -113,4 +113,47 @@ suite("Native Go application debugging", () => {
 			await settings.update("server.path", undefined, vscode.ConfigurationTarget.Global);
 		}
 	});
+
+	test("debugs the selected test file when two test names match", async function () {
+		this.timeout(90000);
+		const folder = vscode.workspace.workspaceFolders[0];
+		const extension = vscode.extensions.getExtension("type-rb.typerb");
+		const compiler = path.join(extension.extensionPath, ".vscode-test", "bin", process.platform === "win32" ? "trb.exe" : "trb");
+		const settings = vscode.workspace.getConfiguration("typerb");
+		await settings.update("server.path", compiler, vscode.ConfigurationTarget.Global);
+		await extension.activate();
+		const file = (name) => vscode.Uri.file(path.join(folder.uri.fsPath, "src", name));
+		const first = file("first_test.trb");
+		const second = file("second_test.trb");
+		const breakpoints = [[first, 4], [second, 5]].map(([uri, line]) =>
+			new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line, 2))));
+		let active;
+		let stopped;
+		const tracker = vscode.debug.registerDebugAdapterTrackerFactory("typerb", {
+			createDebugAdapterTracker(session) {
+				active = session;
+				return { onDidSendMessage(message) {
+					if (message.type === "event" && message.event === "stopped") stopped = message.body.threadId;
+				} };
+			}
+		});
+		try {
+			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(second));
+			vscode.debug.addBreakpoints(breakpoints);
+			await vscode.commands.executeCommand("typerb.debugTest", second, "Numbers / same name");
+			const threadId = await until(() => stopped, "the selected test breakpoint");
+			const stack = await active.customRequest("stackTrace", { threadId, levels: 1 });
+			assert.equal(stack.stackFrames[0].source.path, second.fsPath);
+			assert.equal(stack.stackFrames[0].line, 6);
+			const program = active.configuration.program;
+			await vscode.debug.stopDebugging(active);
+			await until(async () => !(await exists(program)), "the test executable to be released");
+			active = undefined;
+		} finally {
+			if (active) await vscode.debug.stopDebugging(active);
+			tracker.dispose();
+			vscode.debug.removeBreakpoints(breakpoints);
+			await settings.update("server.path", undefined, vscode.ConfigurationTarget.Global);
+		}
+	});
 });
