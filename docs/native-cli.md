@@ -138,6 +138,15 @@ trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug
 trb build --mode go --compile --debug --outfile bin/file-debug example.trb
 ```
 
+To exercise the configured debugger with the checkout compiler, install Delve
+on `PATH` and run the extension-host fixture from `editors/vscode`:
+
+```sh
+npm ci
+npm run test:integration:prepare
+npx --no-install vscode-test --label native-go-debug
+```
+
 Compiled programs and the retained REPL support `trb/std/process`. `argv`
 returns a fresh array, `environment` distinguishes empty and absent values,
 and `working_directory` reports host errors as a typed result. `run` starts a
