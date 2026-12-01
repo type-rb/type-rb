@@ -24,6 +24,7 @@ import { mir_resolve_local_callables } from mir/passes/local_callables
 import { mir_hoist_loop_records } from mir/passes/record_loops
 import { mir_expand_enum_calls } from mir/passes/enum_calls
 import { mir_fold_integer_literal_calls } from mir/passes/literal_calls
+import { mir_fold_literal_repetitions } from mir/passes/literal_repetition
 import { mir_fold_loop_exit_constants } from mir/passes/loop_exit_constants
 import { mir_thread_boolean_edges } from mir/passes/boolean_edges
 import { mir_version_array_loops } from mir/passes/array_loop_versions
@@ -38,6 +39,7 @@ def optimize_verified_mir(mut native_module: MirModule)
 	mir_hoist_loop_records(native_module)
 	mir_expand_enum_calls(native_module)
 	mir_fold_integer_literal_calls(native_module)
+	mir_fold_literal_repetitions(native_module)
 	mir_fold_loop_exit_constants(native_module)
 	mut index := 0
 	while index < native_module.instructions.size()

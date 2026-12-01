@@ -250,4 +250,47 @@ puts(words.join("|"))
     assert retained.stdout.endswith('changed|😀\n'), retained
     assert len(retained.stderr.splitlines()) == 1 and 'error[' in retained.stderr, retained
 
+    # Fixed UTF-8 repetitions become static Strings. Dynamic, oversized and
+    # malformed input retain the ordinary join, including boundary decoding.
+    source.write_text(r'''import trb/std/process
+def repeat_text(length: Integer): String
+mut fragments: Array<String> := []
+mut cursor := 0
+while cursor < length
+fragments.push("βx")
+cursor += 1
+end
+return fragments.join("")
+end
+def repeat_invalid(length: Integer): String
+mut fragments: Array<String> := []
+mut cursor := 0
+while cursor < length
+fragments.push("\x80\xc2")
+cursor += 1
+end
+return fragments.join("")
+end
+def main()
+arguments := Process.argv()
+count := arguments[0].to_i()
+held := count.to_s() + " held"
+puts(repeat_text(0))
+puts(repeat_text(1))
+puts(repeat_text(64).size())
+puts(repeat_text(65).size())
+puts(repeat_text(count))
+puts(repeat_invalid(3).size())
+puts(held)
+end
+''')
+    emitted = run([binary, '--internal-driver', 'emit-qbe', source]).stdout
+    assert emitted.count('call $trbnf0(') == 2
+    assert emitted.count('call $trbnf1(') == 1
+    assert emitted.count(collector) == 1
+    program = compile_il(emitted.replace(collector, '\tcall $trbn_gc_collect(w 0)'))
+    result = run([program, '3'], stats=True)
+    assert result.stdout == '\nβx\n128\n130\nβxβxβx\n4\n3 held\n', result
+    assert statistics(result)['collections'] > 0
+
 print('Array join byte, GC, allocation and retained REPL checks passed')
