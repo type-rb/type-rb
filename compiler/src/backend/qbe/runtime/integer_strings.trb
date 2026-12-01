@@ -33,14 +33,12 @@ def emit_integer_string_formatter(mut output: QbeOutput, stack_decimal: Boolean)
 	qbe_output_line(output, "@negative_sign\n %sign_start =l sub %decimal_start, 1\n storeb 45, %sign_start\n jmp @finish\n")
 	# Portable Integer magnitudes fit in 16 decimal digits. The 32-byte stack
 	# buffer also has room for the sign. ASCII byte and codepoint lengths agree.
-	qbe_output_line(output, "@finish\n %start =l phi @decimal_digits_done %decimal_start, @negative_sign %sign_start\n %length =l sub %end, %start\n")
+	mut allocation := " %size =l add %length, 17\n %string =l call $trbn_string_alloc(l %size)\n"
 	if stack_decimal
 		# The zero descriptor exempts the caller's 48-byte String slot from marking.
-		qbe_output_line(output, " %string =l copy %storage\n storel 0, %string\n")
-	else
-		qbe_output_line(output, " %size =l add %length, 17\n %string =l call $trbn_string_alloc(l %size)\n")
+		allocation = " %string =l copy %storage\n storel 0, %string\n"
 	end
-	qbe_output_line(output, " %length_address =l add %string, 8\n storel %length, %length_address\n %data =l add %string, 24\n call $memcpy(l %data, l %start, l %length)\n %terminator =l add %data, %length\n storeb 0, %terminator\n %points_address =l add %string, 16\n storel %length, %points_address\n ret %string\n}\n")
+	qbe_output_line(output, "@finish\n %start =l phi @decimal_digits_done %decimal_start, @negative_sign %sign_start\n %length =l sub %end, %start\n" + allocation + " %length_address =l add %string, 8\n storel %length, %length_address\n %data =l add %string, 24\n call $memcpy(l %data, l %start, l %length)\n %terminator =l add %data, %length\n storeb 0, %terminator\n %points_address =l add %string, 16\n storel %length, %points_address\n ret %string\n}\n")
 end
 
 def emit_integer_to_string_runtime(mut output: QbeOutput, stack_decimal: Boolean)

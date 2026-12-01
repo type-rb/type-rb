@@ -466,7 +466,8 @@ def mir_module_new(): MirModule
 		arguments: [],
 		literal_texts: [],
 		literal_data: [],
-		string_concats: [], decimal_fragments: [],
+		string_concats: [],
+		decimal_fragments: [],
 	)
 end
 
