@@ -130,8 +130,10 @@ debugger session its own executable. Stepping to an explicit return shows its
 TypeRB line. Delve can inspect immutable parameters by name and, in
 straight-line functions, immutable locals after their declaration. These
 names must be ASCII Go identifiers available in the generated function.
-Mutable bindings, locals across control-flow blocks, and compiled test
-debugging still have incomplete coverage.
+For a Go application the official VS Code extension offers Run on the
+top-level `main()` declaration and Debug on a standalone entry. Source
+debugging of mutable bindings, locals across control-flow blocks, and
+compiled tests is still in development.
 
 ```sh
 trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug
@@ -139,7 +141,7 @@ trb build --mode go --compile --debug --outfile bin/file-debug example.trb
 ```
 
 To exercise the configured debugger with the checkout compiler, install Delve
-on `PATH` and run the extension-host fixture from `editors/vscode`:
+on `PATH` and run the extension-host fixture from `editors/vscode`.
 
 ```sh
 npm ci
