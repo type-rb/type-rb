@@ -414,5 +414,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/checking/builtins/array_sorting_counts", "\"4096\"", "\"4096~\""],
 		["frontend/checking/builtins/array_sorting_support", "\"TRBN4004\"", "\"TRBN4004~\""],
 		["mir/passes/literal_repetition", "\"String\"", "\"String~\""],
+		["mir/analysis/decimal_fragments", "== 0", "== 1"],
 	]
 end

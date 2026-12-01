@@ -450,6 +450,8 @@ record MirModule
 	literal_texts: Array<String>
 	literal_data: Array<MirLiteralData>
 	string_concats: Array<Array<MirStringConcat>>
+	# Integer formatting sites whose String is consumed immediately by a copying concat.
+	decimal_fragments: Array<Array<Integer>>
 end
 
 def mir_module_new(): MirModule
@@ -465,6 +467,7 @@ def mir_module_new(): MirModule
 		literal_texts: [],
 		literal_data: [],
 		string_concats: [],
+		decimal_fragments: [],
 	)
 end
 

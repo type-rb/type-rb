@@ -1,3 +1,4 @@
+import { mir_test_reverse_functions } from testing/mir/model
 import { check, emit_qbe } from compiler
 import { lex } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
@@ -196,24 +197,7 @@ def interface_enum_return_control(source: String, expected: String, minimum_hook
 		state.type_resolution.generic_function_instances.pop()
 	end
 	expect(control_test_output(emit_qbe(state))).to_equal(before)
-	mut left := 0
-	mut right := state.scalar_mir.functions.size() - 1
-	while left < right
-		saved := state.scalar_mir.functions[left]
-		state.scalar_mir.functions[left] = state.scalar_mir.functions[right]
-		state.scalar_mir.functions[right] = saved
-		roots := state.scalar_mir.root_plans[left]
-		state.scalar_mir.root_plans[left] = state.scalar_mir.root_plans[right]
-		state.scalar_mir.root_plans[right] = roots
-		loops := state.scalar_mir.array_loops[left]
-		state.scalar_mir.array_loops[left] = state.scalar_mir.array_loops[right]
-		state.scalar_mir.array_loops[right] = loops
-		reuse := state.scalar_mir.array_check_reuse[left]
-		state.scalar_mir.array_check_reuse[left] = state.scalar_mir.array_check_reuse[right]
-		state.scalar_mir.array_check_reuse[right] = reuse
-		left += 1
-		right -= 1
-	end
+	mir_test_reverse_functions(state.scalar_mir)
 	state.scalar_mir.functions.each do |function|
 		mut start := function.block_start
 		mut finish := start + function.block_count - 1
