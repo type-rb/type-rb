@@ -38,6 +38,7 @@ def mir_adjacent_decimal_fragment(native_module: MirModule, index: Integer): Int
 	if text.kind != mir_op_string_literal() || number.kind != mir_op_scalar_conversion() || number.payload != mir_convert_integer_to_string()
 		return -1
 	end
+	# Reference-host recovery can know a literal's point count without its bytes.
 	if native_module.literal_data[text.payload].bytes.size() == 0
 		return -1
 	end
@@ -55,8 +56,7 @@ def mir_function_decimal_fragments(native_module: MirModule, function: MirFuncti
 	if function.kind != mir_function_control()
 		return sites
 	end
-	mut producers: Array<Integer> := []
-	mut consumers: Array<Integer> := []
+	mut candidates := 0
 	mut at := function.block_start
 	while at < function.block_start + function.block_count
 		block := native_module.blocks[at]
@@ -66,21 +66,18 @@ def mir_function_decimal_fragments(native_module: MirModule, function: MirFuncti
 				producer := mir_adjacent_decimal_fragment(native_module, index)
 				if producer >= 0 && mir_decimal_concat_copies(concats, joins, index)
 					# As for projected splits, bound the cost of whole-function use scans.
-					if producers.size() >= 8
-						return sites
+					candidates += 1
+					if candidates > 8
+						return []
 					end
-					producers.push(producer)
-					consumers.push(index)
+					if mir_value_uses_confined(native_module, function, native_module.instructions[producer].result, [index])
+						mir_live_add(sites, producer)
+					end
 				end
 			end
 			index += 1
 		end
 		at += 1
-	end
-	producers.each.with_index do |producer, slot|
-		if mir_value_uses_confined(native_module, function, native_module.instructions[producer].result, [consumers[slot]])
-			mir_live_add(sites, producer)
-		end
 	end
 	return sites
 end

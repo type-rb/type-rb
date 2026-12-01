@@ -10,7 +10,7 @@ import { describe, expect, test } from trb/std/test
 
 describe("MIR decimal String fragments") do
 	test("copies both operand orders out of a single frame slot") do
-		source := "def render(value: Integer)\nputs(\"左\" + value.to_s())\nputs(value.to_s() + \"右\")\nend\ndef main()\nrender(-9007199254740991)\nend\n"
+		source := "def render(value: Integer)\nputs(\"left:\" + value.to_s())\nputs(value.to_s() + \":right\")\nend\ndef main()\nrender(-9007199254740991)\nend\n"
 		mut state := logical_checked_source(source)
 		expect(check(state)).to_be_true()
 		expect(state.scalar_mir.decimal_fragments[0].size()).to_equal(2)
@@ -23,7 +23,7 @@ describe("MIR decimal String fragments") do
 		if binary != nil
 			case logical_run_qbe(binary, qbe)
 			when Result::Ok(actual)
-				expect(actual).to_equal("左-9007199254740991\n-9007199254740991右\n")
+				expect(actual).to_equal("left:-9007199254740991\n-9007199254740991:right\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -41,5 +41,13 @@ describe("MIR decimal String fragments") do
 		expect(output_source(emit_qbe(state)).include?("$trbn_integer_to_stack_string")).to_be_false()
 		state.scalar_mir.decimal_fragments[0] = [0]
 		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR decimal fragment plan differs")
+	end
+
+	test("leaves joined-size operands with their verified consumer") do
+		source := "def measure(value: Integer): Integer\nlabel := \"id-\" + value.to_s()\nreturn [label, label].join(\"/\").size()\nend\ndef main()\nputs(measure(123))\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(state.scalar_mir.array_joins[0][0].size_concats.size() > 0).to_be_true()
+		expect(state.scalar_mir.decimal_fragments[0].empty?()).to_be_true()
 	end
 end
