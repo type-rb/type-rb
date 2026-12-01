@@ -73,12 +73,10 @@ def mir_live_operand(managed: Array<Integer>, mut live: Array<Integer>, value: I
 end
 
 def mir_site_present(sites: Array<Integer>, site: Integer): Boolean
-	mut index := 0
-	while index < sites.size()
-		if sites[index] == site
+	sites.each do |candidate|
+		if candidate == site
 			return true
 		end
-		index += 1
 	end
 	return false
 end

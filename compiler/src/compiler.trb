@@ -379,13 +379,7 @@ def emit_qbe(mut state: CompilerState): QbeOutput
 	if output.runtime_flags[qbe_runtime_process_slot()] == 1
 		emit_process_runtime(output)
 		emit_number_parsing_runtime(output)
-		mut stack_decimal := false
-		state.scalar_mir.decimal_fragments.each do |sites|
-			if sites.size() > 0
-				stack_decimal = true
-			end
-		end
-		emit_integer_to_string_runtime(output, stack_decimal)
+		emit_integer_to_string_runtime(output, state.scalar_mir.decimal_fragments)
 		emit_float_to_integer_runtime(output)
 	end
 	if output.runtime_flags[qbe_runtime_integer_power_slot()] == 1

@@ -13,12 +13,10 @@ def mir_decimal_concat_copies(concats: Array<MirStringConcat>, joins: Array<MirA
 	if mir_string_concat_index(concats, index) >= 0
 		return false
 	end
-	mut at := 0
-	while at < joins.size()
-		if mir_managed_contains(joins[at].size_concats, index)
+	joins.each do |join|
+		if mir_managed_contains(join.size_concats, index)
 			return false
 		end
-		at += 1
 	end
 	return true
 end

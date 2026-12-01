@@ -41,10 +41,13 @@ def emit_integer_string_formatter(mut output: QbeOutput, stack_decimal: Boolean)
 	qbe_output_line(output, "@finish\n %start =l phi @decimal_digits_done %decimal_start, @negative_sign %sign_start\n %length =l sub %end, %start\n" + allocation + " %length_address =l add %string, 8\n storel %length, %length_address\n %data =l add %string, 24\n call $memcpy(l %data, l %start, l %length)\n %terminator =l add %data, %length\n storeb 0, %terminator\n %points_address =l add %string, 16\n storel %length, %points_address\n ret %string\n}\n")
 end
 
-def emit_integer_to_string_runtime(mut output: QbeOutput, stack_decimal: Boolean)
+def emit_integer_to_string_runtime(mut output: QbeOutput, fragments: Array<Array<Integer>>)
 	emit_integer_string_tables(output)
 	emit_integer_string_formatter(output, false)
-	if stack_decimal
-		emit_integer_string_formatter(output, true)
+	fragments.each do |sites|
+		if sites.size() > 0
+			emit_integer_string_formatter(output, true)
+			return
+		end
 	end
 end
