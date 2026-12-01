@@ -115,8 +115,8 @@ def controls():
     return values, products
 
 
-def constant_emitter(name):
-    content = (RUNTIME / 'decimal_digits.trb').read_text()
+def constant_emitter(name, module='decimal_digits.trb'):
+    content = (RUNTIME / module).read_text()
     bodies = re.findall(r'^def ' + re.escape(name) +
                         r'\(mut output: QbeOutput\)\n(.*?)^end$', content, re.M | re.S)
     assert len(bodies) == 1, name
@@ -133,6 +133,8 @@ def emitted_runtime():
     for name in SOURCES:
         content = (constant_emitter('emit_decimal_pair_table') if name == 'decimal_digits.trb'
                    else (RUNTIME / name).read_text())
+        if name == 'float_powers.trb':
+            content = constant_emitter('emit_float_decimal_powers', name)
         if name == 'scalar_strings.trb':
             call = '\temit_decimal_digits(output)\n'
             assert content.count(call) == 1

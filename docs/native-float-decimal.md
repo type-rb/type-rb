@@ -48,10 +48,22 @@ previous immutable seed is unchanged by this source adaptation.
   Integer's small-value cache, Float's decimal rounding and managed allocation
   remain separate from this shared digit output.
 
-The generated table occupies 9,872 bytes before object-file alignment and linker
-effects. Actual application and compiler costs are measured separately. The
-table and helpers are emitted with the scalar conversion runtime; source presence
-alone does not establish their cost in every executable.
+## Decimal input
+
+After validation, the Float parser accumulates up to 19 digits in an unsigned
+word. For coefficients from 2^52 through 10^19 - 1 and decimal powers from
+-22 through 22, it normalizes the coefficient by shifting its highest set bit
+to bit 63. The existing high-product and unrounded-scaling helpers return a
+significand with two rounding bits. At or above 2^55 - 2 the rounded result
+enters the next binade. A one-bit shift retains the sticky bit before
+nearest-even rounding. The biased exponent is 1023 + 63 minus the
+normalization shift, plus floor(log2(10^power)) and the binade carry.
+All results in this bounded domain are normal binary64 values.
+
+Formatting emits 617 reciprocal pairs (9,872 bytes before alignment), also
+used by parsing when both conversions are present. Parsing alone emits its
+45 pairs (720 bytes). Ordinary programs that use neither operation omit both
+tables. Compiler gateways retain the runtime required by their adapters.
 
 The [initial evaluation](https://github.com/type-rb/type-rb-native/issues/1305#issuecomment-6567672783)
 records the measured benefits, binary and compiler costs, and remaining
