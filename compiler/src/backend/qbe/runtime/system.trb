@@ -11,6 +11,7 @@ import { emit_managed_storage_runtime } from backend/qbe/runtime/managed_storage
 import { emit_global_roots_runtime } from backend/qbe/emit/globals
 import { emit_array_join_runtime } from backend/qbe/runtime/array_join
 import { emit_array_copy_runtime } from backend/qbe/runtime/array_copies
+import { emit_array_string_sort_runtime } from backend/qbe/runtime/array_string_sort
 import { emit_array_mutation_runtime } from backend/qbe/runtime/array_mutations
 import { emit_string_literal_runtime } from backend/qbe/runtime/string_literals
 import { emit_string_slice_runtime } from backend/qbe/runtime/string_slices
@@ -140,6 +141,9 @@ def emit_qbe_runtime_selected(mut output: QbeOutput, project_runtime: Boolean, n
 	end
 	if needs.join
 		emit_array_join_runtime(output)
+	end
+	if needs.string_sort
+		emit_array_string_sort_runtime(output, deadlines)
 	end
 	if needs.mutations
 		emit_array_mutation_runtime(output)

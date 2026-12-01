@@ -356,7 +356,7 @@ def mir_sort_buffers(mut state: CompilerState, mut locals: CheckedLocals, copy: 
 	mir_control_enter(state, locals, unchanged, line)
 	mir_control_jump(state, locals, join, bindings)
 	mir_control_enter(state, locals, mixed, line)
-	if keys < 0 && ordering_type == "Integer"
+	if keys < 0 && (ordering_type == "Integer" || ordering_type == "String")
 		values := mir_binding_read(state, locals, owner, origin)
 		counted := mir_sort_counted(state, locals, values, descending, origin)
 		merge := mir_control_branch(state, locals, counted, line)

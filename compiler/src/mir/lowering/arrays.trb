@@ -1,6 +1,6 @@
-import { mir_array_copy_duplicate, mir_array_copy_slice, mir_array_mutate_shift, mir_array_mutate_unshift } from mir/model/operation_modes
+import { mir_array_copy_duplicate, mir_array_copy_slice, mir_array_mutate_shift, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_array_mutate_unshift } from mir/model/operation_modes
 import { checked_category_value } from frontend/types/value_categories
-import { mir_type_integer, mir_type_none } from mir/model/type_ids
+import { mir_type_boolean, mir_type_integer, mir_type_none, mir_type_string } from mir/model/type_ids
 import { mir_op_array_copy, mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
 import { mir_nullable_coerce } from mir/lowering/nullable
 import { CheckedValue, checked_bound_value, checked_mir_value, checked_value, mir_checked_value, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
@@ -117,6 +117,12 @@ def mir_array_instruction_error(flow: MirFlow, native_module: MirModule, functio
 		return "MIR Array owner type differs"
 	end
 	if kind == mir_op_array_mutate()
+		if instruction.payload == mir_array_mutate_sort_ascending() || instruction.payload == mir_array_mutate_sort_descending()
+			if element != mir_type_string() || result != mir_type_boolean() || instruction.second != -1
+				return "MIR String Array sort type differs"
+			end
+			return ""
+		end
 		if instruction.payload < mir_array_mutate_unshift() || instruction.payload > mir_array_mutate_shift()
 			return "MIR Array mutation mode differs"
 		end

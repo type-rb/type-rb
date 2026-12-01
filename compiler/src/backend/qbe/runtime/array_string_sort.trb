@@ -1,0 +1,34 @@
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+
+# Stable byte ordering for private natural String sort buffers. A false result
+# leaves every input slot unchanged so the caller can use its ordinary merge.
+def emit_array_string_sort_runtime(mut output: QbeOutput, deadlines: Boolean)
+	qbe_output_line(output, "\nfunction l $trbn_array_sort_strings(l %array, w %descending) {\n")
+	qbe_output_line(output, "@start\n %counts =l alloc8 2056\n")
+	# An active deadline uses the ordinary MIR sort and its loop checkpoints.
+	if deadlines
+		qbe_output_line(output, " %scope =l loadl $trbn_deadline_scope\n %active =w cnel %scope, 0\n jnz %active, @decline, @length\n")
+	else
+		qbe_output_line(output, " jmp @length\n")
+	end
+
+	# Use a fixed 257-bucket histogram only for larger mixed-order inputs.
+	qbe_output_line(output, "@length\n %length_slot =l add %array, 8\n %length =l loadl %length_slot\n %large =w cugel %length, 64\n jnz %large, @input, @decline\n@input\n %data_slot =l add %array, 24\n %data =l loadl %data_slot\n jmp @inspect\n@inspect\n %item =l phi @input 0, @accepted %next_item\n %width =l phi @input 0, @accepted %maximum\n %finished =w ceql %item, %length\n jnz %finished, @reserve, @key\n@key\n %item_offset =l shl %item, 3\n %item_slot =l add %data, %item_offset\n %key =l loadl %item_slot\n %key_size_slot =l add %key, 8\n %key_size =l loadl %key_size_slot\n %long =w cugtl %key_size, 16\n jnz %long, @decline, @width\n@width\n %wider =w cugtl %key_size, %width\n jnz %wider, @wider, @keep\n@wider\n jmp @accepted\n@keep\n jmp @accepted\n")
+	qbe_output_line(output, "@accepted\n %maximum =l phi @wider %key_size, @keep %width\n %next_item =l add %item, 1\n jmp @inspect\n")
+
+	# Decline before the first write if temporary storage is unavailable. Verified Array lengths fit in a pointer-sized slot count.
+	qbe_output_line(output, "@reserve\n %bytes =l shl %length, 3\n %scratch =l call $malloc(l %bytes)\n %unavailable =w ceql %scratch, 0\n jnz %unavailable, @decline, @ready\n@ready\n %direction =l extuw %descending\n %first_bucket =l shl %direction, 8\n %twice_direction =l shl %direction, 1\n %stride =l sub 1, %twice_direction\n jmp @pass\n")
+
+	# Stable least-significant-byte passes alternate between the private Array and scratch. Uniform digits leave the source buffer in place.
+	qbe_output_line(output, "@pass\n %remaining =l phi @ready %width, @next_pass %position\n %source =l phi @ready %data, @next_pass %next_source\n %destination =l phi @ready %scratch, @next_pass %next_destination\n %complete =w ceql %remaining, 0\n jnz %complete, @finish, @clear\n@clear\n %position =l sub %remaining, 1\n call $memset(l %counts, w 0, l 2056)\n jmp @collect\n@collect\n jmp @scan\n@scatter\n jmp @scan\n")
+
+	# Counting and scattering use the same byte classification. The end marker sorts before embedded NUL, whose digit is one.
+	qbe_output_line(output, "@scan\n %index =l phi @collect 0, @scatter 0, @advance %next_index\n %placing =w phi @collect 0, @scatter 1, @advance %placing\n %scanned =w ceql %index, %length\n jnz %scanned, @scanned, @read\n@read\n %index_offset =l shl %index, 3\n %source_slot =l add %source, %index_offset\n %string =l loadl %source_slot\n %size_slot =l add %string, 8\n %size =l loadl %size_slot\n %present =w cultl %position, %size\n jnz %present, @byte, @end_marker\n@byte\n %characters =l add %string, 24\n %address =l add %characters, %position\n %character =l loadub %address\n %code =l add %character, 1\n jmp @bucket\n@end_marker\n jmp @bucket\n@bucket\n %digit =l phi @byte %code, @end_marker 0\n %count_offset =l shl %digit, 3\n %count_slot =l add %counts, %count_offset\n %count =l loadl %count_slot\n jnz %placing, @place, @advance\n")
+	qbe_output_line(output, "@place\n %target_offset =l shl %count, 3\n %target_slot =l add %destination, %target_offset\n storel %string, %target_slot\n jmp @advance\n@advance\n %next_count =l add %count, 1\n storel %next_count, %count_slot\n %next_index =l add %index, 1\n jmp @scan\n@scanned\n jnz %placing, @moved, @offsets\n@offsets\n jmp @prefix\n")
+
+	# Convert frequencies into write offsets in the requested direction. Scatter always visits the source in its original order.
+	qbe_output_line(output, "@prefix\n %bucket_index =l phi @offsets %first_bucket, @offset %next_bucket\n %start =l phi @offsets 0, @offset %next_start\n %prefix_offset =l shl %bucket_index, 3\n %prefix_slot =l add %counts, %prefix_offset\n %frequency =l loadl %prefix_slot\n %uniform =w ceql %frequency, %length\n jnz %uniform, @unchanged, @offset\n@offset\n storel %start, %prefix_slot\n %next_start =l add %start, %frequency\n %next_bucket =l add %bucket_index, %stride\n %more =w culel %next_bucket, 256\n jnz %more, @prefix, @scatter\n@moved\n jmp @next_pass\n@unchanged\n jmp @next_pass\n@next_pass\n %next_source =l phi @moved %destination, @unchanged %source\n %next_destination =l phi @moved %source, @unchanged %destination\n jmp @pass\n")
+
+	# All String references remain reachable from the rooted Array or scratch during this synchronous loop. No managed allocation, callback or checkpoint occurs before scratch is released.
+	qbe_output_line(output, "@finish\n %original =w ceql %source, %data\n jnz %original, @release, @copy\n@copy\n call $memcpy(l %data, l %source, l %bytes)\n jmp @release\n@release\n call $free(l %scratch)\n ret 1\n@decline\n ret 0\n}\n")
+end

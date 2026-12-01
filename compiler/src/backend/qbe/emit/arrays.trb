@@ -1,5 +1,5 @@
 import { mir_managed_contains, mir_site_present } from mir/analysis/liveness
-import { mir_array_copy_slice, mir_array_mutate_unshift } from mir/model/operation_modes
+import { mir_array_copy_slice, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_array_mutate_unshift } from mir/model/operation_modes
 import { qbe_runtime_float_array_slot } from backend/qbe/runtime_slots
 import { mir_op_array_copy, mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
 import { integer_string } from support/literals
@@ -271,6 +271,14 @@ def emit_mir_array_instruction(state: CompilerState, value_types: Array<Integer>
 	end
 	owner := operands[instruction.first]
 	if kind == mir_op_array_mutate()
+		if instruction.payload == mir_array_mutate_sort_ascending() || instruction.payload == mir_array_mutate_sort_descending()
+			mut direction := "0"
+			if instruction.payload == mir_array_mutate_sort_descending()
+				direction = "1"
+			end
+			qbe_output_line(output, "\t" + result + " =l call $trbn_array_sort_strings(l " + owner + ", w " + direction + ")")
+			return emitted_value(result, type_name)
+		end
 		if instruction.payload == mir_array_mutate_unshift()
 			mut value := operands[instruction.second]
 			if mir_storage_type_name(state.scalar_mir, mir_operand_type(value_types, instruction.second)) == "Float"

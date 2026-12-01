@@ -154,6 +154,15 @@ def mir_array_mutate_shift(): Integer
 	return 2
 end
 
+# Sorting a private String buffer returns whether the bounded byte pass handled it.
+def mir_array_mutate_sort_ascending(): Integer
+	return 3
+end
+
+def mir_array_mutate_sort_descending(): Integer
+	return 4
+end
+
 # guard
 
 def mir_guard_clamp_bounds(): Integer

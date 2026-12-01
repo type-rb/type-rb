@@ -1,3 +1,8 @@
+import { qbe_output_new } from backend/qbe/output
+import { emit_array_string_sort_runtime } from backend/qbe/runtime/array_string_sort
+import { logical_run_qbe } from testing/qbe_runner
+import trb/std/process
+import trb/std/result
 import { has_diagnostic } from state/state
 import { intrinsic_mir_erase } from testing/mir/intrinsics
 import { check, emit_qbe } from compiler
@@ -21,7 +26,7 @@ end
 describe("QBE runtime requirements") do
 	test("omits optional families from scalar programs while retaining core storage") do
 		qbe := runtime_requirements_output("def main()\nputs(42)\nend\n")
-		["trbn_string_concat_three", "trbn_string_concat_many", "trbn_string_query", "trbn_string_sequence", "trbn_string_slice", "trbn_string_trim", "trbn_string_split", "trbn_string_replace", "trbn_string_case", "trbn_array_copy", "trbn_array_join", "trbn_string_join", "trbn_array_unshift", "trbn_case_lower_count"].each do |symbol|
+		["trbn_string_concat_three", "trbn_string_concat_many", "trbn_string_query", "trbn_string_sequence", "trbn_string_slice", "trbn_string_trim", "trbn_string_split", "trbn_string_replace", "trbn_string_case", "trbn_array_copy", "trbn_array_sort_strings", "trbn_array_join", "trbn_string_join", "trbn_array_unshift", "trbn_case_lower_count"].each do |symbol|
 			expect(qbe.include?("$" + symbol)).to_be_false()
 		end
 		expect(qbe.include?("function l $trbn_gc_alloc(")).to_be_true()
@@ -35,8 +40,25 @@ describe("QBE runtime requirements") do
 		expect(split.include?("$trbn_case_lower_count")).to_be_false()
 		ordered := runtime_requirements_output("def main()\nputs([\"b\", \"a\"].sort()[0])\nend\n")
 		expect(ordered.include?("function l $trbn_string_before(")).to_be_true()
+		expect(ordered.include?("function l $trbn_array_sort_strings(")).to_be_true()
 		expect(ordered.include?("function l $trbn_array_copy(")).to_be_true()
 		expect(ordered.include?("$trbn_string_split")).to_be_false()
+	end
+
+	test("declines short String sorting before accessing the receiver under a deadline") do
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			mut output := qbe_output_new(32, [])
+			emit_array_string_sort_runtime(output, true)
+			probe := "data $trbn_deadline_scope = align 8 { l 4294967296 }\nexport function w $main() {\n@start\n %handled =l call $trbn_array_sort_strings(l 0, w 0)\n %unexpected =w cnel %handled, 0\n ret %unexpected\n}\n"
+			case logical_run_qbe(qbe, output_source(output) + probe)
+			when Result::Ok(actual)
+				expect(actual).to_equal("")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
 	end
 
 	test("omits the concatenation constructor for Array joins") do
@@ -72,6 +94,6 @@ describe("QBE runtime requirements") do
 		needs := qbe_runtime_needs(mir_module_new(), true)
 		expect(needs.concat_three && needs.concat_many && needs.queries && needs.sequences && needs.slices).to_be_true()
 		expect(needs.trimming && needs.transforms && needs.case_mapping).to_be_true()
-		expect(needs.copies && needs.join && needs.mutations).to_be_true()
+		expect(needs.copies && needs.join && needs.mutations && needs.string_sort).to_be_true()
 	end
 end
