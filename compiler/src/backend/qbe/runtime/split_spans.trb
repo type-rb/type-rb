@@ -1,0 +1,29 @@
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { emit_checked_parse_result, emit_integer_parse_digits } from backend/qbe/runtime/number_parsing
+
+# The owning String stays live in the original Array operand. Stack slots hold
+# byte locations into that immutable, nonmoving source and their lengths.
+def emit_split_span_runtime(mut output: QbeOutput)
+	qbe_output_line(output, "function $trbn_scan_split_spans(l %source, l %separator, l %first, l %last, l %workspace) {")
+	qbe_output_line(output, "@start\n %widthp =l add %separator, 8\n %width =l loadl %widthp\n %empty =w ceql %width, 0\n jnz %empty, @invalid, @prepare")
+	qbe_output_line(output, "@invalid\n call $trbn_fail(l $trbn_split_error, l 39)\n hlt")
+	qbe_output_line(output, "@prepare\n %lengthp =l add %source, 8\n %length =l loadl %lengthp\n %data =l add %source, 24\n %slots =l add %workspace, 8\n jmp @scan")
+	qbe_output_line(output, "@scan\n %start =l phi @prepare 0, @advance %next\n %field =l phi @prepare 0, @advance %count\n %match =l call $trbn_string_find_bytes(l %source, l %separator, l %start)\n %missing =w csltl %match, 0\n %relative =l sub %field, %first\n %span =l sub %last, %first\n %selected =w culel %relative, %span\n jnz %selected, @selected, @finish_field")
+	qbe_output_line(output, "@selected\n jnz %missing, @tail, @prefix")
+	qbe_output_line(output, "@tail\n jmp @store")
+	qbe_output_line(output, "@prefix\n jmp @store")
+	qbe_output_line(output, "@store\n %stop =l phi @tail %length, @prefix %match\n %size =l sub %stop, %start\n %offset =l shl %relative, 4\n %slot =l add %slots, %offset\n %from =l add %data, %start\n storel %from, %slot\n %sizep =l add %slot, 8\n storel %size, %sizep\n jmp @finish_field")
+	qbe_output_line(output, "@finish_field\n %count =l add %field, 1\n jnz %missing, @done, @advance")
+	qbe_output_line(output, "@advance\n %next =l add %match, %width\n jmp @scan")
+	qbe_output_line(output, "@done\n storel %count, %workspace\n ret\n}")
+	qbe_output_line(output, "function l $trbn_split_span_text(l %source, l %slot) {")
+	qbe_output_line(output, "@start\n %from =l loadl %slot\n %sizep =l add %slot, 8\n %size =l loadl %sizep\n %lengthp =l add %source, 8\n %length =l loadl %lengthp\n %whole =w ceql %size, %length\n jnz %whole, @original, @fragment")
+	qbe_output_line(output, "@original\n ret %source")
+	qbe_output_line(output, "@fragment\n %pointsp =l add %source, 16\n %points =l loadl %pointsp\n %single_width =w ceql %points, %length\n jnz %single_width, @known, @decode")
+	qbe_output_line(output, "@known\n %text =l call $trbn_split_fragment(l %from, l %size, l %size)\n ret %text")
+	qbe_output_line(output, "@decode\n %decoded =l call $trbn_string_from_bytes(l %from, l %size)\n ret %decoded\n}")
+	qbe_output_line(output, "function l $trbn_parse_split_integer(l %data, l %length, l %output) {\n@start")
+	emit_integer_parse_digits(output, "")
+	qbe_output_line(output, "function l $trbn_split_span_integer(l %slot) {\n@start\n %data =l loadl %slot\n %sizep =l add %slot, 8\n %size =l loadl %sizep\n %output =l alloc8 8\n %status =l call $trbn_parse_split_integer(l %data, l %size, l %output)")
+	emit_checked_parse_result(output)
+end

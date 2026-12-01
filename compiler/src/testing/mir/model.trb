@@ -1,5 +1,45 @@
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue } from mir/model/module
 
+# Physical ordering tests move each function together with every plan indexed by its position.
+def mir_test_reverse_functions(mut native_module: MirModule)
+	mut left := 0
+	mut right := native_module.functions.size() - 1
+	while left < right
+		function := native_module.functions[left]
+		native_module.functions[left] = native_module.functions[right]
+		native_module.functions[right] = function
+		root := native_module.root_plans[left]
+		native_module.root_plans[left] = native_module.root_plans[right]
+		native_module.root_plans[right] = root
+		array_loop := native_module.array_loops[left]
+		native_module.array_loops[left] = native_module.array_loops[right]
+		native_module.array_loops[right] = array_loop
+		loop_calls := native_module.loop_calls[left]
+		native_module.loop_calls[left] = native_module.loop_calls[right]
+		native_module.loop_calls[right] = loop_calls
+		array_checks := native_module.array_check_reuse[left]
+		native_module.array_check_reuse[left] = native_module.array_check_reuse[right]
+		native_module.array_check_reuse[right] = array_checks
+		read_guards := native_module.array_read_guards[left]
+		native_module.array_read_guards[left] = native_module.array_read_guards[right]
+		native_module.array_read_guards[right] = read_guards
+		concat := native_module.string_concats[left]
+		native_module.string_concats[left] = native_module.string_concats[right]
+		native_module.string_concats[right] = concat
+		decimal := native_module.decimal_fragments[left]
+		native_module.decimal_fragments[left] = native_module.decimal_fragments[right]
+		native_module.decimal_fragments[right] = decimal
+		split := native_module.string_splits[left]
+		native_module.string_splits[left] = native_module.string_splits[right]
+		native_module.string_splits[right] = split
+		join := native_module.array_joins[left]
+		native_module.array_joins[left] = native_module.array_joins[right]
+		native_module.array_joins[right] = join
+		left += 1
+		right -= 1
+	end
+end
+
 def mir_test_instruction_with_cell(instruction: MirInstruction, field: Integer, value: Integer): MirInstruction
 	mut row := [instruction.kind, instruction.result, instruction.first, instruction.second, instruction.payload, instruction.failure, instruction.source_id, instruction.line]
 	row[field] = value
@@ -47,7 +87,7 @@ def mir_test_module(
 		],
 		arguments: [0, 1, 2, 2, 5, 8],
 		literal_texts: [],
-		literal_data: [], string_concats: [],
+		literal_data: [], string_concats: [], decimal_fragments: [],
 	)
 end
 

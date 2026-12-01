@@ -1,3 +1,4 @@
+import { mir_function_decimal_fragments } from mir/analysis/decimal_fragments
 import { mir_scalar_contract_multiply, mir_scalar_inline_add, mir_scalar_inline_multiply } from mir/model/scalar_operators
 import { binary_add, binary_multiply } from frontend/types/operators
 import { mir_op_scalar_binary } from mir/model/instructions
@@ -131,7 +132,13 @@ def optimize_verified_mir(mut native_module: MirModule)
 		else
 			native_module.array_joins[index] = joins
 		end
-		roots := mir_function_root_plan(native_module, native_module.functions[index], function_values[index], joins)
+		decimals := mir_function_decimal_fragments(native_module, native_module.functions[index], concats, joins)
+		if native_module.decimal_fragments.size() == index
+			native_module.decimal_fragments.push(decimals)
+		else
+			native_module.decimal_fragments[index] = decimals
+		end
+		roots := mir_function_root_plan(native_module, native_module.functions[index], function_values[index], joins, splits)
 		if native_module.root_plans.size() == index
 			native_module.root_plans.push(roots)
 		else

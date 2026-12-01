@@ -72,6 +72,51 @@ def mir_live_operand(managed: Array<Integer>, mut live: Array<Integer>, value: I
 	end
 end
 
+def mir_site_present(sites: Array<Integer>, site: Integer): Boolean
+	sites.each do |candidate|
+		if candidate == site
+			return true
+		end
+	end
+	return false
+end
+
+# Only canonical semantic uses count. Include call/capture argument spans and
+# terminator arguments, even on unreachable edges or physically reordered blocks.
+def mir_value_uses_confined(native_module: MirModule, function: MirFunction, value: Integer, allowed: Array<Integer>): Boolean
+	mut block_index := function.block_start
+	while block_index < function.block_start + function.block_count
+		block := native_module.blocks[block_index]
+		if block.return_value == value || block.condition == value
+			return false
+		end
+		mut argument := block.first_argument_start
+		while argument < block.first_argument_start + block.first_argument_count
+			if native_module.arguments[argument] == value
+				return false
+			end
+			argument += 1
+		end
+		argument = block.second_argument_start
+		while argument < block.second_argument_start + block.second_argument_count
+			if native_module.arguments[argument] == value
+				return false
+			end
+			argument += 1
+		end
+		mut index := block.instruction_start
+		while index < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[index]
+			if mir_live_before(native_module, [value], instruction, []).size() > 0 && !mir_site_present(allowed, index)
+				return false
+			end
+			index += 1
+		end
+		block_index += 1
+	end
+	return true
+end
+
 def mir_live_before(native_module: MirModule, managed: Array<Integer>, instruction: MirInstruction, after: Array<Integer>): Array<Integer>
 	mut live: Array<Integer> := []
 	after.each do |value|

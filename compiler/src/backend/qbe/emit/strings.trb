@@ -30,7 +30,7 @@ end
 
 # Runtime calls implement the verified operation, with no source inspection or
 # root/effect inference here. The control adapter publishes the MIR root plan.
-def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, symbols: Array<String>, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
+def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, symbols: Array<String>, stack_decimal: Boolean, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
 	kind := instruction.kind
 	result_type := mir_storage_type_name(state.scalar_mir, mir_operand_type(value_types, instruction.result))
 	if kind == mir_op_string_literal()
@@ -77,6 +77,10 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 		qbe_output_line(output, "\t" + result + " =l loadl " + address)
 	elsif kind == mir_op_scalar_conversion()
 		output.runtime_flags[qbe_runtime_process_slot()] = 1
+		if stack_decimal
+			qbe_output_line(output, "\t" + result + " =l call $trbn_integer_to_stack_string(l " + first + ", l %decimal_fragment)")
+			return emitted_value(result, result_type)
+		end
 		mut storage := "l"
 		if instruction.payload == mir_convert_string_float_status()
 			# The parser leaves its output untouched on failure. Initialize this
@@ -197,6 +201,11 @@ end
 # The canonical split safe point retains its normal roots and fresh result.
 def emit_mir_string_split(function: Integer, plan: MirStringSplit, source: String, separator: String, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
 	result := emit_temporary(context)
+	if plan.span_reads.size() > 0
+		workspace := "%split_spans_" + integer_string(plan.instruction)
+		qbe_output_line(output, "\tcall $trbn_scan_split_spans(l " + source + ", l " + separator + ", l " + integer_string(plan.first_field) + ", l " + integer_string(plan.last_field) + ", l " + workspace + ")")
+		return emitted_value(source, "Array<String>")
+	end
 	if plan.first_field >= 0
 		qbe_output_line(output, "\t" + result + " =l call $trbn_string_split_fields(l " + source + ", l " + separator + ", l " + integer_string(plan.first_field) + ", l " + integer_string(plan.last_field) + ")")
 		return emitted_value(result, "Array<String>")

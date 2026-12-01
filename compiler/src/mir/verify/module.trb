@@ -1,3 +1,4 @@
+import { mir_function_decimal_fragments } from mir/analysis/decimal_fragments
 import { mir_deadline_checkpoints_error } from mir/verify/deadlines
 import { mir_op_deadline_checkpoint } from mir/model/instructions
 import { mir_resource_calls_error } from mir/verify/resource_calls
@@ -386,6 +387,9 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	if !optimized && native_module.array_joins.size() != 0
 		return "MIR input cannot supply Array join plans"
 	end
+	if !optimized && native_module.decimal_fragments.size() != 0
+		return "MIR input cannot supply decimal fragment plans"
+	end
 	if !optimized && native_module.string_concats.size() != 0
 		return "MIR input cannot supply String concat plans"
 	end
@@ -442,6 +446,9 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 		end
 		if native_module.array_joins.size() != 0
 			return "MIR Array join plan count differs"
+		end
+		if native_module.decimal_fragments.size() != 0
+			return "MIR decimal fragment plan count differs"
 		end
 		if native_module.string_concats.size() != 0
 			return "MIR String concat plan count differs"
@@ -551,6 +558,9 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	if optimized && !mir_callable_plans_equal(native_module.callable_plans[0], mir_callable_plans(native_module))
 		return "MIR callable plan differs"
 	end
+	if optimized && native_module.decimal_fragments.size() != native_module.functions.size()
+		return "MIR decimal fragment plan count differs"
+	end
 	if optimized && native_module.string_concats.size() != native_module.functions.size()
 		return "MIR String concat plan count differs"
 	end
@@ -611,14 +621,19 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 			if !mir_array_read_guards_equal(native_module.array_read_guards[index], checks.guards)
 				return "MIR Array read-guard plan differs"
 			end
-			if !mir_string_splits_equal(native_module.string_splits[index], mir_function_string_splits(native_module, native_module.functions[index], function_values[index]))
+			splits := mir_function_string_splits(native_module, native_module.functions[index], function_values[index])
+			if !mir_string_splits_equal(native_module.string_splits[index], splits)
 				return "MIR String split plan differs"
 			end
 			joins := mir_function_array_joins(native_module, native_module.functions[index], function_values[index])
 			if !mir_array_joins_equal(native_module.array_joins[index], joins)
 				return "MIR Array join plan differs"
 			end
-			if !mir_root_plan_equal(native_module.root_plans[index], mir_function_root_plan(native_module, native_module.functions[index], function_values[index], joins))
+			decimals := mir_function_decimal_fragments(native_module, native_module.functions[index], native_module.string_concats[index], joins)
+			if !mir_live_equal(native_module.decimal_fragments[index], decimals)
+				return "MIR decimal fragment plan differs"
+			end
+			if !mir_root_plan_equal(native_module.root_plans[index], mir_function_root_plan(native_module, native_module.functions[index], function_values[index], joins, splits))
 				return "MIR live root plan differs"
 			end
 			index += 1
