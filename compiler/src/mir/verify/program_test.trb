@@ -1,3 +1,4 @@
+import { mir_test_reverse_functions } from testing/mir/model
 import { CompilerProjectSources, check, emit_qbe, load_project_sources } from compiler
 import { MirBlock, MirFunction, MirInstruction, MirModule } from mir/model/module
 import { MirProgram } from mir/model/program
@@ -197,32 +198,7 @@ describe("Canonical MIR whole-program emission") do
 			native_module.functions[i] = MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: function.integer_guard, id: function.id, entry_block: program_sparse_id(function.entry_block), source_id: function.source_id, line: function.line, parameter_start: function.parameter_start, parameter_count: function.parameter_count, block_start: function.block_start, block_count: function.block_count)
 			i += 1
 		end
-		i = 0
-		while i < native_module.functions.size() / 2
-			other := native_module.functions.size() - 1 - i
-			function := native_module.functions[i]
-			root := native_module.root_plans[i]
-			loop_plan := native_module.array_loops[i]
-			read_guards := native_module.array_read_guards[i]
-			check_plan := native_module.array_check_reuse[i]
-			concat_plan := native_module.string_concats[i]
-			join_plan := native_module.array_joins[i]
-			native_module.functions[i] = native_module.functions[other]
-			native_module.root_plans[i] = native_module.root_plans[other]
-			native_module.array_loops[i] = native_module.array_loops[other]
-			native_module.array_read_guards[i] = native_module.array_read_guards[other]
-			native_module.array_check_reuse[i] = native_module.array_check_reuse[other]
-			native_module.string_concats[i] = native_module.string_concats[other]
-			native_module.array_joins[i] = native_module.array_joins[other]
-			native_module.functions[other] = function
-			native_module.root_plans[other] = root
-			native_module.array_loops[other] = loop_plan
-			native_module.array_read_guards[other] = read_guards
-			native_module.array_check_reuse[other] = check_plan
-			native_module.string_concats[other] = concat_plan
-			native_module.array_joins[other] = join_plan
-			i += 1
-		end
+		mir_test_reverse_functions(native_module)
 		expect(verify_mir(native_module, true)).to_equal("")
 		mut instructions: Array<MirInstruction> := []
 		native_module.instructions.each do |instruction|

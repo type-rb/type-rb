@@ -1,3 +1,4 @@
+import { mir_test_reverse_functions } from testing/mir/model
 import { MirTransform } from frontend/types/transform_model
 import { MirIteration } from mir/model/iteration
 import { check, emit_qbe } from compiler
@@ -108,39 +109,7 @@ def managed_mir_test_fixture(name: String, minimum_hooks: Integer)
 			expect(state.scalar_mir.numeric_plans.size()).to_equal(1)
 			expect(state.scalar_mir.array_loops.size()).to_equal(count)
 			expect(state.scalar_mir.array_check_reuse.size()).to_equal(count)
-			mut left := 0
-			mut right := count - 1
-			while left < right
-				function := state.scalar_mir.functions[left]
-				state.scalar_mir.functions[left] = state.scalar_mir.functions[right]
-				state.scalar_mir.functions[right] = function
-				roots := state.scalar_mir.root_plans[left]
-				state.scalar_mir.root_plans[left] = state.scalar_mir.root_plans[right]
-				state.scalar_mir.root_plans[right] = roots
-				loops := state.scalar_mir.array_loops[left]
-				state.scalar_mir.array_loops[left] = state.scalar_mir.array_loops[right]
-				state.scalar_mir.array_loops[right] = loops
-				checks := state.scalar_mir.array_check_reuse[left]
-				state.scalar_mir.array_check_reuse[left] = state.scalar_mir.array_check_reuse[right]
-				state.scalar_mir.array_check_reuse[right] = checks
-				loop_calls := state.scalar_mir.loop_calls[left]
-				state.scalar_mir.loop_calls[left] = state.scalar_mir.loop_calls[right]
-				state.scalar_mir.loop_calls[right] = loop_calls
-				array_read_guards := state.scalar_mir.array_read_guards[left]
-				state.scalar_mir.array_read_guards[left] = state.scalar_mir.array_read_guards[right]
-				state.scalar_mir.array_read_guards[right] = array_read_guards
-				string_concats := state.scalar_mir.string_concats[left]
-				state.scalar_mir.string_concats[left] = state.scalar_mir.string_concats[right]
-				state.scalar_mir.string_concats[right] = string_concats
-				string_splits := state.scalar_mir.string_splits[left]
-				state.scalar_mir.string_splits[left] = state.scalar_mir.string_splits[right]
-				state.scalar_mir.string_splits[right] = string_splits
-				array_joins := state.scalar_mir.array_joins[left]
-				state.scalar_mir.array_joins[left] = state.scalar_mir.array_joins[right]
-				state.scalar_mir.array_joins[right] = array_joins
-				left += 1
-				right -= 1
-			end
+			mir_test_reverse_functions(state.scalar_mir)
 			expect(verify_mir(state.scalar_mir, true)).to_equal("")
 			optimize_verified_mir(state.scalar_mir)
 			expect(verify_mir(state.scalar_mir, true)).to_equal("")
