@@ -1,11 +1,15 @@
 import { check, compiler_collect_project_sources, compiler_file_exists, compiler_read_source, CompilerProjectSources, load_configured_sources_with_mode, load_file_root_with_overlays, project_error_state } from compiler
 import { resolve } from frontend/checking/program/resolution
-import { find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
+import { find_function_in_module, find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { lsp_file_uri, lsp_offset, lsp_range, lsp_token } from lsp/positions
+import { lex_module } from frontend/syntax/lexer
+import { parse_module } from frontend/syntax/parser
+import { token_is } from frontend/syntax/syntax_tokens
+import { token_kind_newline } from state/token_kinds
 import { parse_project_config } from project/config
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
-import { CompilerState, has_diagnostic } from state/state
+import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
 import { string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
@@ -128,6 +132,38 @@ def lsp_diagnostics(workspace: LspWorkspace, state: CompilerState, path: String)
 		end
 	end
 	return "[{\"range\":" + lsp_range(source, start, finish) + ",\"severity\":1,\"code\":" + package_json_quote(load_string(state.diagnostics.codes, 0)) + ",\"source\":\"trbn\",\"message\":" + package_json_quote(load_string(state.diagnostics.messages, 0)) + "}]"
+end
+
+# Parse the active document independently so a type error elsewhere in the
+# project cannot hide the launch command for a declared entry point.
+def lsp_run_lens(workspace: LspWorkspace, path: String, uri: String): String
+	if !lsp_owns(workspace, path) || (workspace.config == "" && path != workspace.entry) || string_ends_with(path, "_test.trb")
+		return "[]"
+	end
+	source := lsp_source(workspace, path)
+	mut state := compiler_new(source.size() + 8)
+	owner := add_module(state, "entry", path)
+	if !lex_module(state, source, owner)
+		return "[]"
+	end
+	parse_module(state, 0, owner)
+	entry := find_function_in_module(state, owner, "main")
+	if entry < 0 || load_integer(state.declarations.function_parameter_counts, entry) != 0
+		return "[]"
+	end
+	# The portable entry signature has no explicit return annotation.
+	mut signature_end := load_integer(state.declarations.function_body_starts, entry) - 1
+	while signature_end >= 0 && load_integer(state.source_tokens.token_kinds, signature_end) == token_kind_newline()
+		signature_end -= 1
+	end
+	if signature_end < 0 || !token_is(state, signature_end, ")")
+		return "[]"
+	end
+	name := lsp_token(source, -1, load_integer(state.declarations.function_lines, entry), 0, "main")
+	if name.start < 0
+		return "[]"
+	end
+	return "[{\"range\":" + lsp_range(source, name.start, name.finish) + ",\"command\":{\"title\":\"▶ Run\",\"command\":\"typerb.runProject\",\"arguments\":[" + package_json_quote(uri) + "]}}]"
 end
 
 def lsp_definition(workspace: LspWorkspace, mut state: CompilerState, path: String, line: Integer, column: Integer): String
