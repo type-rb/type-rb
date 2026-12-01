@@ -1,0 +1,51 @@
+import { mir_instruction_occurrences } from mir/analysis/flow
+import { mir_live_add, mir_value_uses_confined } from mir/analysis/liveness
+import { hash_action_keys, hash_action_values } from mir/model/hash_actions
+import { mir_op_array_copy, mir_op_hash_method } from mir/model/instructions
+import { MirFunction, MirModule } from mir/model/module
+import { mir_array_copy_duplicate } from mir/model/operation_modes
+
+# Hash keys and values allocate a fresh outer Array, even for an empty Hash.
+# A shallow duplicate can take ownership when no other use observes that Array.
+# Keep the original managed elements, their descriptors and the copy's root plan.
+def mir_function_hash_entry_copies(native_module: MirModule, function: MirFunction, occurrences: Array<Integer>): Array<Integer>
+	mut candidates: Array<Integer> := []
+	mut at := function.block_start
+	while at < function.block_start + function.block_count
+		block := native_module.blocks[at]
+		mut index := block.instruction_start + 1
+		while index < block.instruction_start + block.instruction_count
+			copy := native_module.instructions[index]
+			if copy.kind == mir_op_array_copy() && copy.payload == mir_array_copy_duplicate()
+				entries := native_module.instructions[index - 1]
+				if entries.kind == mir_op_hash_method() && (entries.payload == hash_action_keys() || entries.payload == hash_action_values()) && entries.result == copy.first && occurrences[index] == 1 && occurrences[index - 1] == 1
+					candidates.push(index)
+					# Bound whole-function use checks, including argument tables and CFG edges.
+					if candidates.size() > 8
+						return []
+					end
+				end
+			end
+			index += 1
+		end
+		at += 1
+	end
+	mut sites: Array<Integer> := []
+	candidates.each do |index|
+		if mir_value_uses_confined(native_module, function, native_module.instructions[index].first, [index])
+			sites.push(index)
+		end
+	end
+	return sites
+end
+
+def mir_hash_entry_copies(native_module: MirModule): Array<Integer>
+	occurrences := mir_instruction_occurrences(native_module)
+	mut sites: Array<Integer> := []
+	native_module.functions.each do |function|
+		mir_function_hash_entry_copies(native_module, function, occurrences).each do |index|
+			mir_live_add(sites, index)
+		end
+	end
+	return sites
+end

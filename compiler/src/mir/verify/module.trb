@@ -1,3 +1,4 @@
+import { mir_hash_entry_copies } from mir/analysis/hash_entry_copies
 import { mir_function_decimal_fragments } from mir/analysis/decimal_fragments
 import { mir_deadline_checkpoints_error } from mir/verify/deadlines
 import { mir_op_deadline_checkpoint } from mir/model/instructions
@@ -354,6 +355,12 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	if !optimized && native_module.call_return_guards[0].size() != 0
 		return "MIR input cannot supply call return guards"
 	end
+	if native_module.hash_entry_copies.size() != 1
+		return "MIR Hash entry copy plan container differs"
+	end
+	if !optimized && native_module.hash_entry_copies[0].size() != 0
+		return "MIR input cannot supply Hash entry copy plans"
+	end
 	if native_module.hash_concat_probes.size() != 1
 		return "MIR Hash concat plan container differs"
 	end
@@ -431,6 +438,9 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	if native_module.functions.size() == 0
 		if native_module.call_return_guards[0].size() != 0
 			return "MIR call return guard differs"
+		end
+		if native_module.hash_entry_copies[0].size() != 0
+			return "MIR Hash entry copy plan differs"
 		end
 		if native_module.hash_concat_probes[0].size() != 0
 			return "MIR Hash concat plan differs"
@@ -644,6 +654,9 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	end
 	if optimized && !mir_call_return_equal(native_module.call_return_guards[0], mir_call_return_plans(native_module))
 		return "MIR call return guard differs"
+	end
+	if optimized && !mir_live_equal(native_module.hash_entry_copies[0], mir_hash_entry_copies(native_module))
+		return "MIR Hash entry copy plan differs"
 	end
 	if optimized && !mir_hash_concats_equal(native_module.hash_concat_probes[0], mir_hash_concat_plans(native_module))
 		return "MIR Hash concat plan differs"
