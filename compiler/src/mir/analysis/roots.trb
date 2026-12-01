@@ -7,7 +7,7 @@ import { mir_managed_type } from mir/model/types
 import { MirArrayJoin, MirFunction, MirModule, MirRootPlan, MirStringConcat, MirStringSplit, MirValue, mir_function_index } from mir/model/module
 import { mir_flow_blocks } from mir/analysis/flow
 import { mir_string_concat_index } from mir/analysis/string_concats
-import { mir_concat_live_before, mir_live_equal, mir_live_exit, mir_live_incoming, mir_site_present, mir_managed_add, mir_managed_contains } from mir/analysis/liveness
+import { mir_concat_live_before, mir_live_equal, mir_live_exit, mir_live_incoming, mir_managed_add, mir_managed_contains, mir_site_present } from mir/analysis/liveness
 
 # Native String literals occupy permanent data, including compressed literals
 # initialized in place. Only their exact verified definitions are excluded:

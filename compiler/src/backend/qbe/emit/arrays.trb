@@ -3,7 +3,7 @@ import { mir_array_copy_slice, mir_array_mutate_unshift } from mir/model/operati
 import { qbe_runtime_float_array_slot } from backend/qbe/runtime_slots
 import { mir_op_array_copy, mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
 import { integer_string } from support/literals
-import { MirArrayLoop, MirArrayReadGuard, MirStringSplit, MirInstruction } from mir/model/module
+import { MirArrayLoop, MirArrayReadGuard, MirInstruction, MirStringSplit } from mir/model/module
 import { mir_element_type, mir_managed_type, mir_operand_type, mir_storage_type_name } from mir/model/types
 import { QbeEmitContext, QbeValue, emit_label, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
