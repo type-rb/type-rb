@@ -25,9 +25,10 @@ def record_debug_binding(mut state: CompilerState, locals: CheckedLocals, value:
 	if state.callables.source_debug.size() == 0 || locals.mir_state[mir_state_enabled_slot()] != 1 || value < 0 || locals.mir_blocks.size() > 0
 		return
 	end
-	key := integer_string(locals.mir_state[mir_state_function_slot()])
-	if !state.callables.source_debug[0].bindings.key?(key)
-		state.callables.source_debug[0].bindings[key] = []
+	function := locals.mir_state[mir_state_function_slot()]
+	while state.callables.source_debug[0].bindings.size() <= function
+		mut group: Array<SourceDebugBinding> := []
+		state.callables.source_debug[0].bindings.push(group)
 	end
-	state.callables.source_debug[0].bindings[key].push(SourceDebugBinding.new(instruction_count: locals.mir_instructions.size(), value: value, line: line, name: name))
+	state.callables.source_debug[0].bindings[function].push(SourceDebugBinding.new(instruction_count: locals.mir_instructions.size(), value: value, line: line, name: name))
 end

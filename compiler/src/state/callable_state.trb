@@ -25,11 +25,11 @@ end
 
 record SourceDebugInfo
 	return_lines: Hash<String, Integer>
-	bindings: Hash<String, Array<SourceDebugBinding>>
+	bindings: Array<Array<SourceDebugBinding>>
 end
 
 def source_debug_info(): SourceDebugInfo
-	return SourceDebugInfo.new(return_lines: {}, bindings: {})
+	return SourceDebugInfo.new(return_lines: {}, bindings: [])
 end
 
 # Parsed lambda syntax is shared with template checks. Checked bodies, phase

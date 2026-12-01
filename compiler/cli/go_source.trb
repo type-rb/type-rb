@@ -293,9 +293,8 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	end
 	lines.push("goto block" + integer_string(function.entry_block))
 	mut bindings: Array<SourceDebugBinding> := []
-	key := integer_string(function.id)
-	if debug && function.block_count == 2 && state.callables.source_debug[0].bindings.key?(key)
-		bindings = state.callables.source_debug[0].bindings[key]
+	if debug && function.block_count == 2 && function.id < state.callables.source_debug[0].bindings.size()
+		bindings = state.callables.source_debug[0].bindings[function.id]
 	end
 	mut binding := 0
 	index = function.block_start
