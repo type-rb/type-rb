@@ -1,16 +1,17 @@
 import { mir_type_boolean, mir_type_float, mir_type_integer } from mir/model/type_ids
 import { mir_signature_ordinary } from mir/model/call_kinds
 import { mir_function_control, mir_terminator_branch, mir_terminator_jump } from mir/model/control
-import { mir_op_direct_call, mir_op_string_compare, mir_op_string_literal } from mir/model/instructions
+import { mir_op_direct_call, mir_op_string_compare, mir_op_string_literal, mir_op_string_split } from mir/model/instructions
 import { mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
-import { mir_effect_failure, mir_effect_none } from mir/model/effects
+import { mir_effect_allocation, mir_effect_failure, mir_effect_none } from mir/model/effects
 import { integer_string } from support/literals
 import { MirBlock, MirFunction, MirLoopCall, MirModule, MirValue, mir_function_index } from mir/model/module
 import { MirFlow, MirFlowAliases, mir_build_flow_with_values, mir_flow_alias, mir_flow_aliases, mir_flow_blocks, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_instruction_effects } from mir/analysis/call_effects
 import { mir_live_add } from mir/analysis/liveness
-import { mir_loop_entry_operand, mir_natural_loop } from mir/analysis/loops
+import { MirNaturalLoop, mir_loop_entry_operand, mir_natural_loop } from mir/analysis/loops
 import { mir_numeric_blocks } from mir/analysis/numeric
+import { mir_readonly_split_uses } from mir/analysis/split_fields
 
 # The first successful call stays at its original position. Only scalar results
 # of ordinary, read-only calls can be reused; allocation and identity are not
@@ -55,7 +56,49 @@ def mir_loop_string_literal(native_module: MirModule, flow: MirFlow, aliases: Mi
 	return native_module.instructions[position].kind == mir_op_string_literal()
 end
 
-def mir_loop_calls_at_header(native_module: MirModule, function: MirFunction, flow: MirFlow, header_index: Integer, has_comparison: Boolean): Array<MirLoopCall>
+# An unescaped Array of immutable String fields may serve repeated reads. Its
+# managed pointer survives the backedge only when there is no other collecting
+# operation on any loop path. The first split still publishes its ordinary roots.
+def mir_loop_readonly_split(native_module: MirModule, function: MirFunction, flow: MirFlow, values: Array<MirValue>, loop: MirNaturalLoop, header: MirBlock, preheader: MirBlock): Integer
+	mut split := -1
+	mut member := 0
+	while member < loop.members.size()
+		block := native_module.blocks[function.block_start + loop.members[member]]
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[position]
+			if instruction.kind == mir_op_string_split()
+				if split >= 0
+					return -1
+				end
+				split = position
+			elsif mir_instruction_effects(native_module, instruction) % 2 == mir_effect_allocation()
+				return -1
+			end
+			position += 1
+		end
+		member += 1
+	end
+	if split < 0 || flow.entry < 0 || flow.predecessors[flow.entry].size() > 0
+		return -1
+	end
+	aliases := mir_flow_aliases(native_module, function, flow, header)
+	instruction := native_module.instructions[split]
+	if !mir_loop_string_literal(native_module, flow, aliases, instruction.first) && !mir_loop_call_invariant(native_module, flow, header, preheader, aliases, instruction.first)
+		return -1
+	end
+	if !mir_loop_string_literal(native_module, flow, aliases, instruction.second) && !mir_loop_call_invariant(native_module, flow, header, preheader, aliases, instruction.second)
+		return -1
+	end
+	# Inspect uses throughout the function, including edges leaving the loop.
+	entry_aliases := mir_flow_aliases(native_module, function, flow, native_module.blocks[function.block_start + flow.entry])
+	if mir_readonly_split_uses(native_module, function, flow, entry_aliases, values, split).size() == 0
+		return -1
+	end
+	return split
+end
+
+def mir_loop_calls_at_header(native_module: MirModule, function: MirFunction, flow: MirFlow, header_index: Integer, has_comparison: Boolean, values: Array<MirValue>, has_split: Boolean): Array<MirLoopCall>
 	mut plans: Array<MirLoopCall> := []
 	loop := mir_natural_loop(native_module, function, flow, header_index)
 	if loop.preheader < 0
@@ -63,6 +106,12 @@ def mir_loop_calls_at_header(native_module: MirModule, function: MirFunction, fl
 	end
 	header := native_module.blocks[function.block_start + header_index]
 	preheader := native_module.blocks[function.block_start + loop.preheader]
+	if has_split
+		split := mir_loop_readonly_split(native_module, function, flow, values, loop, header, preheader)
+		if split >= 0
+			plans.push(MirLoopCall.new(header: header.id, preheader: preheader.id, instruction: split))
+		end
+	end
 	# Even a write to a different operand can alias a callee's readable state.
 	# Screen every backedge path before reusing an ordinary call result.
 	mut ordinary_reads := true
@@ -137,6 +186,7 @@ def mir_function_loop_calls(native_module: MirModule, function: MirFunction, val
 	if function.kind != mir_function_control()
 		return plans
 	end
+	mut splits := 0
 	mut has_call := false
 	mut has_comparison := false
 	mut has_backedge := false
@@ -159,18 +209,24 @@ def mir_function_loop_calls(native_module: MirModule, function: MirFunction, val
 				end
 			elsif instruction.kind == mir_op_string_compare()
 				has_comparison = true
+			elsif instruction.kind == mir_op_string_split()
+				splits += 1
 			end
 			position += 1
 		end
 		index += 1
 	end
-	if !has_backedge || (!has_call && !has_comparison)
+	mut has_split := false
+	if splits > 0 && splits <= 8
+		has_split = true
+	end
+	if !has_backedge || (!has_call && !has_comparison && !has_split)
 		return plans
 	end
 	flow := mir_build_flow_with_values(native_module, function, mir_flow_blocks(native_module, function), values)
 	mut selected: Hash<String, Integer> := {}
 	mir_numeric_blocks(native_module, function).each do |block|
-		mir_loop_calls_at_header(native_module, function, flow, block - function.block_start, has_comparison).each do |plan|
+		mir_loop_calls_at_header(native_module, function, flow, block - function.block_start, has_comparison, values, has_split).each do |plan|
 			key := integer_string(plan.instruction)
 			if !selected.key?(key)
 				selected[key] = 1
