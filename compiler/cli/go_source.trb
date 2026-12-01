@@ -1,6 +1,11 @@
+import { standard_source_test_runner } from state/standard_source_kinds
+import { go_data_instruction, go_data_runtime, go_source_arguments, go_source_value } from go_data
+import { go_source_layouts, go_source_type } from go_types
+import { go_test_call, go_test_capture_runtime, go_test_launcher, go_test_runtime } from go_test_runtime
+import { test_adapter_capture, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 import { mir_literal_data } from mir/analysis/literal_data
 import { mir_function_value_groups } from mir/analysis/flow
-import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { mir_op_direct_call, mir_op_literal_widen, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirLiteralData, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
@@ -16,24 +21,7 @@ import { character_in, compiler_source_slice } from frontend/syntax/lexer
 import { binary_add, binary_divide, binary_equal, binary_greater, binary_greater_equal, binary_less, binary_less_equal, binary_multiply, binary_not_equal, binary_remainder, binary_subtract, unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string, number_without_underscores } from support/literals
-import { load_integer, load_string } from support/storage
-
-def go_source_type(name: String): String
-	if name == "Integer"
-		return "int64"
-	end
-	if name == "Boolean"
-		return "bool"
-	end
-	if name == "String"
-		return "string"
-	end
-	return ""
-end
-
-def go_source_value(id: Integer): String
-	return "v" + integer_string(id)
-end
+import { load_integer, load_string, sparse_integer_at } from support/storage
 
 def go_source_string(bytes: Array<Integer>): String
 	digits := "0123456789abcdef"
@@ -84,7 +72,7 @@ def go_source_operation(operator: Integer): String
 	return ""
 end
 
-def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction): String
+def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction, mut layouts: Array<Integer>): String
 	kind := instruction.kind
 	first := go_source_value(instruction.first)
 	second := go_source_value(instruction.second)
@@ -105,16 +93,13 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		return "fmt.Println(" + first + ")"
 	elsif kind == mir_op_direct_call()
 		call := native_module.calls[instruction.payload]
-		if native_module.signatures[call.callee].kind != mir_signature_ordinary()
-			return ""
+		sig := native_module.signatures[call.callee]
+		values := go_source_arguments(native_module, call.argument_start, call.argument_count)
+		if sig.kind == mir_signature_ordinary()
+			expression = "function" + integer_string(call.callee) + "(" + values.join(", ") + ")"
+		elsif sig.kind == mir_signature_standard()
+			expression = go_test_call(native_module, sig, values, layouts)
 		end
-		mut values: Array<String> := []
-		mut index := 0
-		while index < call.argument_count
-			values.push(go_source_value(native_module.arguments[call.argument_start + index]))
-			index += 1
-		end
-		expression = "function" + integer_string(call.callee) + "(" + values.join(", ") + ")"
 	elsif kind == mir_op_scalar_binary()
 		operator := go_source_operation(instruction.payload)
 		if operator == ""
@@ -135,7 +120,10 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			expression = first
 		end
 	end
-	if expression == "" || instruction.result < 0
+	if expression == ""
+		return go_data_instruction(native_module, instruction)
+	end
+	if instruction.result < 0
 		return expression
 	end
 	return go_source_value(instruction.result) + " = " + expression
@@ -202,7 +190,7 @@ end
 # A TypeRB name may be a keyword, a generated operand or an invalid Go
 # identifier. Keep those variables under their generated names.
 def go_source_debug_name(name: String): Boolean
-	if name == "" || name == "_" || character_in(name[0], "0123456789")
+	if name == "" || name == "_" || string_starts_with(name, "typeRB") || character_in(name[0], "0123456789")
 		return false
 	end
 	mut index := 0
@@ -214,7 +202,7 @@ def go_source_debug_name(name: String): Boolean
 	end
 	reserved := [
 		"break", "default", "func", "interface", "select", "case", "defer", "go", "map", "struct", "chan", "else", "goto", "package", "switch", "const", "fallthrough", "if", "range", "type", "continue", "for", "import", "return", "var",
-		"fmt", "true", "false", "int64", "bool", "string", "panic", "typeRBInteger", "typeRBMultiply",
+		"fmt", "os", "append", "len", "new", "rune", "byte", "true", "false", "int64", "bool", "string", "panic", "typeRBInteger", "typeRBMultiply",
 	]
 	if reserved.include?(name)
 		return false
@@ -237,7 +225,7 @@ def go_source_debug_name(name: String): Boolean
 	return true
 end
 
-def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean): String
+def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean, compiled_tests: Boolean, mut layouts: Array<Integer>): String
 	native_module := state.scalar_mir
 	signature := native_module.signatures[function.id]
 	mut parameters: Array<String> := []
@@ -245,7 +233,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	mut parameter_values: Array<Integer> := []
 	mut index := 0
 	signature.parameter_types.each do |name|
-		go_type := go_source_type(name)
+		go_type := go_source_type(native_module, name, layouts)
 		if go_type == ""
 			go_source_diagnostic(state, function.source_id, function.line, "Go source output does not support parameter type " + name)
 		else
@@ -264,15 +252,20 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 		end
 		index += 1
 	end
-	result := go_source_type(signature.result_type)
+	result := go_source_type(native_module, signature.result_type, layouts)
 	if signature.result_type != "Void" && result == ""
 		go_source_diagnostic(state, function.source_id, function.line, "Go source output does not support return type " + signature.result_type)
 	end
 	mut lines: Array<String> := []
+	mut go_name := "function" + integer_string(function.id)
+	if compiled_tests && signature.name == "run_tests" && sparse_integer_at(state.standard_modules, function.source_id) == standard_source_test_runner()
+		lines.push(go_test_launcher(native_module, signature, layouts))
+		go_name = "typeRBRunSelected"
+	end
 	if debug
 		lines.push(go_source_debug_line(state, function.source_id, function.line))
 	end
-	lines.push("func function" + integer_string(function.id) + "(" + parameters.join(", ") + ") " + result + " {")
+	lines.push("func " + go_name + "(" + parameters.join(", ") + ") " + result + " {")
 	if debug
 		lines.push("//line main.go:1:1")
 		parameter_copies.each do |text|
@@ -282,7 +275,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	values.each do |value|
 		if !parameter_values.include?(value.id)
 			name := mir_storage_type_name(native_module, value.type_id)
-			go_type := go_source_type(name)
+			go_type := go_source_type(native_module, name, layouts)
 			if go_type == ""
 				go_source_diagnostic(state, value.source_id, value.line, "Go source output does not support " + name)
 			else
@@ -318,7 +311,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 					break
 				end
 				instruction := native_module.instructions[position]
-				text := go_source_instruction(native_module, literals, instruction)
+				text := go_source_instruction(native_module, literals, instruction, layouts)
 				if text == ""
 					go_source_diagnostic(state, instruction.source_id, instruction.line, "Go source output does not support operation " + integer_string(instruction.kind))
 				else
@@ -348,7 +341,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	return lines.join("\n")
 end
 
-def emit_go_source(mut state: CompilerState, debug: Boolean): String
+def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean): String
 	native_module := state.scalar_mir
 	error := mir_program_error(native_module)
 	if error != ""
@@ -364,15 +357,41 @@ def emit_go_source(mut state: CompilerState, debug: Boolean): String
 		diagnostic(state, "TRBN4004", 1, "Go source output does not support global declarations")
 		return ""
 	end
-	mut output := [
-		"package main",
-		"import \"fmt\"",
+	mut output := ["package main", "import \"fmt\""]
+	mut layouts: Array<Integer> := []
+	if compiled_tests
+		output.push("import \"encoding/json\"")
+	end
+	mut assertions := false
+	mut capture_runtime := ""
+	native_module.signatures.each do |sig|
+		if sig.kind != mir_signature_standard()
+			next
+		end
+		if sig.adapter == test_adapter_capture()
+			# Capture constructs the verified outcome even if unused elsewhere.
+			go_source_type(native_module, sig.result_type, layouts)
+			capture_runtime = go_test_capture_runtime(native_module, sig)
+		elsif sig.adapter == test_adapter_fail() || sig.adapter == test_adapter_finish() || sig.adapter == test_adapter_inspect() || sig.adapter == test_adapter_scalar_kind()
+			assertions = true
+		end
+	end
+	if assertions || capture_runtime != ""
+		output.push("import \"os\"")
+		output.push("import \"strings\"")
+		output.push(go_test_runtime())
+		output.push(capture_runtime)
+	end
+	output.push(go_data_runtime(native_module))
+	[
 		"var _ = fmt.Println",
 		"const typeRBIntegerLimit int64 = 9007199254740991",
 		"func typeRBInteger(v int64) int64 { if v < -typeRBIntegerLimit || v > typeRBIntegerLimit { panic(\"Integer is outside the portable range\") }; return v }",
 		"func typeRBMultiply(a, b int64) int64 { x, y := a, b; if x < 0 { x = -x }; if y < 0 { y = -y }; if y != 0 && x > typeRBIntegerLimit / y { panic(\"Integer is outside the portable range\") }; return a*b }",
 		"func main() { function" + integer_string(entry) + "() }",
-	]
+	].each do |line|
+		output.push(line)
+	end
 	mut literals := native_module.literal_data
 	if debug
 		literals = mir_literal_data(native_module)
@@ -382,9 +401,10 @@ def emit_go_source(mut state: CompilerState, debug: Boolean): String
 	while index < native_module.functions.size() && !has_diagnostic(state)
 		function := native_module.functions[index]
 		if native_module.signatures[function.id].kind == mir_signature_ordinary()
-			output.push(go_source_function(state, function, grouped[index], literals, debug))
+			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, layouts))
 		end
 		index += 1
 	end
+	output.push(go_source_layouts(state, layouts))
 	return output.join("\n") + "\n"
 end

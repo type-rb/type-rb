@@ -49,7 +49,7 @@ def cli_compile_state(mut state: CompilerState, path: String, mode: String, file
 			return 0
 		end
 		if mode == "emit-go"
-			output := emit_go_source(state, false)
+			output := emit_go_source(state, false, false)
 			if !has_diagnostic(state)
 				native_cli_write(output, 1)
 				return 0
@@ -115,6 +115,7 @@ def cli_usage(): Integer
 	puts("  " + tool + " build --compile --debug  Build a Go executable for source debugging")
 	puts("  " + tool + " run [SOURCE] [-- ARGS...] Build and run")
 	puts("  " + tool + " test [PATHS...]         Run project tests selected by file or directory")
+	puts("  " + tool + " test --compile [--debug] Build a test executable; --debug selects Go source debugging")
 	puts("  " + tool + " jobs start [--once] [--queue NAME] Run a SQLite Jobs worker")
 	puts("  " + tool + " jobs list                        List persisted SQLite jobs")
 	puts("  " + tool + " jobs retry ID                    Reset a failed job for another attempt")
@@ -658,7 +659,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 	end
 	mut contents := ""
 	if !has_diagnostic(state)
-		contents = emit_go_source(state, options.debug[0] == 1)
+		contents = emit_go_source(state, options.debug[0] == 1, false)
 	end
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, source, 0) + "\n", 2)
@@ -671,6 +672,20 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 		end
 		return cli_publish_go_sources(cli_absolute(source_output, output_root), module_text, contents)
 	end
+	mut output := ""
+	if command == "build"
+		output = options.output[0]
+		if output == ""
+			output = "bin/" + project_name
+		end
+		output = cli_absolute(output, output_root)
+	end
+	return cli_execute_go(contents, module_text, output, options.debug[0] == 1, options.arguments)
+end
+
+# An empty destination runs the temporary executable. Otherwise build beside the
+# destination so failures and interruptions preserve its previous contents.
+def cli_execute_go(contents: String, module_text: String, output: String, debug: Boolean, arguments: Array<String>): Integer
 	go := cli_find_program(native_cli_cwd(), "go")
 	if go == ""
 		return cli_error("Go executable was not found on PATH")
@@ -687,12 +702,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 		return cli_error("cannot write the temporary Go module")
 	end
 	mut binary := path_join(workspace, "program")
-	mut output := options.output[0]
-	if command == "build"
-		if output == ""
-			output = "bin/" + project_name
-		end
-		output = cli_absolute(output, output_root)
+	if output != ""
 		if !cli_create_directory(path_directory(output))
 			cli_package_remove_tree(workspace)
 			return cli_error("cannot create output directory")
@@ -704,25 +714,28 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 		end
 	end
 	mut build := [go, "-C", workspace, "build"]
-	if options.debug[0] == 1
+	if debug
 		build.push("-gcflags=all=-N -l")
 	end
 	build.push("-o")
 	build.push(binary)
 	build.push(".")
 	mut status := native_cli_execute(build, 0)
+	if native_cli_interrupt(0) != 0
+		status = 130
+	end
 	if status == 0
-		if command == "run"
-			mut arguments := [binary]
-			options.arguments.each do |argument|
-				arguments.push(argument)
+		if output == ""
+			mut child := [binary]
+			arguments.each do |argument|
+				child.push(argument)
 			end
-			status = native_cli_execute(arguments, 0)
+			status = native_cli_execute(child, 0)
 		elsif native_cli_rename(binary, output) != 0
 			status = cli_error("cannot publish executable")
 		end
 	end
-	if command == "build" && status != 0
+	if output != "" && status != 0
 		native_cli_remove(binary, 0)
 	end
 	cli_package_remove_tree(workspace)
