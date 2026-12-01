@@ -415,5 +415,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/checking/builtins/array_sorting_support", "\"TRBN4004\"", "\"TRBN4004~\""],
 		["mir/passes/literal_repetition", "\"String\"", "\"String~\""],
 		["mir/analysis/decimal_fragments", "== 0", "== 1"],
+		["backend/qbe/runtime/split_spans", "%selected =w culel %relative, %span", "%selected =w cultl %relative, %span"],
 	]
 end

@@ -1,3 +1,4 @@
+import { qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { mir_managed_contains, mir_site_present } from mir/analysis/liveness
 import { mir_op_deadline_checkpoint, mir_op_file_scope } from mir/model/instructions
 import { emit_mir_file_scope } from backend/qbe/emit/file_scopes
@@ -22,7 +23,7 @@ import { emit_mir_nullable_instruction } from backend/qbe/emit/nullable
 import { emit_mir_range_instruction } from backend/qbe/emit/ranges
 import { emit_mir_hash_concat, emit_mir_hash_instruction } from backend/qbe/emit/hashes
 import { emit_mir_record_instruction } from backend/qbe/emit/records
-import { emit_integer_array_push, emit_mir_array_headers, emit_mir_array_instruction } from backend/qbe/emit/arrays
+import { emit_integer_array_push, emit_mir_array_headers, emit_mir_array_instruction, emit_split_span_read } from backend/qbe/emit/arrays
 import { mir_storage_type_name } from mir/model/types
 import { integer_string } from support/literals
 import { MirBlock, MirFunction, MirNumericPlan, MirValue, mir_block_index, mir_function_index } from mir/model/module
@@ -203,10 +204,18 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 					joined_size = true
 				end
 			end
+			mut span_read := -1
+			mut span_integer := false
 			mut selected_split := -1
 			splits.each.with_index do |plan, slot|
 				if plan.instruction == index
 					selected_split = slot
+				elsif plan.span_reads.size() > 0
+					if mir_site_present(plan.span_reads, index)
+						span_read = slot
+					elsif mir_site_present(plan.integer_reads, index - 1)
+						span_integer = true
+					end
 				end
 			end
 			hash_concat := mir_hash_concat_at_producer(state.scalar_mir.hash_concat_probes[0], index)
@@ -229,6 +238,13 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 					end
 				end
 				emit_integer_array_push(operands[instruction.first], operands[instruction.second], reserved, branch_roots, branch_root_prefix, lazy_capacity, operands, context, output)
+			elsif span_read >= 0
+				value = emit_split_span_read(splits[span_read], instruction, index, operands, context, output)
+			elsif span_integer
+				output.runtime_flags[qbe_runtime_process_slot()] = 1
+				parsed := emit_temporary(context)
+				qbe_output_line(output, "\t" + parsed + " =l call $trbn_split_span_integer(l %split_slot_" + integer_string(index - 1) + ")")
+				value = emitted_value(parsed, "Integer")
 			elsif selected_split >= 0
 				value = emit_mir_string_split(function.id, splits[selected_split], operands[instruction.first], operands[instruction.second], context, output)
 			elsif selected_join >= 0

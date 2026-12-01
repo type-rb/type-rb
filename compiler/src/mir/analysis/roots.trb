@@ -1,13 +1,13 @@
 import { mir_function_control } from mir/model/control
 import { mir_effect_allocation } from mir/model/effects
-import { mir_op_string_literal } from mir/model/instructions
+import { mir_op_array_load, mir_op_string_literal } from mir/model/instructions
 import { mir_planned_instruction_effects } from mir/analysis/callables
 import { mir_array_join_roots } from mir/analysis/array_joins
 import { mir_managed_type } from mir/model/types
-import { MirArrayJoin, MirFunction, MirModule, MirRootPlan, MirStringConcat, MirValue, mir_function_index } from mir/model/module
+import { MirArrayJoin, MirFunction, MirModule, MirRootPlan, MirStringConcat, MirStringSplit, MirValue, mir_function_index } from mir/model/module
 import { mir_flow_blocks } from mir/analysis/flow
 import { mir_string_concat_index } from mir/analysis/string_concats
-import { mir_concat_live_before, mir_live_equal, mir_live_exit, mir_live_incoming, mir_managed_add, mir_managed_contains } from mir/analysis/liveness
+import { mir_concat_live_before, mir_live_equal, mir_live_exit, mir_live_incoming, mir_site_present, mir_managed_add, mir_managed_contains } from mir/analysis/liveness
 
 # Native String literals occupy permanent data, including compressed literals
 # initialized in place. Only their exact verified definitions are excluded:
@@ -54,15 +54,25 @@ end
 # Apply storage decisions after canonical liveness. A virtual Array can expose
 # literal fragments, so permanent values are filtered after that replacement.
 # Verification invokes this same derivation from the verified instructions.
-def mir_function_root_plan(native_module: MirModule, function: MirFunction, values: Array<MirValue>, joins: Array<MirArrayJoin>): MirRootPlan
-	ordinary := mir_function_roots_with_values(native_module, function, values)
+def mir_function_root_plan(native_module: MirModule, function: MirFunction, values: Array<MirValue>, joins: Array<MirArrayJoin>, splits: Array<MirStringSplit>): MirRootPlan
+	# A projected text read may allocate its result. The virtual Array carries
+	# the managed source String through the ordinary live-before root set.
+	mut text_reads: Array<Integer> := []
+	splits.each do |split|
+		split.span_reads.each do |read|
+			if native_module.instructions[read].kind == mir_op_array_load() && !mir_site_present(split.integer_reads, read)
+				text_reads.push(read)
+			end
+		end
+	end
+	ordinary := mir_function_roots_with_values(native_module, function, values, text_reads)
 	materialized := mir_array_join_roots(native_module, ordinary, joins)
 	return mir_static_string_roots(native_module, function, materialized)
 end
 
 # Called only after storage/types/uses are verified. Sparse IDs have no bearing
 # on allocation size. The least fixed point includes loop/backedge liveness.
-def mir_function_roots_with_values(native_module: MirModule, function: MirFunction, values: Array<MirValue>): MirRootPlan
+def mir_function_roots_with_values(native_module: MirModule, function: MirFunction, values: Array<MirValue>, text_reads: Array<Integer>): MirRootPlan
 	mut points: Array<Integer> := []
 	mut roots: Array<Array<Integer>> := []
 	if function.kind != mir_function_control()
@@ -109,7 +119,7 @@ def mir_function_roots_with_values(native_module: MirModule, function: MirFuncti
 				skipped = concats[concat].fragments.size() == 0
 			end
 			# Allocation is the least significant effect bit; modulo 2 selects it.
-			if !skipped && mir_planned_instruction_effects(native_module, instruction, cursor) % 2 == mir_effect_allocation()
+			if !skipped && (mir_planned_instruction_effects(native_module, instruction, cursor) % 2 == mir_effect_allocation() || (text_reads.size() > 0 && mir_site_present(text_reads, cursor)))
 				if managed_count == 0
 					# Retained empty root lists must remain independent between points.
 					live = []
@@ -144,7 +154,7 @@ def mir_function_roots(native_module: MirModule, function: MirFunction): MirRoot
 			values.push(value)
 		end
 	end
-	return mir_function_roots_with_values(native_module, function, values)
+	return mir_function_roots_with_values(native_module, function, values, [])
 end
 
 def mir_root_plan_equal(left: MirRootPlan, right: MirRootPlan): Boolean

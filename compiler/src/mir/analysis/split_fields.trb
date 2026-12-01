@@ -1,9 +1,10 @@
 import { mir_array_forwarding_safe } from mir/analysis/array_local
-import { MirFlow, MirFlowAliases, mir_flow_alias, mir_flow_aliases, mir_flow_position } from mir/analysis/flow
-import { mir_live_add, mir_live_before } from mir/analysis/liveness
+import { MirFlow, MirFlowAliases, mir_flow_alias, mir_flow_aliases, mir_flow_definition_block, mir_flow_parameter_slot, mir_flow_position } from mir/analysis/flow
+import { mir_live_add, mir_live_before, mir_value_uses_confined } from mir/analysis/liveness
 import { mir_scalar_literal } from mir/analysis/ranges
-import { mir_op_array_load, mir_op_array_size, mir_op_scalar_literal } from mir/model/instructions
-import { MirFunction, MirModule, MirStringSplit, MirValue } from mir/model/module
+import { mir_op_array_load, mir_op_array_size, mir_op_scalar_conversion, mir_op_scalar_literal } from mir/model/instructions
+import { MirFunction, MirModule, MirStringSplit, MirValue, mir_function_index } from mir/model/module
+import { mir_convert_string_to_integer } from mir/model/operation_modes
 
 # Reuse the same incoming-edge and instruction operand checks as local Array
 # analysis. A merge with another owner, even on just one edge, can expose a
@@ -48,6 +49,63 @@ def mir_readonly_split_uses(native_module: MirModule, function: MirFunction, flo
 	return reads
 end
 
+# Reuse one workspace per site. A checked read must follow the definition in
+# its own block or enter directly from it on the only incoming edge. Verify
+# that the edge carries this execution's result, even inside a loop.
+def mir_split_integer_reads(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, split: Integer, reads: Array<Integer>): Array<Integer>
+	owner := native_module.instructions[split].result
+	producer := mir_flow_definition_block(flow, owner)
+	function_index := mir_function_index(native_module, function.id)
+	if function_index >= native_module.loop_calls.size() || function_index >= native_module.array_loops.size()
+		return []
+	end
+	native_module.loop_calls[function_index].each do |call|
+		if call.instruction == split
+			return []
+		end
+	end
+	native_module.array_loops[function_index].each do |loop|
+		if mir_flow_alias(aliases, loop.owner) == owner
+			return []
+		end
+		loop.headers.each do |header|
+			if mir_flow_alias(aliases, header.owner) == owner
+				return []
+			end
+		end
+	end
+	mut integers: Array<Integer> := []
+	reads.each do |site|
+		read := native_module.instructions[site]
+		at := mir_flow_definition_block(flow, read.result)
+		block := native_module.blocks[function.block_start + at]
+		if at == producer
+			if site <= split || read.first != owner
+				return []
+			end
+		else
+			if flow.predecessors[at].size() != 1 || flow.predecessors[at][0] != producer
+				return []
+			end
+			if read.first != owner
+				slot := mir_flow_parameter_slot(native_module, block, read.first)
+				if slot < 0 || native_module.arguments[flow.incoming_starts[at][0] + slot] != owner
+					return []
+				end
+			end
+		end
+		if read.kind == mir_op_array_load() && site + 1 < block.instruction_start + block.instruction_count
+			use := native_module.instructions[site + 1]
+			if use.kind == mir_op_scalar_conversion() && use.payload == mir_convert_string_to_integer() && use.first == read.result
+				if mir_value_uses_confined(native_module, function, read.result, [site + 1])
+					integers.push(site)
+				end
+			end
+		end
+	end
+	return integers
+end
+
 def mir_observed_split_fields(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, values: Array<MirValue>, split: Integer, mut plans: Array<MirStringSplit>)
 	reads := mir_readonly_split_uses(native_module, function, flow, aliases, values, split)
 	mut first_field := -1
@@ -80,7 +138,15 @@ def mir_observed_split_fields(native_module: MirModule, function: MirFunction, f
 		index += 1
 	end
 	if first_field >= 0
-		plans.push(MirStringSplit.new(instruction: split, fragments: [], first_field: first_field, last_field: last_field))
+		mut spans: Array<Integer> := []
+		mut integers: Array<Integer> := []
+		if last_field - first_field < 8 && reads.size() <= 16
+			integers = mir_split_integer_reads(native_module, function, flow, aliases, split, reads)
+			if integers.size() > 0
+				spans = reads
+			end
+		end
+		plans.push(MirStringSplit.new(instruction: split, fragments: [], first_field: first_field, last_field: last_field, span_reads: spans, integer_reads: integers))
 	end
 end
 

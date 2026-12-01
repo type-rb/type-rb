@@ -16,7 +16,7 @@ describe("observable String.split fields") do
 		expect(plan.last_field).to_equal(3)
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
 		expect(output_source(emit_qbe(state)).include?("call $trbn_string_split_fields(")).to_be_true()
-		state.scalar_mir.string_splits[0][0] = MirStringSplit.new(instruction: plan.instruction, fragments: [], first_field: 1, last_field: 2)
+		state.scalar_mir.string_splits[0][0] = MirStringSplit.new(instruction: plan.instruction, fragments: [], first_field: 1, last_field: 2, span_reads: [], integer_reads: [])
 		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR String split plan differs")
 	end
 

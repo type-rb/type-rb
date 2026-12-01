@@ -621,7 +621,8 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 			if !mir_array_read_guards_equal(native_module.array_read_guards[index], checks.guards)
 				return "MIR Array read-guard plan differs"
 			end
-			if !mir_string_splits_equal(native_module.string_splits[index], mir_function_string_splits(native_module, native_module.functions[index], function_values[index]))
+			splits := mir_function_string_splits(native_module, native_module.functions[index], function_values[index])
+			if !mir_string_splits_equal(native_module.string_splits[index], splits)
 				return "MIR String split plan differs"
 			end
 			joins := mir_function_array_joins(native_module, native_module.functions[index], function_values[index])
@@ -632,7 +633,7 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 			if !mir_live_equal(native_module.decimal_fragments[index], decimals)
 				return "MIR decimal fragment plan differs"
 			end
-			if !mir_root_plan_equal(native_module.root_plans[index], mir_function_root_plan(native_module, native_module.functions[index], function_values[index], joins))
+			if !mir_root_plan_equal(native_module.root_plans[index], mir_function_root_plan(native_module, native_module.functions[index], function_values[index], joins, splits))
 				return "MIR live root plan differs"
 			end
 			index += 1
