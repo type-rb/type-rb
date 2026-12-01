@@ -331,16 +331,21 @@ def _string(mut parser: JsonParser): String
 	# errors and Unicode escape decoding still use the shared parser position.
 	bytes := parser.bytes
 	finish := bytes.size()
-	mut position := parser.position
-	mut span_start := position
+	start := parser.position
+	mut position := start
+	mut span_start := start
 	if parser.failure != nil
 		return ""
 	end
 	while position < finish
 		character := bytes.at(position)
 		if character == 34
-			BuilderStorage.append_bytes(builder, bytes, span_start, position)
 			parser.position = position + 1
+			# A completed span without escapes or invalid bytes needs one copy.
+			if span_start == start
+				return BuilderStorage.snapshot_bytes(bytes, start, position)
+			end
+			BuilderStorage.append_bytes(builder, bytes, span_start, position)
 			text := builder.to_s()
 			builder.clear()
 			return text
