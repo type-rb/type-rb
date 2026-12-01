@@ -1,5 +1,4 @@
-import { mir_managed_contains } from mir/analysis/liveness
-import { mir_site_present } from mir/analysis/liveness
+import { mir_managed_contains, mir_site_present } from mir/analysis/liveness
 import { mir_array_copy_slice, mir_array_mutate_unshift } from mir/model/operation_modes
 import { qbe_runtime_float_array_slot } from backend/qbe/runtime_slots
 import { mir_op_array_copy, mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
