@@ -99,6 +99,10 @@ def emit_function(mut state: CompilerState, function_index: Integer, value_group
 	if hash_concat
 		qbe_output_line(output, "\t%hash_concat_slot =l alloc8 8")
 	end
+	if state.scalar_mir.decimal_fragments[mir_index].size() > 0
+		# The verified adjacent producer/consumer pairs have disjoint lifetimes.
+		qbe_output_line(output, "\t%decimal_fragment =l alloc8 48")
+	end
 	mut fragment_capacity := 0
 	state.scalar_mir.string_concats[mir_index].each do |plan|
 		if plan.fragments.size() > 3 && plan.fragments.size() > fragment_capacity

@@ -1,0 +1,45 @@
+import { check, emit_qbe } from compiler
+import { verify_mir } from mir/verify/module
+import { occurrence_count, output_source } from testing/compiler
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { logical_checked_source } from testing/pipeline
+import { logical_run_qbe } from testing/qbe_runner
+import trb/std/process
+import trb/std/result
+import { describe, expect, test } from trb/std/test
+
+describe("MIR decimal String fragments") do
+	test("copies both operand orders out of a single frame slot") do
+		source := "def render(value: Integer)\nputs(\"左\" + value.to_s())\nputs(value.to_s() + \"右\")\nend\ndef main()\nrender(-9007199254740991)\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(state.scalar_mir.decimal_fragments[0].size()).to_equal(2)
+		intrinsic_mir_erase(state)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		qbe := output_source(emit_qbe(state))
+		expect(occurrence_count(qbe, "%decimal_fragment =l alloc8 48")).to_equal(1)
+		expect(occurrence_count(qbe, "call $trbn_integer_to_stack_string(")).to_equal(2)
+		binary := Process.environment("TYPE_RB_NATIVE_QBE")
+		if binary != nil
+			case logical_run_qbe(binary, qbe)
+			when Result::Ok(actual)
+				expect(actual).to_equal("左-9007199254740991\n-9007199254740991右\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+		state.scalar_mir.decimal_fragments[0] = []
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR decimal fragment plan differs")
+	end
+
+	test("keeps escaping decimals and consumers that can return or forward the fragment") do
+		source := "def render(value: Integer, tail: String)\ntext := value.to_s()\nputs(text + \"x\")\nputs(text)\nputs(value.to_s() + tail)\nputs(\"\" + value.to_s())\nputs(\"[\" + value.to_s() + \"]\")\nend\ndef main()\nrender(100, \"\")\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(state.scalar_mir.decimal_fragments[0].size()).to_equal(0)
+		expect(output_source(emit_qbe(state)).include?("$trbn_integer_to_stack_string")).to_be_false()
+		state.scalar_mir.decimal_fragments[0] = [0]
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR decimal fragment plan differs")
+	end
+end

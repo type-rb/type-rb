@@ -1,0 +1,86 @@
+import { mir_live_add, mir_managed_contains, mir_value_uses_confined } from mir/analysis/liveness
+import { mir_string_concat_index } from mir/analysis/string_concats
+import { mir_function_control } from mir/model/control
+import { mir_op_scalar_conversion, mir_op_string_concat, mir_op_string_literal } from mir/model/instructions
+import { MirArrayJoin, MirFunction, MirModule, MirStringConcat } from mir/model/module
+import { mir_convert_integer_to_string } from mir/model/operation_modes
+
+# A nonempty literal and a decimal String force the binary concat to copy both
+# inputs. The Hash probe can also return an existing stored key or no key on a
+# miss. Neither operation retains its operands. A fused concat or join has a
+# different effective consumer and must keep its original operand lifetimes.
+def mir_decimal_concat_copies(concats: Array<MirStringConcat>, joins: Array<MirArrayJoin>, index: Integer): Boolean
+	if mir_string_concat_index(concats, index) >= 0
+		return false
+	end
+	mut at := 0
+	while at < joins.size()
+		if mir_managed_contains(joins[at].size_concats, index)
+			return false
+		end
+		at += 1
+	end
+	return true
+end
+
+# The three adjacent instructions exclude any overlapping lifetime or safepoint
+# between formatting and copying, in either operand order.
+def mir_adjacent_decimal_fragment(native_module: MirModule, index: Integer): Integer
+	concat := native_module.instructions[index]
+	mut literal := index - 2
+	mut decimal := index - 1
+	if native_module.instructions[literal].kind == mir_op_scalar_conversion()
+		decimal = index - 2
+		literal = index - 1
+	end
+	text := native_module.instructions[literal]
+	number := native_module.instructions[decimal]
+	if text.kind != mir_op_string_literal() || number.kind != mir_op_scalar_conversion() || number.payload != mir_convert_integer_to_string()
+		return -1
+	end
+	if native_module.literal_data[text.payload].bytes.size() == 0
+		return -1
+	end
+	if concat.first == text.result && concat.second == number.result
+		return decimal
+	end
+	if concat.second == text.result && concat.first == number.result
+		return decimal
+	end
+	return -1
+end
+
+def mir_function_decimal_fragments(native_module: MirModule, function: MirFunction, concats: Array<MirStringConcat>, joins: Array<MirArrayJoin>): Array<Integer>
+	mut sites: Array<Integer> := []
+	if function.kind != mir_function_control()
+		return sites
+	end
+	mut producers: Array<Integer> := []
+	mut consumers: Array<Integer> := []
+	mut at := function.block_start
+	while at < function.block_start + function.block_count
+		block := native_module.blocks[at]
+		mut index := block.instruction_start + 2
+		while index < block.instruction_start + block.instruction_count
+			if native_module.instructions[index].kind == mir_op_string_concat()
+				producer := mir_adjacent_decimal_fragment(native_module, index)
+				if producer >= 0 && mir_decimal_concat_copies(concats, joins, index)
+					# As for projected splits, bound the cost of whole-function use scans.
+					if producers.size() >= 8
+						return sites
+					end
+					producers.push(producer)
+					consumers.push(index)
+				end
+			end
+			index += 1
+		end
+		at += 1
+	end
+	producers.each.with_index do |producer, slot|
+		if mir_value_uses_confined(native_module, function, native_module.instructions[producer].result, [consumers[slot]])
+			mir_live_add(sites, producer)
+		end
+	end
+	return sites
+end

@@ -47,7 +47,7 @@ def mir_test_module(
 		],
 		arguments: [0, 1, 2, 2, 5, 8],
 		literal_texts: [],
-		literal_data: [], string_concats: [],
+		literal_data: [], string_concats: [], decimal_fragments: [],
 	)
 end
 

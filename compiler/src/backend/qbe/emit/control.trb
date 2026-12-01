@@ -1,3 +1,4 @@
+import { mir_managed_contains } from mir/analysis/liveness
 import { mir_op_deadline_checkpoint, mir_op_file_scope } from mir/model/instructions
 import { emit_mir_file_scope } from backend/qbe/emit/file_scopes
 import { mir_op_object_copy, mir_op_object_identity } from mir/model/instructions
@@ -81,6 +82,7 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 	loop_calls := state.scalar_mir.loop_calls[mir_function_index(state.scalar_mir, function_index)]
 	array_loops := state.scalar_mir.array_loops[mir_function_index(state.scalar_mir, function_index)]
 	array_check_reuse := state.scalar_mir.array_check_reuse[mir_function_index(state.scalar_mir, function_index)]
+	decimals := state.scalar_mir.decimal_fragments[mir_function_index(state.scalar_mir, function_index)]
 	concats := state.scalar_mir.string_concats[mir_function_index(state.scalar_mir, function_index)]
 	joins := state.scalar_mir.array_joins[mir_function_index(state.scalar_mir, function_index)]
 	splits := state.scalar_mir.string_splits[mir_function_index(state.scalar_mir, function_index)]
@@ -292,7 +294,7 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 			elsif(instruction.kind >= mir_op_array_new() && instruction.kind <= mir_op_array_push()) || instruction.kind == mir_op_array_copy() || instruction.kind == mir_op_array_mutate()
 				value = emit_mir_array_instruction(state, value_types, instruction, index, array_loops, array_check_reuse, array_read_guards, operands, context, output)
 			elsif(instruction.kind >= mir_op_string_literal() && instruction.kind <= mir_op_puts()) || instruction.kind == mir_op_string_query() || instruction.kind == mir_op_string_sequence() || instruction.kind == mir_op_string_slice() || instruction.kind == mir_op_array_join() || instruction.kind == mir_op_string_trim() || (instruction.kind >= mir_op_string_split() && instruction.kind <= mir_op_string_case())
-				value = emit_mir_string_instruction(state, value_types, instruction, operands, symbols, context, output)
+				value = emit_mir_string_instruction(state, value_types, instruction, operands, symbols, mir_managed_contains(decimals, index), context, output)
 			elsif instruction.kind == mir_op_direct_call()
 				call_plan := mir_numeric_find(state.scalar_mir.numeric_plans[0], -1, function.id, index)
 				if guarded.size() > 0

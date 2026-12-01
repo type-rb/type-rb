@@ -8,7 +8,7 @@ import { MirArrayJoin, MirBlock, MirFunction, MirModule, MirRootPlan, MirStringC
 import { MirFlow, mir_build_flow_with_values, mir_flow_blocks, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_semantic_type_name } from mir/model/types
 import { mir_instruction_effects } from mir/analysis/call_effects
-import { mir_live_add, mir_live_before, mir_live_equal } from mir/analysis/liveness
+import { mir_live_add, mir_live_equal, mir_value_uses_confined } from mir/analysis/liveness
 
 def mir_join_site_present(sites: Array<Integer>, site: Integer): Boolean
 	mut index := 0
@@ -36,51 +36,6 @@ def mir_array_join_elides(plan: MirArrayJoin, instruction: Integer): Boolean
 	return false
 end
 
-# Only canonical semantic uses count. Include call/capture argument spans and
-# terminator arguments, even on unreachable edges or physically reordered blocks.
-def mir_array_join_uses_confined(native_module: MirModule, function: MirFunction, value: Integer, allowed: Array<Integer>): Boolean
-	mut block_index := function.block_start
-	while block_index < function.block_start + function.block_count
-		block := native_module.blocks[block_index]
-		if block.return_value == value || block.condition == value
-			return false
-		end
-		mut argument := block.first_argument_start
-		while argument < block.first_argument_start + block.first_argument_count
-			if native_module.arguments[argument] == value
-				return false
-			end
-			argument += 1
-		end
-		argument = block.second_argument_start
-		while argument < block.second_argument_start + block.second_argument_count
-			if native_module.arguments[argument] == value
-				return false
-			end
-			argument += 1
-		end
-		mut index := block.instruction_start
-		while index < block.instruction_start + block.instruction_count
-			instruction := native_module.instructions[index]
-			uses := mir_live_before(native_module, [value], instruction, [])
-			if uses.size() > 0
-				mut permitted := false
-				allowed.each do |site|
-					if site == index
-						permitted = true
-					end
-				end
-				if !permitted
-					return false
-				end
-			end
-			index += 1
-		end
-		block_index += 1
-	end
-	return true
-end
-
 # The adjacent sole consumer cannot expose the joined String or keep it live
 # across another safe point. Its canonical join still publishes fragment roots
 # because the runtime retains ordinary joining for unsafe UTF-8 boundaries.
@@ -94,7 +49,7 @@ def mir_array_join_size(native_module: MirModule, function: MirFunction, block: 
 	if consumer.kind != mir_op_string_size() || consumer.first != value
 		return -1
 	end
-	if !mir_array_join_uses_confined(native_module, function, value, [size])
+	if !mir_value_uses_confined(native_module, function, value, [size])
 		return -1
 	end
 	return size
@@ -201,7 +156,7 @@ def mir_join_fragment_group(native_module: MirModule, function: MirFunction, flo
 		if !mir_array_join_ascii_fragment(native_module, flow, instruction.first) && !mir_array_join_ascii_fragment(native_module, flow, instruction.second)
 			return []
 		end
-		if !mir_array_join_uses_confined(native_module, function, instruction.result, consumers)
+		if !mir_value_uses_confined(native_module, function, instruction.result, consumers)
 			return []
 		end
 		index += 1
@@ -335,7 +290,7 @@ def mir_function_array_joins(native_module: MirModule, function: MirFunction, va
 					appends.each do |append|
 						allowed.push(append)
 					end
-					if mir_array_join_uses_confined(native_module, function, array.result, allowed)
+					if mir_value_uses_confined(native_module, function, array.result, allowed)
 						size := mir_array_join_size(native_module, function, block, join)
 						mut element_literals: Array<Integer> := []
 						elements.each do |element|
