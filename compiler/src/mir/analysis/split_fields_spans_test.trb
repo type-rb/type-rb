@@ -1,0 +1,49 @@
+import { check, emit_qbe } from compiler
+import { verify_mir } from mir/verify/module
+import { output_source } from testing/compiler
+import { logical_checked_source } from testing/pipeline
+import { logical_run_qbe } from testing/qbe_runner
+import trb/std/process
+import trb/std/result
+import { describe, expect, test } from trb/std/test
+
+describe("borrowed String split spans") do
+	test("keeps a managed field after a checked read and parses its adjacent numeric sibling") do
+		source := "def fields(line: String, mut kept: Array<String>): Integer\nparts := line.split(\"|\")\nif parts.size() == 3\nkey := parts[0]\nvalue := parts[1].to_i()\nkept.push(key)\nreturn value\nend\nreturn 0\nend\ndef main()\nmut kept: Array<String> := []\nputs(fields(\"key|-81|\", kept))\nputs(fields(\"ignored\", kept))\nputs(kept[0])\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		plan := state.scalar_mir.string_splits[0][0]
+		expect(plan.span_reads.size()).to_equal(3)
+		expect(plan.integer_reads.size()).to_equal(1)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		qbe := output_source(emit_qbe(state))
+		expect(qbe.include?("call $trbn_split_span_integer(")).to_be_true()
+		expect(qbe.include?("call $trbn_split_span_text(")).to_be_true()
+		binary := Process.environment("TYPE_RB_NATIVE_QBE")
+		if binary != nil
+			case logical_run_qbe(binary, qbe)
+			when Result::Ok(actual)
+				expect(actual).to_equal("-81\n0\nkey\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+		state.scalar_mir.string_splits[0][0].integer_reads.push(plan.instruction)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR String split plan differs")
+	end
+
+	test("keeps ordinary fields across an escaping Array, a second String use or a distant read") do
+		cases := [
+			"def number(line: String): Integer\nfields := line.split(\",\")\ntext := fields[0]\nvalue := text.to_i()\nputs(text)\nreturn value\nend\n",
+			"def number(line: String): Integer\nmut fields := line.split(\",\")\nvalue := fields[0].to_i()\nfields.push(\"more\")\nreturn value\nend\n",
+			"def number(line: String, choose: Boolean): Integer\nfields := line.split(\",\")\nif choose\nif fields.size() > 0\nreturn fields[0].to_i()\nend\nend\nreturn 0\nend\n",
+		]
+		cases.each do |source|
+			mut state := logical_checked_source(source + "def main()\nend\n")
+			expect(check(state)).to_be_true()
+			expect(verify_mir(state.scalar_mir, true)).to_equal("")
+			expect(output_source(emit_qbe(state)).include?("call $trbn_split_span_integer(")).to_be_false()
+		end
+	end
+end

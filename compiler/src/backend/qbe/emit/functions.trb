@@ -103,6 +103,12 @@ def emit_function(mut state: CompilerState, function_index: Integer, value_group
 		# The verified adjacent producer/consumer pairs have disjoint lifetimes.
 		qbe_output_line(output, "\t%decimal_fragment =l alloc8 48")
 	end
+	state.scalar_mir.string_splits[mir_index].each do |split|
+		if split.span_reads.size() > 0
+			bytes := 8 + (split.last_field - split.first_field + 1) * 16
+			qbe_output_line(output, "\t%split_spans_" + integer_string(split.instruction) + " =l alloc8 " + integer_string(bytes))
+		end
+	end
 	mut fragment_capacity := 0
 	state.scalar_mir.string_concats[mir_index].each do |plan|
 		if plan.fragments.size() > 3 && plan.fragments.size() > fragment_capacity

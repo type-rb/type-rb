@@ -395,6 +395,9 @@ record MirStringSplit
 	fragments: Array<MirLiteralData>
 	first_field: Integer
 	last_field: Integer
+	# A borrowed view has a bounded stack workspace and a managed source owner.
+	span_reads: Array<Integer>
+	integer_reads: Array<Integer>
 end
 
 record MirEnumScalar
