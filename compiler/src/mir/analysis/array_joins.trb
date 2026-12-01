@@ -12,7 +12,10 @@ import { mir_live_add, mir_live_equal, mir_site_present, mir_value_uses_confined
 
 # Mechanical plan lookup shared by root lowering and backend consumption.
 def mir_array_join_elides(plan: MirArrayJoin, instruction: Integer): Boolean
-	return instruction == plan.construction || mir_site_present(plan.appends, instruction)
+	if instruction == plan.construction
+		return true
+	end
+	return mir_site_present(plan.appends, instruction)
 end
 
 # The adjacent sole consumer cannot expose the joined String or keep it live
