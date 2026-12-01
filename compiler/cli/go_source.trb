@@ -1,8 +1,9 @@
+import { mir_literal_data } from mir/analysis/literal_data
 import { mir_function_value_groups } from mir/analysis/flow
 import { mir_signature_ordinary } from mir/model/call_kinds
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { mir_op_direct_call, mir_op_literal_widen, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
-import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
+import { MirBlock, MirFunction, MirInstruction, MirLiteralData, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
 import { mir_scalar_boolean_and, mir_scalar_boolean_or, mir_scalar_inline_add, mir_scalar_inline_multiply } from mir/model/scalar_operators
 import { mir_type_string } from mir/model/type_ids
@@ -83,13 +84,13 @@ def go_source_operation(operator: Integer): String
 	return ""
 end
 
-def go_source_instruction(native_module: MirModule, instruction: MirInstruction): String
+def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction): String
 	kind := instruction.kind
 	first := go_source_value(instruction.first)
 	second := go_source_value(instruction.second)
 	mut expression := ""
 	if kind == mir_op_string_literal() || (kind == mir_op_singleton_literal() && instruction.first == mir_type_string())
-		expression = go_source_string(native_module.literal_data[instruction.payload].bytes)
+		expression = go_source_string(literals[instruction.payload].bytes)
 	elsif kind == mir_op_scalar_literal() || kind == mir_op_singleton_literal()
 		expression = go_source_scalar(native_module.literal_texts[instruction.payload])
 	elsif kind == mir_op_value_copy() || kind == mir_op_literal_widen()
@@ -236,7 +237,7 @@ def go_source_debug_name(name: String): Boolean
 	return true
 end
 
-def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, debug: Boolean): String
+def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean): String
 	native_module := state.scalar_mir
 	signature := native_module.signatures[function.id]
 	mut parameters: Array<String> := []
@@ -318,7 +319,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 					break
 				end
 				instruction := native_module.instructions[position]
-				text := go_source_instruction(native_module, instruction)
+				text := go_source_instruction(native_module, literals, instruction)
 				if text == ""
 					go_source_diagnostic(state, instruction.source_id, instruction.line, "Go source output does not support operation " + integer_string(instruction.kind))
 				else
@@ -373,12 +374,16 @@ def emit_go_source(mut state: CompilerState, debug: Boolean): String
 		"func typeRBMultiply(a, b int64) int64 { x, y := a, b; if x < 0 { x = -x }; if y < 0 { y = -y }; if y != 0 && x > typeRBIntegerLimit / y { panic(\"Integer is outside the portable range\") }; return a*b }",
 		"func main() { function" + integer_string(entry) + "() }",
 	]
+	mut literals := native_module.literal_data
+	if debug
+		literals = mir_literal_data(native_module)
+	end
 	grouped := mir_function_value_groups(native_module)
 	mut index := 0
 	while index < native_module.functions.size() && !has_diagnostic(state)
 		function := native_module.functions[index]
 		if native_module.signatures[function.id].kind == mir_signature_ordinary()
-			output.push(go_source_function(state, function, grouped[index], debug))
+			output.push(go_source_function(state, function, grouped[index], literals, debug))
 		end
 		index += 1
 	end
