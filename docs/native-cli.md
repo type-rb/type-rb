@@ -126,8 +126,12 @@ are outside this subset. Source-mode test runners are still in development.
 For a Go-mode application, add `--debug` to `build --compile` to retain
 authored statement locations in the executable. The binary can be opened with
 Delve after the temporary Go module is removed. Use `--outfile` to give each
-debugger session its own executable. Authored variable names and debugging
-compiled test runners remain part of the Go debugger work.
+debugger session its own executable. Stepping to an explicit return shows its
+TypeRB line. Delve can inspect immutable parameters by name and, in
+straight-line functions, immutable locals after their declaration. These
+names must be ASCII Go identifiers available in the generated function.
+Mutable bindings, locals across control-flow blocks, and compiled test
+debugging still have incomplete coverage.
 
 ```sh
 trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug

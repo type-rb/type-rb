@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     }))
     (source / "totals.trb").write_text(
         "def sum(left: Integer, right: Integer): Integer\n"
-        "    return left + right\nend\n"
+        "    total := left + right\n"
+        "    return total\nend\n"
     )
     main = source / "main.trb"
     main.write_text(
@@ -66,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     assert run([debug_destination], project).stdout == "42\n"
     locations = run(["go", "tool", "objdump", "-s", r"main\.function[0-9]+$", debug_destination], project).stdout
     assert str(main) in locations and "main.trb:4" in locations, locations
-    assert str(source / "totals.trb") in locations and "totals.trb:2" in locations, locations
+    assert str(source / "totals.trb") in locations and "totals.trb:2" in locations and "totals.trb:3" in locations, locations
 
     for flags, problem in (
         (["build", "--debug"], "--debug requires build --compile"),
@@ -100,6 +101,23 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
         "end\n"
     )
     assert run([native, "run", "--mode", "go", control], root).stdout == "42\n"
+
+    # The two paths return on different lines in one TypeRB function. Go
+    # keywords, generated operands and the fmt import can all be TypeRB names.
+    branches = root / "branches.trb"
+    branches.write_text(
+        "def pick(v0: Integer, fmt: Integer): Integer\n"
+        "    if v0 > 0\n        return fmt\n    end\n"
+        "    return v0\nend\n"
+        "def main()\n    go := pick(1, 42)\n"
+        "    alias_value := go\n    puts(alias_value)\n    puts(pick(0, 9))\nend\n"
+    )
+    branch_debug = root / "branches debug"
+    run([native, "build", "--mode", "go", "--compile", "--debug",
+         "--outfile", branch_debug, branches], root)
+    assert run([branch_debug], root).stdout == "42\n0\n"
+    locations = run(["go", "tool", "objdump", "-s", r"main\.function[0-9]+$", branch_debug], root).stdout
+    assert "branches.trb:3" in locations and "branches.trb:5" in locations, locations
 
     standalone = root / "standalone.trb"
     standalone.write_text('def main()\n    puts("日本語")\n    puts(true)\nend\n')

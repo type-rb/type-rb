@@ -81,7 +81,24 @@ suite("Native Go application debugging", () => {
 			const stack = await first.customRequest("stackTrace", { threadId: firstThread, levels: 4 });
 			assert.equal(stack.stackFrames[0].source.path, totals.fsPath);
 			assert.equal(stack.stackFrames[0].line, 2);
-			assert.ok(stack.stackFrames.some((frame) => path.basename(frame.source?.path ?? "") === "main.trb"));
+			assert.equal(path.basename(stack.stackFrames[1].source.path), "main.trb");
+			assert.equal(stack.stackFrames[1].line, 4);
+			const frameId = stack.stackFrames[0].id;
+			for (const [expression, value] of [["left", "40"], ["right", "2"]]) {
+				const evaluated = await first.customRequest("evaluate", { frameId, expression, context: "watch" });
+				assert.equal(evaluated.result, value);
+			}
+
+			stops.delete(first.id);
+			await first.customRequest("next", { threadId: firstThread });
+			const nextThread = await until(() => stops.get(first.id), "step to the authored return");
+			const stepped = await first.customRequest("stackTrace", { threadId: nextThread, levels: 1 });
+			assert.equal(stepped.stackFrames[0].source.path, totals.fsPath);
+			assert.equal(stepped.stackFrames[0].line, 3);
+			const answer = await first.customRequest("evaluate", {
+				frameId: stepped.stackFrames[0].id, expression: "answer", context: "watch",
+			});
+			assert.equal(answer.result, "42");
 
 			await vscode.debug.stopDebugging(second);
 			await until(async () => !(await exists(otherProgram)), "the second session binary to be released");
