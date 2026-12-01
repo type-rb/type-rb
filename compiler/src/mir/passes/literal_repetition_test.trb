@@ -1,0 +1,51 @@
+import { emit_qbe } from compiler
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def literal_repetition_fixture(fragment: String, separator: String = "\"\"", comparison: String = "<", advance: String = "1", extra: String = ""): String
+	return "def repeat_text(length: Integer): String\nmut parts: Array<String> := []\nmut index := 0\nwhile index " + comparison + " length\nparts.push(" + fragment + ")\n" + extra + "index += " + advance + "\nend\nreturn parts.join(" + separator + ")\nend\n"
+end
+
+describe("MIR literal String repetition") do
+	test("folds only bounded direct Integer literal counts") do
+		body := literal_repetition_fixture("\"ab\"")
+		state := array_loop_mir_check(body + "def main()\nputs(repeat_text(0))\nputs(repeat_text(1))\nputs(repeat_text(4))\nend\n")
+		output := control_test_output(emit_qbe(state))
+		expect(output.include?("export function w $main(")).to_be_true()
+		expect(output.include?("call $trbnf0(")).to_be_false()
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, output)
+			when Result::Ok(actual)
+				expect(actual).to_equal("\nab\nabababab\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+
+	test("retains the callable body and large or dynamic counts") do
+		body := literal_repetition_fixture("\"abcd\"")
+		state := array_loop_mir_check(body + "def forward(length: Integer): String\nreturn repeat_text(length)\nend\ndef main()\nputs(forward(3))\nputs(repeat_text(65).size())\nputs(repeat_text(8).size())\nend\n")
+		output := control_test_output(emit_qbe(state))
+		expect(output.split("call $trbnf0(").size()).to_equal(3)
+	end
+
+	test("leaves different loops and separators on the ordinary path") do
+		variants := [
+			literal_repetition_fixture("\"a\"", "\",\""),
+			literal_repetition_fixture("\"a\"", "\"\"", "<="),
+			literal_repetition_fixture("\"a\"", "\"\"", "<", "2"),
+			literal_repetition_fixture("\"a\"", "\"\"", "<", "1", "puts(index)\n"),
+		]
+		variants.each do |body|
+			state := array_loop_mir_check(body + "def main()\nputs(repeat_text(3))\nend\n")
+			expect(control_test_output(emit_qbe(state)).include?("call $trbnf0(")).to_be_true()
+		end
+	end
+end

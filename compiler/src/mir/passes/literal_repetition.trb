@@ -1,0 +1,204 @@
+import { compiler_string_bytes } from support/compiler_bytes
+import { mir_literal_utf8_width } from mir/analysis/string_splits
+import { binary_add, binary_less } from frontend/types/operators
+import { MirBlock, MirFunction, MirInstruction, MirModule, mir_block_index } from mir/model/module
+import { mir_function_control, mir_terminator_branch, mir_terminator_jump, mir_terminator_return, mir_terminator_trap } from mir/model/control
+import { mir_type_integer } from mir/model/type_ids
+import { mir_adapter_none, mir_signature_ordinary } from mir/model/call_kinds
+import { mir_op_array_join, mir_op_array_new, mir_op_array_push, mir_op_direct_call, mir_op_scalar_binary, mir_op_scalar_literal, mir_op_string_literal } from mir/model/instructions
+import { mir_refine_call_effects } from mir/analysis/call_effects
+import { mir_build_flow_with_values, mir_flow_blocks, mir_flow_position, mir_function_value_groups } from mir/analysis/flow
+import { mir_scalar_literal } from mir/analysis/ranges
+
+# These small edge spans describe the entire ownership and induction proof.
+def mir_repetition_ports(native_module: MirModule, start: Integer, count: Integer, expected: Array<Integer>): Boolean
+	if count != expected.size()
+		return false
+	end
+	mut index := 0
+	while index < count
+		if native_module.arguments[start + index] != expected[index]
+			return false
+		end
+		index += 1
+	end
+	return true
+end
+
+def mir_repetition_literal(native_module: MirModule, instruction: MirInstruction, text: String): Boolean
+	if instruction.kind != mir_op_scalar_literal() || instruction.first != mir_type_integer()
+		return false
+	end
+	return native_module.literal_texts[instruction.payload] == text
+end
+
+def mir_repetition_forward(native_module: MirModule, block: MirBlock): Array<Integer>
+	return [native_module.arguments[block.parameter_start], native_module.arguments[block.parameter_start + 1], native_module.arguments[block.parameter_start + 2]]
+end
+
+# Requires a verified five-block function. The only Array use is appending a
+# static String, then joining with an empty separator at normal loop exit.
+# Both loop edges must preserve the bound and the same fresh Array. A literal
+# call with at most 64 iterations cannot reach the checked increment failure.
+def mir_repeated_string_body(native_module: MirModule, function: MirFunction): Integer
+	if function.kind != mir_function_control() || function.parameter_count != 1 || function.result_type != "String" || function.block_count != 5
+		return -1
+	end
+	signature := native_module.signatures[function.id]
+	if signature.kind != mir_signature_ordinary() || signature.adapter != mir_adapter_none() || signature.parameter_types[0] != "Integer"
+		return -1
+	end
+	entry := native_module.blocks[mir_block_index(native_module, function, function.entry_block)]
+	if entry.parameter_count != 0 || entry.instruction_count != 2 || entry.terminator != mir_terminator_jump()
+		return -1
+	end
+	owner := native_module.instructions[entry.instruction_start]
+	zero := native_module.instructions[entry.instruction_start + 1]
+	if owner.kind != mir_op_array_new() || !mir_repetition_literal(native_module, zero, "0")
+		return -1
+	end
+	bound := native_module.arguments[function.parameter_start]
+	if !mir_repetition_ports(native_module, entry.first_argument_start, entry.first_argument_count, [bound, owner.result, zero.result])
+		return -1
+	end
+	header := native_module.blocks[mir_block_index(native_module, function, entry.first_target)]
+	if header.terminator != mir_terminator_branch() || header.parameter_count != 3 || header.instruction_count != 1
+		return -1
+	end
+	ports := mir_repetition_forward(native_module, header)
+	comparison := native_module.instructions[header.instruction_start]
+	if comparison.kind != mir_op_scalar_binary() || comparison.payload != binary_less() || comparison.first != ports[2] || comparison.second != ports[0] || header.condition != comparison.result
+		return -1
+	end
+	if !mir_repetition_ports(native_module, header.first_argument_start, header.first_argument_count, ports) || !mir_repetition_ports(native_module, header.second_argument_start, header.second_argument_count, ports)
+		return -1
+	end
+	body := native_module.blocks[mir_block_index(native_module, function, header.first_target)]
+	if body.terminator != mir_terminator_jump() || body.first_target != header.id || body.parameter_count != 3 || body.instruction_count != 4
+		return -1
+	end
+	loop := mir_repetition_forward(native_module, body)
+	fragment := native_module.instructions[body.instruction_start]
+	push := native_module.instructions[body.instruction_start + 1]
+	one := native_module.instructions[body.instruction_start + 2]
+	increment := native_module.instructions[body.instruction_start + 3]
+	if fragment.kind != mir_op_string_literal() || push.kind != mir_op_array_push() || push.first != loop[1] || push.second != fragment.result || !mir_repetition_literal(native_module, one, "1")
+		return -1
+	end
+	if increment.kind != mir_op_scalar_binary() || increment.payload != binary_add() || increment.first != loop[2] || increment.second != one.result || increment.failure < 0
+		return -1
+	end
+	failure := native_module.blocks[mir_block_index(native_module, function, increment.failure)]
+	if failure.terminator != mir_terminator_trap() || failure.parameter_count != 0 || failure.instruction_count != 0
+		return -1
+	end
+	if !mir_repetition_ports(native_module, body.first_argument_start, body.first_argument_count, [loop[0], loop[1], increment.result])
+		return -1
+	end
+	exit := native_module.blocks[mir_block_index(native_module, function, header.second_target)]
+	if exit.terminator != mir_terminator_return() || exit.parameter_count != 3 || exit.instruction_count != 2
+		return -1
+	end
+	separator := native_module.instructions[exit.instruction_start]
+	join := native_module.instructions[exit.instruction_start + 1]
+	if separator.kind != mir_op_string_literal() || native_module.literal_texts[separator.payload] != "" || join.kind != mir_op_array_join() || join.first != native_module.arguments[exit.parameter_start + 1] || join.second != separator.result || join.result != exit.return_value
+		return -1
+	end
+	return fragment.payload
+end
+
+# A recovery host without general byte access reports an empty byte slice
+# for a nonempty non-ASCII literal. Leave that unavailable case ordinary.
+def mir_repetition_valid_utf8(bytes: Array<Integer>, points: Integer): Boolean
+	if bytes.size() == 0 && points != 0
+		return false
+	end
+	mut index := 0
+	while index < bytes.size()
+		width := mir_literal_utf8_width(bytes, index, bytes.size())
+		if bytes[index] >= 128 && width == 1
+			return false
+		end
+		index += width
+	end
+	return true
+end
+
+# The rewrite removes a fresh, unobservable Array and moves its fixed bytes
+# into the independently verified String literal data. Dynamic counts and
+# wider literals keep using the original function and its existing failures.
+def mir_fold_literal_repetitions(mut native_module: MirModule)
+	mut fragments: Array<Integer> := []
+	native_module.functions.each do |function|
+		fragment := mir_repeated_string_body(native_module, function)
+		if fragment >= 0
+			if fragments.size() == 0
+				native_module.signatures.each do |_signature|
+					fragments.push(-1)
+				end
+			end
+			fragments[function.id] = fragment
+		end
+	end
+	if fragments.size() == 0
+		return
+	end
+	values := mir_function_value_groups(native_module)
+	mut interned: Hash<String, Integer> := {}
+	mut changed := false
+	native_module.functions.each.with_index do |function, index|
+		mut calls: Array<Integer> := []
+		mut block_index := function.block_start
+		while block_index < function.block_start + function.block_count
+			block := native_module.blocks[block_index]
+			mut at := block.instruction_start
+			while at < block.instruction_start + block.instruction_count
+				instruction := native_module.instructions[at]
+				if instruction.kind == mir_op_direct_call() && fragments[native_module.calls[instruction.payload].callee] >= 0
+					calls.push(at)
+				end
+				at += 1
+			end
+			block_index += 1
+		end
+		if calls.size() > 0
+			flow := mir_build_flow_with_values(native_module, function, mir_flow_blocks(native_module, function), values[index])
+			calls.each do |at|
+				instruction := native_module.instructions[at]
+				call := native_module.calls[instruction.payload]
+				position := mir_flow_position(flow, native_module.arguments[call.argument_start])
+				if position < 0
+					next
+				end
+				literal := native_module.instructions[position]
+				if literal.kind != mir_op_scalar_literal() || literal.first != mir_type_integer()
+					next
+				end
+				count := mir_scalar_literal(native_module.literal_texts[literal.payload])
+				fragment := native_module.literal_texts[fragments[call.callee]]
+				if count < 0 || count > 64
+					next
+				end
+				bytes := compiler_string_bytes(fragment)
+				if bytes.size() > 1024 || bytes.size() * count > 1024 || !mir_repetition_valid_utf8(bytes, fragment.size())
+					next
+				end
+				mut text := ""
+				mut length := 0
+				while length < count
+					text += fragment
+					length += 1
+				end
+				if !interned.key?(text)
+					interned[text] = native_module.literal_texts.size()
+					native_module.literal_texts.push(text)
+				end
+				native_module.instructions[at] = MirInstruction.new(kind: mir_op_string_literal(), result: instruction.result, first: -1, second: -1, payload: interned[text], failure: -1, source_id: instruction.source_id, line: instruction.line)
+				changed = true
+			end
+		end
+	end
+	if changed
+		mir_refine_call_effects(native_module)
+	end
+end
