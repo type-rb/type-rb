@@ -40,6 +40,9 @@ def program_empty_frontend(native_module: MirModule, include_program: Boolean): 
 	native_module.string_concats.each do |plans|
 		fresh.scalar_mir.string_concats.push(plans)
 	end
+	native_module.decimal_fragments.each do |plans|
+		fresh.scalar_mir.decimal_fragments.push(plans)
+	end
 	fresh.scalar_mir.numeric_plans[0] = native_module.numeric_plans[0]
 	if include_program
 		native_module.program.each do |row|
