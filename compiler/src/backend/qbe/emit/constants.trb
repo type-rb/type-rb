@@ -1,3 +1,4 @@
+import { emit_split_span_runtime } from backend/qbe/runtime/split_spans
 import { qbe_runtime_static_strings_slot } from backend/qbe/runtime_slots
 import { mir_op_range_new, mir_op_singleton_literal, mir_op_string_literal } from mir/model/instructions
 import { emit_literal_split_runtime, emit_string_split_runtime } from backend/qbe/runtime/string_transforms
@@ -313,10 +314,15 @@ end
 def emit_split_support(native_module: MirModule, mut output: QbeOutput)
 	mut used := false
 	mut selected_fields := false
+	mut spans := false
 	native_module.string_splits.each.with_index do |plans, function|
 		plans.each do |plan|
 			if plan.first_field >= 0
-				selected_fields = true
+				if plan.span_reads.size() > 0
+					spans = true
+				else
+					selected_fields = true
+				end
 				next
 			end
 			used = true
@@ -335,6 +341,9 @@ def emit_split_support(native_module: MirModule, mut output: QbeOutput)
 	end
 	if used
 		emit_literal_split_runtime(output)
+	end
+	if spans
+		emit_split_span_runtime(output)
 	end
 	if selected_fields
 		emit_string_split_runtime(output, true)

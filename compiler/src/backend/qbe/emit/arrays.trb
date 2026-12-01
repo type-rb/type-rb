@@ -1,8 +1,9 @@
+import { mir_site_present } from mir/analysis/liveness
 import { mir_array_copy_slice, mir_array_mutate_unshift } from mir/model/operation_modes
 import { qbe_runtime_float_array_slot } from backend/qbe/runtime_slots
 import { mir_op_array_copy, mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
 import { integer_string } from support/literals
-import { MirArrayLoop, MirArrayReadGuard, MirInstruction } from mir/model/module
+import { MirArrayLoop, MirArrayReadGuard, MirInstruction, MirStringSplit } from mir/model/module
 import { mir_element_type, mir_managed_type, mir_operand_type, mir_storage_type_name } from mir/model/types
 import { QbeEmitContext, QbeValue, emit_label, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
@@ -117,6 +118,34 @@ def emit_checked_array_access(owner: String, requested: String, capture_index: B
 	qbe_output_line(output, "\t" + offset + " =l shl " + index + ", 3")
 	qbe_output_line(output, "\t" + result + " =l add " + data + ", " + offset)
 	return result
+end
+
+# A verified size/load consumes this split's logical count and absolute field
+# index. The virtual Array SSA operand is the managed source throughout. For an
+# immediately parsed field, keep the checked slot until the next instruction.
+def emit_split_span_read(plan: MirStringSplit, instruction: MirInstruction, site: Integer, operands: Array<String>, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
+	workspace := "%split_spans_" + integer_string(plan.instruction)
+	count := emit_temporary(context)
+	qbe_output_line(output, "\t" + count + " =l loadl " + workspace)
+	if instruction.kind == mir_op_array_size()
+		return emitted_value(count, "Integer")
+	end
+	source := operands[instruction.first]
+	checked := emit_checked_array_access(source, operands[instruction.second], true, true, count, "", "", context, output)
+	field := emit_temporary(context)
+	offset := emit_temporary(context)
+	slots := emit_temporary(context)
+	slot := "%split_slot_" + integer_string(site)
+	qbe_output_line(output, "\t" + field + " =l sub " + checked + ", " + integer_string(plan.first_field))
+	qbe_output_line(output, "\t" + offset + " =l shl " + field + ", 4")
+	qbe_output_line(output, "\t" + slots + " =l add " + workspace + ", 8")
+	qbe_output_line(output, "\t" + slot + " =l add " + slots + ", " + offset)
+	if mir_site_present(plan.integer_reads, site)
+		return emitted_value(source, "String")
+	end
+	result := emit_temporary(context)
+	qbe_output_line(output, "\t" + result + " =l call $trbn_split_span_text(l " + source + ", l " + slot + ")")
+	return emitted_value(result, "String")
 end
 
 # The direct store cannot collect. Publish the verified live-before roots only

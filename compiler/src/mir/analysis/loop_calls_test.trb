@@ -28,7 +28,65 @@ def loop_call_execute(source: String, expected: String)
 	end
 end
 
+def loop_split_source(body: String): String
+	return "def measure(source: String, separator: String, count: Integer): Integer\nmut index := 0\nmut total := 0\nwhile index < count\nmut fields := source.split(separator)\n" + body + "\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(measure(\"a:bbb\", \":\", 4))\nputs(measure(\"unused\", \"\", 0))\nend\n"
+end
+
 describe("MIR invariant loop calls") do
+	test("reuses an invariant split observed only through checked reads") do
+		source := loop_split_source("total += fields[index % fields.size()].size()")
+		mut state := array_loop_mir_check(source)
+		function := mir_function_index(state.scalar_mir, 0)
+		expect(state.scalar_mir.loop_calls[function].size()).to_equal(1)
+		intrinsic_mir_erase(state)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		output := control_test_output(emit_qbe(state))
+		expect(output.include?("%mir_loop_ready")).to_be_true()
+		expect(output.include?("call $trbn_string_split(")).to_be_true()
+		loop_call_execute(source, "8\n0\n")
+	end
+
+	test("reuses an invariant split when only its size is read") do
+		source := loop_split_source("total += fields.size()")
+		state := array_loop_mir_check(source)
+		expect(state.scalar_mir.loop_calls[mir_function_index(state.scalar_mir, 0)].size()).to_equal(1)
+		loop_call_execute(source, "8\n0\n")
+	end
+
+	test("keeps repeated splits fresh across mutation, escape and other allocations") do
+		read := "total += fields[0].size()"
+		bodies := ["fields[0] = \"new\"\n" + read, "aliases := [fields]\ntotal += aliases[0][0].size()\n" + read, "text := source + separator\ntotal += text.size()\n" + read, "other := source.split(separator)\ntotal += other.size()\n" + read]
+		bodies.each do |body|
+			state := array_loop_mir_check(loop_split_source(body))
+			expect(state.scalar_mir.loop_calls[mir_function_index(state.scalar_mir, 0)].size()).to_equal(0)
+		end
+		loop_call_execute(loop_split_source("fields[0] = \"new\"\n" + read), "12\n0\n")
+	end
+
+	test("rejects a split result returned or forwarded to another function") do
+		escaped := "def last(line: String, count: Integer): Array<String>\nmut saved: Array<String> := []\nmut index := 0\nwhile index < count\nfields := line.split(\":\")\nif fields[0].size() > 0\nsaved = fields\nend\nindex += 1\nend\nreturn saved\nend\ndef main()\nputs(last(\"a:b\", 2)[0])\nend\n"
+		returned := array_loop_mir_check(escaped)
+		expect(returned.scalar_mir.loop_calls[mir_function_index(returned.scalar_mir, 0)].size()).to_equal(0)
+		called := "def read(fields: Array<String>): Integer\nreturn fields[0].size()\nend\n" + loop_split_source("total += fields[0].size() + read(fields)")
+		state := array_loop_mir_check(called)
+		expect(state.scalar_mir.loop_calls[mir_function_index(state.scalar_mir, 1)].size()).to_equal(0)
+		loop_call_execute(escaped, "a\n")
+	end
+
+	test("resets the first-use cache when an inner loop is entered again") do
+		source := "def nested(lines: Array<String>): Integer\nmut total := 0\nmut outer := 0\nwhile outer < lines.size()\nline := lines[outer]\nmut inner := 0\nwhile inner < 3\nif inner > 0\nfields := line.split(\":\")\ntotal += fields[0].size()\nend\ninner += 1\nend\nouter += 1\nend\nreturn total\nend\ndef main()\nputs(nested([\"a:b\", \"long:c\"]))\nend\n"
+		state := array_loop_mir_check(source)
+		expect(state.scalar_mir.loop_calls[mir_function_index(state.scalar_mir, 0)].size()).to_equal(1)
+		loop_call_execute(source, "10\n")
+	end
+
+	test("requires the same split operands on every loop entry") do
+		source := "def measure(first: String, second: String): Integer\nmut line := first\nmut index := 0\nmut total := 0\nwhile index < 2\nfields := line.split(\":\")\ntotal += fields[0].size()\nline = second\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(measure(\"aa:b\", \"long:c\"))\nend\n"
+		state := array_loop_mir_check(source)
+		expect(state.scalar_mir.loop_calls[mir_function_index(state.scalar_mir, 0)].size()).to_equal(0)
+		loop_call_execute(source, "6\n")
+	end
+
 	test("lazily reuses a scalar read with exact invariant Array identity") do
 		source := loop_call_source("total += read_value(values)")
 		state := array_loop_mir_check(source)

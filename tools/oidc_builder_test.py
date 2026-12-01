@@ -8,9 +8,13 @@ from pathlib import Path
 import socket
 import ssl
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import unittest
+import urllib.error
+import urllib.request
 from unittest.mock import call, patch
 
 spec = importlib.util.spec_from_file_location('oidc_builder', Path(__file__).with_name('build-oidc-dependencies.py'))
@@ -32,21 +36,21 @@ class OidcBuilderTest(unittest.TestCase):
 
     def test_transient_failure_recovers_and_cache_needs_no_network(self):
         pin, data = self.source_fixture()
-        failures = [builder.urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, 'DNS unavailable')),
-                    builder.urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, 'name not known')),
-                    builder.urllib.error.URLError(TimeoutError('connect timed out')),
+        failures = [urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, 'DNS unavailable')),
+                    urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, 'name not known')),
+                    urllib.error.URLError(TimeoutError('connect timed out')),
                     TimeoutError('read timed out'), ConnectionResetError('connection reset')]
-        failures += [builder.urllib.error.HTTPError(pin['url'], code, 'temporary response', {}, None)
+        failures += [urllib.error.HTTPError(pin['url'], code, 'temporary response', {}, None)
                      for code in (408, 429, 500, 502, 503, 504)]
         for failure in failures:
-            if isinstance(failure, builder.urllib.error.HTTPError):
+            if isinstance(failure, urllib.error.HTTPError):
                 self.addCleanup(failure.close)
             with self.subTest(failure=str(failure)), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 errors = io.StringIO()
-                with patch.object(builder.urllib.request, 'urlopen',
+                with patch.object(urllib.request, 'urlopen',
                                   side_effect=[failure, io.BytesIO(data)]) as download, \
-                        patch.object(builder.time, 'sleep') as sleep, patch.object(builder.sys, 'stderr', errors):
+                        patch.object(time, 'sleep') as sleep, patch.object(sys, 'stderr', errors):
                     source = builder.extract(pin, root / 'unpacked', root)
                 self.assertEqual((source / 'data.txt').read_bytes(), b'pinned')
                 self.assertEqual((root / 'source.tar.gz').read_bytes(), data)
@@ -54,22 +58,22 @@ class OidcBuilderTest(unittest.TestCase):
                 sleep.assert_called_once_with(1)
                 self.assertIn('attempt 1/3 failed', errors.getvalue())
                 self.assertIn(pin['url'], errors.getvalue())
-                if isinstance(failure, builder.urllib.error.HTTPError):
+                if isinstance(failure, urllib.error.HTTPError):
                     self.assertTrue(failure.closed)
-                with patch.object(builder.urllib.request, 'urlopen') as cached_download:
+                with patch.object(urllib.request, 'urlopen') as cached_download:
                     cached = builder.extract(pin, root / 'cached', root)
                 cached_download.assert_not_called()
                 self.assertEqual((cached / 'data.txt').read_bytes(), b'pinned')
 
     def test_exhausted_dns_failures_remain_failed_without_cache(self):
         pin, _ = self.source_fixture()
-        failure = builder.urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, 'DNS unavailable'))
+        failure = urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, 'DNS unavailable'))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             errors = io.StringIO()
-            with patch.object(builder.urllib.request, 'urlopen', side_effect=failure) as download, \
-                    patch.object(builder.time, 'sleep') as sleep, patch.object(builder.sys, 'stderr', errors):
-                with self.assertRaises(builder.urllib.error.URLError) as raised:
+            with patch.object(urllib.request, 'urlopen', side_effect=failure) as download, \
+                    patch.object(time, 'sleep') as sleep, patch.object(sys, 'stderr', errors):
+                with self.assertRaises(urllib.error.URLError) as raised:
                     builder.extract(pin, root / 'unpacked', root)
             self.assertIs(raised.exception, failure)
             self.assertEqual(download.call_count, 3)
@@ -81,23 +85,40 @@ class OidcBuilderTest(unittest.TestCase):
     def test_permanent_failures_are_not_retried(self):
         pin, _ = self.source_fixture()
         certificate = ssl.SSLCertVerificationError(1, 'certificate verify failed')
-        failures = [certificate, builder.urllib.error.URLError(certificate),
-                    builder.urllib.error.URLError('unclassified failure')]
-        failures += [builder.urllib.error.HTTPError(pin['url'], code, 'permanent response', {}, None)
-                     for code in (400, 401, 403, 404, 410, 501)]
+        failures = [certificate, urllib.error.URLError(certificate),
+                    urllib.error.URLError('unclassified failure')]
+        failures += [urllib.error.HTTPError(pin['url'], code, 'permanent response', {}, None)
+                     for code in (400, 401, 403, 404, 410, 501, 618)]
         for failure in failures:
-            if isinstance(failure, builder.urllib.error.HTTPError):
+            if isinstance(failure, urllib.error.HTTPError):
                 self.addCleanup(failure.close)
             with self.subTest(failure=str(failure)), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                with patch.object(builder.urllib.request, 'urlopen', side_effect=failure) as download, \
-                        patch.object(builder.time, 'sleep') as sleep, patch.object(builder.sys, 'stderr', io.StringIO()):
+                with patch.object(urllib.request, 'urlopen', side_effect=failure) as download, \
+                        patch.object(time, 'sleep') as sleep, patch.object(sys, 'stderr', io.StringIO()):
                     with self.assertRaises(OSError) as raised:
                         builder.extract(pin, root / 'unpacked', root)
                 self.assertIs(raised.exception, failure)
                 download.assert_called_once_with(pin['url'], timeout=60)
                 sleep.assert_not_called()
                 self.assertEqual(list(root.iterdir()), [])
+
+    def test_expired_release_redirect_revalidates_original_url(self):
+        pin, data = self.source_fixture()
+        error = urllib.error.HTTPError('https://example.invalid/expired-asset', 618,
+                                       'jwt:expired', {}, None)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(urllib.request, 'urlopen', side_effect=[error, io.BytesIO(data)]) as fetch, \
+                    patch.object(time, 'sleep') as sleep, patch.object(sys, 'stderr', io.StringIO()):
+                builder.extract(pin, root / 'unpacked', root)
+            first, retry = fetch.call_args_list
+            self.assertEqual(first, call(pin['url'], timeout=60))
+            request, = retry.args
+            self.assertEqual(request.full_url, pin['url'])
+            self.assertEqual(request.get_header('Cache-control'), 'no-cache')
+            self.assertEqual(retry.kwargs, {'timeout': 60})
+            sleep.assert_called_once_with(1)
 
     def test_partial_read_restarts_without_caching_partial_bytes(self):
         class InterruptedBody(io.BytesIO):
@@ -109,9 +130,9 @@ class OidcBuilderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             partial = InterruptedBody(data)
-            with patch.object(builder.urllib.request, 'urlopen',
+            with patch.object(urllib.request, 'urlopen',
                               side_effect=[partial, io.BytesIO(data)]) as download, \
-                    patch.object(builder.time, 'sleep'), patch.object(builder.sys, 'stderr', io.StringIO()):
+                    patch.object(time, 'sleep'), patch.object(sys, 'stderr', io.StringIO()):
                 builder.extract(pin, root / 'unpacked', root)
             self.assertTrue(partial.closed)
             self.assertEqual(download.call_count, 2)
@@ -122,8 +143,8 @@ class OidcBuilderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             with patch.object(builder, 'SOURCE_MAX_BYTES', len(data) - 1), \
-                    patch.object(builder.urllib.request, 'urlopen', return_value=io.BytesIO(data)) as download, \
-                    patch.object(builder.time, 'sleep') as sleep:
+                    patch.object(urllib.request, 'urlopen', return_value=io.BytesIO(data)) as download, \
+                    patch.object(time, 'sleep') as sleep:
                 with self.assertRaisesRegex(ValueError, 'checksum or size differs'):
                     builder.extract(pin, root / 'unpacked', root)
             download.assert_called_once_with(pin['url'], timeout=60)
@@ -135,8 +156,8 @@ class OidcBuilderTest(unittest.TestCase):
             root = Path(temporary)
             rejected = b'upstream response is not the pinned archive\n'
             pin = {'url': 'https://example.invalid/source.tar.gz', 'sha256': '0' * 64}
-            with patch.object(builder.urllib.request, 'urlopen', return_value=io.BytesIO(rejected)) as download, \
-                    patch.object(builder.time, 'sleep') as sleep:
+            with patch.object(urllib.request, 'urlopen', return_value=io.BytesIO(rejected)) as download, \
+                    patch.object(time, 'sleep') as sleep:
                 with self.assertRaises(ValueError) as error:
                     builder.extract(pin, root / 'unpacked', root)
             download.assert_called_once_with(pin['url'], timeout=60)
@@ -154,7 +175,7 @@ class OidcBuilderTest(unittest.TestCase):
             rejected = b'invalid cached archive\n'
             archive.write_bytes(rejected)
             pin = {'url': 'https://example.invalid/source.tar.gz', 'sha256': '0' * 64}
-            with patch.object(builder.urllib.request, 'urlopen') as download:
+            with patch.object(urllib.request, 'urlopen') as download:
                 with self.assertRaises(ValueError) as error:
                     builder.extract(pin, root / 'unpacked', root)
             self.assertIn('cache', str(error.exception))

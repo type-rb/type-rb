@@ -10,9 +10,9 @@ import subprocess
 import tarfile
 import tempfile
 import time
-import urllib.request
 
 from network_artifacts import embed_identity, target_name, verify
+from source_download import download_source
 
 OPTIONS = ['-DLIBDEFLATE_BUILD_SHARED_LIB=OFF', '-DLIBDEFLATE_BUILD_GZIP=OFF',
            '-DLIBDEFLATE_BUILD_TESTS=OFF', '-DLIBDEFLATE_INSTALL=OFF',
@@ -43,8 +43,7 @@ def main():
             raise ValueError('oversized source archive')
         data = archive.read_bytes()
     else:
-        with urllib.request.urlopen(pin['url'], timeout=60) as response:
-            data = response.read(8 * 1024 * 1024 + 1)
+        data = download_source(pin['url'], 8 * 1024 * 1024)
     if len(data) > 8 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != pin['sha256']:
         raise ValueError('source archive checksum or size differs')
     if not archive.exists():

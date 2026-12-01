@@ -5,8 +5,14 @@ import { QbeOutput, qbe_output_line } from backend/qbe/output
 # bytes without arithmetic: an invalid suffix still takes priority over range.
 # The output slot is written only on success; every read respects String length.
 def emit_integer_parse_runtime(mut output: QbeOutput)
-	qbe_output_line(output, "\ndata $trbn_invalid_integer_error = { b \"panic: invalid Integer\", b 10 }\n\nfunction l $trbn_parse_integer(l %string, l %output) {\n@start\n %length_address =l add %string, 8\n %length =l loadl %length_address\n %empty =w ceql %length, 0\n jnz %empty, @invalid, @first")
-	qbe_output_line(output, "\n@first\n %data =l add %string, 24\n %first =w loadub %data\n %plus =w ceqw %first, 43\n %minus =w ceqw %first, 45\n %signed =w or %plus, %minus\n %begin =l extuw %signed\n %sign_only =w ceql %begin, %length\n jnz %sign_only, @invalid, @parse")
+	qbe_output_line(output, "\ndata $trbn_invalid_integer_error = { b \"panic: invalid Integer\", b 10 }\n\nfunction l $trbn_parse_integer(l %string, l %output) {\n@start\n %length_address =l add %string, 8\n %length =l loadl %length_address")
+	emit_integer_parse_digits(output, " %data =l add %string, 24\n")
+end
+
+# Use the same checked decimal loop for complete Strings and bounded byte spans.
+def emit_integer_parse_digits(mut output: QbeOutput, data_setup: String)
+	qbe_output_line(output, "\n %empty =w ceql %length, 0\n jnz %empty, @invalid, @first")
+	qbe_output_line(output, "\n@first\n" + data_setup + " %first =w loadub %data\n %plus =w ceqw %first, 43\n %minus =w ceqw %first, 45\n %signed =w or %plus, %minus\n %begin =l extuw %signed\n %sign_only =w ceql %begin, %length\n jnz %sign_only, @invalid, @parse")
 	qbe_output_line(output, "\n@parse\n %index =l phi @first %begin, @next %next_index\n %accumulator =l phi @first 0, @next %next_accumulator\n %done =w ceql %index, %length\n jnz %done, @sign, @digit")
 	qbe_output_line(output, "\n@digit\n %address =l add %data, %index\n %character =w loadub %address\n %digit_word =w sub %character, 48\n %valid =w cultw %digit_word, 10\n jnz %valid, @accumulate, @invalid")
 	# The entering magnitude is at most 2^53-1, so multiplying by ten
@@ -84,5 +90,12 @@ end
 def emit_number_parsing_runtime(mut output: QbeOutput)
 	emit_integer_parse_runtime(output)
 	emit_float_parse_runtime(output)
-	qbe_output_line(output, "\nfunction l $trbn_string_integer_status(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_integer(l %string, l %output)\n ret %status\n}\nfunction l $trbn_string_to_integer(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_integer(l %string, l %output)\n %status_nonzero =w cnel %status, 0\n jnz %status_nonzero, @failure, @success\n@success\n %result =l loadl %output\n ret %result\n@failure\n %invalid =w ceql %status, 1\n jnz %invalid, @invalid, @range\n@invalid\n call $trbn_fail(l $trbn_invalid_integer_error, l 23)\n hlt\n@range\n call $trbn_fail(l $trbn_integer_range_error, l 45)\n hlt\n}\n\nfunction d $trbn_string_to_float(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_float(l %string, l %output)\n %status_nonzero =w cnel %status, 0\n jnz %status_nonzero, @failure, @success\n@success\n %result =d loadd %output\n ret %result\n@failure\n %invalid =w ceql %status, 1\n jnz %invalid, @invalid, @range\n@invalid\n call $trbn_fail(l $trbn_invalid_float_error, l 21)\n hlt\n@range\n call $trbn_fail(l $trbn_float_range_error, l 43)\n hlt\n}\n")
+	qbe_output_line(output, "\nfunction l $trbn_string_integer_status(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_integer(l %string, l %output)\n ret %status\n}\nfunction l $trbn_string_to_integer(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_integer(l %string, l %output)\n")
+	emit_checked_parse_result(output)
+	qbe_output_line(output, "\n\nfunction d $trbn_string_to_float(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_float(l %string, l %output)\n %status_nonzero =w cnel %status, 0\n jnz %status_nonzero, @failure, @success\n@success\n %result =d loadd %output\n ret %result\n@failure\n %invalid =w ceql %status, 1\n jnz %invalid, @invalid, @range\n@invalid\n call $trbn_fail(l $trbn_invalid_float_error, l 21)\n hlt\n@range\n call $trbn_fail(l $trbn_float_range_error, l 43)\n hlt\n}\n")
+end
+
+# Check the parse status after each caller has supplied its bounded input.
+def emit_checked_parse_result(mut output: QbeOutput)
+	qbe_output_line(output, " %status_nonzero =w cnel %status, 0\n jnz %status_nonzero, @failure, @success\n@success\n %result =l loadl %output\n ret %result\n@failure\n %invalid =w ceql %status, 1\n jnz %invalid, @invalid, @range\n@invalid\n call $trbn_fail(l $trbn_invalid_integer_error, l 23)\n hlt\n@range\n call $trbn_fail(l $trbn_integer_range_error, l 45)\n hlt\n}")
 end
