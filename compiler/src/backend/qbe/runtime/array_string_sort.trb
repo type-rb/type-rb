@@ -12,8 +12,8 @@ def emit_array_string_sort_runtime(mut output: QbeOutput, deadlines: Boolean)
 		qbe_output_line(output, " jmp @length\n")
 	end
 
-	# Use a fixed 257-bucket histogram only for larger mixed-order inputs.
-	qbe_output_line(output, "@length\n %length_slot =l add %array, 8\n %length =l loadl %length_slot\n %large =w cugel %length, 64\n jnz %large, @input, @decline\n@input\n %data_slot =l add %array, 24\n %data =l loadl %data_slot\n jmp @inspect\n@inspect\n %item =l phi @input 0, @accepted %next_item\n %width =l phi @input 0, @accepted %maximum\n %finished =w ceql %item, %length\n jnz %finished, @reserve, @key\n@key\n %item_offset =l shl %item, 3\n %item_slot =l add %data, %item_offset\n %key =l loadl %item_slot\n %key_size_slot =l add %key, 8\n %key_size =l loadl %key_size_slot\n %long =w cugtl %key_size, 16\n jnz %long, @decline, @width\n@width\n %wider =w cugtl %key_size, %width\n jnz %wider, @wider, @keep\n@wider\n jmp @accepted\n@keep\n jmp @accepted\n")
+	# Amortize the 257-bucket histogram across at least 128 elements and bound the sort to eight byte passes.
+	qbe_output_line(output, "@length\n %length_slot =l add %array, 8\n %length =l loadl %length_slot\n %large =w cugel %length, 128\n jnz %large, @input, @decline\n@input\n %data_slot =l add %array, 24\n %data =l loadl %data_slot\n jmp @inspect\n@inspect\n %item =l phi @input 0, @accepted %next_item\n %width =l phi @input 0, @accepted %maximum\n %finished =w ceql %item, %length\n jnz %finished, @reserve, @key\n@key\n %item_offset =l shl %item, 3\n %item_slot =l add %data, %item_offset\n %key =l loadl %item_slot\n %key_size_slot =l add %key, 8\n %key_size =l loadl %key_size_slot\n %long =w cugtl %key_size, 8\n jnz %long, @decline, @width\n@width\n %wider =w cugtl %key_size, %width\n jnz %wider, @wider, @keep\n@wider\n jmp @accepted\n@keep\n jmp @accepted\n")
 	qbe_output_line(output, "@accepted\n %maximum =l phi @wider %key_size, @keep %width\n %next_item =l add %item, 1\n jmp @inspect\n")
 
 	# Decline before the first write if temporary storage is unavailable. Verified Array lengths fit in a pointer-sized slot count.

@@ -29,9 +29,9 @@ def verify_order(keys: Array<String>, size: Integer): Boolean
 end
 
 def main()
-	keys := ["", "a", "a\u0000", "aA", "aa", "abcdefghijklmnop", "é", "😀"]
-	puts(verify_order(keys, 63))
-	puts(verify_order(keys, 64))
-	puts(verify_order(keys, 129))
-	puts(verify_order(["", "a", "a\u0000", "aA", "aa", "abcdefghijklmnopq", "é", "😀"], 129))
+	keys := ["", "a", "a\u0000", "aA", "aa", "abcdefgh", "é", "😀"]
+	puts(verify_order(keys, 127))
+	puts(verify_order(keys, 128))
+	puts(verify_order(keys, 257))
+	puts(verify_order(["", "a", "a\u0000", "aA", "aa", "abcdefghi", "é", "😀"], 257))
 end
