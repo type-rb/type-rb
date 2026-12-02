@@ -16,7 +16,7 @@ import { load_string } from support/storage
 import trb/std/process
 import { compiler_main as core_main, compiler_file_exists, compiler_read_source, load_configured_project, load_file_root, check, emit_qbe } from compiler
 import { compiler_source_slice } from frontend/syntax/lexer
-import { parse_project_config, project_config_declared_mode } from project/config
+import { parse_project_config, project_config_declared_mode, project_default_go_version } from project/config
 import { path_directory, path_basename, path_join, path_normalize, string_ends_with, string_starts_with, string_without_suffix } from support/path
 import { native_cli_env, native_cli_cwd, native_cli_program, native_cli_tty, native_cli_write, native_cli_mkdir, native_cli_remove, native_cli_temp, native_cli_tempdir, native_cli_execute, native_cli_signals, native_cli_package_signals, native_cli_interrupt, native_cli_target, native_cli_emit, native_cli_tempfile, native_cli_rename, native_cli_save, native_cli_chmod } from host
 import { repl_run } from repl/session
@@ -434,7 +434,7 @@ def native_cli_main(): Integer
 	mut output_root := path_directory(source)
 	mut source_output := "build"
 	mut go_module := "example.invalid/trb-program"
-	mut go_version := "1.27"
+	mut go_version := project_default_go_version()
 	if config != ""
 		project := parse_project_config(compiler_read_source(config))
 		if project.error != ""

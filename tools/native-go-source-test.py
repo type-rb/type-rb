@@ -8,6 +8,7 @@ import tempfile
 
 
 native = Path(sys.argv[1]).resolve()
+default_go_version = (Path(__file__).resolve().parents[1] / ".go-version").read_text().strip()
 
 
 def run(command, cwd, *, check=True):
@@ -50,11 +51,18 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     assert run([native, "run"], project).stdout == "42\n"
     run([native, "build"], project)
     generated_module = project / "build" / "trb"
-    assert "example.com/source-check" in (generated_module / "go.mod").read_text()
+    module_text = (generated_module / "go.mod").read_text()
+    assert "example.com/source-check" in module_text
+    assert "go 1.27" in module_text.splitlines(), module_text
     assert run(["go", "run", "."], generated_module).stdout == "42\n"
     extra = project / "build" / "keep.txt"
     extra.write_text("unrelated output")
+    config_path = project / "trbconfig.jsonc"
+    config = json.loads(config_path.read_text())
+    del config["go"]["version"]
+    config_path.write_text(json.dumps(config))
     run([native, "build"], project)
+    assert f"go {default_go_version}" in (generated_module / "go.mod").read_text().splitlines()
     assert extra.read_text() == "unrelated output"
     assert run(["go", "run", "."], generated_module).stdout == "42\n"
 
@@ -123,6 +131,8 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     standalone.write_text('def main()\n    puts("日本語")\n    puts(true)\nend\n')
     result = run([native, "run", "--mode", "go", standalone], root)
     assert result.stdout == "日本語\ntrue\n", result
+    run([native, "build", "--mode", "go", standalone], root)
+    assert f"go {default_go_version}" in (root / "build/trb/go.mod").read_text().splitlines()
 
     standalone_debug = root / "standalone debug"
     run([native, "build", "--mode", "go", "--compile", "--debug",
