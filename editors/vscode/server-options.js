@@ -58,7 +58,7 @@ function resolveStandaloneDebugBuildOptions(settings, workspaceRoot, outfile) {
 	}
 	return {
 		command,
-		args: ["build", "--compile", "--debug", "--outfile", outfile, file]
+		args: ["build", "--mode", "go", "--compile", "--debug", "--outfile", outfile, file]
 	};
 }
 

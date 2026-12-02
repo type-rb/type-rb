@@ -1,3 +1,4 @@
+import { record_debug_return } from frontend/checking/body/source_debug
 import { checked_category_value } from frontend/types/value_categories
 import { mir_state_enabled_slot, mir_state_function_slot, mir_state_return_value_slot, nullable_state_head_slot } from state/local_slots
 import { control_syntax_case, control_syntax_if, control_syntax_ternary, loop_transfer_none } from state/control_kinds
@@ -387,6 +388,7 @@ def check_transfer_value(mut state: CompilerState, mut position: Array<Integer>,
 		if result_type != "Void"
 			diagnostic(state, "TRBN4004", line, "return value is required")
 		elsif mir_control_active(locals)
+			record_debug_return(state, locals, line)
 			mir_control_return(state, locals, -1)
 			locals.mir_state[mir_state_return_value_slot()] = -2
 		end
@@ -398,6 +400,7 @@ def check_transfer_value(mut state: CompilerState, mut position: Array<Integer>,
 			operand := checked_mir_value(value)
 			if operand >= 0
 				locals.mir_state[mir_state_return_value_slot()] = operand
+				record_debug_return(state, locals, line)
 				mir_control_return(state, locals, operand)
 			else
 				scalar_mir_disable(locals)

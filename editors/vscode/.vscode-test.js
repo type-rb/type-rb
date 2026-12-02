@@ -3,7 +3,7 @@
 const { defineConfig } = require("@vscode/test-cli");
 
 const common = {
-	files: "test/integration/**/*.test.js",
+	files: "test/integration/extension-host.test.js",
 	workspaceFolder: "test/fixtures/standalone",
 	extensionDevelopmentPath: ".",
 	mocha: {
@@ -21,4 +21,11 @@ const common = {
 module.exports = defineConfig([
 	{ ...common, label: "stable", version: "stable" },
 	{ ...common, label: "insiders", version: "insiders" },
+	{
+		...common,
+		label: "native-go-debug",
+		version: "stable",
+		files: "test/integration/native-go-debug.test.js",
+		workspaceFolder: "test/fixtures/go-debug",
+	},
 ]);
