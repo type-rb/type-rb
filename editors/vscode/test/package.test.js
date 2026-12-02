@@ -117,6 +117,8 @@ test("builds a standalone Go debug executable at the session-private path", () =
 			command: path.resolve("/workspace/bin/trb"),
 			args: [
 				"build",
+				"--mode",
+				"go",
 				"--compile",
 				"--debug",
 				"--outfile",

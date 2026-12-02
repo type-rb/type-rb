@@ -151,6 +151,14 @@ def exercise(executable, configured):
                 document, version=1, languageId="trb", text=INVALID)})
             errors = client.diagnostics(main.as_uri(), 1)
             assert errors and errors[0]["range"]["start"]["line"] == 4, errors
+            assert caps["codeLensProvider"].get("resolveProvider", False) is False
+            lenses = client.request("textDocument/codeLens", {"textDocument": document}, 60)
+            assert lenses == [{"range": {"start": {"line": 2, "character": 4},
+                                         "end": {"line": 2, "character": 8}},
+                               "command": {"command": "typerb.runProject", "title": "▶ Run",
+                                           "arguments": [main.as_uri()]}}], lenses
+            assert client.request("textDocument/codeLens", {
+                "textDocument": {"uri": helper.as_uri()}}, 61) == []
             change = {"text": VALID}
             if caps["textDocumentSync"]["change"] == 2:
                 # The emoji preceding the edited operand occupies two UTF-16 code units.
@@ -190,6 +198,12 @@ def exercise(executable, configured):
             helper.write_text(authored)
             client.send("workspace/didChangeWatchedFiles", watched)
             client.diagnostics(main.as_uri(), 2, nonempty=False)
+            for version, declaration in enumerate(
+                    ["def main(input: String)", "def main<T>()", "def main(): String"], start=3):
+                client.send("textDocument/didChange", {
+                    "textDocument": dict(document, version=version),
+                    "contentChanges": [{"text": declaration + "\n    return \"x\"\nend\n"}]})
+                assert client.request("textDocument/codeLens", {"textDocument": document}, 80 + version) == []
             client.send("textDocument/didClose", {"textDocument": document})
             client.request("shutdown", None, 3)
             client.send("exit", None)
