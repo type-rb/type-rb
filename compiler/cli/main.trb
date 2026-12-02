@@ -1,3 +1,4 @@
+import { cli_script_command } from script_command
 import { source_debug_info } from state/callable_state
 import { emit_go_source } from go_source
 import { cli_lsp_command } from lsp/server
@@ -84,6 +85,7 @@ record CliOptions
 	source: Array<String>
 	config: Array<String>
 	mode: Array<String>
+	runtime: Array<String>
 	output: Array<String>
 	compile: Array<Integer>
 	debug: Array<Integer>
@@ -127,8 +129,8 @@ def cli_usage(): Integer
 	puts("  " + tool + " repl                   Start a stateful REPL")
 	puts("  " + tool + " web client             Generate a typed browser client from endpoint contracts")
 	puts("  " + tool + " web openapi            Generate OpenAPI 3.1 from endpoint contracts")
-	puts("Options: --mode trb|go, --config PATH, --outfile PATH, --stdout")
-	puts("Mode go supports scalar projects. Mode trb builds native executables.")
+	puts("Options: --mode trb|go|ruby|typescript, --runtime node|bun, --config PATH, --outfile PATH, --stdout")
+	puts("Mode trb builds native executables. Go, Ruby and TypeScript emit source.")
 	return 0
 end
 
@@ -146,7 +148,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		separator += 1
 	end
 	if has_inline
-		if !cli_any(cli_any(cli_any(argument == "--mode", argument == "--config"), argument == "--outfile"), cli_any(argument == "--frozen", argument == "--offline"))
+		if !cli_any(cli_any(cli_any(argument == "--mode", argument == "--config"), cli_any(argument == "--outfile", argument == "--runtime")), cli_any(argument == "--frozen", argument == "--offline"))
 			options.error[0] = "unexpected option value for " + argument
 			return
 		end
@@ -196,7 +198,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		options.command[0] = "version"
 		return
 	end
-	if cli_any(cli_any(argument == "--mode", argument == "--config"), argument == "--outfile")
+	if cli_any(cli_any(argument == "--mode", argument == "--config"), cli_any(argument == "--outfile", argument == "--runtime"))
 		mut value := inline_value
 		if !has_inline
 			if index[0] >= arguments.size()
@@ -212,6 +214,9 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		end
 		if argument == "--mode"
 			options.mode[0] = value
+		end
+		if argument == "--runtime"
+			options.runtime[0] = value
 		end
 		if argument == "--config"
 			options.config[0] = value
@@ -251,7 +256,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 end
 
 def cli_parse(arguments: Array<String>): CliOptions
-	mut options := CliOptions.new(command: [""], source: [""], config: [""], mode: [""], output: [""], compile: [0], debug: [0], stdout: [0], frozen: [-1], offline: [-1], arguments: [], error: [""])
+	mut options := CliOptions.new(command: [""], source: [""], config: [""], mode: [""], runtime: [""], output: [""], compile: [0], debug: [0], stdout: [0], frozen: [-1], offline: [-1], arguments: [], error: [""])
 	mut index := [0]
 	while index[0] < arguments.size()
 		cli_parse_argument(options, arguments, index)
@@ -434,6 +439,7 @@ def native_cli_main(): Integer
 	mut output_root := path_directory(source)
 	mut source_output := "build"
 	mut go_module := "example.invalid/trb-program"
+	mut runtime := "node"
 	mut go_version := project_default_go_version()
 	if config != ""
 		project := parse_project_config(compiler_read_source(config))
@@ -443,6 +449,7 @@ def native_cli_main(): Integer
 		if project.mode != ""
 			mode = project.mode
 		end
+		runtime = project.typescript_runtime
 		project_name = project.name
 		if project.mode == "go"
 			go_module = project.go_config.module_name
@@ -457,6 +464,21 @@ def native_cli_main(): Integer
 			return cli_error("--mode cannot override a project configuration")
 		end
 		mode = options.mode[0]
+	end
+	if command == "run" && config == "" && !string_ends_with(source, ".trb")
+		return cli_error("run requires FILE.trb when trbconfig.jsonc is unavailable")
+	end
+	if options.runtime[0] != ""
+		if config != ""
+			return cli_error("--mode and --runtime are available only when trbconfig.jsonc is unavailable")
+		end
+		if command != "run" || mode != "typescript" || (options.runtime[0] != "node" && options.runtime[0] != "bun")
+			return cli_error("--runtime requires a standalone TypeScript run with node or bun")
+		end
+		runtime = options.runtime[0]
+	end
+	if mode == "ruby"
+		runtime = "ruby"
 	end
 	if !project_config_declared_mode(mode)
 		return cli_error("mode must be go, ruby, typescript, or trb")
@@ -504,6 +526,9 @@ def native_cli_main(): Integer
 		if command == "run" || command == "build"
 			return cli_go_command(source, command, options, output_root, source_output, project_name, go_module, go_version)
 		end
+	end
+	if (mode == "ruby" || mode == "typescript") && (command == "build" || command == "run")
+		return cli_script_command(source, command, options, output_root, source_output, mode, runtime)
 	end
 	# Every declared mode can use the shared frontend.
 	if cli_both(mode != "trb", command != "check")

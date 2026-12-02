@@ -52,6 +52,7 @@ record ProjectConfig
 	orm_options: String
 	package_management: String
 	go_config: ProjectGoConfig
+	typescript_runtime: String
 	packages: Array<ProjectPackageRequirement>
 	local_packages: Array<ProjectLocalPackage>
 	error: String
@@ -870,6 +871,9 @@ def parse_project_config(source: String): ProjectConfig
 	if error[0] == "" && typescript_runtime != "" && typescript_runtime != "browser" && typescript_runtime != "bun" && typescript_runtime != "node"
 		project_json_set_error(error, error_line, "typescript.runtime must be browser, bun, or node", 1)
 	end
+	if typescript_runtime == ""
+		typescript_runtime = "node"
+	end
 	return ProjectConfig.new(
 		name: name,
 		version: version,
@@ -881,6 +885,7 @@ def parse_project_config(source: String): ProjectConfig
 		orm_options: orm_options,
 		package_management: package_management,
 		go_config: go_config,
+		typescript_runtime: typescript_runtime,
 		packages: packages,
 		local_packages: local_packages,
 		error: error[0],
