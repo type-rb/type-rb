@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+from source_test_values import probe_structures, probe_value_assertions, value_fixtures
+
 native = Path(sys.argv[1]).resolve()
 fixtures = Path(__file__).resolve().parents[1] / "fixtures/projects/test-positional-duplicate-names/app"
 reference = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
@@ -83,6 +85,12 @@ with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
                         src / "second_test.trb", 5, 3, "expected 1 to equal 2"), error
                 if reference:
                     assert rows == events(reference, project, args, status)
+            probe_value_assertions(native, project)
+            probe_structures(native, project)
+            observed = value_fixtures(native, fixtures.parents[1], root / runtime / "native", config)
+            if reference:
+                expected = value_fixtures(reference, fixtures.parents[1], root / runtime / "reference", config)
+                assert observed == expected
             assert "missing_test.trb" in run([native, "test", "src/missing_test.trb"], project, 1).stderr
             assert runtime in run([native, "run"], project, 1, dict(os.environ, PATH=str(root / "empty"))).stderr
             # Exercise a tool that starts and then fails, including child status
@@ -121,6 +129,41 @@ with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
             assert run([native, "run"], project).stdout == "β\n42\n"
             if reference:
                 assert run([reference, "run"], project).stdout == "β\n42\n"
+        (src / "catalog.trb").write_text("""import trb/std/result
+
+def lookup(stock: Hash<String, Integer>, name: String): Result<Integer, String>
+    if stock.key?(name)
+        return Result<Integer, String>::Ok(stock[name])
+    end
+    return Result<Integer, String>::Err("missing " + name)
+end
+
+def label(stock: Hash<String, Integer>, name: String): Result<String, String>
+    count := try lookup(stock, name)
+    return Result<String, String>::Ok(name + "=" + count.to_s())
+end
+""")
+        main.write_text("""import { label } from catalog
+import trb/std/result
+def main()
+    mut stock := {"rice" => 40}
+    stock["rice"] = stock["rice"] + 2
+    ["rice", "tea"].each do |name|
+        case label(stock, name)
+        when Result::Ok(text)
+            puts(text)
+        when Result::Err(problem)
+            puts(problem)
+        end
+    end
+end
+""")
+        run([native, "build"], project)
+        if mode == "typescript":
+            run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+        if runtime != "browser":
+            for compiler in [native] + ([reference] if reference else []):
+                assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
         original = entry.read_bytes()
         main.write_text("def main()\n puts(missing)\nend\n")
         failure = run([native, "build"], project, 1)
