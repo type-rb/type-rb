@@ -1,7 +1,9 @@
 name: Weekly language comparison
 
 on:
-
+  schedule:
+    # Sunday 05:23 JST. This comparison never delays daily publication.
+    - cron: '23 20 * * 6'
   workflow_dispatch:
     inputs:
       force:
@@ -28,7 +30,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
           fetch-depth: 0
 
       - name: Restore the last measured state

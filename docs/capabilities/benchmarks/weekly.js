@@ -40,7 +40,7 @@ async function main() {
   if (snapshot) {
     $('status').append(node('strong', `Measured ${new Date(snapshot.at).toLocaleString()}`), node('div', `${snapshot.revision.slice(0, 8)} · ${state.pendingChanges ? 'New performance changes await the next weekly run.' : 'No unmeasured performance changes at the last update.'}`));
     $('context').textContent = `${snapshot.platform} · 1 logical CPU · ${snapshot.samples} fresh-process samples · Native and all other languages measured together.`;
-    if (/^https:\/\/github\.com\/type-rb\/type-rb-native\/actions\/runs\/\d+$/.test(snapshot.runUrl)) {
+    if (/^https:\/\/github\.com\/type-rb\/type-rb(?:-native)?\/actions\/runs\/\d+$/.test(snapshot.runUrl)) {
       const anchor = node('a', 'Measurement and raw evidence ↗'); anchor.href = snapshot.runUrl; $('evidence').append(anchor);
     }
     for (const [role, identity] of Object.entries(snapshot.roles)) $('identities').append(node('li', `${labels[role]}: ${identity.version ?? identity.revision}`));

@@ -445,7 +445,7 @@ File-root and configured-project loading preserve explicit declaration
 ownership and load only the supported closure. Internal indexes accelerate
 lookup without becoming public collections or package APIs. Portable process
 and math roots remain a bounded integration, not a general package manager.
-The [capability map](https://type-rb.github.io/type-rb-native/) records exact
+The [capability map](https://type-rb.github.io/capabilities/) records exact
 coverage; [historical architecture checkpoints](https://github.com/type-rb/type-rb-native/blob/7726ff18e9230cd149e9f0c317577f6429f907fc/docs/gate-reference.md#architecture-checkpoint-history)
 retain the original experiment-to-decision mapping and seed provenance.
 

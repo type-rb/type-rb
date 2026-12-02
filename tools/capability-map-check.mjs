@@ -48,7 +48,7 @@ for (const area of catalog.areas) {
     if (item.status === 'verified' && !item.evidence) {
       failures.push(`verified capability requires public evidence: ${item.title}`);
     }
-    if (item.evidence && !item.evidence.url.startsWith('https://github.com/type-rb/type-rb-native/')) {
+    if (item.evidence && !item.evidence.url.startsWith('https://github.com/type-rb/type-rb/')) {
       failures.push(`non-public evidence URL: ${item.title}`);
     }
     if (item.evidence) {

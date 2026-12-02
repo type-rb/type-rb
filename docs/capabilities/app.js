@@ -227,7 +227,7 @@ const render = () => {
   renderAreas();
 };
 
-document.querySelector('#snapshot-date').textContent = `Catalog snapshot · ${catalog.updatedAt}`;
+document.querySelector('#snapshot-date').textContent = `Capability catalog reviewed · ${catalog.updatedAt}`;
 renderOrdinaryLanguage();
 document.querySelector('#search').addEventListener('input', (event) => {
   state.query = event.target.value;

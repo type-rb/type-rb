@@ -13,7 +13,11 @@ const staticDocumentationTools = new Set([
   'tools/evidence_bundle.py',
   'tools/evidence_bundle_test.py',
   '.github/workflows/documentation.yml',
-  '.github/workflows/capability-map-pages.yml',
+  '.github/workflows/pages.yml',
+  'tools/benchmark-pages/check.py',
+  'tools/benchmark-pages/publish.py',
+  'tools/benchmark-pages/stage.py',
+  'tools/benchmark-pages/test_publish.py',
 ]);
 const documentation = path => staticDocumentationTools.has(path) || path.endsWith('.md') ||
   ['.agents/', '.github/ISSUE_TEMPLATE/', 'docs/', 'results/'].some(prefix => path.startsWith(prefix));

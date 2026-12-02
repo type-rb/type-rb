@@ -72,7 +72,7 @@ static operations use ambient paths. Opened/anchored directory capabilities and
 cooperative locking remain separate coverage work.
 
 The backend uses the platform C runtime for descriptor and directory operations;
-it adds no separate filesystem library. See the [dependency register](https://type-rb.github.io/type-rb-native/dependencies/).
+it adds no separate filesystem library. See the [dependency register](https://type-rb.github.io/dependencies/).
 
 ## Validation boundary
 

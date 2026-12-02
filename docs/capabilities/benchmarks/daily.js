@@ -1,5 +1,5 @@
 import { metrics, comparisons, value, valid, change, assessment, areaSummary, familyCoverage } from './daily-model.mjs';
-import { ordinaryLanguage } from '../ordinary-language.js';
+import { ordinaryLanguage } from '../capabilities/ordinary-language.js';
 const $ = id => document.getElementById(id);
 const node = (tag, text, className) => {
   const element = document.createElement(tag);
@@ -9,7 +9,7 @@ const node = (tag, text, className) => {
 };
 const link = (label, url) => {
   const anchor = node('a', label);
-  if (typeof url === 'string' && /^https:\/\/github\.com\/type-rb\/type-rb-native\/actions\/runs\/\d+$/.test(url)) anchor.href = url;
+  if (typeof url === 'string' && /^https:\/\/github\.com\/type-rb\/type-rb(?:-native)?\/actions\/runs\/\d+$/.test(url)) anchor.href = url;
   return anchor;
 };
 const format = (number, metric) => !valid(number) ? 'Unavailable' : metric.unit === 'bytes' ?
@@ -106,7 +106,7 @@ function renderAreas(snapshot, metric) {
     const family = area.family && familyCoverage(ordinaryLanguage, area.family);
     if (family) {
       const anchor = node('a', `${family.differing} of ${family.probes} probes differ`);
-      anchor.href = `../?family=${encodeURIComponent(area.family)}#ordinary-language`;
+      anchor.href = `../capabilities/?family=${encodeURIComponent(area.family)}#ordinary-language`;
       coverage.append(anchor);
       if (family.pending) coverage.append(node('small', `${family.pending} uncovered contracts`));
     } else coverage.textContent = '—';
