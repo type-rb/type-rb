@@ -75,12 +75,9 @@ def restore_tier(tier, path):
         artifact_failure = error
         current = state.empty()
     if not current["latest"] or len(current["history"]) < 60:
-        try:
-            current = retain_history(current, published(tier))
-        except (OSError, ValueError, KeyError, TypeError):
-            if not current["latest"]:
-                raise
-            current["publicationWarning"] = "Earlier published history could not be retrieved."
+        # A short artifact can depend on history retained only on the site.
+        # Abort this deployment if that history is temporarily unavailable.
+        current = retain_history(current, published(tier))
     if artifact_failure:
         if not current["latest"]:
             raise artifact_failure

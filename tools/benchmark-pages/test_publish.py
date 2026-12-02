@@ -50,3 +50,15 @@ class PublicationTests(unittest.TestCase):
             run["event"] = "pull_request"
             with self.assertRaises(ValueError):
                 publish.latest_attempt("weekly", "type-rb/type-rb")
+
+    def test_short_artifact_cannot_replace_unavailable_public_history(self):
+        revision = "a" * 40
+        roles = {role: {"revision": revision} for role in ("native", "previous", "baseline", "typerb-go")}
+        latest = {**snapshot("2026-02-01", 2), "revision": revision, "roles": roles,
+                  "rows": [{"case": "example", "role": role, "status": "timeout"} for role in roles]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "daily.json"
+            publish.state.write(path, {**publish.state.empty(), "latest": latest, "history": [latest]})
+            with patch.object(publish.state, "restore"), patch.object(publish, "published", side_effect=OSError("unavailable")):
+                with self.assertRaisesRegex(OSError, "unavailable"):
+                    publish.restore_tier("daily", path)
