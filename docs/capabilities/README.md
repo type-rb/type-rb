@@ -75,5 +75,4 @@ node tools/benchmark-pages-data.mjs --check
 node tools/benchmark-pages-check.mjs
 ```
 
-For local review, serve `docs/capabilities` with any static HTTP server. The
-site has no package-manager or build dependency.
+The [Native capability map](https://type-rb.github.io/capabilities/), [benchmarks](https://type-rb.github.io/benchmarks/) and [dependency register](https://type-rb.github.io/dependencies/) share the official site. The Pages workflow stages these views alongside the generated documentation and restores the latest measurements.

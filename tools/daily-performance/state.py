@@ -277,7 +277,8 @@ def main():
         if trigger and os.environ.get("TRIGGER_CONCLUSION") in ("failure", "cancelled", "timed_out"):
             run_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{trigger}"
             if (state.get("attempt") or {}).get("runUrl") != run_url or (state.get("attempt") or {}).get("status") == "running":
-                state["attempt"] = {"status": "infrastructure-failure", "revision": git("rev-parse", "HEAD"),
+                state["attempt"] = {"status": "infrastructure-failure",
+                                    "revision": os.environ.get("TRIGGER_HEAD_SHA") or git("rev-parse", "HEAD"),
                                     "at": now(), "runUrl": run_url}
         state["siteRevision"] = git("rev-parse", "HEAD")
         state["pendingChanges"] = not state["latest"] or state["latest"]["fingerprint"] != fingerprint()

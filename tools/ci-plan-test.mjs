@@ -568,12 +568,24 @@ test('main uses the same complete path classifier and Pages PR checks are not du
     assert(!source.includes('  push:'), `${name} must not independently rerun the same main validation`);
     assert(source.includes('  workflow_call:'));
   }
-  const pages = readFileSync(new URL('../.github/workflows/capability-map-pages.yml', import.meta.url), 'utf8');
-  assert(!pages.includes('  pull_request:'));
+  const pages = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+  assert(pages.includes('  pull_request:') && pages.includes('  workflow_run:'));
+  assert(pages.includes("github.event.workflow_run.head_repository.full_name == github.repository"));
   assert(pages.includes('  push:') && pages.includes('  workflow_dispatch:'));
-  assert.equal(classify(['.github/workflows/capability-map-pages.yml'], false).code, false);
+  assert.equal(classify(['.github/workflows/pages.yml'], false).code, false);
   const doc = readFileSync(new URL('../.github/workflows/documentation.yml', import.meta.url), 'utf8');
   for (const command of ['node tools/capability-map-check.mjs', 'node tools/benchmark-pages-data.mjs --check', 'node tools/benchmark-pages-check.mjs']) assert(doc.includes(command));
+});
+
+test('canonical report publication follows the scheduled daily and weekly measurements', () => {
+  const pages = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+  for (const [tier, cron] of [['daily', '23 21 * * *'], ['weekly', '23 20 * * 6']]) {
+    const workflow = readFileSync(new URL(`../.github/workflows/${tier}-performance.yml`, import.meta.url), 'utf8');
+    const name = workflow.match(/^name: (.+)$/m)[1];
+    assert(workflow.includes(`- cron: '${cron}'`) && pages.includes(name));
+    assert(workflow.includes("github.ref == 'refs/heads/main'"));
+    assert(!workflow.includes('ref: main'), 'a delayed run must measure its event commit');
+  }
 });
 
 test('mixed lightweight surfaces require the union and never skip a failed authority', () => {

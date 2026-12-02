@@ -46,6 +46,8 @@ larger applications.
 ## Project
 
 - [TypeRB 1.0 capability map](capabilities.md)
+- [Native implementation coverage](https://type-rb.github.io/capabilities/)
+- [Current performance and trends](https://type-rb.github.io/benchmarks/)
 - [Application workload benchmarks](https://type-rb.github.io/benchmarks/application/)
 - [Current status](status.md)
 - [Roadmap](roadmap.md)
