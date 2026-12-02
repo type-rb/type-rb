@@ -31,9 +31,13 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
 	if owner >= 0 && (m.objects[owner].interface_type || m.objects[owner].superclass >= 0 || m.objects[owner].resource_kind != 0)
 		return ""
 	end
-	if mir_record_id(m, id) >= 0 || owner >= 0 || mir_enum_id(m, id) >= 0
+	enum_owner := mir_enum_id(m, id)
+	if mir_record_id(m, id) >= 0 || owner >= 0 || enum_owner >= 0
 		if !layouts.include?(id)
 			layouts.push(id)
+		end
+		if enum_owner >= 0
+			return "Enum" + integer_string(enum_owner)
 		end
 		return "Row" + integer_string(id)
 	end

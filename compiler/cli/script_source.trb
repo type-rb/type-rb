@@ -350,7 +350,7 @@ def emit_script_source(mut state: CompilerState, ruby: Boolean): String
 		id := layouts[index]
 		enum_owner := mir_enum_id(m, id)
 		if enum_owner >= 0
-			layout := script_enum_layout(state, enum_owner, id, layouts)
+			layout := script_enum_layout(state, enum_owner, layouts)
 			if !ruby
 				lines.push(layout)
 			end

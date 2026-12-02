@@ -9,6 +9,15 @@ import { source_operand, source_operands, source_output_error } from source_oper
 import { CompilerState } from state/state
 import { integer_string } from support/literals
 
+# TypeScript narrows a tuple initialized from a constant to one tag. A
+# comparison of two known variants is still a valid Boolean expression.
+def script_enum_tag(value: String, ruby: Boolean): String
+	if ruby
+		return value + "[0]"
+	end
+	return "(" + value + "[0] as number)"
+end
+
 # A present optional has one slot. An enum's first slot is its variant tag,
 # followed by only the fields of that variant, in declaration order.
 def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): String
@@ -42,20 +51,22 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 		end
 		expression = "[" + fields.join(", ") + "]"
 	elsif kind == mir_op_enum_test()
-		expression = a + "[0] == " + integer_string(op.payload)
+		expression = script_enum_tag(a, ruby) + " == " + integer_string(op.payload)
 	elsif kind == mir_op_enum_field()
 		tag := m.enum_fields[op.payload].owner
-		guard := a + "[0] != " + integer_string(tag)
-		load := dest + " = " + a + "[" + integer_string(1 + op.payload - m.enum_variants[tag].field_start) + "]"
+		slot := "[" + integer_string(1 + op.payload - m.enum_variants[tag].field_start) + "]"
 		if ruby
-			return "raise 'enum payload is unavailable' if " + guard + "\n" + load
+			return "raise 'enum payload is unavailable' if " + a + "[0] != " + integer_string(tag) + "\n" + dest + " = " + a + slot
 		end
-		return "if (" + guard + ") throw new Error('enum payload is unavailable');\n" + load
+		variant := "variant" + integer_string(op.result)
+		load := "const " + variant + " = " + a + " as Enum" + integer_string(m.enum_variants[tag].owner) + ";"
+		return load + "\nif (" + variant + "[0] !== " + integer_string(tag) + ") throw new Error('enum payload is unavailable');\n" + dest + " = " + variant + slot
 	elsif kind == mir_op_enum_compare()
-		expression = a + "[0] == " + b + "[0]"
+		mut operator := " == "
 		if op.payload == binary_not_equal()
-			expression = a + "[0] != " + b + "[0]"
+			operator = " != "
 		end
+		expression = script_enum_tag(a, ruby) + operator + b + "[0]"
 	elsif kind == mir_op_hash_new()
 		expression = "new Map()"
 		if ruby
@@ -90,7 +101,7 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 	return dest + " = " + expression
 end
 
-def script_enum_layout(mut state: CompilerState, owner: Integer, id: Integer, mut layouts: Array<Integer>): String
+def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>): String
 	m := state.scalar_mir
 	definition := m.enums[owner]
 	mut variants: Array<String> := []
@@ -112,5 +123,5 @@ def script_enum_layout(mut state: CompilerState, owner: Integer, id: Integer, mu
 		variants.push("[" + slots.join(", ") + "]")
 		tag += 1
 	end
-	return "type Row" + integer_string(id) + " = " + variants.join(" | ") + ";"
+	return "type Enum" + integer_string(owner) + " = " + variants.join(" | ") + ";"
 end

@@ -86,6 +86,7 @@ with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
                 if reference:
                     assert rows == events(reference, project, args, status)
             probe_value_assertions(native, project)
+            enum_tests = (src / "first_test.trb").read_text()
             probe_structures(native, project)
             observed = value_fixtures(native, fixtures.parents[1], root / runtime / "native", config)
             if reference:
@@ -104,12 +105,15 @@ with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
                                'test -s "$1" || exit 2\n/bin/cp "$1" "$GENERATED_TESTS" || exit 2\nprintf "%s" "$1" > "$RECEIPT"\nexit 17\n')
             program.chmod(0o755)
             tool_env = dict(os.environ, PATH=str(tools), RECEIPT=str(receipt), GENERATED_TESTS=str(generated_tests))
-            run([native, "test", "src/first_test.trb"], project, 17, tool_env)
-            assert not Path(receipt.read_text()).parent.exists()
-            if runtime == "ruby":
-                run(["ruby", "-c", generated_tests], project)
-            else:
-                run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", generated_tests], project)
+            selected = src / "first_test.trb"
+            for authored in (selected.read_text(), enum_tests):
+                selected.write_text(authored)
+                run([native, "test", "src/first_test.trb"], project, 17, tool_env)
+                assert not Path(receipt.read_text()).parent.exists()
+                if runtime == "ruby":
+                    run(["ruby", "-c", generated_tests], project)
+                else:
+                    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", generated_tests], project)
 
         assert "supported only for mode go" in run([native, "test", "--compile"], project, 1).stderr
         assert "supported only for mode go" in run([native, "build", "--compile"], project, 1).stderr
