@@ -71,5 +71,6 @@ jobs:
           python3 tools/dependency-pages.py --check
           node tools/benchmark-pages-data.mjs --check
           node tools/benchmark-pages-check.mjs
+          python3 -m unittest discover -s tools/benchmark-pages -p 'test_*.py'
           node --test tools/daily-performance/ui-test.mjs
           python3 -m unittest discover -s tools/daily-performance -p 'test_*.py'

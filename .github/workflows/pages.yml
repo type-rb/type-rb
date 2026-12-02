@@ -16,6 +16,10 @@ on:
       - ".claude/**"
       - "LICENSE"
   workflow_dispatch:
+  workflow_run:
+    workflows: [Daily performance snapshot, Weekly language comparison, Representative performance snapshot]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
@@ -29,10 +33,15 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
           fetch-depth: 2
 
       - name: Check out the exact site generator source
@@ -65,7 +74,7 @@ jobs:
           npm test --prefix .site-generator/tools/site
 
       - name: Verify the published release before deployment
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release view "v$(cat NATIVE_VERSION)" --json isDraft --jq '.isDraft' | grep -x false
@@ -78,8 +87,7 @@ jobs:
           "$RUNNER_TEMP/trb-site" --out dist/site --docs docs --version "$(cat NATIVE_VERSION)" --docs-only
           node .site-generator/tools/site/highlight.mjs dist/site syntaxes/typerb.tmLanguage.json
           cp llms.txt dist/site/llms.txt
-          cp docs/capabilities/styles.css dist/site/styles.css
-          cp -R docs/capabilities/dependencies dist/site/dependencies
+          python3 tools/benchmark-pages/stage.py dist/site
           test -s dist/site/docs/getting-started/index.html
           test -s dist/site/docs/native-cli/index.html
           test -s dist/site/dependencies/index.html
@@ -95,23 +103,12 @@ jobs:
             sha256sum .site-generator/go.mod .site-generator/go.sum "$RUNNER_TEMP/trb-site"
           } > dist/site/site-build.txt
 
-      - name: Include the latest application workload measurement
+      - name: Publish the latest daily, weekly and application measurement data
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          report=dist/site/benchmarks/application
-          mkdir -p "$report"
-          cp docs/capabilities/styles.css dist/site/benchmarks/styles.css
-          cp docs/capabilities/benchmarks/{daily.css,representative.css,representative.js,representative-model.mjs,representative-suite.json} "$report/"
-          cp docs/capabilities/benchmarks/representative.html "$report/index.html"
-          python3 tools/representative-performance/publication.py restore --state "$RUNNER_TEMP/representative-state.json"
-
-          # A cancelled run may have finished before uploading a state artifact.
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/representative-performance.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=1" \
-            --jq '.workflow_runs[] | [.id, .head_sha, .conclusion] | @tsv')
-          IFS=$'\t' read -r TRIGGER_RUN_ID TRIGGER_HEAD_SHA TRIGGER_CONCLUSION <<< "$latest"
-          export TRIGGER_RUN_ID TRIGGER_HEAD_SHA TRIGGER_CONCLUSION
-          python3 tools/representative-performance/publication.py site --state "$RUNNER_TEMP/representative-state.json" --output "$report/representative-state.json"
+          python3 tools/benchmark-pages/publish.py dist/site/benchmarks
+          python3 tools/benchmark-pages/check.py dist/site
 
       - name: Prepare legacy Pages redirects
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -124,7 +121,7 @@ jobs:
           cp dist/site/type-rb/tour/index.html dist/legacy-pages/tour/index.html
 
       - name: Publish the organization Pages branch
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           PAGES_DEPLOY_KEY: ${{ secrets.PAGES_DEPLOY_KEY }}
@@ -163,7 +160,8 @@ jobs:
             echo "Pages content is already current."
             exit 0
           fi
-          git -C "$site_dir" commit -m "Deploy TypeRB website from $GITHUB_SHA"
+          site_revision=$(git rev-parse HEAD)
+          git -C "$site_dir" commit -m "Deploy TypeRB website from $site_revision"
           git -C "$site_dir" push origin HEAD:site
 
       - name: Configure legacy GitHub Pages

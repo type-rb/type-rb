@@ -9,11 +9,11 @@
 <body>
 <header class="site-header"><div class="shell header-inner">
   <a class="brand" href="../"><span class="brand-mark" aria-hidden="true">TR</span><span>TypeRB Native</span><span class="development">Development</span></a>
-  <nav class="site-nav" aria-label="Site navigation"><a href="../">Capabilities</a><a href="./" aria-current="page">Benchmarks</a></nav>
+  <nav class="site-nav" aria-label="Site navigation"><a href="/capabilities/">Capabilities</a><a href="./" aria-current="page">Benchmarks</a></nav>
 </div></header>
 <main class="shell">
-  <div class="daily-header"><h1>Other languages</h1><a href="https://github.com/type-rb/type-rb-native/actions/workflows/weekly-performance.yml">Weekly measurement runs ↗</a></div>
-  <nav class="daily-nav" aria-label="Benchmark views"><a href="./">Current performance</a><a href="representative.html">Application workloads</a><a href="trends.html">Trends</a><a href="weekly.html" aria-current="page">Other languages</a><a href="comparison.html">Detailed comparison</a></nav>
+  <div class="daily-header"><h1>Other languages</h1><a href="https://github.com/type-rb/type-rb/actions/workflows/weekly-performance.yml">Weekly measurement runs ↗</a></div>
+  <nav class="daily-nav" aria-label="Benchmark views"><a href="./">Current performance</a><a href="application/">Application workloads</a><a href="trends.html">Trends</a><a href="weekly.html" aria-current="page">Other languages</a><a href="comparison.html">Detailed comparison</a></nav>
   <div id="status" class="daily-status" role="status">Loading the weekly comparison…</div>
   <p id="context" class="daily-meta"></p>
   <section id="results" aria-label="Weekly comparison results">
@@ -25,7 +25,7 @@
   <details class="method-details"><summary>Measurement details and scope</summary>
     <p>This small-input comparison updates on Sunday around 05:23 JST when performance inputs changed, or on demand. It is independent of daily measurements and PR acceptance. Each weekly run includes current Native on the same host; values from different runs are never divided to produce comparisons.</p>
     <p>The five external implementations are the same registered upstream sources used by the detailed comparison. Program structure and optimization choices contribute to the results. All six implementations share one logical CPU and checked output oracles. One warmup and five retained fresh processes include startup; Java JIT and JVM initialization occur in every process. This is not Java steady-state throughput or a general language ranking. Peak RSS is GNU time maximum RSS, not a process-tree sum.</p>
-    <p>Compiler warnings remain in raw build evidence. Runtime output, stderr, exits and timeouts are checked. Failed observations stay visible. Toolchain versions, source and executable hashes, inputs and raw samples accompany each run. <a href="https://github.com/type-rb/type-rb-native/blob/main/docs/daily-performance.md">Measurement strategy ↗</a></p>
+    <p>Compiler warnings remain in raw build evidence. Runtime output, stderr, exits and timeouts are checked. Failed observations stay visible. Toolchain versions, source and executable hashes, inputs and raw samples accompany each run. <a href="https://github.com/type-rb/type-rb/blob/main/docs/daily-performance.md">Measurement strategy ↗</a></p>
     <ul id="identities"></ul>
   </details>
   <footer><p>TypeRB Native · experimental measurements · <a href="comparison.html">Detailed cross-language snapshot</a></p></footer>

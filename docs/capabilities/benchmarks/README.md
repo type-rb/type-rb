@@ -1,6 +1,6 @@
 # TypeRB Native performance pages
 
-The default benchmark page shows daily performance. `trends.html` shows up to
+The [benchmark index](https://type-rb.github.io/benchmarks/) shows daily performance. The [application workloads](https://type-rb.github.io/benchmarks/application/) have their own registered measurements. `trends.html` shows up to
 60 snapshots from the same measurement series. `comparison.html` preserves the
 complete dated Benchmarks Game runtime and build comparison.
 

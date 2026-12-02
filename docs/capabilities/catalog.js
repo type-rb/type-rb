@@ -1,4 +1,4 @@
-const repository = 'https://github.com/type-rb/type-rb-native/blob/main/';
+const repository = 'https://github.com/type-rb/type-rb/blob/main/';
 
 const capability = (title, status, scopes, description, evidence) => ({
   title,

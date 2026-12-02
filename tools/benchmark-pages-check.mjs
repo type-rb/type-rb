@@ -69,5 +69,5 @@ for (const required of ['Application workloads', 'id="families"', 'id="attempt"'
 }
 for (const name of ['index.html', 'trends.html', 'weekly.html']) {
   const page = await readFile(resolve(root, 'docs/capabilities/benchmarks', name), 'utf8');
-  if (!page.includes('representative.html')) throw new Error(`${name} must link the application coverage`);
+  if (!page.includes('application/')) throw new Error(`${name} must link the application coverage`);
 }
