@@ -1,0 +1,34 @@
+import { SourceDebugBinding } from state/callable_state
+import { mir_control_block_slot, mir_control_enabled_slot, mir_state_enabled_slot, mir_state_function_slot } from state/local_slots
+import { CheckedLocals } from state/local_state
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+
+def source_debug_block_key(function: Integer, block: Integer): String
+	return integer_string(function) + ":" + integer_string(block)
+end
+
+def record_debug_return(mut state: CompilerState, locals: CheckedLocals, line: Integer)
+	if state.callables.source_debug.size() == 0 || locals.mir_state[mir_state_enabled_slot()] != 1
+		return
+	end
+	function := locals.mir_state[mir_state_function_slot()]
+	mut block := function * 2
+	if locals.mir_control[mir_control_enabled_slot()] == 1
+		block = locals.mir_control[mir_control_block_slot()]
+	end
+	key := source_debug_block_key(function, block)
+	state.callables.source_debug[0].return_lines[key] = line
+end
+
+def record_debug_binding(mut state: CompilerState, locals: CheckedLocals, value: Integer, line: Integer, name: String)
+	if state.callables.source_debug.size() == 0 || locals.mir_state[mir_state_enabled_slot()] != 1 || value < 0 || locals.mir_blocks.size() > 0
+		return
+	end
+	function := locals.mir_state[mir_state_function_slot()]
+	while state.callables.source_debug[0].bindings.size() <= function
+		mut group: Array<SourceDebugBinding> := []
+		state.callables.source_debug[0].bindings.push(group)
+	end
+	state.callables.source_debug[0].bindings[function].push(SourceDebugBinding.new(instruction_count: locals.mir_instructions.size(), value: value, line: line, name: name))
+end

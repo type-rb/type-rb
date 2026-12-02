@@ -1,0 +1,4 @@
+def sum(left: Integer, right: Integer): Integer
+	answer := left + right
+	return answer
+end
