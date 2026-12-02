@@ -1,0 +1,144 @@
+import { mir_element_type, mir_record_id } from mir/model/types
+import { MirModule, MirSignature } from mir/model/module
+import { mir_test_value_id, test_adapter_capture, test_adapter_equal, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
+import { integer_string } from support/literals
+import { go_source_type } from go_types
+
+# The checker supplies concrete assertion bodies and authored positions.
+# Only their verified host adapters cross into the Go test runtime.
+def go_test_call(m: MirModule, sig: MirSignature, args: Array<String>, mut layouts: Array<Integer>): String
+	values := args.join(", ")
+	if sig.adapter == test_adapter_capture()
+		return "typeRBTestCapture(" + values + ")"
+	elsif sig.adapter == test_adapter_finish()
+		return "typeRBTestFinish(" + args[0] + ")"
+	elsif sig.adapter == test_adapter_fail()
+		target := go_source_type(m, sig.result_type, layouts)
+		if target != ""
+			return "typeRBTestFail[" + target + "](" + values + ")"
+		end
+		return ""
+	end
+	if sig.parameter_types.size() == 0
+		return ""
+	end
+	target := sig.parameter_types[0]
+	if target != "Integer" && target != "String" && target != "Boolean"
+		return ""
+	end
+	if sig.adapter == test_adapter_equal()
+		return args[0] + " == " + args[1]
+	elsif sig.adapter == test_adapter_inspect()
+		if target == "String"
+			return "typeRBTestQuote(" + values + ")"
+		end
+		return "fmt.Sprint(" + values + ")"
+	elsif sig.adapter == test_adapter_scalar_kind()
+		if target == "Boolean"
+			return "typeRBTestBool(" + values + ")"
+		end
+		return "int64(3)"
+	end
+	return ""
+end
+
+def go_test_runtime(): String
+	return [
+		"type typeRBTestFailure struct {",
+		"    message, path string",
+		"    line, column int64",
+		"}",
+		"",
+		"func typeRBTestFail[T any](message, path string, line, column int64) T {",
+		"    panic(typeRBTestFailure{message, path, line, column})",
+		"}",
+		"",
+		"func typeRBTestFinish(code int64) { os.Exit(int(code)) }",
+		"",
+		"func typeRBTestBool(value bool) int64 {",
+		"    if value { return 1 }",
+		"    return 2",
+		"}",
+		"",
+		"func typeRBTestQuote(value string) string {",
+		"    var text strings.Builder",
+		"    text.WriteByte('\"')",
+		"    count := 0",
+		"    for _, r := range value {",
+		"        if count == 128 { text.WriteString(\"\\\"...\"); return text.String() }",
+		"        count++",
+		"        switch r {",
+		"        case '\"', '\\\\': text.WriteByte('\\\\'); text.WriteRune(r)",
+		"        case '\\b': text.WriteString(\"\\\\b\")",
+		"        case '\\f': text.WriteString(\"\\\\f\")",
+		"        case '\\n': text.WriteString(\"\\\\n\")",
+		"        case '\\r': text.WriteString(\"\\\\r\")",
+		"        case '\\t': text.WriteString(\"\\\\t\")",
+		"        default:",
+		"            if r < 32 { fmt.Fprintf(&text, \"\\\\u%04x\", r) } else { text.WriteRune(r) }",
+		"        }",
+		"    }",
+		"    text.WriteByte('\"')",
+		"    return text.String()",
+		"}",
+	].join("\n")
+end
+
+def go_test_capture_runtime(m: MirModule, sig: MirSignature): String
+	outcome := "typeRBLayout" + integer_string(mir_test_value_id(m, sig.result_type))
+	return [
+		"func typeRBTestCapture(action func(), path string, line, column int64) (result *" + outcome + ") {",
+		"    result = &" + outcome + "{false, \"\", path, line, column}",
+		"    defer func() {",
+		"        if trapped := recover(); trapped != nil {",
+		"            if failure, ok := trapped.(typeRBTestFailure); ok {",
+		"                result = &" + outcome + "{true, failure.message, failure.path, failure.line, failure.column}",
+		"            } else {",
+		"                result = &" + outcome + "{true, fmt.Sprint(trapped), path, line, column}",
+		"            }",
+		"        }",
+		"    }()",
+		"    action()",
+		"    return",
+		"}",
+	].join("\n")
+end
+
+# Test Explorer chooses a file and exact case names when starting an already
+# compiled binary. Filter the generated case table before the shared reporter
+# counts or executes it. The caller identifies the compiler-owned runner.
+def go_test_launcher(m: MirModule, sig: MirSignature, mut layouts: Array<Integer>): String
+	cases := go_source_type(m, sig.parameter_types[0], layouts)
+	element := mir_element_type(m, mir_test_value_id(m, sig.parameter_types[0]))
+	row := m.records[mir_record_id(m, element)]
+	mut name := ""
+	mut path := ""
+	mut index := 0
+	while index < row.field_count
+		field := m.fields[row.field_start + index]
+		if field.name == "name"
+			name = "item.field" + integer_string(index)
+		elsif field.name == "path"
+			path = "item.field" + integer_string(index)
+		end
+		index += 1
+	end
+	return [
+		"func function" + integer_string(sig.id) + "(cases " + cases + ", reporter string) {",
+		"    file := os.Getenv(\"TRB_TEST_FILE\")",
+		"    var names []string",
+		"    _ = json.Unmarshal([]byte(os.Getenv(\"TRB_TEST_NAMES\")), &names)",
+		"    selected := make(map[string]bool, len(names))",
+		"    for _, name := range names { selected[name] = true }",
+		"    var kept " + cases,
+		"    typeRBNewArray(&kept)",
+		"    for _, item := range *cases {",
+		"        if file != \"\" && file != " + path + " { continue }",
+		"        if len(selected) > 0 && !selected[" + name + "] { continue }",
+		"        *kept = append(*kept, item)",
+		"    }",
+		"    if mode := os.Getenv(\"TRB_TEST_REPORTER\"); mode != \"\" { reporter = mode }",
+		"    typeRBRunSelected(kept, reporter)",
+		"}",
+	].join("\n")
+end

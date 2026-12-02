@@ -1,0 +1,8 @@
+import { describe, expect, test } from trb/std/test
+import { sum } from totals
+
+describe("Numbers") do
+	test("same name") do
+		expect(sum(19, 23)).to_equal(42)
+	end
+end

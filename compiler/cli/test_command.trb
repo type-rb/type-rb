@@ -1,7 +1,10 @@
-import { cli_absolute, cli_create_directory, cli_error, cli_find_config, cli_program_path } from main
+import { emit_go_source } from go_source
+import { source_debug_info } from state/callable_state
+import { package_json_quote } from project/package_json
+import { cli_absolute, cli_create_directory, cli_error, cli_execute_go, cli_find_config, cli_program_path } from main
 import { CompilerProjectSources, check, compiler_collect_test_paths, compiler_file_exists, compiler_read_source, emit_qbe, load_configured_test_sources } from compiler
 import { cli_diagnostic } from diagnostics
-import { parse_project_config } from project/config
+import { parse_project_config, project_config_trimmed } from project/config
 import { parse_test_options } from project/test_options
 import { TestPathSelection, test_absolute_path, test_project_paths, test_source_path } from project/test_selection
 import { qbe_output_chunk } from backend/qbe/output
@@ -38,9 +41,6 @@ def cli_test_command(arguments: Array<String>): Integer
 	if options.error != ""
 		return cli_error(options.error)
 	end
-	if options.debug
-		return cli_error("test --debug is not available for mode trb in this compiler")
-	end
 	cwd := native_cli_cwd()
 	if cwd == ""
 		return cli_error("cannot resolve the working directory")
@@ -61,7 +61,10 @@ def cli_test_command(arguments: Array<String>): Integer
 	if config.error != ""
 		return cli_error(config.error)
 	end
-	if config.mode != "trb"
+	if options.debug && config.mode != "go"
+		return cli_error("test --debug is not available for mode " + config.mode + " in this compiler")
+	end
+	if config.mode != "trb" && config.mode != "go"
 		return cli_error("test is not available for mode " + config.mode + " in this compiler")
 	end
 	native_cli_signals()
@@ -106,6 +109,9 @@ def cli_test_command(arguments: Array<String>): Integer
 	end
 	bundle := CompilerProjectSources.new(paths: selected.paths, sources: sources, error: "")
 	mut state := load_configured_test_sources(config, config_path, source_root, out_root, bundle, tests, options.reporter)
+	if options.debug
+		state.callables.source_debug.push(source_debug_info())
+	end
 	if !has_diagnostic(state)
 		resolve(state)
 	end
@@ -115,6 +121,37 @@ def cli_test_command(arguments: Array<String>): Integer
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 		return 1
+	end
+	mut destination := ""
+	if options.compile
+		destination = options.output
+		if config.mode == "go"
+			if destination == ""
+				name := project_config_trimmed(config.name)
+				if name == "" || name == "." || name == ".." || name.include?("/") || name.include?("\\")
+					return cli_error("project name " + package_json_quote(config.name) + " cannot be used as a test executable filename; pass --outfile")
+				end
+				destination = "bin/" + name + "-test"
+			end
+			destination = test_absolute_path(root, destination)
+		elsif destination == ""
+			destination = path_join(root, "bin/" + config.name + ".test")
+		else
+			destination = cli_absolute(destination, cwd)
+		end
+	end
+	if config.mode == "go"
+		contents := emit_go_source(state, options.debug, options.compile)
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+			return 1
+		end
+		module_text := "module " + package_json_quote(config.go_config.module_name) + "\n\ngo " + config.go_config.version + "\n"
+		status := cli_execute_go(contents, module_text, destination, options.debug, [])
+		if status == 0 && options.compile
+			puts("test executable -> " + destination)
+		end
+		return status
 	end
 	mut qbe := native_cli_env("TRBN_QBE")
 	if qbe == ""
@@ -129,15 +166,8 @@ def cli_test_command(arguments: Array<String>): Integer
 	if !compiler_file_exists(qbe)
 		return cli_error("QBE is missing; place qbe beside trbn or set TRBN_QBE")
 	end
-	mut destination := ""
 	mut temporary := ""
 	if options.compile
-		destination = options.output
-		if destination == ""
-			destination = path_join(root, "bin/" + config.name + ".test")
-		else
-			destination = cli_absolute(destination, cwd)
-		end
 		if !cli_create_directory(path_directory(destination))
 			return cli_error("cannot create output directory")
 		end
