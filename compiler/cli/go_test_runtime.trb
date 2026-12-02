@@ -1,4 +1,4 @@
-import { mir_element_type, mir_record_id } from mir/model/types
+import { mir_element_type, mir_nullable_element, mir_record_id } from mir/model/types
 import { MirModule, MirSignature } from mir/model/module
 import { mir_test_value_id, test_adapter_capture, test_adapter_equal, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 import { integer_string } from support/literals
@@ -23,19 +23,20 @@ def go_test_call(m: MirModule, sig: MirSignature, args: Array<String>, mut layou
 		return ""
 	end
 	target := sig.parameter_types[0]
-	if target != "Integer" && target != "String" && target != "Boolean"
+	if go_source_type(m, target, layouts) == ""
 		return ""
 	end
 	if sig.adapter == test_adapter_equal()
-		return args[0] + " == " + args[1]
+		return "typeRBTestEqual(" + values + ")"
 	elsif sig.adapter == test_adapter_inspect()
-		if target == "String"
-			return "typeRBTestQuote(" + values + ")"
-		end
-		return "fmt.Sprint(" + values + ")"
+		return "typeRBTestInspect(" + values + ")"
 	elsif sig.adapter == test_adapter_scalar_kind()
 		if target == "Boolean"
 			return "typeRBTestBool(" + values + ")"
+		elsif target == "Nil"
+			return "int64(0)"
+		elsif mir_nullable_element(m, mir_test_value_id(m, target)) > 0
+			return "typeRBTestOptionalKind(" + values + ")"
 		end
 		return "int64(3)"
 	end
@@ -58,6 +59,11 @@ def go_test_runtime(): String
 		"func typeRBTestBool(value bool) int64 {",
 		"    if value { return 1 }",
 		"    return 2",
+		"}",
+		"",
+		"func typeRBTestOptionalKind[T any](value *T) int64 {",
+		"    if value == nil { return 0 }",
+		"    return 3",
 		"}",
 		"",
 		"func typeRBTestQuote(value string) string {",

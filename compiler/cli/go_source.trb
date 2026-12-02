@@ -1,5 +1,7 @@
+import { go_test_views } from go_test_views
+import { go_test_structures_runtime } from go_test_structures
 import { standard_source_test_runner } from state/standard_source_kinds
-import { go_data_instruction, go_data_runtime, go_source_arguments, go_source_value } from go_data
+import { go_data_instruction, go_data_runtime, go_source_arguments, go_source_string, go_source_value } from go_data
 import { go_source_layouts, go_source_type } from go_types
 import { go_test_call, go_test_capture_runtime, go_test_launcher, go_test_runtime } from go_test_runtime
 import { test_adapter_capture, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
@@ -22,15 +24,6 @@ import { binary_add, binary_divide, binary_equal, binary_greater, binary_greater
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string, number_without_underscores } from support/literals
 import { load_integer, load_string, sparse_integer_at } from support/storage
-
-def go_source_string(bytes: Array<Integer>): String
-	digits := "0123456789abcdef"
-	mut text := "\""
-	bytes.each do |byte|
-		text += "\\x" + digits[byte / 16] + digits[byte % 16]
-	end
-	return text + "\""
-end
 
 def go_source_scalar(text: String): String
 	normalized := number_without_underscores(text)
@@ -379,7 +372,10 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 	if assertions || capture_runtime != ""
 		output.push("import \"os\"")
 		output.push("import \"strings\"")
+		output.push("import \"reflect\"")
+		output.push("import \"sort\"")
 		output.push(go_test_runtime())
+		output.push(go_test_structures_runtime())
 		output.push(capture_runtime)
 	end
 	output.push(go_data_runtime(native_module))
@@ -406,5 +402,8 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 		index += 1
 	end
 	output.push(go_source_layouts(state, layouts))
+	if !has_diagnostic(state) && (assertions || capture_runtime != "")
+		output.push(go_test_views(native_module, layouts))
+	end
 	return output.join("\n") + "\n"
 end
