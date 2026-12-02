@@ -1,0 +1,90 @@
+import { go_source_string } from go_data
+import { mir_test_inspection_plan } from mir/analysis/test_inspection
+import { mir_object_id } from mir/model/objects
+import { mir_type_integer } from mir/model/type_ids
+import { package_json_quote } from project/package_json
+import { CompilerState, diagnostic } from state/state
+import { compiler_string_bytes } from support/compiler_bytes
+import { integer_string } from support/literals
+
+def script_shape_name(value: String, ruby: Boolean): String
+	if ruby
+		return go_source_string(compiler_string_bytes(value))
+	end
+	return package_json_quote(value)
+end
+
+def script_variant_shape(tag: Integer, name: String, names: Array<String>, fields: Array<Integer>, ruby: Boolean): String
+	mut labels: Array<String> := []
+	mut types: Array<String> := []
+	names.each do |label|
+		labels.push(script_shape_name(label, ruby))
+	end
+	fields.each do |field|
+		types.push(integer_string(field))
+	end
+	return "[" + integer_string(tag) + ", " + script_shape_name(name, ruby) + ", [" + labels.join(", ") + "], [" + types.join(", ") + "]]"
+end
+
+# Both adapters consume the same verified field and variant descriptions.
+# Numbered object slots never require calling methods on the authored value.
+def script_test_shapes(mut state: CompilerState, roots: Array<Integer>, ruby: Boolean): String
+	m := state.scalar_mir
+	plan := mir_test_inspection_plan(m, roots)
+	if plan.error != ""
+		diagnostic(state, "TRBN4004", 1, plan.error)
+		return ""
+	end
+	mut lines := ["type Variant = [tag: number, name: string, labels: string[], fields: number[]];", "type Shape = [kind: string, identity: boolean, element: number, variants: Variant[]];", "function test_shape(id: number): Shape { switch (id) {"]
+	if ruby
+		lines = ["def test_shape(id)", "case id"]
+	end
+	plan.nodes.each do |node|
+		id := node.value.type_id
+		mut child := 0
+		if node.value.children.size() > 0
+			child = node.value.children[0]
+		elsif node.kind == "bytes"
+			child = mir_type_integer()
+		end
+		mut variants: Array<String> := []
+		if node.kind == "fields"
+			variants.push(script_variant_shape(-1, node.labels[0], node.field_labels[0], node.value.children, ruby))
+		elsif node.kind == "object"
+			node.value.variants.each.with_index do |decl, index|
+				if decl == mir_object_id(m, id)
+					variants.push(script_variant_shape(-1, node.labels[index], node.field_labels[index], node.value.fields[index], ruby))
+				end
+			end
+		elsif node.kind == "enum" || node.kind == "enum_integer" || node.kind == "enum_scalar"
+			node.value.variants.each.with_index do |tag, index|
+				variants.push(script_variant_shape(tag, node.labels[index], [], node.value.fields[index], ruby))
+			end
+		end
+		mut identity := "false"
+		if node.value.identity
+			identity = "true"
+		end
+		mut shape := "['" + node.kind + "', " + identity + ", " + integer_string(child) + ", [" + variants.join(", ") + "]]"
+		if node.kind == "alias"
+			shape = "test_shape(" + integer_string(child) + ")"
+		elsif !["nil", "boolean", "string", "integer", "bytes", "callable", "nullable", "array", "hash"].include?(node.kind) && variants.size() == 0
+			diagnostic(state, "TRBN4004", 1, "source test inspection does not support " + node.kind)
+			return ""
+		end
+		if ruby
+			lines.push("when " + integer_string(id) + " then " + shape)
+		else
+			lines.push("case " + integer_string(id) + ": return " + shape + ";")
+		end
+	end
+	if ruby
+		if plan.nodes.size() == 0
+			return ""
+		end
+		lines.push("else raise 'unknown test shape'\nend\nend")
+	else
+		lines.push("default: throw new Error('unknown test shape');\n} }")
+	end
+	return lines.join("\n")
+end
