@@ -1,0 +1,35 @@
+import { check, emit_qbe } from compiler
+import { verify_mir } from mir/verify/module
+import { occurrence_count, output_source } from testing/compiler
+import { managed_mir_test_fixture } from testing/mir/managed
+import { logical_checked_source } from testing/pipeline
+import { describe, expect, test } from trb/std/test
+
+describe("MIR Hash entry Array copies") do
+	test("forwards sole-use keys and values while retaining a second duplicate") do
+		source := "def main()\nvalues := {1 => 2}\nputs(values.keys().dup().dup()[0])\nputs(values.values().dup()[0])\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(state.scalar_mir.hash_entry_copies[0].size()).to_equal(2)
+		qbe := output_source(emit_qbe(state))
+		expect(occurrence_count(qbe, "call $trbn_hash_entries(")).to_equal(2)
+		expect(occurrence_count(qbe, "call $trbn_array_copy(")).to_equal(1)
+		state.scalar_mir.hash_entry_copies[0] = []
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR Hash entry copy plan differs")
+	end
+
+	test("keeps duplicates of observed projections and preserves reverse and slice modes") do
+		source := "def show(entries: Array<Integer>)\nputs(entries[0])\nend\ndef main()\nvalues := {1 => 2}\nentries := values.keys()\nmut copy := entries.dup()\ncopy[0] = 3\nshow(entries)\nputs(values.values().reverse()[0])\nputs(values.keys().slice(0...1)[0])\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(state.scalar_mir.hash_entry_copies[0].empty?()).to_be_true()
+		expect(occurrence_count(output_source(emit_qbe(state)), "call $trbn_array_copy(")).to_equal(3)
+		state.scalar_mir.hash_entry_copies[0] = [0]
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR Hash entry copy plan differs")
+		expect(verify_mir(state.scalar_mir, false)).to_equal("MIR input cannot supply Hash entry copy plans")
+	end
+
+	test("retains managed elements and independent observable arrays across collection") do
+		managed_mir_test_fixture("hash-entry-array-copies", 6)
+	end
+end

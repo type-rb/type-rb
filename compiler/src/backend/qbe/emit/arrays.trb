@@ -1,4 +1,4 @@
-import { mir_site_present } from mir/analysis/liveness
+import { mir_managed_contains, mir_site_present } from mir/analysis/liveness
 import { mir_array_copy_slice, mir_array_mutate_unshift } from mir/model/operation_modes
 import { qbe_runtime_float_array_slot } from backend/qbe/runtime_slots
 import { mir_op_array_copy, mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
@@ -292,6 +292,9 @@ def emit_mir_array_instruction(state: CompilerState, value_types: Array<Integer>
 		return emitted_value(result, type_name)
 	end
 	if kind == mir_op_array_copy()
+		if mir_managed_contains(state.scalar_mir.hash_entry_copies[0], instruction_index)
+			return emitted_value(owner, type_name)
+		end
 		mut descriptor := "$trbn_desc_array_scalar"
 		if mir_managed_type(state.scalar_mir, mir_element_type(state.scalar_mir, type_id))
 			descriptor = "$trbn_desc_array_managed"

@@ -173,6 +173,7 @@ def mir_rewrite_fork(native_module: MirModule): MirModule
 		hash_lookup_reuse: native_module.hash_lookup_reuse,
 		hash_membership_reuse: native_module.hash_membership_reuse,
 		hash_concat_probes: native_module.hash_concat_probes,
+		hash_entry_copies: native_module.hash_entry_copies,
 		types: native_module.types,
 		records: native_module.records,
 		fields: native_module.fields,

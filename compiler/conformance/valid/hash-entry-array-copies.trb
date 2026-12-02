@@ -1,0 +1,54 @@
+def choose(values: Hash<String, Integer>, original: Boolean): Array<Integer>
+	mut entries := values.values()
+	mut copy := entries.dup()
+	copy[0] = 41
+	if original
+		return entries
+	end
+	return copy
+end
+
+def carry(values: Hash<String, Integer>, replace: Boolean): Integer
+	mut entries := values.values()
+	mut copy := entries.dup()
+	copy[0] = 33
+	mut turn := 0
+	while turn < 1
+		if replace
+			entries = copy
+		end
+		turn += 1
+	end
+	return entries[0]
+end
+
+def main()
+	mut values := { "only" => 7 }
+	puts(choose(values, true)[0])
+	puts(choose(values, false)[0])
+	puts(carry(values, false))
+	puts(carry(values, true))
+	keys := values.keys().sort().sort()
+	puts(keys[0])
+	values.delete("only")
+	puts(keys[0])
+	puts(values.values().dup().size())
+
+	mut nested := { 1 =>[5] }
+	mut entries := nested.values().dup()
+	entries[0][0] = 19
+	puts(nested[1][0])
+	entries[0] = [22]
+	puts(nested[1][0])
+	puts(entries[0][0])
+
+	mut source := { 1 => 8 }.values()
+	mut copy := source.dup()
+	observe := fn(): Integer
+		return source[0]
+	end
+	copy[0] = 9
+	puts(observe())
+	source[0] = 12
+	puts(copy[0])
+end

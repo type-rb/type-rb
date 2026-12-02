@@ -1,3 +1,4 @@
+import { mir_hash_entry_copies } from mir/analysis/hash_entry_copies
 import { mir_function_decimal_fragments } from mir/analysis/decimal_fragments
 import { mir_scalar_contract_multiply, mir_scalar_inline_add, mir_scalar_inline_multiply } from mir/model/scalar_operators
 import { binary_add, binary_multiply } from frontend/types/operators
@@ -146,6 +147,7 @@ def optimize_verified_mir(mut native_module: MirModule)
 		end
 		index += 1
 	end
+	native_module.hash_entry_copies[0] = mir_hash_entry_copies(native_module)
 	native_module.numeric_plans[0] = mir_numeric_plans(native_module)
 	native_module.hash_lookup_reuse[0] = mir_hash_lookup_plans(native_module)
 	native_module.hash_membership_reuse[0] = mir_hash_membership_plans(native_module)
