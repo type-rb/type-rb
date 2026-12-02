@@ -122,7 +122,7 @@ def go_data_runtime(m: MirModule): String
 	if !needed
 		return present
 	end
-	return present + [
+	collection_helpers := [
 		"func typeRBNewArray[T any](array **[]T) { *array = new([]T) }",
 		"func typeRBIndex(index int64, length int, kind string) int64 {",
 		"    if index < 0 { index += int64(length) }",
@@ -138,4 +138,5 @@ def go_data_runtime(m: MirModule): String
 		"    return int64(b[index])",
 		"}",
 	].join("\n")
+	return present + collection_helpers
 end
