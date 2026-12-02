@@ -1,5 +1,6 @@
-import { CliOptions, cli_absolute, cli_create_directory, cli_error, cli_find_program, cli_load_compile_source } from main
-import { native_cli_chmod, native_cli_cwd, native_cli_execute, native_cli_interrupt, native_cli_remove, native_cli_rename, native_cli_save, native_cli_signals, native_cli_temp, native_cli_tempfile, native_cli_write } from host
+import { cli_script_project } from script_project
+import { CliOptions, cli_error, cli_find_program, cli_load_compile_source } from main
+import { native_cli_cwd, native_cli_execute, native_cli_interrupt, native_cli_remove, native_cli_save, native_cli_signals, native_cli_temp, native_cli_write } from host
 import { cli_diagnostic } from diagnostics
 import { check } from compiler
 import { resolve } from frontend/checking/program/resolution
@@ -47,7 +48,7 @@ def cli_execute_script(contents: String, runtime: String, arguments: Array<Strin
 	return status
 end
 
-def cli_script_command(source: String, command: String, options: CliOptions, output_root: String, out_dir: String, mode: String, runtime: String): Integer
+def cli_script_command(source: String, command: String, options: CliOptions, mode: String, runtime: String): Integer
 	if options.compile[0] != 0
 		return cli_error("--compile is supported only for mode go; selected mode is " + mode)
 	end
@@ -59,6 +60,9 @@ def cli_script_command(source: String, command: String, options: CliOptions, out
 	end
 	if command == "build" && options.mode[0] != ""
 		return cli_error("--mode requires --compile FILE.trb")
+	end
+	if command == "build" || command == "check"
+		return cli_script_project(source, options, mode == "ruby", command == "check")
 	end
 	mut state := cli_load_compile_source(source)
 	if !has_diagnostic(state)
@@ -75,24 +79,5 @@ def cli_script_command(source: String, command: String, options: CliOptions, out
 		native_cli_write(cli_diagnostic(state, source, 0) + "\n", 2)
 		return 1
 	end
-	if command == "run"
-		return cli_execute_script(contents, runtime, options.arguments)
-	end
-	if options.stdout[0] != 0
-		return cli_error("--stdout cannot emit compiler native support files; build a target tree instead")
-	end
-	directory := path_join(cli_absolute(out_dir, output_root), "trb/entry/application")
-	if !cli_create_directory(directory)
-		return cli_error("cannot create output directory")
-	end
-	output := path_join(directory, "main" + script_extension(runtime))
-	staged := native_cli_tempfile(output)
-	if staged == ""
-		return cli_error("cannot stage the generated application")
-	end
-	if native_cli_save(staged, contents, 0) != 0 || native_cli_chmod(staged, 420) != 0 || native_cli_rename(staged, output) != 0
-		native_cli_remove(staged, 0)
-		return cli_error("cannot publish the generated application")
-	end
-	return 0
+	return cli_execute_script(contents, runtime, options.arguments)
 end

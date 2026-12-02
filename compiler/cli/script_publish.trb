@@ -1,0 +1,107 @@
+import { native_cli_backup_link, native_cli_chmod, native_cli_directory_mkdir, native_cli_directory_stat, native_cli_output_lock, native_cli_output_unlock, native_cli_remove, native_cli_rename, native_cli_save, native_cli_tempdir } from host
+import { cli_create_directory, cli_error } from main
+import { cli_package_remove_tree } from packages
+import { integer_string } from support/literals
+import { path_directory, path_join } from support/path
+
+record ScriptArtifact
+	path: String
+	text: String
+end
+
+# Use lstat below outDir. In particular a module path must never follow an
+# existing symlink into another directory.
+def script_output_parent(root: String, path: String): Boolean
+	if path == root
+		return true
+	end
+	mut kind := [0]
+	status := native_cli_directory_stat(path, 0, kind)
+	if status == 0
+		return kind[0] == 1 && script_output_parent(root, path_directory(path))
+	end
+	parent := path_directory(path)
+	return status == 2 && parent != path && script_output_parent(root, parent) && native_cli_directory_mkdir(path) == 0
+end
+
+def script_publish_locked(root: String, stage: String, artifacts: Array<ScriptArtifact>, mut preserve: Array<Boolean>): String
+	mut existing: Array<Boolean> := []
+	artifacts.each.with_index do |artifact, i|
+		path := path_join(root, artifact.path)
+		if !script_output_parent(root, path_directory(path))
+			return "cannot create source output directory for " + path
+		end
+		mut kind := [0]
+		status := native_cli_directory_stat(path, 0, kind)
+		if status != 2 && (status != 0 || kind[0] != 0)
+			return "cannot replace source output " + path
+		end
+		suffix := integer_string(i)
+		if status == 0 && native_cli_backup_link(path, path_join(stage, "old-" + suffix)) != 0
+			return "cannot back up source output " + path
+		end
+		existing.push(status == 0)
+		prepared := path_join(stage, "new-" + suffix)
+		if native_cli_save(prepared, artifact.text, 0) != 0 || native_cli_chmod(prepared, 420) != 0
+			return "cannot stage source output " + path
+		end
+	end
+	mut index := 0
+	while index < artifacts.size()
+		path := path_join(root, artifacts[index].path)
+		if native_cli_rename(path_join(stage, "new-" + integer_string(index)), path) != 0
+			mut previous := index - 1
+			while previous >= 0
+				published := path_join(root, artifacts[previous].path)
+				mut status := 0
+				if existing[previous]
+					status = native_cli_rename(path_join(stage, "old-" + integer_string(previous)), published)
+				else
+					status = native_cli_remove(published, 0)
+				end
+				if status != 0
+					preserve[0] = true
+				end
+				previous -= 1
+			end
+			if preserve[0]
+				return "cannot restore all source outputs; backups retained in " + stage
+			end
+			return "cannot publish source output " + path
+		end
+		index += 1
+	end
+	return ""
+end
+
+def script_publish(output: String, artifacts: Array<ScriptArtifact>): Integer
+	mut kind := [0]
+	if !cli_create_directory(output) && native_cli_directory_stat(output, 1, kind) != 0
+		return cli_error("cannot create source output directory " + output)
+	end
+	if native_cli_directory_stat(output, 1, kind) != 0 || kind[0] != 1
+		return cli_error("invalid source output directory " + output)
+	end
+	lock := native_cli_output_lock(output)
+	if lock < 0
+		return cli_error("cannot lock source output directory " + output)
+	end
+	stage := native_cli_tempdir(path_join(output, ".trb-source-"))
+	mut error := ""
+	if stage == ""
+		error = "cannot stage source outputs in " + output
+	else
+		mut preserve := [false]
+		error = script_publish_locked(output, stage, artifacts, preserve)
+		if !preserve[0] && !cli_package_remove_tree(stage)
+			error += " cannot remove source staging directory " + stage
+		end
+	end
+	if native_cli_output_unlock(lock) != 0
+		error += " cannot unlock source output directory " + output
+	end
+	if error != ""
+		return cli_error(error)
+	end
+	return 0
+end

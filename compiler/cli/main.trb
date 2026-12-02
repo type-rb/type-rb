@@ -527,8 +527,8 @@ def native_cli_main(): Integer
 			return cli_go_command(source, command, options, output_root, source_output, project_name, go_module, go_version)
 		end
 	end
-	if (mode == "ruby" || mode == "typescript") && (command == "build" || command == "run")
-		return cli_script_command(source, command, options, output_root, source_output, mode, runtime)
+	if (mode == "ruby" || mode == "typescript") && (command == "build" || command == "run" || (command == "check" && config != ""))
+		return cli_script_command(source, command, options, mode, runtime)
 	end
 	# Every declared mode can use the shared frontend.
 	if cli_both(mode != "trb", command != "check")

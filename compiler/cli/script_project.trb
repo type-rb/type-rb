@@ -1,0 +1,159 @@
+import { check, compiler_collect_project_sources, compiler_read_source, load_configured_sources_with_mode, project_select_entry } from compiler
+import { cli_diagnostic } from diagnostics
+import { resolve, resolve_without_entry } from frontend/checking/program/resolution
+import { native_cli_cwd, native_cli_write } from host
+import { CliOptions, cli_absolute, cli_error } from main
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { parse_project_config } from project/config
+import { script_check_library_declarations, script_export_name, script_export_signature, script_public_name } from script_exports
+import { ScriptArtifact, script_publish } from script_publish
+import { emit_script_source, script_bundle } from script_source
+import { source_output_error } from source_operands
+import { CompilerState, has_diagnostic } from state/state
+import { path_directory, path_normalize, string_starts_with } from support/path
+import { load_string } from support/storage
+
+def script_project_entry(mut state: CompilerState): Boolean
+	mut index := 0
+	while index < state.declarations.function_count[0]
+		if load_string(state.declarations.function_names, index) == "main"
+			return project_select_entry(state)
+		end
+		index += 1
+	end
+	return false
+end
+
+def script_module_source(mut state: CompilerState, module_id: Integer, ruby: Boolean, application: Boolean): String
+	if !application && !script_check_library_declarations(state, module_id)
+		return ""
+	end
+	mut roots: Array<Integer> := []
+	mut names: Array<String> := []
+	m := state.scalar_mir
+	m.signatures.each do |sig|
+		if sig.source_id != module_id || sig.kind != mir_signature_ordinary() || !script_public_name(sig.name)
+			next
+		end
+		if !script_export_signature(state, sig)
+			if !application
+				source_output_error(state, module_id, sig.line, "unsupported public function signature for source library: " + sig.name)
+				return ""
+			end
+			next
+		end
+		mut name := script_export_name(state, sig, ruby)
+		if sig.id == m.program[0].main_function
+			name = "__trb_start"
+		end
+		roots.push(sig.id)
+		names.push(name)
+	end
+	if roots.size() == 0
+		if ruby
+			return "# TypeRB module\n"
+		end
+		return "export {};\n"
+	end
+	return script_bundle(state, ruby, roots, names)
+end
+
+def script_source_modules(state: CompilerState, authored: Hash<String, Boolean>, selected: String): Array<Integer>
+	mut modules: Array<Integer> := []
+	mut index := 0
+	while index < state.module_graph.module_count[0]
+		file := load_string(state.module_graph.module_files, index)
+		if authored.key?(file) && (selected == "" || file == selected || string_starts_with(file, selected + "/"))
+			modules.push(index)
+		end
+		index += 1
+	end
+	return modules
+end
+
+def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, check_only: Boolean): Integer
+	config := parse_project_config(compiler_read_source(config_path))
+	root := path_directory(config_path)
+	source_dir := path_normalize(cli_absolute(config.source_dir, root))
+	output := path_normalize(cli_absolute(config.out_dir, root))
+	bundle := compiler_collect_project_sources(source_dir, output)
+	if bundle.error != ""
+		return cli_error("cannot collect project source " + bundle.error)
+	end
+	mut authored: Hash<String, Boolean> := {}
+	bundle.paths.each do |file|
+		authored[file] = true
+	end
+	mut state := load_configured_sources_with_mode(config, config_path, source_dir, output, bundle, false, false)
+	mut application := false
+	if !has_diagnostic(state)
+		application = script_project_entry(state)
+	end
+	if !has_diagnostic(state)
+		if application
+			resolve(state)
+		else
+			resolve_without_entry(state)
+		end
+	end
+	if !has_diagnostic(state)
+		check(state)
+	end
+	if has_diagnostic(state)
+		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+		return 1
+	end
+	if check_only
+		puts("ok")
+		return 0
+	end
+	mut selected := ""
+	if options.source[0] != ""
+		selected = path_normalize(cli_absolute(options.source[0], native_cli_cwd()))
+	end
+	modules := script_source_modules(state, authored, selected)
+	if modules.size() == 0
+		return cli_error("no .trb files found below configured sourceDir for the selected path")
+	end
+	if options.stdout[0] != 0
+		if modules.size() != 1
+			return cli_error("--stdout requires exactly one input file")
+		elsif application
+			return cli_error("--stdout cannot emit compiler native support files; build a target tree instead")
+		end
+	end
+	mut artifacts: Array<ScriptArtifact> := []
+	mut extension := ".ts"
+	if ruby
+		extension = ".rb"
+	end
+	entry := "trb/entry/application/main" + extension
+	modules.each do |id|
+		name := load_string(state.module_graph.module_names, id)
+		path := name + extension
+		if application && path == entry
+			return cli_error("source output conflicts with the application entry: " + path)
+		end
+		text := script_module_source(state, id, ruby, application)
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+			return 1
+		end
+		artifacts.push(ScriptArtifact.new(path: path, text: text))
+	end
+	if options.stdout[0] != 0
+		if native_cli_write(artifacts[0].text, 1) < 0
+			return cli_error("cannot write generated source")
+		end
+		return 0
+	end
+	if application
+		text := emit_script_source(state, ruby)
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+			return 1
+		end
+		artifacts.push(ScriptArtifact.new(path: entry, text: text))
+	end
+	return script_publish(output, artifacts)
+end
