@@ -123,6 +123,8 @@ String operations. Functions can pass and return nullable values and enum
 variants with supported payload types. For example, a parser can accept a
 `String?` and return `Result<Integer, String>`. Callers can use `try` to
 propagate an error or `case` to handle `Ok(value)` and `Err(error)`.
+Hashes keyed by String or Integer support literals, reads, writes,
+`key?`, `size` and `empty?` with supported value types.
 Unsupported operations report a source diagnostic before the Go tool is
 launched. Project assets and external package integrations
 are outside this subset.
@@ -190,8 +192,10 @@ predicates. Nullable scalars support equality by payload and assertions for
 absence. Boolean predicates distinguish a plain Boolean from a present
 `Boolean?` value. Use `expect_ok` and `expect_err` to extract
 supported Result payloads in tests. A wrong variant reports the authored
-assertion location and the actual payload. Structural assertions on composite
-values still require additional Go output support.
+assertion location and the actual payload. Structural assertions compare
+supported arrays, typed hashes, records, enums and concrete class values.
+Diagnostics preserve TypeRB field names and declaration order, sort hash
+keys and mark cycles. See the [testing guide](guides/testing.md) for examples.
 
 ```sh
 trb test src/first_test.trb --reporter json

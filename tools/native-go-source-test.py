@@ -174,6 +174,28 @@ end
          "--outfile", parser_debug, parser], root)
     assert run([parser_debug], root).stdout == expected
 
+    counts = root / "counts.trb"
+    counts.write_text("""def add(mut counts: Hash<String, Integer>, name: String)
+    if counts.key?(name)
+        counts[name] = counts[name] + 1
+    else
+        counts[name] = 1
+    end
+end
+
+def main()
+    mut counts: Hash<String, Integer> := {}
+    puts(counts.empty?())
+    add(counts, "Ada")
+    add(counts, "Ada")
+    add(counts, "Ren")
+    puts(counts.size())
+    puts(counts["Ada"])
+    puts(counts["Ren"])
+end
+""")
+    assert run([native, "run", "--mode", "go", counts], root).stdout == "true\n2\n2\n1\n"
+
     unavailable = run([native, "build", "--mode", "trb", "--compile", "--debug", standalone],
                       root, check=False)
     assert unavailable.returncode == 1 and "--debug is only available for mode go" in unavailable.stderr, unavailable

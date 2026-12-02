@@ -1,0 +1,66 @@
+import { MirModule } from mir/model/module
+import { mir_test_inspection_node } from mir/analysis/test_inspection
+import { mir_enum_id } from mir/model/types
+import { mir_object_id } from mir/model/objects
+import { compiler_string_bytes } from support/compiler_bytes
+import { integer_string } from support/literals
+import { go_source_string } from go_data
+
+# The MIR inspection plan supplies authored names and field order. Generated
+# methods read only stored fields and never dispatch to an authored formatter.
+def go_test_view(name: String, tag: Integer, labels: Array<String>, first: Integer, count: Integer, identity: Boolean, scalar: Boolean): String
+	mut names: Array<String> := []
+	mut values: Array<String> := []
+	labels.each do |label|
+		names.push(go_source_string(compiler_string_bytes(label)))
+	end
+	mut slot := 0
+	while slot < count
+		values.push("v.field" + integer_string(first + slot))
+		slot += 1
+	end
+	mut display := go_source_string(compiler_string_bytes(name))
+	if scalar
+		display = "typeRBTestQuote(" + display + ")"
+	end
+	mut result := "return typeRBTestShape{name: " + display + ", tag: " + integer_string(tag) + ", fields: []any{" + values.join(", ") + "}"
+	if tag < 0
+		result += ", labels: []string{" + names.join(", ") + "}"
+	end
+	if identity
+		result += ", identity: true"
+	end
+	return result + "}"
+end
+
+def go_test_views(m: MirModule, layouts: Array<Integer>): String
+	mut methods: Array<String> := []
+	layouts.each do |id|
+		node := mir_test_inspection_node(m, id)
+		owner := mir_enum_id(m, id)
+		if owner >= 0
+			methods.push("func (v *typeRBEnum" + integer_string(owner) + ") typeRBTestView() typeRBTestShape {")
+			methods.push("switch v.tag {")
+			node.value.variants.each.with_index do |tag, index|
+				variant := m.enum_variants[tag]
+				methods.push("case " + integer_string(tag) + ":")
+				methods.push(go_test_view(node.labels[index], tag, [], variant.field_start, variant.field_count, false, node.kind == "enum_scalar"))
+			end
+			methods.push("}")
+			methods.push("panic(\"invalid enum tag\")")
+		else
+			mut index := 0
+			if node.kind == "object"
+				object := mir_object_id(m, id)
+				while node.value.variants[index] != object
+					index += 1
+				end
+			end
+			methods.push("func (v *typeRBLayout" + integer_string(id) + ") typeRBTestView() typeRBTestShape {")
+			names := node.field_labels[index]
+			methods.push(go_test_view(node.labels[index], -1, names, 0, names.size(), node.value.identity, false))
+		end
+		methods.push("}")
+	end
+	return methods.join("\n")
+end
