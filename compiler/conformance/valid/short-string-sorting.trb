@@ -1,0 +1,37 @@
+def verify_order(keys: Array<String>, size: Integer): Boolean
+	mut original: Array<String> := []
+	mut i := 0
+	while i < size
+		original.push(keys[(i * 5 + 2) % keys.size()])
+		i += 1
+	end
+	ascending := original.sort()
+	descending := original.sort_descending()
+	mut index := 0
+	mut rank := 0
+	while rank < keys.size()
+		mut position := 0
+		while position < size
+			if original[position] != keys[(position * 5 + 2) % keys.size()]
+				return false
+			end
+			if original[position] == keys[rank]
+				if ascending[index] != keys[rank] || descending[size - index - 1] != keys[rank]
+					return false
+				end
+				index += 1
+			end
+			position += 1
+		end
+		rank += 1
+	end
+	return index == size
+end
+
+def main()
+	keys := ["", "a", "a\u0000", "aA", "aa", "abcdefgh", "é", "😀"]
+	puts(verify_order(keys, 127))
+	puts(verify_order(keys, 128))
+	puts(verify_order(keys, 257))
+	puts(verify_order(["", "a", "a\u0000", "aA", "aa", "abcdefghi", "é", "😀"], 257))
+end

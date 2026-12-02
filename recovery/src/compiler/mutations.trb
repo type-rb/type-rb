@@ -85,6 +85,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["backend/qbe/runtime/array_join", "%initial =w ceql %position, 0", "%initial =w ceql %position, 1"],
 		["frontend/checking/builtins/range_methods", "next_position := scalar_mir_binary(state, locals, \"+\", position, one, \"Integer\", origin)", "next_position := scalar_mir_binary(state, locals, \"-\", position, one, \"Integer\", origin)"],
 		["frontend/checking/builtins/array_queries", "\"Float\"", "\"Float~\""],
+		["backend/qbe/runtime/array_string_sort", "%code =l add %character, 1", "%code =l add %character, 0"],
 		["backend/qbe/runtime/array_mutations", "%shifting =w ceqw %mode, 2", "%shifting =w ceqw %mode, 1"],
 		["frontend/checking/builtins/array_methods", "\"empty?\"", "\"empty?~\""],
 		["backend/qbe/runtime/array_copies", "%small =w csltl %count, 4", "%small =w csltl %count, 5"],

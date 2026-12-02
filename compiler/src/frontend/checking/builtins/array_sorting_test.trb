@@ -1,4 +1,5 @@
-import { mir_op_array_copy, mir_op_direct_call } from mir/model/instructions
+import { mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending } from mir/model/operation_modes
+import { mir_op_array_copy, mir_op_array_mutate, mir_op_direct_call } from mir/model/instructions
 import { mir_signature_ordinary } from mir/model/call_kinds
 import { mir_function_index } from mir/model/module
 import { check } from compiler
@@ -18,6 +19,38 @@ describe("Array sorting MIR") do
 	test("retains managed copies closures and optional receivers across collection") do
 		managed_mir_test_fixture("array-sorting-managed-mir", 8)
 	end
+	test("uses the bounded String operation only for natural sorts in either direction") do
+		source := "def main()\nvalues := [\"b\", \"a\"]\nputs(values.sort()[0])\nputs(values.sort_descending()[0])\nputs(values.sort_by { |item| item }[0])\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		mut modes: Array<Integer> := []
+		state.scalar_mir.instructions.each do |instruction|
+			if instruction.kind == mir_op_array_mutate()
+				modes.push(instruction.payload)
+			end
+		end
+		expect(modes.sort()).to_equal([mir_array_mutate_sort_ascending(), mir_array_mutate_sort_descending()])
+	end
+	test("rejects malformed bounded String sort operands and mode") do
+		mut state := logical_checked_source("def main()\nputs([\"b\", \"a\"].sort()[0])\nend\n")
+		expect(check(state)).to_be_true()
+		mut index := 0
+		while state.scalar_mir.instructions[index].kind != mir_op_array_mutate()
+			index += 1
+		end
+		instruction := state.scalar_mir.instructions[index]
+		[1, 2, 3, 4].each do |field|
+			mut value := instruction.first
+			if field == 2
+				value = instruction.result
+			elsif field == 4
+				value = 999999
+			end
+			state.scalar_mir.instructions[index] = compiler_test_instruction_with_cell(instruction, field, value)
+			expect(verify_mir(state.scalar_mir, true).empty?()).to_be_false()
+		end
+	end
 	test("lowers every portable ordering to verified control flow") do
 		["[3, 1, 2]", "[2.5, 1.0]", "[\"日本\", \"a\"]"].each do |source|
 			mut state := logical_checked_source("def main()\nputs(" + source + ".sort().size())\nend\n")
@@ -29,7 +62,11 @@ describe("Array sorting MIR") do
 			expect(verify_mir(state.scalar_mir, true)).to_equal("")
 			expect(state.scalar_mir.blocks.size() > 15).to_be_true()
 			state.scalar_mir.instructions.each do |instruction|
-				expect(instruction.kind <= 47).to_be_true()
+				if instruction.kind == mir_op_array_mutate()
+					expect(instruction.payload).to_equal(mir_array_mutate_sort_ascending())
+				else
+					expect(instruction.kind <= 47).to_be_true()
+				end
 			end
 		end
 	end

@@ -1,4 +1,4 @@
-import { mir_convert_string_float_status, mir_convert_string_to_float } from mir/model/operation_modes
+import { mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_convert_string_float_status, mir_convert_string_to_float } from mir/model/operation_modes
 import { mir_op_array_copy, mir_op_array_join, mir_op_array_mutate, mir_op_guard, mir_op_puts, mir_op_scalar_conversion, mir_op_string_case, mir_op_string_compare, mir_op_string_query, mir_op_string_replace, mir_op_string_sequence, mir_op_string_slice, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
 import { MirModule } from mir/model/module
 
@@ -19,6 +19,7 @@ record QbeRuntimeNeeds
 	copies: Boolean
 	join: Boolean
 	mutations: Boolean
+	string_sort: Boolean
 end
 
 def qbe_runtime_needs(native_module: MirModule, complete: Boolean): QbeRuntimeNeeds
@@ -43,6 +44,7 @@ def qbe_runtime_needs(native_module: MirModule, complete: Boolean): QbeRuntimeNe
 	mut copies := complete
 	mut join := complete
 	mut mutations := complete
+	mut string_sort := complete
 	native_module.instructions.each do |instruction|
 		kind := instruction.kind
 		if kind == mir_op_string_query() || (kind == mir_op_string_compare() && instruction.payload == 2) || (kind == mir_op_puts() && instruction.payload == 1)
@@ -57,9 +59,13 @@ def qbe_runtime_needs(native_module: MirModule, complete: Boolean): QbeRuntimeNe
 		elsif kind == mir_op_array_copy() || (kind == mir_op_guard() && instruction.payload == 2)
 			copies = true
 		elsif kind == mir_op_array_mutate()
-			mutations = true
-			# Removal and explicit empty guards share the copy-family error data.
-			copies = true
+			if instruction.payload == mir_array_mutate_sort_ascending() || instruction.payload == mir_array_mutate_sort_descending()
+				string_sort = true
+			else
+				mutations = true
+				# Removal and explicit empty guards share the copy-family error data.
+				copies = true
+			end
 		elsif kind == mir_op_array_join()
 			join = true
 		elsif kind == mir_op_string_trim()
@@ -72,5 +78,5 @@ def qbe_runtime_needs(native_module: MirModule, complete: Boolean): QbeRuntimeNe
 			case_mapping = true
 		end
 	end
-	return QbeRuntimeNeeds.new(float_parsing: float_parsing, concat_three: concat_three, concat_many: concat_many, queries: queries, sequences: sequences, slices: slices, trimming: trimming, transforms: transforms, case_mapping: case_mapping, copies: copies, join: join, mutations: mutations)
+	return QbeRuntimeNeeds.new(float_parsing: float_parsing, concat_three: concat_three, concat_many: concat_many, queries: queries, sequences: sequences, slices: slices, trimming: trimming, transforms: transforms, case_mapping: case_mapping, copies: copies, join: join, mutations: mutations, string_sort: string_sort)
 end

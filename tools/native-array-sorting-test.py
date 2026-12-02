@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix='native-array-sorting-') as temporary:
     source = root / 'main.trb'
     source.write_text(body + '\ndef main()\n(0...30).each { |_index| exercise() }\nend\n')
     expected = ('|a|a|a\0|z|é|日本|😀\n日本\ntrue\n'
-                '😀|日本|é|z|changed|a\0|a|a\n😀\ntrue\na\n') * 30
+                '😀|日本|é|z|changed|a\0|a|a\n😀\ntrue\na\n'
+                '4日\n4日\n0日\n') * 30
     def check_forced_collection(expected, minimum_hooks, minimum_collections):
         emitted = run([binary, '--internal-driver', 'emit-qbe', source])
         assert emitted.stderr == '', emitted

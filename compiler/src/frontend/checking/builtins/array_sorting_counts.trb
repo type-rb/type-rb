@@ -1,3 +1,4 @@
+import { mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending } from mir/model/operation_modes
 import { CheckedValue, checked_mir_value, mir_add_value, mir_checked_value, scalar_mir_binary, scalar_mir_literal } from frontend/checking/body/values
 import { mir_array_query_advance, mir_array_query_binding } from frontend/checking/builtins/array_queries
 import { mir_sort_assign, mir_sort_helper_body, mir_sort_helper_id, mir_sort_helper_return, mir_sort_item } from frontend/checking/builtins/array_sorting_support
@@ -8,7 +9,7 @@ import { mir_value_select } from mir/build/value_control
 import { mir_checked_array_operation } from mir/lowering/arrays
 import { mir_checked_call } from mir/lowering/calls
 import { mir_adapter_none, mir_signature_ordinary } from mir/model/call_kinds
-import { mir_op_array_load, mir_op_array_new, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
+import { mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_push, mir_op_array_size, mir_op_array_store } from mir/model/instructions
 import { MirSignature } from mir/model/module
 import { mir_semantic_type_id } from mir/model/types
 import { CheckedLocals } from state/local_state
@@ -167,6 +168,13 @@ def mir_sort_integer_body(mut state: CompilerState, mut body: CheckedLocals, inp
 end
 
 def mir_sort_counted(mut state: CompilerState, mut locals: CheckedLocals, values: CheckedValue, descending: Boolean, origin: Integer): CheckedValue
+	if values.type_name == "Array<String>"
+		mut mode := mir_array_mutate_sort_ascending()
+		if descending
+			mode = mir_array_mutate_sort_descending()
+		end
+		return mir_checked_array_operation(state, locals, mir_op_array_mutate(), checked_mir_value(values), -1, mode, "Boolean", origin)
+	end
 	name := "$sort:integer_counts"
 	callee := mir_sort_helper_id(state, name)
 	if callee == state.scalar_mir.signatures.size()

@@ -23,4 +23,15 @@ def main()
 		return original.sort()[2]
 	end
 	puts(read())
+	mut values: Array<String> := []
+	mut index := 0
+	while index < 129
+		values.push((index % 5).to_s() + part)
+		index += 1
+	end
+	mut ordered := values.sort()
+	ordered[0] = "changed"
+	puts(ordered[128])
+	puts(values.sort_descending()[0])
+	puts(values[0])
 end
