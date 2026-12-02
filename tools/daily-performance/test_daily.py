@@ -413,13 +413,17 @@ exec "$@"
         failed = copy.deepcopy(weekly); failed["rows"][0].update(status="timeout", runtime=None)
         state.validate({**state.empty(), "latest": failed})
 
-    def test_restore_rejects_same_name_from_unrelated_workflow(self):
+    def test_restore_selects_newest_eligible_artifact_by_creation_time(self):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as output:
             output.writestr("state.json", json.dumps(state.empty()))
             output.writestr("../escape", "never extracted")
+        # The newest upload belongs to another workflow. The newest eligible
+        # upload has a smaller artifact ID than its predecessor.
         artifacts = [{"id": number, "expired": False, "size_in_bytes": 300,
-                      "workflow_run": {"head_branch": "main", "id": number}} for number in (1, 2)]
+                      "created_at": f"2026-01-01T00:00:{second:02}Z",
+                      "workflow_run": {"head_branch": "main", "id": number}}
+                     for number, second in ((3, 10), (2, 30), (1, 20))]
         def gh(endpoint, binary=False):
             if endpoint.endswith("/daily-performance.yml"): return {"id": 100}
             if "?name=" in endpoint: return {"artifacts": artifacts}

@@ -163,7 +163,14 @@ def restore(destination, *, workflow=None, artifact_name=None, validator=None):
         write(destination, empty())
         return
     workflow_id = gh(f"repos/{repo}/actions/workflows/{workflow}")["id"]
-    for artifact in sorted(artifacts, key=lambda item: item["id"], reverse=True):
+
+    def upload_order(artifact):
+        created = artifact.get("created_at")
+        timestamp = (datetime.fromisoformat(created.replace("Z", "+00:00"))
+                     if created else datetime.min.replace(tzinfo=timezone.utc))
+        return timestamp, artifact["id"]
+
+    for artifact in sorted(artifacts, key=upload_order, reverse=True):
         if artifact["expired"] or artifact["workflow_run"]["head_branch"] != "main":
             continue
         run = gh(f"repos/{repo}/actions/runs/{artifact['workflow_run']['id']}")
