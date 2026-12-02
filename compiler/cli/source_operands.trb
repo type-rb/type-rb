@@ -1,0 +1,64 @@
+import { MirModule } from mir/model/module
+import { integer_string, number_without_underscores } from support/literals
+import { compiler_source_slice } from frontend/syntax/lexer
+import { CompilerState, diagnostic } from state/state
+import { mir_scalar_boolean_and, mir_scalar_boolean_or, mir_scalar_inline_add, mir_scalar_inline_multiply } from mir/model/scalar_operators
+import { binary_add, binary_divide, binary_equal, binary_greater, binary_greater_equal, binary_less, binary_less_equal, binary_multiply, binary_not_equal, binary_remainder, binary_subtract } from frontend/types/operators
+def source_operand(id: Integer): String
+	return "v" + integer_string(id)
+end
+
+def source_operands(m: MirModule, start: Integer, count: Integer): Array<String>
+	mut result: Array<String> := []
+	mut i := 0
+	while i < count
+		result.push(source_operand(m.arguments[start + i]))
+		i += 1
+	end
+	return result
+end
+
+def source_scalar_literal(text: String): String
+	normalized := number_without_underscores(text)
+	mut prefix := 0
+	while prefix + 1 < normalized.size() && normalized[prefix] == "0"
+		prefix += 1
+	end
+	return compiler_source_slice(normalized, prefix, normalized.size())
+end
+
+def source_binary_operator(operator: Integer): String
+	if operator == binary_add() || operator == mir_scalar_inline_add()
+		return "+"
+	elsif operator == binary_subtract()
+		return "-"
+	elsif operator == binary_multiply() || operator == mir_scalar_inline_multiply()
+		return "*"
+	elsif operator == binary_divide()
+		return "/"
+	elsif operator == binary_remainder()
+		return "%"
+	elsif operator == binary_equal()
+		return "=="
+	elsif operator == binary_not_equal()
+		return "!="
+	elsif operator == binary_less()
+		return "<"
+	elsif operator == binary_less_equal()
+		return "<="
+	elsif operator == binary_greater()
+		return ">"
+	elsif operator == binary_greater_equal()
+		return ">="
+	elsif operator == mir_scalar_boolean_and()
+		return "&&"
+	elsif operator == mir_scalar_boolean_or()
+		return "||"
+	end
+	return ""
+end
+
+def source_output_error(mut state: CompilerState, source: Integer, line: Integer, message: String)
+	state.module_graph.active_module[0] = source
+	diagnostic(state, "TRBN4004", line, message)
+end
