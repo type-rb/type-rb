@@ -31,11 +31,10 @@ def expected(text):
     exponent_digits = exponent[0].lstrip(b'+-') if exponent else b''
     exponent_value = int(exponent[0]) if len(exponent_digits) <= 2 and exponent else 0
     scale = exponent_value - len(fraction[0] if fraction else b'')
-    exact = (len(digits) <= 16 and int(digits) < 2**52 and
-             len(exponent_digits) <= 2 and -22 <= scale <= 22)
+    direct = len(digits) <= 19 and len(exponent_digits) <= 2 and -22 <= scale <= 22
     if not math.isfinite(value):
         return 2, SENTINEL, 1
-    return 0, struct.unpack('=Q', struct.pack('=d', value))[0], int(not exact)
+    return 0, struct.unpack('=Q', struct.pack('=d', value))[0], int(not direct)
 
 
 def cases():
@@ -51,8 +50,17 @@ def cases():
             for sign in ['', '+', '-']:
                 values.append(f'{sign}{magnitude}e{exponent:+d}'.encode())
     rng = random.Random(131420261103)
+    # Adjacent integers at each binade exercise rounding ties and carry.
+    for bits in range(52, 64):
+        for offset in range(-3, 5):
+            magnitude = (1 << bits) + offset
+            for scale in [-23, -22, -1, 0, 1, 22, 23]:
+                for sign in ['', '-']:
+                    values.append(f'{sign}{magnitude}e{scale:+d}'.encode())
+    for magnitude in [10**19-1, 10**19, 10**19+1]:
+        values.extend(f'{magnitude}e{scale:+d}'.encode() for scale in range(-22, 23))
     for _ in range(8192):
-        digits = str(rng.randrange(10**18))
+        digits = str(rng.randrange(10**19))
         point = rng.randrange(len(digits)+1)
         values.append((rng.choice(['', '+', '-']) + digits[:point] + '.' +
                        digits[point:] + f'e{rng.randrange(-25, 26):+d}').encode())
@@ -73,6 +81,22 @@ def canonical(raw):
         return '0.0'
     text = format(decimal.Decimal(repr(value)), 'f')
     return text if '.' in text else text+'.0'
+
+
+def emitter(module, name, table_bias=None):
+    text = (ROOT / 'compiler/src/backend/qbe/runtime' / f'{module}.trb').read_text()
+    body, = re.findall(r'^def ' + name + r'\([^\n]*\)\n(.*?)^end$', text, re.M | re.S)
+    if table_bias is not None:
+        parameter = '" + table_bias + "'
+        assert body.count(parameter) == 1
+        body = body.replace(parameter, table_bias)
+    output = []
+    for line in body.splitlines():
+        if line.strip() and not line.lstrip().startswith('#'):
+            literal = re.fullmatch(r'\s*qbe_output_line\(output, ("(?:[^"\\]|\\.)*")\)', line)
+            assert literal, (name, line)
+            output.append(json.loads(literal[1]))
+    return ''.join(output)
 
 
 def main():
@@ -121,12 +145,13 @@ end
         if binary:
             emitted = run([binary, '--internal-driver', 'emit-qbe', root/'main.trb']).stdout.decode()
         else:
-            text = (ROOT/'compiler/src/backend/qbe/runtime/number_parsing.trb').read_text()
-            body = re.findall(r'^def emit_float_parse_runtime\(mut output: QbeOutput\)\n(.*?)^end$', text, re.M|re.S)
-            assert len(body) == 1
-            literals = re.findall(r'qbe_output_line\(output, ("(?:[^"\\]|\\.)*")\)', body[0])
-            assert len(literals) == body[0].count('qbe_output_line(')
-            emitted = ''.join(json.loads(x) for x in literals)
+            emitted = ''.join([
+                emitter('float_powers', 'emit_float_parse_powers'),
+                emitter('float_decimal', 'emit_decimal_multiply_high'),
+                emitter('float_decimal', 'emit_decimal_scale'),
+                emitter('number_parsing', 'emit_wide_decimal_parse', table_bias='22'),
+                emitter('number_parsing', 'emit_float_parse_runtime'),
+            ])
         helpers = re.findall(r'^function l \$trbn_parse_float\([^\n]*\) \{.*?^\}', emitted, re.M|re.S)
         powers = re.findall(r'^data \$trbn_parse_decimal_powers = \{.*?^\}', emitted, re.M|re.S)
         assert len(helpers) == len(powers) == 1
@@ -139,7 +164,12 @@ end
         assert table_words == [struct.unpack('=Q', struct.pack('=d', power))[0]
                                for power in exact_powers]
         assert helpers[0].count('call $strtod(') == 1
-        il = powers[0]+'\nexport '+helpers[0].replace('call $strtod(', 'call $observe_strtod(')+'\n'
+        reciprocals, = re.findall(r'^data \$trbn_float_decimal_powers = .*$', emitted, re.M)
+        extra = [reciprocals]
+        for name in ('trbn_decimal_multiply_high', 'trbn_decimal_scale', 'trbn_parse_wide_decimal'):
+            function, = re.findall(r'^function [ld] \$' + name + r'\([^\n]*\) \{.*?^\}', emitted, re.M | re.S)
+            extra.append(function)
+        il = '\n'.join([powers[0], *extra, 'export '+helpers[0].replace('call $strtod(', 'call $observe_strtod(')])+'\n'
         (root/'parser.ssa').write_text(il)
         run([qbe, '-o', root/'parser.s', root/'parser.ssa'])
         (root/'observer.c').write_text(r'''
@@ -194,6 +224,20 @@ int main(void) {
         observed = run([root/'observer'], payload)
         assert not observed.stdout and not observed.stderr
         if binary:
+            # A parser without formatting emits only the 45 reciprocal pairs it reads.
+            compact = root/'compact.trb'
+            compact.write_text('import trb/std/process\ndef main()\nputs(Process.argv()[0].to_f() > 0.0)\nend\n')
+            compact_il = run([binary, '--internal-driver', 'emit-qbe', compact]).stdout.decode()
+            table, = re.findall(r'^data \$trbn_float_decimal_powers = .*$', compact_il, re.M)
+            assert table == emitter('float_powers', 'emit_float_parse_powers').strip()
+            run([binary, 'build', '--compile', compact, '--outfile', root/'compact'])
+            for number in ['9999999999999999999e-22', '-9999999999999999999e+22']:
+                result = run([root/'compact', number])
+                assert result.stdout == (b'false\n' if number.startswith('-') else b'true\n')
+            integer = root/'integer.trb'
+            integer.write_text('import trb/std/process\ndef main()\nputs(Process.argv()[0].to_i() > 0)\nend\n')
+            integer_il = run([binary, '--internal-driver', 'emit-qbe', integer]).stdout.decode()
+            assert '$trbn_parse_float(' not in integer_il and '$trbn_float_decimal_powers' not in integer_il
             native = root/'native'
             run([binary, 'build', '--compile', root/'main.trb', '--outfile', native])
             programs = [native]

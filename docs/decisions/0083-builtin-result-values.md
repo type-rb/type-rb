@@ -25,29 +25,21 @@ syntax and range rules. A fallible Float parse computes the status and numeric
 value together. MIR verifies that the value comes from that same parse. The
 status selects the success value or the precise `NumberParseErrorKind`. The shared runtime
 validates the entire byte sequence before reporting range errors, rejects whitespace/NUL/hex/NaN/infinity spellings,
-and preserves Float signed zero and subnormal values. Bounded short decimals
-use an exact significand and power of ten followed by one rounded operation;
-all other validated inputs retain system `strtod`. Neither conversion path
-decides authored syntax or the Result failure model. The REPL uses the same
-core parsing operations, removing its duplicate Integer parser.
+and preserves Float signed zero and subnormal values. The REPL uses the same core parsing operations.
 
-After validating the complete grammar, the short-decimal path scans only a
-bounded coefficient. Conversion is eligible only when the complete mantissa
-has at most 16 digits, its magnitude is below 2^52, and the authored exponent
-has at most two digits.
-After subtracting the fraction's digit count, a decimal scale from -22 through
-22 selects an exactly representable power of ten. The integer conversion is
-exact; a single binary64 multiplication or division therefore rounds the exact
-decimal value once. The sign bit is set before that operation to preserve
-negative zero. Nonzero results in this range are normal and finite.
+After grammar validation, up to 19 mantissa digits fit in one unsigned 64-bit
+coefficient. An authored exponent of up to two digits and a decimal scale
+between -22 and 22 allow direct conversion. Scale is the signed exponent minus
+the number of fractional digits. For coefficients below 2^52, one binary64
+multiplication or division by an exactly representable power of ten rounds the
+result. Applying the sign before this operation preserves negative zero.
+For wider coefficients, the runtime uses the reciprocal table and nearest-even
+rounding described in [Direct binary64 decimal conversion](../native-float-decimal.md).
+All nonzero results in this domain are finite and normal.
 
-The original validation loops do not accumulate long significands or exponents.
-Only at most 16 digits and one decimal point enter the coefficient loop; its
-integer accumulator cannot overflow. One or two exponent digits are decoded
-only after validation. Syntax validation still examines every byte before
-reporting range, and failure leaves the output slot untouched.
-Long significands, large exponents, subnormals and overflow retain the existing
-fallback. `tools/native-float-parsing-test.py` checks emitted arithmetic against
+Longer mantissas, longer exponents and scales outside this range use system
+`strtod` after full syntax validation. Failed conversions leave the output
+slot untouched. `tools/native-float-parsing-test.py` checks emitted arithmetic against
 an independent rounding oracle, counts fallback calls, and exercises guard-page
 boundaries and failure sentinels. Ordinary CLI/reference and retained-session
 checks qualify the public paths separately. The four artifact targets run the

@@ -621,8 +621,8 @@
       "name": "Go-derived binary64 decimal algorithm",
       "status": "current",
       "scope": "Native-owned application runtime source and generated constants",
-      "role": "Shortest-roundtrip Float String conversion using portable integer QBE helpers and a generated reciprocal table.",
-      "configuration": "Go 1.27.3 source commit 2aae1000ea1d4b28923b96db28acf4e3b99d6aff; exact input paths/hashes and BSD notice in third_party/go-float. Portable unsigned-word helpers and a 9,872-byte generated table. No new runtime library, linker input, Go toolchain requirement or QBE fork. Initial measured benefits and remaining costs are recorded in issue #1305.",
+      "role": "Shortest-roundtrip Float formatting and nearest-even parsing of bounded decimal inputs using shared portable QBE arithmetic.",
+      "configuration": "Go 1.27.3 source commit 2aae1000ea1d4b28923b96db28acf4e3b99d6aff; exact input paths/hashes and BSD notice in third_party/go-float. Formatting emits a 9,872-byte reciprocal table shared with parsing. Parsing alone emits 720 bytes of reciprocal pairs. No new runtime library, linker input, Go toolchain requirement or QBE fork. Initial measured benefits and remaining costs are recorded in issue #1305.",
       "evidence": [
         "docs/native-float-decimal.md",
         "third_party/go-float/source.json",
@@ -631,13 +631,16 @@
         "compiler/src/backend/qbe/runtime/float_powers.trb",
         "tools/float-decimal-powers.py",
         "tools/native-float-decimal-test.py",
+        "compiler/src/backend/qbe/runtime/number_parsing.trb",
+        "tools/native-float-parsing-test.py",
         ".github/workflows/native-cli.yml",
         "https://github.com/type-rb/type-rb-native/issues/1305#issuecomment-6567672783"
       ],
       "next": "Retain four-target arithmetic receipts with each change and qualify ordinary behavior independently. The Native runtime maintainer reviews upstream conversion fixes and maintains the source/license pin. Include the BSD notice with compiler and application distribution and future seed refreshes; raw arithmetic does not establish release-host compiler completeness.",
       "requiredBy": [
         "native.qualification",
-        "0068 Float String conversion"
+        "0068 Float String conversion",
+        "0083 Checked Float parsing"
       ],
       "referenceBehavior": "Preserve fixed shortest decimal output, nearest-even ties, signed zero and nonfinite spelling, retained String roots and existing diagnostic behavior.",
       "decision": "selected"
