@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify scalar Go source output and CLI execution on ordinary projects."""
+"""Verify Go source output and CLI execution on ordinary projects."""
 import json
 from pathlib import Path
 import subprocess
@@ -130,6 +130,49 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     locations = run(["go", "tool", "objdump", "-s", r"main\.function[0-9]+$", standalone_debug], root).stdout
     assert str(standalone) in locations and "standalone.trb:2" in locations, locations
     assert run([standalone_debug], root).stdout == result.stdout
+
+    # A nullable application input can become either Result variant. The
+    # normal and debug builds lower the same checked values through different
+    # optimization paths.
+    parser = root / "parser.trb"
+    parser.write_text("""import trb/std/result
+
+def parse(text: String?): Result<Integer, String>
+    if text == nil
+        return Result<Integer, String>::Err("missing")
+    end
+    if text == "one"
+        return Result<Integer, String>::Ok(1)
+    end
+    return Result<Integer, String>::Err("unknown " + text)
+end
+
+def format_number(input: String?): Result<String, String>
+    number := try parse(input)
+    return Result<String, String>::Ok("number=" + number.to_s())
+end
+
+def display(result: Result<String, String>): String
+    case result
+    when Result::Ok(value)
+        return value
+    when Result::Err(error)
+        return error
+    end
+end
+
+def main()
+    puts(display(format_number(nil)))
+    puts(display(format_number("one")))
+    puts(display(format_number("two")))
+end
+""")
+    expected = "missing\nnumber=1\nunknown two\n"
+    assert run([native, "run", "--mode", "go", parser], root).stdout == expected
+    parser_debug = root / "parser debug"
+    run([native, "build", "--mode", "go", "--compile", "--debug",
+         "--outfile", parser_debug, parser], root)
+    assert run([parser_debug], root).stdout == expected
 
     unavailable = run([native, "build", "--mode", "trb", "--compile", "--debug", standalone],
                       root, check=False)

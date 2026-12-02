@@ -1,4 +1,4 @@
-import { mir_element_type, mir_record_id } from mir/model/types
+import { mir_element_type, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
 import { MirModule, MirSignature } from mir/model/module
 import { mir_test_value_id, test_adapter_capture, test_adapter_equal, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 import { integer_string } from support/literals
@@ -23,6 +23,30 @@ def go_test_call(m: MirModule, sig: MirSignature, args: Array<String>, mut layou
 		return ""
 	end
 	target := sig.parameter_types[0]
+	if target == "Nil"
+		if sig.adapter == test_adapter_equal()
+			return "true"
+		elsif sig.adapter == test_adapter_inspect()
+			return "\"nil\""
+		elsif sig.adapter == test_adapter_scalar_kind()
+			return "int64(0)"
+		end
+	end
+	element := mir_nullable_element(m, mir_test_value_id(m, target))
+	if element > 0
+		if sig.adapter == test_adapter_scalar_kind()
+			return "typeRBTestOptionalKind(" + values + ")"
+		end
+		item := mir_storage_type_name(m, element)
+		if item == "Integer" || item == "Boolean" || item == "String"
+			if sig.adapter == test_adapter_equal()
+				return "typeRBTestOptionalEqual(" + values + ")"
+			elsif sig.adapter == test_adapter_inspect()
+				return "typeRBTestOptionalInspect(" + values + ")"
+			end
+		end
+		return ""
+	end
 	if target != "Integer" && target != "String" && target != "Boolean"
 		return ""
 	end
@@ -58,6 +82,21 @@ def go_test_runtime(): String
 		"func typeRBTestBool(value bool) int64 {",
 		"    if value { return 1 }",
 		"    return 2",
+		"}",
+		"",
+		"func typeRBTestOptionalKind[T any](value *T) int64 {",
+		"    if value == nil { return 0 }",
+		"    return 3",
+		"}",
+		"",
+		"func typeRBTestOptionalEqual[T comparable](a, b *T) bool {",
+		"    return a == b || (a != nil && b != nil && *a == *b)",
+		"}",
+		"",
+		"func typeRBTestOptionalInspect[T bool | int64 | string](value *T) string {",
+		"    if value == nil { return \"nil\" }",
+		"    if s, ok := any(*value).(string); ok { return typeRBTestQuote(s) }",
+		"    return fmt.Sprint(*value)",
 		"}",
 		"",
 		"func typeRBTestQuote(value string) string {",

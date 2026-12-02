@@ -119,9 +119,13 @@ execution and executable builds.
 
 Go mode currently supports modules with ordinary functions, imported scalar
 functions, scalar control flow and output, and selected Integer, Boolean and
-String operations. Unsupported operations report a source diagnostic before
-the Go tool is launched. Project assets and external package integrations
-are outside this subset. Go project tests can run scalar assertions through the same backend.
+String operations. Functions can pass and return nullable values and enum
+variants with supported payload types. For example, a parser can accept a
+`String?` and return `Result<Integer, String>`. Callers can use `try` to
+propagate an error or `case` to handle `Ok(value)` and `Err(error)`.
+Unsupported operations report a source diagnostic before the Go tool is
+launched. Project assets and external package integrations
+are outside this subset.
 
 For a Go-mode application, add `--debug` to `build --compile` to retain
 authored statement locations in the executable. The binary can be opened with
@@ -182,7 +186,12 @@ In Go mode, `test` invokes the Go toolchain on `PATH` and runs the resulting
 executable. File and directory selection, assertion locations and the JSON
 reporter use the same checked test declarations as Native mode. Integer,
 Boolean and String assertions support equality, inequality and scalar
-predicates. Broader assertion value types require additional Go output support.
+predicates. Nullable scalars support equality by payload and assertions for
+absence. Boolean predicates distinguish a plain Boolean from a present
+`Boolean?` value. Use `expect_ok` and `expect_err` to extract
+supported Result payloads in tests. A wrong variant reports the authored
+assertion location and the actual payload. Structural assertions on composite
+values still require additional Go output support.
 
 ```sh
 trb test src/first_test.trb --reporter json

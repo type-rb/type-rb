@@ -102,6 +102,91 @@ def probe_assertions(binary, project):
     return rows
 
 
+def probe_value_assertions(binary, project):
+    (project / "src/first_test.trb").write_text("""import { describe, expect, test } from trb/std/test
+
+enum State
+    Ready
+    Done
+end
+
+enum Window
+    Empty
+    Span(low: Integer, high: Integer)
+end
+
+def width(window: Window): Integer
+    case window
+    when Window::Empty
+        return 0
+    when Window::Span(low, high)
+        return high - low
+    end
+end
+
+def compare(left: String?, right: String?)
+    expect(left).to_equal(right)
+end
+
+def absent(value: Boolean?)
+    expect(value).to_be_nil()
+end
+
+def truth(value: Boolean?)
+    expect(value).to_be_true()
+end
+
+describe("Go values") do
+    test("tag and payload order") do
+        expect(width(Window::Empty)).to_equal(0)
+        expect(width(Window::Span(3, 10))).to_equal(7)
+        expect(State::Ready != State::Done).to_be_true()
+        expect(State::Done == State::Done).to_be_true()
+    end
+    test("absent") do
+        absent(nil)
+        compare(nil, nil)
+    end
+    test("distinct boxes") do
+        compare("hello", "hello")
+    end
+    test("different") do
+        compare(nil, "世界")
+    end
+    test("present Boolean") do
+        truth(true)
+    end
+end
+""")
+    rows = events(binary, project, ["src/first_test.trb"], 1)
+    assert rows[-1] == {"type": "test_summary", "total": 5, "failed": 2}, rows
+    failures = [row["message"] for row in rows if row["type"] == "test_failed"]
+    assert failures == ['expected nil to equal "世界"', "expected true to be true"], failures
+    return rows
+
+
+def value_fixtures(binary, fixtures, target):
+    observations = []
+    for name, total, message in (
+        ("assert-basic-forms", 4, None),
+        ("expect-ok-err-pass", 2, None),
+        ("expect-ok-on-err-fails", 1, 'expected Ok, got Err("bad two")'),
+        ("expect-err-on-ok-fails", 1, "expected Err, got Ok(1)"),
+    ):
+        project = (target / name).resolve()
+        shutil.copytree(fixtures / name / "app", project)
+        failed = int(message is not None)
+        rows = events(binary, project, [], failed)
+        assert rows[-1] == {"type": "test_summary", "total": total, "failed": failed}, rows
+        if message is not None:
+            failure = rows[-2]
+            assert failure["type"] == "test_failed" and failure["message"] == message, failure
+            assert (failure["file"], failure["line"], failure["column"]) == (
+                "<project>/src/parser_test.trb", 6, 12), failure
+        observations.append(rows)
+    return observations
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -119,6 +204,8 @@ def main():
             (project / "src/main.trb").write_text('def main()\n    puts("application entry ran")\nend\n')
             results = exercise(binary, project)
             results.append(probe_assertions(binary, project))
+            results.append(probe_value_assertions(binary, project))
+            results.extend(value_fixtures(binary, fixture.parents[1], Path(work) / role / "values"))
             observations.append(results)
             if role == "native":
                 target = project / "output/test with spaces"
