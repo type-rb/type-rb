@@ -1,3 +1,5 @@
+import { emit_decimal_multiply_high, emit_decimal_scale } from backend/qbe/runtime/float_decimal
+import { emit_float_parse_powers } from backend/qbe/runtime/float_powers
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 
 # Parse status is 0 for success, 1 for syntax, and 2 for portable range.
@@ -23,6 +25,23 @@ def emit_integer_parse_digits(mut output: QbeOutput, data_setup: String)
 	qbe_output_line(output, "\n@remainder_digit\n %remainder_address =l add %data, %remainder_index\n %remainder_character =w loadub %remainder_address\n %remainder_digit =w sub %remainder_character, 48\n %remainder_valid =w cultw %remainder_digit, 10\n jnz %remainder_valid, @remainder_next, @invalid")
 	qbe_output_line(output, "\n@remainder_next\n %remainder_advance =l add %remainder_index, 1\n jmp @validate_remainder")
 	qbe_output_line(output, "\n@sign\n jnz %minus, @negative, @positive\n@negative\n %negative_result =l sub 0, %accumulator\n storel %negative_result, %output\n ret 0\n@positive\n storel %accumulator, %output\n ret 0\n@invalid\n ret 1\n@range\n ret 2\n}\n")
+end
+
+# Go-derived normal binary64 rounding. See third_party/go-float/LICENSE.
+# The caller bounds the coefficient to [2^52, 10^19) and the power to [-22, 22].
+# Normalizing takes at most eleven shifts. The scaled result has two rounding
+# bits. At 2^55 - 2 it rounds into the next binade, so shift once with sticky
+# before choosing the nearest even significand. The biased exponent starts at
+# 1023 + 63, adjusted for normalization, the decimal power and that carry.
+def emit_wide_decimal_parse(mut output: QbeOutput, table_bias: String)
+	qbe_output_line(output, "function d $trbn_parse_wide_decimal(l %magnitude, l %power, w %minus) {\n@start\n jmp @normalize\n")
+	qbe_output_line(output, "@normalize\n %mantissa =l phi @start %magnitude, @shift %next_mantissa\n %shifted =l phi @start 0, @shift %next_shift\n %aligned =w csltl %mantissa, 0\n jnz %aligned, @scale, @shift\n")
+	qbe_output_line(output, "@shift\n %next_mantissa =l shl %mantissa, 1\n %next_shift =l add %shifted, 1\n jmp @normalize\n")
+	qbe_output_line(output, "@scale\n %table_index =l add %power, " + table_bias + "\n %offset =l shl %table_index, 4\n %entry =l add $trbn_float_decimal_powers, %offset\n %low_entry =l add %entry, 8\n %high =l loadl %entry\n %low =l loadl %low_entry\n %unrounded =l call $trbn_decimal_scale(l %mantissa, l %high, l %low, l 8)\n")
+	qbe_output_line(output, " %crosses_binade =w cugel %unrounded, 36028797018963966\n %carry =l extuw %crosses_binade\n %reduced =l shr %unrounded, %carry\n %sticky =l and %unrounded, 1\n %adjusted =l or %reduced, %sticky\n")
+	qbe_output_line(output, " %floor =l shr %adjusted, 2\n %odd =l and %floor, 1\n %bias =l add %odd, 1\n %biased =l add %adjusted, %bias\n %rounded =l shr %biased, 2\n %fraction =l and %rounded, 4503599627370495\n")
+	qbe_output_line(output, " %log_product =l mul %power, 108853\n %binary_power =l sar %log_product, 15\n %exponent_base =l sub 1086, %shifted\n %scaled_exponent =l add %exponent_base, %binary_power\n %exponent =l add %scaled_exponent, %carry\n")
+	qbe_output_line(output, " %exponent_bits =l shl %exponent, 52\n %sign =l extuw %minus\n %sign_bits =l shl %sign, 63\n %signed_exponent =l or %sign_bits, %exponent_bits\n %bits =l or %signed_exponent, %fraction\n %value =d cast %bits\n ret %value\n}\n")
 end
 
 # Exact binary64 powers 10^0 through 10^22, stored as their raw bit patterns.
@@ -52,7 +71,7 @@ def emit_float_parse_runtime(mut output: QbeOutput)
 	qbe_output_line(output, "\n@exponent_next\n %exponent_advance =l add %exponent_index, 1\n jmp @exponent")
 	# Validate the entire grammar before choosing a conversion. Long coefficients
 	# or exponents take the existing fallback without extra per-digit arithmetic.
-	qbe_output_line(output, "\n@parse\n %exponent_length =l phi @after_mantissa 0, @exponent %exponent_count\n %exponent_start_index =l phi @after_mantissa 0, @exponent %exponent_digits\n %negative_exponent =w phi @after_mantissa 0, @exponent %exponent_minus\n %short_mantissa =w culel %digits, 16\n %short_exponent =w culel %exponent_length, 2\n %short_decimal =w and %short_mantissa, %short_exponent\n jnz %short_decimal, @short_exponent, @fallback")
+	qbe_output_line(output, "\n@parse\n %exponent_length =l phi @after_mantissa 0, @exponent %exponent_count\n %exponent_start_index =l phi @after_mantissa 0, @exponent %exponent_digits\n %negative_exponent =w phi @after_mantissa 0, @exponent %exponent_minus\n %short_mantissa =w culel %digits, 19\n %short_exponent =w culel %exponent_length, 2\n %short_decimal =w and %short_mantissa, %short_exponent\n jnz %short_decimal, @short_exponent, @fallback")
 	# The validated exponent has zero, one or two digits; every read is bounded.
 	qbe_output_line(output, "\n@short_exponent\n %no_exponent =w ceql %exponent_length, 0\n jnz %no_exponent, @exponent_zero, @exponent_one")
 	qbe_output_line(output, "\n@exponent_zero\n jmp @short_scale")
@@ -63,8 +82,8 @@ def emit_float_parse_runtime(mut output: QbeOutput)
 	# scales before scanning the coefficient again.
 	qbe_output_line(output, "\n@short_scale\n %exponent_magnitude =l phi @exponent_zero 0, @exponent_one_done %first_exponent_digit, @exponent_two %exponent_pair\n %exponent_negative =l extuw %negative_exponent\n %twice_negative =l mul %exponent_negative, 2\n %exponent_direction =l sub 1, %twice_negative\n %signed_exponent =l mul %exponent_magnitude, %exponent_direction\n %decimal_scale =l sub %signed_exponent, %fraction_digits\n %scale_above_minimum =w csgel %decimal_scale, -22\n %scale_below_maximum =w cslel %decimal_scale, 22\n %exact_power =w and %scale_above_minimum, %scale_below_maximum\n jnz %exact_power, @coefficient_start, @fallback")
 	qbe_output_line(output, "\n@coefficient_start\n jmp @coefficient")
-	# At most 16 decimal digits and one dot reach this loop. Its accumulator
-	# is at most 10^16-1, so it cannot overflow a raw 64-bit word. The preceding
+	# At most 19 decimal digits and one dot reach this loop. Its accumulator
+	# is at most 10^19-1, so it cannot overflow a raw 64-bit word. The preceding
 	# grammar check owns syntax; this bounded loop only computes the coefficient.
 	qbe_output_line(output, "\n@coefficient\n %coefficient_index =l phi @coefficient_start %begin, @coefficient_next %coefficient_advance\n %magnitude =l phi @coefficient_start 0, @coefficient_next %coefficient_next_magnitude\n %coefficient_done =w ceql %coefficient_index, %mantissa_finish\n jnz %coefficient_done, @exact_magnitude, @coefficient_read")
 	qbe_output_line(output, "\n@coefficient_read\n %coefficient_address =l add %data, %coefficient_index\n %coefficient_byte =w loadub %coefficient_address\n %coefficient_dot =w ceqw %coefficient_byte, 46\n jnz %coefficient_dot, @coefficient_dot, @coefficient_digit")
@@ -74,24 +93,37 @@ def emit_float_parse_runtime(mut output: QbeOutput)
 	# A significand below 2^52 converts exactly. One multiplication/division
 	# then rounds the exact decimal value once; nonzero results are normal
 	# and finite under the scale bounds above.
-	qbe_output_line(output, "\n@exact_magnitude\n %exact_magnitude =w cultl %magnitude, 4503599627370496\n jnz %exact_magnitude, @short_value, @fallback")
+	qbe_output_line(output, "\n@exact_magnitude\n %exact_magnitude =w cultl %magnitude, 4503599627370496\n jnz %exact_magnitude, @short_value, @wide\n@wide\n %wide_value =d call $trbn_parse_wide_decimal(l %magnitude, l %decimal_scale, w %minus)\n jmp @converted")
 	# Apply the sign bit before arithmetic to preserve negative zero.
 	qbe_output_line(output, "\n@short_value\n %unsigned_value =d sltof %magnitude\n %unsigned_bits =l cast %unsigned_value\n %float_negative =l extuw %minus\n %sign_bits =l shl %float_negative, 63\n %signed_bits =l or %unsigned_bits, %sign_bits\n %signed_value =d cast %signed_bits\n %negative_scale =w csltl %decimal_scale, 0\n jnz %negative_scale, @divide, @multiply")
 	qbe_output_line(output, "\n@multiply\n %multiply_offset =l mul %decimal_scale, 8\n %multiply_address =l add $trbn_parse_decimal_powers, %multiply_offset\n %multiply_power =d loadd %multiply_address\n %product =d mul %signed_value, %multiply_power\n jmp @converted")
 	qbe_output_line(output, "\n@divide\n %positive_scale =l sub 0, %decimal_scale\n %divide_offset =l mul %positive_scale, 8\n %divide_address =l add $trbn_parse_decimal_powers, %divide_offset\n %divide_power =d loadd %divide_address\n %quotient =d div %signed_value, %divide_power\n jmp @converted")
 	# Preserve established subnormal, underflow and range behavior.
 	qbe_output_line(output, "\n@fallback\n %fallback_value =d call $strtod(l %data, l 0)\n jmp @converted")
-	qbe_output_line(output, "\n@converted\n %value =d phi @multiply %product, @divide %quotient, @fallback %fallback_value\n %difference =d sub %value, %value\n %finite =w ceqd %difference, %difference\n jnz %finite, @success, @range")
+	qbe_output_line(output, "\n@converted\n %value =d phi @multiply %product, @divide %quotient, @fallback %fallback_value, @wide %wide_value\n %difference =d sub %value, %value\n %finite =w ceqd %difference, %difference\n jnz %finite, @success, @range")
 	qbe_output_line(output, "\n@success\n stored %value, %output\n ret 0")
 	qbe_output_line(output, "\n@invalid\n ret 1")
 	qbe_output_line(output, "\n@range\n ret 2\n}\n")
 end
 
-def emit_number_parsing_runtime(mut output: QbeOutput)
+def emit_number_parsing_runtime(mut output: QbeOutput, float_parsing: Boolean, float_formatting: Boolean)
 	emit_integer_parse_runtime(output)
-	emit_float_parse_runtime(output)
+	if float_parsing
+		if float_formatting
+			emit_wide_decimal_parse(output, "292")
+		else
+			emit_float_parse_powers(output)
+			emit_decimal_multiply_high(output)
+			emit_decimal_scale(output)
+			emit_wide_decimal_parse(output, "22")
+		end
+		emit_float_parse_runtime(output)
+	end
 	qbe_output_line(output, "\nfunction l $trbn_string_integer_status(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_integer(l %string, l %output)\n ret %status\n}\nfunction l $trbn_string_to_integer(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_integer(l %string, l %output)\n")
 	emit_checked_parse_result(output)
+	if !float_parsing
+		return
+	end
 	qbe_output_line(output, "\n\nfunction d $trbn_string_to_float(l %string) {\n@start\n %output =l alloc8 8\n %status =l call $trbn_parse_float(l %string, l %output)\n %status_nonzero =w cnel %status, 0\n jnz %status_nonzero, @failure, @success\n@success\n %result =d loadd %output\n ret %result\n@failure\n %invalid =w ceql %status, 1\n jnz %invalid, @invalid, @range\n@invalid\n call $trbn_fail(l $trbn_invalid_float_error, l 21)\n hlt\n@range\n call $trbn_fail(l $trbn_float_range_error, l 43)\n hlt\n}\n")
 end
 

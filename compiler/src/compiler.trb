@@ -300,7 +300,8 @@ def emit_qbe(mut state: CompilerState): QbeOutput
 	emit_closure_adapters(state, output)
 	emit_object_dispatch(state.scalar_mir, output)
 	compiler_runtime := program.compiler_function >= 0
-	emit_qbe_runtime_selected(output, compiler_runtime, qbe_runtime_needs(state.scalar_mir, compiler_runtime), mir_deadlines_enabled(state.scalar_mir))
+	runtime_needs := qbe_runtime_needs(state.scalar_mir, compiler_runtime)
+	emit_qbe_runtime_selected(output, compiler_runtime, runtime_needs, mir_deadlines_enabled(state.scalar_mir))
 	if mir_deadlines_enabled(state.scalar_mir)
 		emit_deadline_clock_runtime(output)
 		emit_deadline_runtime(output)
@@ -378,7 +379,7 @@ def emit_qbe(mut state: CompilerState): QbeOutput
 	end
 	if output.runtime_flags[qbe_runtime_process_slot()] == 1
 		emit_process_runtime(output)
-		emit_number_parsing_runtime(output)
+		emit_number_parsing_runtime(output, runtime_needs.float_parsing, output.runtime_flags[qbe_runtime_float_string_slot()] == 1)
 		emit_integer_to_string_runtime(output, state.scalar_mir.decimal_fragments)
 		emit_float_to_integer_runtime(output)
 	end
