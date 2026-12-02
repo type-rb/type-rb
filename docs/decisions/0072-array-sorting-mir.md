@@ -71,3 +71,15 @@ value, then fills the private result in the requested direction. This takes
 O(n + width) work and uses at most 32 KiB of counter payload. Equal Integers
 have the same value. Keyed sorting continues to preserve the distinct elements
 associated with equal keys using the stable merge.
+
+For mixed, unkeyed String arrays with at least 128 elements, a verified Array
+mutation mode checks that every key occupies at most eight bytes. These limits
+amortize the 257 buckets and bound the number of passes. A stable pass orders
+one byte at a time, starting from the least significant position. In ascending
+order the end marker precedes every data byte, including zero. Descending
+order reverses bucket traversal and keeps the original order within each bucket.
+
+The runtime reserves pointer scratch before changing the private array. It
+releases that scratch before returning and has no managed collection point
+during a pass. An active deadline, an ineligible input or an unsuccessful
+scratch reservation leaves the array available for the existing stable merge.
