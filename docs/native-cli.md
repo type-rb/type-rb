@@ -158,7 +158,10 @@ encodes that name as `$trb$question$617661696c61626c653f` and uses
 `$trb$bang$` for the corresponding bang suffix. Library-only builds report
 unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
-integration remain open.
+integration remain open. The Web/ORM/Jobs report API runs as a Native
+executable. Its source-mode builds with the Native CLI currently stop at
+global declarations in the JSON module. See the
+[report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
 uses the configured `typescript.runtime`, which defaults to Node. Bun

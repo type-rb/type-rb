@@ -1,13 +1,14 @@
 # Build a report API with Web, ORM, and Jobs
 
-This tutorial builds one portable backend slice: an HTTP endpoint stores a
+An HTTP endpoint stores a
 report with `trb/orm`, enqueues durable work with `trb/jobs`, and a worker
-updates the same report. The TypeRB source is shared by the Go, Ruby, and
-TypeScript backends.
+updates the same report. The example runs as a Native executable with
+`trb`. The Go companion, `trbg`, can also generate this application for
+Go, Ruby and TypeScript/Bun.
 
 The complete, executable project lives in
-[`examples/tutorials/web-orm-jobs`](https://github.com/type-rb/type-rb/tree/main/examples/tutorials/web-orm-jobs).
-Repository tests run the request and worker flow in all three modes.
+[`examples/tutorials/web-orm-jobs`](https://github.com/type-rb/type-rb-go/tree/main/examples/tutorials/web-orm-jobs).
+The companion tests exercise the request and worker flow in each source mode.
 
 The application has this flow:
 
@@ -19,7 +20,7 @@ POST /reports
   -> GenerateReportJob is enqueued
   -> 202 Accepted
 
-trb jobs start --once
+a worker starts with --once
   -> GenerateReportJob#perform
   -> report status becomes ready
 
@@ -29,8 +30,9 @@ GET /reports/:id
 
 ## Prerequisites
 
-Install `trb`, the toolchain for the selected backend, and the `sqlite3`
-command-line program. The checked-in project defaults to Go mode.
+Install the `sqlite3` command-line program. For a Native executable, use
+`trb` and a system C toolchain. For source output, use `trbg` and the
+toolchain for the selected backend. The example defaults to Go mode.
 
 Copy the example or work in its directory:
 
@@ -88,11 +90,11 @@ CREATE TABLE reports (
 );
 ```
 
-The example also commits the generated `db/schema.lock.json`. Check that the
-lock still describes the SQL schema, then initialize a local database:
+The example includes `db/schema.lock.json`. In the original Go
+configuration, `trbg db check` verifies it against the SQL schema.
+Initialize the application database and set the paths for both processes.
 
 ```sh
-trb db check
 sqlite3 tmp/application.sqlite3 < db/schema.sql
 export DATABASE_URL="$PWD/tmp/application.sqlite3"
 export JOBS_DATABASE_URL="$PWD/tmp/jobs.sqlite3"
@@ -354,12 +356,22 @@ def main()
 end
 ```
 
-Check the complete project, then start it:
+For a Native executable, set `"mode": "trb"` in `trbconfig.jsonc` and
+remove the `"go"` object. Keep the database and jobs configuration above.
+Build and start the server with both database environment variables set.
 
 ```sh
 trb check
-trb lint
-trb run
+trb build --compile --outfile tmp/report-api
+./tmp/report-api
+```
+
+The Go source version uses the example's original configuration.
+
+```sh
+trbg check
+trbg lint
+trbg run
 ```
 
 From another terminal with the same environment variables, create a report:
@@ -379,7 +391,8 @@ pending report:
 curl http://127.0.0.1:3000/reports/1
 ```
 
-Process one report Job, then repeat the GET request:
+For Native, process one report job with the following commands. For a
+source-mode project, run the same worker command with `trbg`.
 
 ```sh
 trb jobs start --once --queue reports
@@ -438,19 +451,19 @@ describe("Report API") do
 end
 ```
 
-Run it against fresh local databases:
+Run the source-mode request tests against fresh local databases.
 
 ```sh
-trb test
-trb jobs start --once --queue reports
+trbg test
+trbg jobs start --once --queue reports
 ```
 
-The repository's integration test goes further: for each of Go, Ruby, and
-TypeScript/Bun, it creates fresh databases, runs this request test, checks the
+The companion integration test covers Go, Ruby, and
+TypeScript/Bun. It creates fresh databases, runs this request test, checks the
 pending row and queued Job, runs one worker, and checks the ready row and empty
 queue.
 
-## Switch backends
+## Switch source backends
 
 All files under `src/` and `db/` stay unchanged. Select one target in
 `trbconfig.jsonc`, replace the target-specific section, then synchronize its
@@ -471,7 +484,7 @@ loader. For TypeScript server execution, select Bun:
 }
 ```
 
-Run `trb sync` and `trb install`, then repeat the same database, test, server,
+Run `trbg sync` and `trbg install`, then repeat the same database, test, server,
 and worker commands. See
 [Project configuration](../configuration.md) for the complete Go, Ruby, and
 TypeScript target settings.
