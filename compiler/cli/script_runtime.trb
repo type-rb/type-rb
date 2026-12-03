@@ -71,10 +71,14 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
 	return ""
 end
 
-def script_runtime(ruby: Boolean): String
+def script_runtime(ruby: Boolean, library: Boolean): String
 	if ruby
+		mut header := "module TypeRBApplication"
+		if library
+			header = "__trb_library = Module.new do"
+		end
 		return [
-			"module TypeRBApplication",
+			header,
 			"class << self",
 			"def integer(value)",
 			"  raise RangeError, 'Integer is outside the portable range' unless (-9007199254740991..9007199254740991).cover?(value)",
@@ -95,8 +99,12 @@ def script_runtime(ruby: Boolean): String
 			"end",
 		].join("\n")
 	end
+	mut header := "(() => {"
+	if library
+		header = "const $trb$library = (() => {"
+	end
 	return [
-		"(() => {",
+		header,
 		"function hash_get<K,V>(map: Map<K,V>, key: K): V {",
 		"  if (!map.has(key)) throw new Error('Hash key is missing');",
 		"  return map.get(key) as V;",

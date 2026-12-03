@@ -6,6 +6,7 @@ import { package_json_quote } from project/package_json
 import { script_test_call, script_test_runtime } from script_tests
 import { go_source_string } from go_data
 import { source_binary_operator, source_operand, source_operands, source_output_error, source_scalar_literal } from source_operands
+import { script_bind_exports } from script_exports
 import { script_runtime, script_type } from script_runtime
 import { mir_function_value_groups } from mir/analysis/flow
 import { mir_adapter_argv, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
@@ -310,6 +311,12 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 end
 
 def emit_script_source(mut state: CompilerState, ruby: Boolean): String
+	return script_bundle(state, ruby, [], [])
+end
+
+# Library roots are the module's public callables, not an executable entry.
+# The scheduler retains private functions and imported callees by MIR identity.
+def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
 	m := state.scalar_mir
 	error := mir_program_error(m)
 	if error != ""
@@ -317,19 +324,27 @@ def emit_script_source(mut state: CompilerState, ruby: Boolean): String
 		return ""
 	end
 	entry := m.program[0].main_function
-	if entry < 0 || mir_function_index(m, entry) < 0
+	library := roots.size() > 0
+	if !library && (entry < 0 || mir_function_index(m, entry) < 0)
 		diagnostic(state, "TRBN4004", 1, "source output requires a main function")
 		return ""
 	end
 	if m.globals.size() > 0
-		diagnostic(state, "TRBN4004", 1, "source output does not support global declarations")
+		global := m.globals[0]
+		source_output_error(state, global.source_id, global.line, "source output does not support global declaration " + global.name)
 		return ""
 	end
 	mut layouts: Array<Integer> := []
-	mut lines := [script_runtime(ruby)]
+	mut lines := [script_runtime(ruby, library)]
 	grouped := mir_function_value_groups(m)
 	mut functions := ScriptFunctions.new(queue: [], seen: {}, test_runtime: [false], test_types: [])
-	script_schedule(functions, entry)
+	if library
+		roots.each do |root|
+			script_schedule(functions, root)
+		end
+	else
+		script_schedule(functions, entry)
+	end
 	mut indices: Hash<Integer, Integer> := {}
 	m.functions.each.with_index do |function, position|
 		indices[function.id] = position
@@ -399,6 +414,10 @@ def emit_script_source(mut state: CompilerState, ruby: Boolean): String
 			lines.push(script_test_shapes(state, functions.test_types, ruby))
 			lines.push(script_structures_runtime(ruby))
 		end
+	end
+	if library
+		lines.push(script_bind_exports(ruby, roots, names))
+		return lines.join("\n") + "\n"
 	end
 	call := "function" + integer_string(entry) + "()"
 	if ruby

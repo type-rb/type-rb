@@ -1,0 +1,168 @@
+import { compiler_source_slice } from frontend/syntax/lexer
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { MirSignature } from mir/model/module
+import { mir_element_type, mir_storage_type_name } from mir/model/types
+import { mir_test_value_id } from mir/model/test_contract
+import { package_checksum } from project/package_checksum
+import { source_output_error } from source_operands
+import { CompilerState } from state/state
+import { compiler_string_bytes } from support/compiler_bytes
+import { integer_string } from support/literals
+import { string_ends_with } from support/path
+import { load_integer, load_string, sparse_integer_at } from support/storage
+import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
+
+# Generated methods, specializations and file-private helpers stay inside
+# the closure. Public names may use Unicode and the TypeRB callable suffix.
+def script_public_name(name: String): Boolean
+	if name.size() == 0 || name[0] == "_"
+		return false
+	end
+	mut index := 0
+	while index < name.size()
+		ch := name[index]
+		if !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".include?(ch) && !unicode_identifier_start(ch)
+			if index == 0
+				return false
+			end
+			if !"0123456789_".include?(ch) && !unicode_identifier_part(ch)
+				return index == name.size() - 1 && (ch == "?" || ch == "!")
+			end
+		end
+		index += 1
+	end
+	return true
+end
+
+def script_check_library_declarations(mut state: CompilerState, source: Integer): Boolean
+	mut record_index := 0
+	while record_index < state.declarations.record_count[0]
+		name := load_string(state.declarations.record_names, record_index)
+		if load_integer(state.declarations.record_modules, record_index) == source && script_public_name(name)
+			source_output_error(state, source, load_integer(state.declarations.record_lines, record_index), "unsupported public declaration for source library: " + name)
+			return false
+		end
+		record_index += 1
+	end
+	state.nominal.objects.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	state.nominal.enums.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	state.nominal.newtypes.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	state.type_resolution.generic_definitions.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	state.type_resolution.generic_functions.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	state.type_resolution.type_aliases.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	state.global_bindings.namespaces.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	state.global_bindings.globals.each do |row|
+		if row.source_id == source && script_public_name(row.name)
+			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
+			return false
+		end
+	end
+	return true
+end
+
+def script_export_type(state: CompilerState, name: String): Boolean
+	if name == "String" || name == "Integer" || name == "Boolean" || name == "Void"
+		return true
+	end
+	m := state.scalar_mir
+	element := mir_element_type(m, mir_test_value_id(m, name))
+	return element > 0 && script_export_type(state, mir_storage_type_name(m, element))
+end
+
+def script_export_signature(state: CompilerState, sig: MirSignature): Boolean
+	if !script_export_type(state, sig.result_type)
+		return false
+	end
+	start := load_integer(state.declarations.function_parameter_starts, sig.id)
+	mut index := 0
+	while index < sig.parameter_types.size()
+		if load_integer(state.declarations.parameter_named_only, start + index) != 0 || sparse_integer_at(state.parsed.parameter_defaults, start + index) > 0 || !script_export_type(state, sig.parameter_types[index])
+			return false
+		end
+		index += 1
+	end
+	return true
+end
+
+def script_export_name(state: CompilerState, sig: MirSignature, ruby: Boolean): String
+	name := sig.name
+	if ruby
+		state.scalar_mir.signatures.each do |other|
+			if other.kind == mir_signature_ordinary() && other.id != sig.id && other.name == name
+				module_name := load_string(state.module_graph.module_names, sig.source_id)
+				digest := package_checksum(module_name + "\x00" + name + "\x00" + name)
+				return "__trb_function_" + compiler_source_slice(digest, 7, 23)
+			end
+		end
+		return name
+	end
+	if string_ends_with(name, "!") || string_ends_with(name, "?")
+		mut result := "$trb$question$"
+		if string_ends_with(name, "!")
+			result = "$trb$bang$"
+		end
+		digits := "0123456789abcdef"
+		compiler_string_bytes(name).each do |byte|
+			result += digits[byte / 16] + digits[byte % 16]
+		end
+		return result
+	end
+	return name
+end
+
+def script_bind_exports(ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
+	mut bindings: Array<String> := []
+	mut values: Array<String> := []
+	roots.each.with_index do |root, index|
+		name := names[index]
+		function := "function" + integer_string(root)
+		if ruby
+			bindings.push("define_method(:" + name + ", __trb_library.method(:" + function + ").to_proc)")
+			bindings.push("private :" + name)
+		else
+			values.push(function)
+			local := "$trb$fn" + integer_string(index)
+			bindings.push("const " + local + " = $trb$library[" + integer_string(index) + "];")
+			bindings.push("export { " + local + " as " + name + " };")
+		end
+	end
+	if ruby
+		return "end\nend\n" + bindings.join("\n")
+	end
+	return "return [" + values.join(", ") + "] as const;\n})();\n" + bindings.join("\n")
+end

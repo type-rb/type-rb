@@ -133,8 +133,35 @@ generate a bundled source entry at `<outDir>/trb/entry/application/main.rb`
 or `main.ts`. The entry includes checked functions from imported modules.
 It supports Integer arithmetic, Boolean control flow, String output, and
 arrays, String- or Integer-keyed hashes, records, plain classes, nullable
-values and enum payloads. Project assets, individual library
-exports and package runtime integration remain open.
+values and enum payloads.
+
+A Ruby or TypeScript project can also contain only library functions. For
+example, `src/prices/unit.trb` with `def quote(count: Integer): Integer`
+produces `<outDir>/prices/unit.rb` or `.ts`. Ruby callers can use
+`require_relative "dist/prices/unit"` and call `quote(40)`. TypeScript
+callers can use `import { quote } from "./dist/prices/unit.ts"`.
+Each generated module includes the private helpers and imported functions
+its exports call. A host can load the authored main module and call
+`__trb_start()` explicitly. Running the bundled application entry starts
+the program immediately.
+
+`trb build src/prices` writes the selected modules. To stream a single
+library module without writing the output tree, use
+`trb build --stdout src/prices/unit.trb`. A library with one source file
+also supports `trb build --stdout`. An application with a `main()` needs
+the generated entry and uses a tree build.
+
+The host-facing functions accept fixed positional parameters and use
+`Integer`, `String`, `Boolean`, arrays of those values, or a `Void`
+return. Ruby retains callable suffixes such as `available?`. TypeScript
+encodes that name as `$trb$question$617661696c61626c653f` and uses
+`$trb$bang$` for the corresponding bang suffix. Library-only builds report
+unsupported public declarations with their source locations. Project assets,
+public nominal types, generated package manifests and package runtime
+integration remain open. The Web/ORM/Jobs report API runs as a Native
+executable. Its source-mode builds with the Native CLI currently stop at
+the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
+[report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
 uses the configured `typescript.runtime`, which defaults to Node. Bun
