@@ -1,16 +1,20 @@
+import { type_display } from frontend/resolution/type_resolution
 import { source_operand, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
+import { go_source_globals } from go_globals
 import { go_test_views } from go_test_views
 import { go_test_structures_runtime } from go_test_structures
 import { standard_source_test_runner } from state/standard_source_kinds
 import { go_data_instruction, go_data_runtime, go_source_string } from go_data
-import { go_source_layouts, go_source_type } from go_types
+import { go_witness_methods } from go_dispatch
+import { go_source_layouts } from go_layouts
+import { go_source_type } from go_types
 import { go_test_call, go_test_capture_runtime, go_test_launcher, go_test_runtime } from go_test_runtime
 import { test_adapter_capture, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 import { mir_literal_data } from mir/analysis/literal_data
 import { mir_function_value_groups } from mir/analysis/flow
-import { mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
+import { mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
-import { mir_op_direct_call, mir_op_literal_widen, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
+import { mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_literal_widen, mir_op_object_convert, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirLiteralData, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
 import { mir_type_string } from mir/model/type_ids
@@ -34,8 +38,12 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		expression = go_source_string(literals[instruction.payload].bytes)
 	elsif kind == mir_op_scalar_literal() || kind == mir_op_singleton_literal()
 		expression = source_scalar_literal(native_module.literal_texts[instruction.payload])
-	elsif kind == mir_op_value_copy() || kind == mir_op_literal_widen()
+	elsif kind == mir_op_value_copy() || kind == mir_op_literal_widen() || kind == mir_op_object_convert()
 		expression = first
+	elsif kind == mir_op_global_read()
+		expression = "typeRBGlobal" + integer_string(instruction.payload) + ".read()"
+	elsif kind == mir_op_global_write()
+		return "typeRBGlobal" + integer_string(instruction.payload) + ".write(" + first + ")"
 	elsif kind == mir_op_string_concat()
 		expression = first + " + " + second
 	elsif kind == mir_op_scalar_conversion()
@@ -50,6 +58,9 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		values := source_operands(native_module, call.argument_start, call.argument_count)
 		if sig.kind == mir_signature_ordinary()
 			expression = "function" + integer_string(call.callee) + "(" + values.join(", ") + ")"
+		elsif sig.kind == mir_signature_interface()
+			arguments := source_operands(native_module, call.argument_start + 1, call.argument_count - 1)
+			expression = values[0] + ".method" + integer_string(sig.id) + "(" + arguments.join(", ") + ")"
 		elsif sig.kind == mir_signature_standard()
 			expression = go_test_call(native_module, sig, values, layouts)
 		end
@@ -183,7 +194,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	signature.parameter_types.each do |name|
 		go_type := go_source_type(native_module, name, layouts)
 		if go_type == ""
-			source_output_error(state, function.source_id, function.line, "Go source output does not support parameter type " + name)
+			source_output_error(state, function.source_id, function.line, "Go source output does not support parameter type " + type_display(state, name))
 		else
 			value := native_module.arguments[function.parameter_start + index]
 			mut operand := source_operand(value)
@@ -202,7 +213,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	end
 	result := go_source_type(native_module, signature.result_type, layouts)
 	if signature.result_type != "Void" && result == ""
-		source_output_error(state, function.source_id, function.line, "Go source output does not support return type " + signature.result_type)
+		source_output_error(state, function.source_id, function.line, "Go source output does not support return type " + type_display(state, signature.result_type))
 	end
 	mut lines: Array<String> := []
 	mut go_name := "function" + integer_string(function.id)
@@ -225,7 +236,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 			name := mir_storage_type_name(native_module, value.type_id)
 			go_type := go_source_type(native_module, name, layouts)
 			if go_type == ""
-				source_output_error(state, value.source_id, value.line, "Go source output does not support " + name)
+				source_output_error(state, value.source_id, value.line, "Go source output does not support " + type_display(state, name))
 			else
 				operand := source_operand(value.id)
 				lines.push("var " + operand + " " + go_type + "; _ = " + operand)
@@ -301,11 +312,6 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 		diagnostic(state, "TRBN4004", 1, "Go source output requires a main function")
 		return ""
 	end
-	if native_module.globals.size() > 0
-		global := native_module.globals[0]
-		source_output_error(state, global.source_id, global.line, "Go source output does not support global declaration " + global.name)
-		return ""
-	end
 	mut output := ["package main", "import \"fmt\""]
 	mut layouts: Array<Integer> := []
 	if compiled_tests
@@ -334,6 +340,12 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 		output.push(go_test_structures_runtime())
 		output.push(capture_runtime)
 	end
+	if native_module.globals.size() > 0
+		output.push(go_source_globals(state, layouts))
+		if has_diagnostic(state)
+			return ""
+		end
+	end
 	output.push(go_data_runtime(native_module))
 	[
 		"var _ = fmt.Println",
@@ -356,6 +368,9 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, layouts))
 		end
 		index += 1
+	end
+	if native_module.object_witnesses.size() > 0 && !has_diagnostic(state)
+		output.push(go_witness_methods(state, layouts))
 	end
 	output.push(go_source_layouts(state, layouts))
 	if !has_diagnostic(state) && (assertions || capture_runtime != "")

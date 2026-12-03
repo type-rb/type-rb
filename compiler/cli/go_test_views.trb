@@ -36,6 +36,10 @@ end
 def go_test_views(m: MirModule, layouts: Array<Integer>): String
 	mut methods: Array<String> := []
 	layouts.each do |id|
+		object_id := mir_object_id(m, id)
+		if object_id >= 0 && m.objects[object_id].interface_type
+			next
+		end
 		node := mir_test_inspection_node(m, id)
 		owner := mir_enum_id(m, id)
 		if owner >= 0
@@ -51,8 +55,7 @@ def go_test_views(m: MirModule, layouts: Array<Integer>): String
 		else
 			mut index := 0
 			if node.kind == "object"
-				object := mir_object_id(m, id)
-				while node.value.variants[index] != object
+				while node.value.variants[index] != object_id
 					index += 1
 				end
 			end

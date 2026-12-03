@@ -1,0 +1,47 @@
+import { type_display } from frontend/resolution/type_resolution
+import { go_source_type } from go_types
+import { mir_global_index } from mir/lowering/globals
+import { mir_storage_type_name } from mir/model/types
+import { source_output_error } from source_operands
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+
+# The verified initialization order crosses module boundaries. Inactive
+# modules retain typed storage but never evaluate their initializers.
+def go_source_globals(mut state: CompilerState, mut layouts: Array<Integer>): String
+	m := state.scalar_mir
+	mut lines := [
+		"type typeRBGlobal[T any] struct {",
+		"    value T",
+		"    ready bool",
+		"}",
+		"func (slot *typeRBGlobal[T]) read() T {",
+		"    if !slot.ready { panic(\"constant is not initialized\") }",
+		"    return slot.value",
+		"}",
+		"func (slot *typeRBGlobal[T]) write(value T) {",
+		"    if !slot.ready { panic(\"constant is not initialized\") }",
+		"    slot.value = value",
+		"}",
+	]
+	m.globals.each do |global|
+		name := mir_storage_type_name(m, global.type_id)
+		target := go_source_type(m, name, layouts)
+		if target == ""
+			source_output_error(state, global.source_id, global.line, "Go source output does not support global declaration " + global.name + " of type " + type_display(state, name))
+			return ""
+		end
+		lines.push("var typeRBGlobal" + integer_string(global.id) + " typeRBGlobal[" + target + "]")
+	end
+	lines.push("func init() {")
+	m.global_initialization.each do |identity|
+		global := m.globals[mir_global_index(m, identity)]
+		if global.runtime
+			slot := "typeRBGlobal" + integer_string(identity)
+			lines.push(slot + ".value = function" + integer_string(global.initializer) + "()")
+			lines.push(slot + ".ready = true")
+		end
+	end
+	lines.push("}")
+	return lines.join("\n")
+end
