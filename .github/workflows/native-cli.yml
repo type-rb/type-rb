@@ -35,7 +35,8 @@ jobs:
           - runner: ubuntu-24.04
             platform: linux-amd64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    # Cold archive builds on hosted Intel Macs can exceed 25 minutes during ICU compilation.
+    timeout-minutes: ${{ matrix.platform == 'darwin-amd64' && 45 || 25 }}
     steps:
       - uses: actions/checkout@v5
       - name: Set up Go for the independent HTTP/2 test server
