@@ -8,9 +8,8 @@ interactive REPL shows the same version at startup.
 
 `trbn` is TypeRB Native's command-line executable. Its default mode is
 `trb`, including a standalone file, a configuration without `mode`, and the
-REPL. An explicit configuration mode is authoritative. Go mode supports
-scalar project builds, execution and tests. Ruby and TypeScript execution report an
-unsupported-mode error. Checking, portable package installation and Web contract
+REPL. An explicit configuration mode is authoritative. Go, Ruby and TypeScript modes support project builds, execution and tests
+for the source subsets described below. Checking, portable package installation and Web contract
 generation accept every declared mode.
 
 Compiled Web projects can call `Web.serve` using the pinned
@@ -129,6 +128,24 @@ Unsupported operations report a source diagnostic before the Go tool is
 launched. Project assets and external package integrations
 are outside this subset.
 
+In mode `ruby` or `typescript`, build a project with a top-level `main()` to
+generate a bundled source entry at `<outDir>/trb/entry/application/main.rb`
+or `main.ts`. The entry includes checked functions from imported modules.
+It supports Integer arithmetic, Boolean control flow, String output, and
+selected array and record operations. Project assets, individual library
+exports and package runtime integration remain open.
+
+Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
+uses the configured `typescript.runtime`, which defaults to Node. Bun
+projects use `bun run`. Browser projects produce a TypeScript entry for
+an application or bundler and report an error for process execution.
+A standalone entry can import local files and select its runtime explicitly.
+
+```sh
+trb run --mode ruby report.trb
+trb run --mode typescript --runtime bun report.trb
+```
+
 For a Go-mode application, add `--debug` to `build --compile` to retain
 authored statement locations in the executable. The binary can be opened with
 Delve after the temporary Go module is removed. Use `--outfile` to give each
@@ -211,7 +228,10 @@ and remove temporary build files after success or failure.
 Name selection with `-t` or `--test-name-pattern` is an
 [approved v0.5 deferral](https://github.com/type-rb/type-rb-native/issues/643).
 Both flags report an error directing the caller to file or directory selection.
-Ruby and TypeScript project test execution still require their source backends.
+Ruby, Node and Bun projects use the same test selection and reporters.
+The runner supports Integer, Boolean and String assertions and preserves
+the authored locations of failing assertions. Browser projects reject test
+execution. Source-mode test executable builds require Go.
 In Native mode, `expect` provides deep equality, inequality and scalar predicates, and
 `expect_ok`/`expect_err` return typed Result payloads. Failure messages use TypeRB
 names and declaration-order fields, including nested collections, enums and

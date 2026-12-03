@@ -237,6 +237,25 @@ jobs:
         run: |
           python3 tools/native-go-source-test.py bin/trbn
           python3 tools/native-go-test-runner-test.py bin/trbn
+      - name: Set up Node for generated TypeScript
+        if: matrix.platform == 'linux-arm64'
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - name: Set up Bun for TypeScript project execution
+        if: matrix.platform == 'linux-arm64'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Set up Ruby for generated applications
+        if: matrix.platform == 'linux-arm64'
+        uses: ruby/setup-ruby@v1
+      - name: Exercise Ruby and TypeScript project builds, runs and tests
+        if: matrix.platform == 'linux-arm64'
+        run: |
+          npm install --global "typescript@$(cat .typescript-version)"
+          python3 tools/native-script-project-test.py bin/trbn
+
       - name: Exercise OIDC HTTP/2 and HTTP/1.1 fallback
         run: |
           python3 tools/native-oidc-http2-test.py bin/trbn --receipt "$RUNNER_TEMP/oidc-http2.json"

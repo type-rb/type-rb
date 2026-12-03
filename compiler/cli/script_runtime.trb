@@ -1,0 +1,94 @@
+import { mir_object_id } from mir/model/objects
+import { callable_type } from frontend/types/callable_types
+import { MirModule } from mir/model/module
+import { mir_test_value_id } from mir/model/test_contract
+import { mir_element_type, mir_record_id, mir_storage_type_name } from mir/model/types
+import { integer_string } from support/literals
+
+# TypeScript declarations describe the same values consumed by the Ruby
+# backend. Record slots follow the verified layout in declaration order.
+def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
+	if name == "Integer"
+		return "number"
+	elsif name == "Boolean"
+		return "boolean"
+	elsif name == "String"
+		return "string"
+	elsif name == "Void"
+		return "void"
+	elsif name == "Nil"
+		return "null"
+	elsif name == "Bytes"
+		return "Uint8Array"
+	elsif name == callable_type([], "Void")
+		return "() => void"
+	end
+	id := mir_test_value_id(m, name)
+	if id <= 0
+		return ""
+	end
+	owner := mir_object_id(m, id)
+	if owner >= 0 && (m.objects[owner].interface_type || m.objects[owner].superclass >= 0 || m.objects[owner].resource_kind != 0)
+		return ""
+	end
+	if mir_record_id(m, id) >= 0 || owner >= 0
+		if !layouts.include?(id)
+			layouts.push(id)
+		end
+		return "Row" + integer_string(id)
+	end
+	element := mir_element_type(m, id)
+	if element > 0
+		item := script_type(m, mir_storage_type_name(m, element), layouts)
+		if item != ""
+			return "Array<" + item + ">"
+		end
+	end
+	return ""
+end
+
+def script_runtime(ruby: Boolean): String
+	if ruby
+		return [
+			"module TypeRBApplication",
+			"class << self",
+			"def integer(value)",
+			"  raise RangeError, 'Integer is outside the portable range' unless (-9007199254740991..9007199254740991).cover?(value)",
+			"  value",
+			"end",
+			"def divide(a, b)",
+			"  raise ZeroDivisionError, 'division by zero' if b.zero?",
+			"  a.quo(b).truncate",
+			"end",
+			"def remainder(a, b)",
+			"  raise ZeroDivisionError, 'division by zero' if b.zero?",
+			"  a.remainder(b)",
+			"end",
+			"def position(index, length, kind)",
+			"  index += length if index < 0 && kind != 'Bytes'",
+			"  raise IndexError, kind + ' index is out of bounds' unless index >= 0 && index < length",
+			"  index",
+			"end",
+		].join("\n")
+	end
+	return [
+		"(() => {",
+		"function integer(value: number): number {",
+		"  if (!Number.isSafeInteger(value)) throw new RangeError('Integer is outside the portable range');",
+		"  return value === 0 ? 0 : value;",
+		"}",
+		"function divide(a: number, b: number): number {",
+		"  if (b === 0) throw new RangeError('division by zero');",
+		"  return integer(Math.trunc(a / b));",
+		"}",
+		"function remainder(a: number, b: number): number {",
+		"  if (b === 0) throw new RangeError('division by zero');",
+		"  return integer(a % b);",
+		"}",
+		"function position(index: number, length: number, kind: string): number {",
+		"  if (index < 0 && kind !== 'Bytes') index += length;",
+		"  if (index < 0 || index >= length) throw new RangeError(kind + ' index is out of bounds');",
+		"  return index;",
+		"}",
+	].join("\n")
+end

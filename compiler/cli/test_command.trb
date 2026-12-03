@@ -1,3 +1,5 @@
+import { cli_execute_script } from script_command
+import { emit_script_source } from script_source
 import { emit_go_source } from go_source
 import { source_debug_info } from state/callable_state
 import { package_json_quote } from project/package_json
@@ -64,8 +66,13 @@ def cli_test_command(arguments: Array<String>): Integer
 	if options.debug && config.mode != "go"
 		return cli_error("test --debug is not available for mode " + config.mode + " in this compiler")
 	end
-	if config.mode != "trb" && config.mode != "go"
-		return cli_error("test is not available for mode " + config.mode + " in this compiler")
+	if config.mode == "ruby" || config.mode == "typescript"
+		if options.compile
+			return cli_error("test --compile is supported only for mode go; project mode is " + config.mode)
+		end
+		if config.mode == "typescript" && config.typescript_runtime == "browser"
+			return cli_error("trb test requires typescript.runtime bun or node; browser test execution is not available yet")
+		end
 	end
 	native_cli_signals()
 	if native_cli_target() == ""
@@ -121,6 +128,18 @@ def cli_test_command(arguments: Array<String>): Integer
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 		return 1
+	end
+	if config.mode == "ruby" || config.mode == "typescript"
+		contents := emit_script_source(state, config.mode == "ruby")
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+			return 1
+		end
+		mut runtime := config.typescript_runtime
+		if config.mode == "ruby"
+			runtime = "ruby"
+		end
+		return cli_execute_script(contents, runtime, [])
 	end
 	mut destination := ""
 	if options.compile

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Exercise the Native Ruby and TypeScript application entry and test runner."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+native = Path(sys.argv[1]).resolve()
+fixtures = Path(__file__).resolve().parents[1] / "fixtures/projects/test-positional-duplicate-names/app"
+reference = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+
+
+def run(command, project, status=0, env=None):
+    result = subprocess.run(command, cwd=project, text=True, capture_output=True,
+                            timeout=60, env=env)
+    assert result.returncode == status, (command, result)
+    return result
+
+
+def events(compiler, project, args, status):
+    result = run([compiler, "test", "--reporter", "json", *args], project, status)
+    assert not result.stderr, result
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
+    root = Path(temporary).resolve()
+    for flags in (["--mode", "ruby"], ["--mode", "typescript", "--runtime=node"]):
+        assert "run requires FILE.trb" in run([native, "run", *flags], root, 1).stderr
+    for runtime in ("ruby", "node", "bun", "browser"):
+        project = root / runtime
+        shutil.copytree(fixtures, project)
+        src = project / "src"
+        main = src / "main.trb"
+        main.write_text("import { total } from totals\n"
+                        "def main()\n puts(total(39, 3))\nend\n")
+        (src / "totals.trb").write_text(
+            "def total(left: Integer, right: Integer): Integer\n"
+            " mut value := left\n mut index := 0\n while index < right\n"
+            "  value += 1\n  index += 1\n end\n return value\nend\n")
+        mode = "ruby" if runtime == "ruby" else "typescript"
+        config = {"name": "sample", "mode": mode, "sourceDir": "src", "outDir": "dist"}
+        if runtime != "ruby":
+            config["typescript"] = {"runtime": runtime}
+        else:
+            config["ruby"] = {"version": (Path(__file__).resolve().parents[1] / ".ruby-version").read_text().strip(),
+                              "loader": "require_relative"}
+        (project / "trbconfig.jsonc").write_text(json.dumps(config))
+        run([native, "check"], project)
+        run([native, "build"], project)
+        ext = "rb" if runtime == "ruby" else "ts"
+        entry = project / "dist/trb/entry/application" / ("main." + ext)
+        if runtime != "ruby":
+            run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+        if runtime == "browser":
+            # Execute transpiled browser code in a realm with a console and no
+            # process global. The Native CLI itself has no browser runner.
+            js = project / "transpiled"
+            run(["tsc", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
+            smoke = ("const fs = require('node:fs'), vm = require('node:vm'); "
+                     "vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {console})")
+            assert run(["node", "-e", smoke, js / "main.js"], project).stdout == "42\n"
+            assert "browser application entrypoint" in run([native, "run"], project, 1).stderr
+            assert "browser test execution" in run([native, "test", "missing.trb"], project, 1).stderr
+        else:
+            expected = "42\n"
+            assert run([runtime, entry], project).stdout == expected
+            assert run([native, "run"], src).stdout == expected
+            for args, status, failed in [
+                    (["src/first_test.trb"], 0, 0),
+                    (["src/second_test.trb"], 1, 1),
+                    ([], 1, 1), (["src"], 1, 1)]:
+                rows = events(native, project, args, status)
+                total = 1 if args and args[0].endswith(".trb") else 2
+                assert rows[-1] == {"type": "test_summary", "failed": failed, "total": total}, rows
+                assert len(rows) == 2 * total + 1, rows
+                if failed:
+                    error = next(row for row in rows if row["type"] == "test_failed")
+                    assert (Path(error["file"]), error["line"], error["column"], error["message"]) == (
+                        src / "second_test.trb", 5, 3, "expected 1 to equal 2"), error
+                if reference:
+                    assert rows == events(reference, project, args, status)
+            assert "missing_test.trb" in run([native, "test", "src/missing_test.trb"], project, 1).stderr
+            assert runtime in run([native, "run"], project, 1, dict(os.environ, PATH=str(root / "empty"))).stderr
+            # Exercise a tool that starts and then fails, including child status
+            # and deletion of the exact generated file handed to that tool.
+            tools = project / "fake runtime"
+            tools.mkdir()
+            receipt = project / "runtime input"
+            generated_tests = project / ("tests." + ext)
+            program = tools / runtime
+            program.write_text('#!/bin/sh\n[ "$1" != run ] || shift\n'
+                               'test -s "$1" || exit 2\n/bin/cp "$1" "$GENERATED_TESTS" || exit 2\nprintf "%s" "$1" > "$RECEIPT"\nexit 17\n')
+            program.chmod(0o755)
+            tool_env = dict(os.environ, PATH=str(tools), RECEIPT=str(receipt), GENERATED_TESTS=str(generated_tests))
+            run([native, "test", "src/first_test.trb"], project, 17, tool_env)
+            assert not Path(receipt.read_text()).parent.exists()
+            if runtime == "ruby":
+                run(["ruby", "-c", generated_tests], project)
+            else:
+                run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", generated_tests], project)
+
+        assert "supported only for mode go" in run([native, "test", "--compile"], project, 1).stderr
+        assert "supported only for mode go" in run([native, "build", "--compile"], project, 1).stderr
+        assert "--outfile requires --compile" in run([native, "build", "--outfile", "sample"], project, 1).stderr
+        # Rebuild the same entry as a small inventory report. The records and
+        # captured values cross the import boundary and the loop has two phis.
+        (src / "stock.trb").write_text(
+            "record Stock\n label: String\n count: Integer\nend\n"
+            "def inventory(items: Array<Stock>): Integer\n mut total := 0\n"
+            " items.each do |item|\n  if item.count > 0\n   total += item.count\n  end\n end\n"
+            " return total\nend\n")
+        main.write_text("import { Stock, inventory } from stock\ndef main()\n"
+                        ' items := [Stock.new(label: "α", count: 40), Stock.new(label: "β", count: 2)]\n'
+                        ' puts(items[-1].label)\n puts(inventory(items))\nend\n')
+        run([native, "build"], project)
+        if runtime != "browser":
+            assert run([native, "run"], project).stdout == "β\n42\n"
+            if reference:
+                assert run([reference, "run"], project).stdout == "β\n42\n"
+        original = entry.read_bytes()
+        main.write_text("def main()\n puts(missing)\nend\n")
+        failure = run([native, "build"], project, 1)
+        assert "main.trb:2:" in failure.stderr and entry.read_bytes() == original, failure
+        if runtime == "browser":
+            continue
+        standalone = root / ("standalone " + runtime)
+        standalone.mkdir()
+        entry_file = standalone / "main.trb"
+        shutil.copy(src / "totals.trb", standalone)
+        entry_file.write_text("import { total } from totals\nimport trb/std/process\ndef main()\n"
+                              ' puts("é 🌱")\n puts(total(40, 2))\n puts(Process.argv()[0])\nend\n')
+        (standalone / "unused.trb").write_text("invalid sibling")
+        args = ["--mode", mode]
+        if mode == "typescript":
+            args += ["--runtime=" + runtime]
+        before = set(standalone.iterdir())
+        argument = "quoted space; $literal"
+        assert run([native, "run", *args, entry_file, "--", argument], standalone).stdout == "é 🌱\n42\n" + argument + "\n"
+        assert set(standalone.iterdir()) == before
+        print(runtime, "application, standalone and test runner passed", flush=True)
+    print("browser source checked, process boundaries passed", flush=True)

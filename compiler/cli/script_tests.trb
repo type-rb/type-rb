@@ -1,0 +1,103 @@
+import { MirSignature } from mir/model/module
+import { test_adapter_capture, test_adapter_equal, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
+
+# Assertion bodies and source positions come from the checked project.
+# Keep the runtime boundary limited to signatures the verifier recognizes.
+def script_test_call(sig: MirSignature, args: Array<String>, ruby: Boolean): String
+	values := args.join(", ")
+	if sig.adapter == test_adapter_capture()
+		return "capture_test(" + values + ")"
+	elsif sig.adapter == test_adapter_fail()
+		return "fail_test(" + values + ")"
+	elsif sig.adapter == test_adapter_finish()
+		return "finish_test(" + values + ")"
+	end
+	if sig.parameter_types.size() == 0
+		return ""
+	end
+	target := sig.parameter_types[0]
+	if target != "String" && target != "Integer" && target != "Boolean" && target != "Nil"
+		return ""
+	end
+	if sig.adapter == test_adapter_equal()
+		if ruby
+			return args[0] + " == " + args[1]
+		end
+		return args[0] + " === " + args[1]
+	elsif sig.adapter == test_adapter_inspect()
+		return "inspect_test(" + values + ")"
+	elsif sig.adapter == test_adapter_scalar_kind()
+		return "kind_test(" + values + ")"
+	end
+	return ""
+end
+
+def script_test_runtime(ruby: Boolean): String
+	if ruby
+		return [
+			"require 'json'",
+			"class AssertionFailure < StandardError",
+			"  attr_reader :location",
+			"  def initialize(message, location)",
+			"    super(message)",
+			"    @location = location",
+			"  end",
+			"end",
+			"def fail_test(message, path, line, column)",
+			"  raise AssertionFailure.new(message, [path, line, column])",
+			"end",
+			"def capture_test(action, path, line, column)",
+			"  action.call",
+			"  [false, '', path, line, column]",
+			"rescue AssertionFailure => error",
+			"  [true, error.message, *error.location]",
+			"rescue StandardError => error",
+			"  [true, error.message, path, line, column]",
+			"end",
+			"def finish_test(code)",
+			"  exit(code)",
+			"end",
+			"def inspect_test(value)",
+			"  return 'nil' if value.nil?",
+			"  return value.to_s unless value.is_a?(String)",
+			"  JSON.generate(value[0,128]) + (value.length > 128 ? '...' : '')",
+			"end",
+			"def kind_test(value)",
+			"  return 0 if value.nil?",
+			"  return 1 if value == true",
+			"  return 2 if value == false",
+			"  3",
+			"end",
+		].join("\n")
+	end
+	return [
+		"class AssertionFailure extends Error {",
+		"  location: [string, number, number];",
+		"  constructor(message: string, location: [string, number, number]) {",
+		"    super(message); this.location = location;",
+		"  }",
+		"}",
+		"function fail_test(message: string, path: string, line: number, column: number): never {",
+		"  throw new AssertionFailure(message, [path, line, column]);",
+		"}",
+		"function capture_test(action: () => void, path: string, line: number, column: number): [boolean, string, string, number, number] {",
+		"  try { action(); return [false, '', path, line, column]; }",
+		"  catch (error) {",
+		"    if (error instanceof AssertionFailure) return [true, error.message, ...error.location];",
+		"    return [true, error instanceof Error ? error.message : String(error), path, line, column];",
+		"  }",
+		"}",
+		"function finish_test(code: number): never {",
+		"  return (globalThis as typeof globalThis & {process: {exit(code: number): never}}).process.exit(code);",
+		"}",
+		"function inspect_test(value: string | number | boolean | null): string {",
+		"  if (value === null) return 'nil';",
+		"  if (typeof value !== 'string') return String(value);",
+		"  const points = Array.from(value);",
+		"  return JSON.stringify(points.slice(0, 128).join('')) + (points.length > 128 ? '...' : '');",
+		"}",
+		"function kind_test(value: string | number | boolean | null): number {",
+		"  return value === null ? 0 : value === true ? 1 : value === false ? 2 : 3;",
+		"}",
+	].join("\n")
+end
