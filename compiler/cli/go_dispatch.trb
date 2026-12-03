@@ -1,0 +1,80 @@
+import { type_display } from frontend/resolution/type_resolution
+import { go_source_type } from go_types
+import { source_output_error } from source_operands
+import { mir_op_object_convert } from mir/model/instructions
+import { MirSignature } from mir/model/module
+import { CompilerState, has_diagnostic } from state/state
+import { integer_string } from support/literals
+
+def go_interface_method(mut state: CompilerState, mut layouts: Array<Integer>, signature: MirSignature): String
+	m := state.scalar_mir
+	mut parameters: Array<String> := []
+	mut index := 1
+	while index < signature.parameter_types.size()
+		name := signature.parameter_types[index]
+		target := go_source_type(m, name, layouts)
+		if target == ""
+			source_output_error(state, signature.source_id, signature.line, "Go source output does not support interface parameter type " + type_display(state, name))
+			return ""
+		end
+		parameters.push("p" + integer_string(index) + " " + target)
+		index += 1
+	end
+	mut declaration := "method" + integer_string(signature.id) + "(" + parameters.join(", ") + ")"
+	if signature.result_type != "Void"
+		result := go_source_type(m, signature.result_type, layouts)
+		if result == ""
+			source_output_error(state, signature.source_id, signature.line, "Go source output does not support interface result type " + type_display(state, signature.result_type))
+			return ""
+		end
+		declaration += " " + result
+	end
+	return declaration
+end
+
+def go_interface_declaration(mut state: CompilerState, mut layouts: Array<Integer>, owner: Integer): String
+	m := state.scalar_mir
+	mut methods := ["type typeRBInterface" + integer_string(m.objects[owner].type_id) + " interface {"]
+	m.object_methods.each do |method|
+		if method.owner == owner
+			methods.push(go_interface_method(state, layouts, m.signatures[method.function]))
+		end
+	end
+	methods.push("}")
+	return methods.join("\n")
+end
+
+# Go carries the concrete pointer in the interface. Each method forwards to
+# the checked implementation with the argument permutation from its witness.
+def go_witness_methods(mut state: CompilerState, mut layouts: Array<Integer>): String
+	m := state.scalar_mir
+	mut seen: Array<Integer> := []
+	mut methods: Array<String> := []
+	m.instructions.each do |op|
+		if op.kind != mir_op_object_convert() || seen.include?(op.payload) || has_diagnostic(state)
+			next
+		end
+		seen.push(op.payload)
+		witness := m.object_witnesses[op.payload]
+		receiver := "*typeRBLayout" + integer_string(m.objects[witness.owner].type_id)
+		mut slot := 0
+		m.object_methods.each do |method|
+			if method.owner == witness.contract
+				signature := m.signatures[method.function]
+				declaration := go_interface_method(state, layouts, signature)
+				implementation := m.object_methods[witness.methods[slot]]
+				mut arguments: Array<String> := []
+				witness.arguments[slot].each do |parameter|
+					arguments.push("p" + integer_string(parameter))
+				end
+				mut call := "function" + integer_string(implementation.function) + "(" + arguments.join(", ") + ")"
+				if signature.result_type != "Void"
+					call = "return " + call
+				end
+				methods.push("func (p0 " + receiver + ") " + declaration + " { " + call + " }")
+				slot += 1
+			end
+		end
+	end
+	return methods.join("\n")
+end

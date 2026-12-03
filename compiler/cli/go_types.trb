@@ -1,10 +1,9 @@
 import { callable_type } from frontend/types/callable_types
 import { MirModule } from mir/model/module
 import { mir_object_id } from mir/model/objects
-import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_semantic_type_name, mir_storage_type_name } from mir/model/types
+import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_test_value_id } from mir/model/test_contract
 import { integer_string } from support/literals
-import { CompilerState, diagnostic, has_diagnostic } from state/state
 
 # Keep nominal layouts distinct even when their authored names match. Only
 # emit layouts used by a function or another reachable layout.
@@ -62,81 +61,14 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 		return "*typeRBEnum" + integer_string(enum_id)
 	end
 	owner := mir_object_id(native_module, id)
-	if mir_record_id(native_module, id) < 0 && (owner < 0 || native_module.objects[owner].interface_type || native_module.objects[owner].superclass >= 0 || native_module.objects[owner].resource_kind != 0)
+	if mir_record_id(native_module, id) < 0 && (owner < 0 || native_module.objects[owner].resource_kind != 0)
 		return ""
 	end
 	if !layouts.include?(id)
 		layouts.push(id)
 	end
+	if owner >= 0 && native_module.objects[owner].interface_type
+		return "typeRBInterface" + integer_string(id)
+	end
 	return "*typeRBLayout" + integer_string(id)
-end
-
-def go_layout_field(mut state: CompilerState, mut layouts: Array<Integer>, field: Integer, slot: Integer, source: Integer, line: Integer): String
-	m := state.scalar_mir
-	go_type := go_source_type(m, mir_storage_type_name(m, field), layouts)
-	if go_type == ""
-		state.module_graph.active_module[0] = source
-		diagnostic(state, "TRBN4004", line, "Go source output does not support field type " + mir_semantic_type_name(m, field))
-	end
-	return "field" + integer_string(slot) + " " + go_type
-end
-
-def go_enum_layout(mut state: CompilerState, mut layouts: Array<Integer>, owner: Integer): String
-	m := state.scalar_mir
-	definition := m.enums[owner]
-	mut fields := ["tag int"]
-	mut variant := definition.variant_start
-	while variant < definition.variant_start + definition.variant_count
-		row := m.enum_variants[variant]
-		mut slot := row.field_start
-		while slot < row.field_start + row.field_count
-			field := m.enum_fields[slot]
-			fields.push(go_layout_field(state, layouts, field.type_id, slot, field.source_id, field.line))
-			slot += 1
-		end
-		variant += 1
-	end
-	return "type typeRBEnum" + integer_string(owner) + " struct { " + fields.join("; ") + " }"
-end
-
-def go_source_layouts(mut state: CompilerState, mut layouts: Array<Integer>): String
-	m := state.scalar_mir
-	mut definitions: Array<String> := []
-	mut index := 0
-	while index < layouts.size() && !has_diagnostic(state)
-		id := layouts[index]
-		index += 1
-		owner := mir_enum_id(m, id)
-		if owner >= 0
-			definitions.push(go_enum_layout(state, layouts, owner))
-			next
-		end
-		record_id := mir_record_id(m, id)
-		mut fields: Array<Integer> := []
-		mut source := 0
-		mut line := 0
-		if record_id >= 0
-			definition := m.records[record_id]
-			source = definition.source_id
-			line = definition.line
-			mut slot := 0
-			while slot < definition.field_count
-				fields.push(m.fields[definition.field_start + slot].type_id)
-				slot += 1
-			end
-		else
-			definition := m.objects[mir_object_id(m, id)]
-			source = definition.source_id
-			line = definition.line
-			definition.fields.each do |field|
-				fields.push(field.type_id)
-			end
-		end
-		mut declarations: Array<String> := []
-		fields.each.with_index do |field, slot|
-			declarations.push(go_layout_field(state, layouts, field, slot, source, line))
-		end
-		definitions.push("type typeRBLayout" + integer_string(id) + " struct { " + declarations.join("; ") + " }")
-	end
-	return definitions.join("\n")
 end

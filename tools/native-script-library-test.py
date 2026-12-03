@@ -174,9 +174,9 @@ def check_global_diagnostic(project, mode):
     if mode == "ruby":
         config["ruby"] = {"version": ruby_version, "loader": "require_relative"}
     (project / "trbconfig.jsonc").write_text(json.dumps(config))
-    (src / "main.trb").write_text("import { BASE_PRICE } from pricing\ndef main()\n puts(BASE_PRICE)\nend\n")
+    (src / "main.trb").write_text("import { BASE_PRICE } from pricing\ndef main()\n _price := BASE_PRICE\nend\n")
     declaration = src / "pricing.trb"
-    declaration.write_text("# Unit price in cents.\n\nBASE_PRICE: Integer := 42\n")
+    declaration.write_text("# Unit price in cents.\n\nBASE_PRICE: Float := 42.5\n")
     run([native, "check"], project)
     error = build(project, status=1).stderr
     assert str(declaration) + ":3:" in error and "BASE_PRICE" in error, error

@@ -124,6 +124,15 @@ variants with supported payload types. For example, a parser can accept a
 propagate an error or `case` to handle `Ok(value)` and `Err(error)`.
 Hashes keyed by String or Integer support literals, reads, writes,
 `key?`, `size` and `empty?` with supported value types.
+Go applications and tests can use module constants and mutable file-level
+bindings with supported Go output types. Imports determine initializer order.
+For example, a catalog can initialize a pricing record once and use a
+mutable counter to number invoices. All calls within the running program
+share that counter. A fresh process starts with the declared value.
+An interface-typed binding can hold different implementations. For
+example, a queue can call the configured adapter, replace it, and send
+the next job to the new adapter. Named arguments keep their labels when
+an implementation declares them in a different order.
 Unsupported operations report a source diagnostic before the Go tool is
 launched. Project assets and external package integrations
 are outside this subset.
@@ -159,8 +168,9 @@ encodes that name as `$trb$question$617661696c61626c653f` and uses
 unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
-executable. Its source-mode builds with the Native CLI currently stop at
-the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
+executable. With the Native CLI, Go output reaches the transaction
+callback in `src/services/create_report.trb`. Ruby and TypeScript output
+stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
