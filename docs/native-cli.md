@@ -132,7 +132,8 @@ In mode `ruby` or `typescript`, build a project with a top-level `main()` to
 generate a bundled source entry at `<outDir>/trb/entry/application/main.rb`
 or `main.ts`. The entry includes checked functions from imported modules.
 It supports Integer arithmetic, Boolean control flow, String output, and
-selected array and record operations. Project assets, individual library
+arrays, String- or Integer-keyed hashes, records, plain classes, nullable
+values and enum payloads. Project assets, individual library
 exports and package runtime integration remain open.
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
@@ -229,8 +230,10 @@ Name selection with `-t` or `--test-name-pattern` is an
 [approved v0.5 deferral](https://github.com/type-rb/type-rb-native/issues/643).
 Both flags report an error directing the caller to file or directory selection.
 Ruby, Node and Bun projects use the same test selection and reporters.
-The runner supports Integer, Boolean and String assertions and preserves
-the authored locations of failing assertions. Browser projects reject test
+Tests support the same nullable predicates and Result assertions described
+above for Go. Structural comparisons cover arrays, hashes, records, enums,
+bytes and plain classes. Failures report the authored location, sorted
+hash keys and bounded displays of nested or cyclic values. Browser projects reject test
 execution. Source-mode test executable builds require Go.
 In Native mode, `expect` provides deep equality, inequality and scalar predicates, and
 `expect_ok`/`expect_err` return typed Result payloads. Failure messages use TypeRB

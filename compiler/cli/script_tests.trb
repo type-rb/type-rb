@@ -1,9 +1,10 @@
-import { MirSignature } from mir/model/module
-import { test_adapter_capture, test_adapter_equal, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
+import { integer_string } from support/literals
+import { MirModule, MirSignature } from mir/model/module
+import { mir_test_value_id, test_adapter_capture, test_adapter_equal, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 
 # Assertion bodies and source positions come from the checked project.
 # Keep the runtime boundary limited to signatures the verifier recognizes.
-def script_test_call(sig: MirSignature, args: Array<String>, ruby: Boolean): String
+def script_test_call(m: MirModule, sig: MirSignature, args: Array<String>, ruby: Boolean, mut roots: Array<Integer>): String
 	values := args.join(", ")
 	if sig.adapter == test_adapter_capture()
 		return "capture_test(" + values + ")"
@@ -16,7 +17,22 @@ def script_test_call(sig: MirSignature, args: Array<String>, ruby: Boolean): Str
 		return ""
 	end
 	target := sig.parameter_types[0]
+	if sig.adapter == test_adapter_scalar_kind()
+		return "kind_test(" + values + ")"
+	end
 	if target != "String" && target != "Integer" && target != "Boolean" && target != "Nil"
+		id := mir_test_value_id(m, target)
+		if id <= 0
+			return ""
+		end
+		if !roots.include?(id)
+			roots.push(id)
+		end
+		if sig.adapter == test_adapter_equal()
+			return "equal_test(" + integer_string(id) + ", " + values + ")"
+		elsif sig.adapter == test_adapter_inspect()
+			return "display_test(" + integer_string(id) + ", " + values + ")"
+		end
 		return ""
 	end
 	if sig.adapter == test_adapter_equal()
@@ -26,8 +42,6 @@ def script_test_call(sig: MirSignature, args: Array<String>, ruby: Boolean): Str
 		return args[0] + " === " + args[1]
 	elsif sig.adapter == test_adapter_inspect()
 		return "inspect_test(" + values + ")"
-	elsif sig.adapter == test_adapter_scalar_kind()
-		return "kind_test(" + values + ")"
 	end
 	return ""
 end
@@ -96,7 +110,7 @@ def script_test_runtime(ruby: Boolean): String
 		"  const points = Array.from(value);",
 		"  return JSON.stringify(points.slice(0, 128).join('')) + (points.length > 128 ? '...' : '');",
 		"}",
-		"function kind_test(value: string | number | boolean | null): number {",
+		"function kind_test(value: unknown): number {",
 		"  return value === null ? 0 : value === true ? 1 : value === false ? 2 : 3;",
 		"}",
 	].join("\n")

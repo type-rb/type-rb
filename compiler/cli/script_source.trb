@@ -1,3 +1,6 @@
+import { script_structures_runtime } from script_test_structures
+import { script_test_shapes } from script_test_shapes
+import { script_enum_layout, script_value_instruction } from script_values
 import { mir_object_id } from mir/model/objects
 import { package_json_quote } from project/package_json
 import { script_test_call, script_test_runtime } from script_tests
@@ -11,7 +14,7 @@ import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_arra
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { mir_type_string } from mir/model/type_ids
-import { mir_record_id, mir_storage_type_name } from mir/model/types
+import { mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
 import { unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
@@ -23,6 +26,7 @@ record ScriptFunctions
 	queue: Array<Integer>
 	seen: Hash<Integer, Boolean>
 	test_runtime: Array<Boolean>
+	test_types: Array<Integer>
 end
 
 def script_schedule(mut functions: ScriptFunctions, callee: Integer)
@@ -74,7 +78,7 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 					expression = "ARGV.dup"
 				end
 			else
-				expression = script_test_call(m.signatures[call.callee], args, ruby)
+				expression = script_test_call(m, m.signatures[call.callee], args, ruby, functions.test_types)
 				if expression != ""
 					functions.test_runtime[0] = true
 				end
@@ -169,7 +173,10 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			expression = a + " < " + b
 		end
 	end
-	if expression == "" || op.result < 0
+	if expression == ""
+		return script_value_instruction(m, op, ruby)
+	end
+	if op.result < 0
 		return expression
 	end
 	return source_operand(op.result) + " = " + expression
@@ -321,7 +328,7 @@ def emit_script_source(mut state: CompilerState, ruby: Boolean): String
 	mut layouts: Array<Integer> := []
 	mut lines := [script_runtime(ruby)]
 	grouped := mir_function_value_groups(m)
-	mut functions := ScriptFunctions.new(queue: [], seen: {}, test_runtime: [false])
+	mut functions := ScriptFunctions.new(queue: [], seen: {}, test_runtime: [false], test_types: [])
 	script_schedule(functions, entry)
 	mut indices: Hash<Integer, Integer> := {}
 	m.functions.each.with_index do |function, position|
@@ -341,6 +348,15 @@ def emit_script_source(mut state: CompilerState, ruby: Boolean): String
 	index = 0
 	while index < layouts.size() && !has_diagnostic(state)
 		id := layouts[index]
+		enum_owner := mir_enum_id(m, id)
+		if enum_owner >= 0
+			layout := script_enum_layout(state, enum_owner, layouts)
+			if !ruby
+				lines.push(layout)
+			end
+			index += 1
+			next
+		end
 		owner := mir_object_id(m, id)
 		if owner >= 0
 			object := m.objects[owner]
@@ -379,6 +395,10 @@ def emit_script_source(mut state: CompilerState, ruby: Boolean): String
 	end
 	if functions.test_runtime[0]
 		lines.push(script_test_runtime(ruby))
+		if functions.test_types.size() > 0
+			lines.push(script_test_shapes(state, functions.test_types, ruby))
+			lines.push(script_structures_runtime(ruby))
+		end
 	end
 	call := "function" + integer_string(entry) + "()"
 	if ruby

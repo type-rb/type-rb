@@ -2,7 +2,7 @@ import { mir_object_id } from mir/model/objects
 import { callable_type } from frontend/types/callable_types
 import { MirModule } from mir/model/module
 import { mir_test_value_id } from mir/model/test_contract
-import { mir_element_type, mir_record_id, mir_storage_type_name } from mir/model/types
+import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
 import { integer_string } from support/literals
 
 # TypeScript declarations describe the same values consumed by the Ruby
@@ -31,11 +31,35 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
 	if owner >= 0 && (m.objects[owner].interface_type || m.objects[owner].superclass >= 0 || m.objects[owner].resource_kind != 0)
 		return ""
 	end
-	if mir_record_id(m, id) >= 0 || owner >= 0
+	enum_owner := mir_enum_id(m, id)
+	if mir_record_id(m, id) >= 0 || owner >= 0 || enum_owner >= 0
 		if !layouts.include?(id)
 			layouts.push(id)
 		end
+		if enum_owner >= 0
+			return "Enum" + integer_string(enum_owner)
+		end
 		return "Row" + integer_string(id)
+	end
+	optional := mir_nullable_element(m, id)
+	if optional > 0
+		payload := script_type(m, mir_storage_type_name(m, optional), layouts)
+		if payload != ""
+			return "[" + payload + "] | null"
+		end
+		return ""
+	end
+	key := mir_hash_key_type(m, id)
+	if key > 0
+		key_name := mir_storage_type_name(m, key)
+		if key_name != "Integer" && key_name != "String"
+			return ""
+		end
+		value := script_type(m, mir_storage_type_name(m, mir_hash_value_type(m, id)), layouts)
+		if value == ""
+			return ""
+		end
+		return "Map<" + script_type(m, key_name, layouts) + ", " + value + ">"
 	end
 	element := mir_element_type(m, id)
 	if element > 0
@@ -73,6 +97,10 @@ def script_runtime(ruby: Boolean): String
 	end
 	return [
 		"(() => {",
+		"function hash_get<K,V>(map: Map<K,V>, key: K): V {",
+		"  if (!map.has(key)) throw new Error('Hash key is missing');",
+		"  return map.get(key) as V;",
+		"}",
 		"function integer(value: number): number {",
 		"  if (!Number.isSafeInteger(value)) throw new RangeError('Integer is outside the portable range');",
 		"  return value === 0 ? 0 : value;",
