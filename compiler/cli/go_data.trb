@@ -1,3 +1,4 @@
+import { go_closure_name } from go_closures
 import { source_operand, source_operands } from source_operands
 import { hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
 import { MirInstruction, MirModule } from mir/model/module
@@ -61,8 +62,11 @@ def go_data_instruction(m: MirModule, op: MirInstruction): String
 		expression = left + ".field" + integer_string(op.payload)
 	elsif kind == mir_op_object_store()
 		return left + ".field" + integer_string(op.payload) + " = " + right
-	elsif kind == mir_op_callable_new() && op.second == 0
+	elsif kind == mir_op_callable_new()
 		expression = "function" + integer_string(op.payload)
+		if op.second > 0
+			expression = go_closure_name(op) + "(" + source_operands(m, op.first, op.second).join(", ") + ")"
+		end
 	elsif kind == mir_op_indirect_call()
 		expression = left + "(" + source_operands(m, op.payload, op.second).join(", ") + ")"
 	elsif kind == mir_op_hash_new()

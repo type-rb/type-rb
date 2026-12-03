@@ -1,4 +1,4 @@
-import { callable_type } from frontend/types/callable_types
+import { mir_callable_id } from mir/lowering/callables
 import { MirModule } from mir/model/module
 import { mir_object_id } from mir/model/objects
 import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
@@ -18,12 +18,31 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 		return "*struct{}"
 	elsif name == "Bytes"
 		return "[]byte"
-	elsif name == callable_type([], "Void")
-		return "func()"
 	end
 	id := mir_test_value_id(native_module, name)
 	if id <= 0
 		return ""
+	end
+	callable_id := mir_callable_id(native_module, id)
+	if callable_id >= 0
+		signature := native_module.callables[callable_id]
+		mut parameters: Array<String> := []
+		signature.parameters.each do |parameter|
+			target := go_source_type(native_module, mir_storage_type_name(native_module, parameter), layouts)
+			if target == ""
+				return ""
+			end
+			parameters.push(target)
+		end
+		mut target := "func(" + parameters.join(", ") + ")"
+		if signature.result != 0
+			result := go_source_type(native_module, mir_storage_type_name(native_module, signature.result), layouts)
+			if result == ""
+				return ""
+			end
+			target += " " + result
+		end
+		return target
 	end
 	optional := mir_nullable_element(native_module, id)
 	if optional > 0

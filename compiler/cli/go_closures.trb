@@ -1,0 +1,51 @@
+import { go_source_type } from go_types
+import { mir_op_callable_new } from mir/model/instructions
+import { MirInstruction, MirModule } from mir/model/module
+import { integer_string } from support/literals
+
+def go_closure_name(op: MirInstruction): String
+	return "typeRBBind" + integer_string(op.payload) + "_" + integer_string(op.second)
+end
+
+# Capture each verified argument at construction, even if a loop later
+# reuses the producing SSA variable. Mutable lexical cells retain their
+# pointer so closures over the same binding observe each other's writes.
+def go_closure_factories(m: MirModule, mut layouts: Array<Integer>): String
+	mut factories: Array<String> := []
+	mut seen: Hash<String, Integer> := {}
+	m.instructions.each do |op|
+		if op.kind != mir_op_callable_new() || op.second == 0
+			next
+		end
+		name := go_closure_name(op)
+		if seen.key?(name)
+			next
+		end
+		seen[name] = 1
+		signature := m.signatures[op.payload]
+		mut bound: Array<String> := []
+		mut parameters: Array<String> := []
+		mut arguments: Array<String> := []
+		signature.parameter_types.each.with_index do |type_name, index|
+			argument := "p" + integer_string(index)
+			parameter := argument + " " + go_source_type(m, type_name, layouts)
+			arguments.push(argument)
+			if index < op.second
+				bound.push(parameter)
+			else
+				parameters.push(parameter)
+			end
+		end
+		mut returns := ""
+		mut call := "function" + integer_string(op.payload) + "(" + arguments.join(", ") + ")"
+		if signature.result_type != "Void"
+			returns = " " + go_source_type(m, signature.result_type, layouts)
+			call = "return " + call
+		end
+		callback := "func(" + parameters.join(", ") + ")" + returns
+		factories.push("func " + name + "(" + bound.join(", ") + ") " + callback + " {")
+		factories.push("    return " + callback + " { " + call + " }")
+		factories.push("}")
+	end
+	return factories.join("\n")
+end

@@ -5,6 +5,7 @@ import { go_test_views } from go_test_views
 import { go_test_structures_runtime } from go_test_structures
 import { standard_source_test_runner } from state/standard_source_kinds
 import { go_data_instruction, go_data_runtime, go_source_string } from go_data
+import { go_closure_factories } from go_closures
 import { go_witness_methods } from go_dispatch
 import { go_source_layouts } from go_layouts
 import { go_source_type } from go_types
@@ -368,6 +369,9 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, layouts))
 		end
 		index += 1
+	end
+	if native_module.callables.size() > 0 && !has_diagnostic(state)
+		output.push(go_closure_factories(native_module, layouts))
 	end
 	if native_module.object_witnesses.size() > 0 && !has_diagnostic(state)
 		output.push(go_witness_methods(state, layouts))
