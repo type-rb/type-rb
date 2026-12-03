@@ -302,7 +302,8 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 		return ""
 	end
 	if native_module.globals.size() > 0
-		diagnostic(state, "TRBN4004", 1, "Go source output does not support global declarations")
+		global := native_module.globals[0]
+		source_output_error(state, global.source_id, global.line, "Go source output does not support global declaration " + global.name)
 		return ""
 	end
 	mut output := ["package main", "import \"fmt\""]

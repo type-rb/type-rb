@@ -160,7 +160,7 @@ unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
 executable. Its source-mode builds with the Native CLI currently stop at
-global declarations in the JSON module. See the
+the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript

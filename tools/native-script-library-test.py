@@ -165,7 +165,27 @@ puts [{unit_quote}(40), {retail_quote}(38), report([10,28])].join(" ")
         invalid.unlink()
 
 
+def check_global_diagnostic(project, mode):
+    src = project / "src"
+    src.mkdir(parents=True)
+    config = {"name": "prices", "mode": mode, "sourceDir": "src", "outDir": "dist"}
+    if mode == "go":
+        config["go"] = {"module": "example.com/prices"}
+    if mode == "ruby":
+        config["ruby"] = {"version": ruby_version, "loader": "require_relative"}
+    (project / "trbconfig.jsonc").write_text(json.dumps(config))
+    (src / "main.trb").write_text("import { BASE_PRICE } from pricing\ndef main()\n puts(BASE_PRICE)\nend\n")
+    declaration = src / "pricing.trb"
+    declaration.write_text("# Unit price in cents.\n\nBASE_PRICE: Integer := 42\n")
+    run([native, "check"], project)
+    error = build(project, status=1).stderr
+    assert str(declaration) + ":3:" in error and "BASE_PRICE" in error, error
+    assert not (project / "dist").exists()
+
+
 with tempfile.TemporaryDirectory(prefix="script libraries ") as temporary:
     for target in ("ruby", "typescript"):
         exercise(Path(temporary).resolve() / target, target)
+    for mode in ("go", "ruby", "typescript"):
+        check_global_diagnostic(Path(temporary).resolve() / ("global-" + mode), mode)
 print("Ruby and TypeScript library outputs passed external consumer checks")

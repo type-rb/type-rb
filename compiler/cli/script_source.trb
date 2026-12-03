@@ -330,7 +330,8 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		return ""
 	end
 	if m.globals.size() > 0
-		diagnostic(state, "TRBN4004", 1, "source output does not support global declarations")
+		global := m.globals[0]
+		source_output_error(state, global.source_id, global.line, "source output does not support global declaration " + global.name)
 		return ""
 	end
 	mut layouts: Array<Integer> := []
