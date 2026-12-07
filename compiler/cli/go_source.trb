@@ -1,3 +1,4 @@
+import { go_debug_block_key, go_debug_open_scope, go_source_debug_line, go_source_debug_name } from go_debug
 import { type_display } from frontend/resolution/type_resolution
 import { source_operand, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
 import { GoSourceSupport, go_require } from go_strings
@@ -22,10 +23,6 @@ import { mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir
 import { mir_type_string } from mir/model/type_ids
 import { mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
-import { source_debug_block_key } from frontend/checking/body/source_debug
-import { SourceDebugBinding } from state/callable_state
-import { string_starts_with } from support/path
-import { character_in } from frontend/syntax/lexer
 import { unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string } from support/literals
@@ -129,64 +126,7 @@ def go_source_terminator(native_module: MirModule, function: MirFunction, block:
 	return "panic(\"Integer is outside the portable range\")\n"
 end
 
-# Go records these directives in DWARF even after the generated module is removed.
-def go_source_debug_line(state: CompilerState, source: Integer, line: Integer): String
-	if source < 0 || source >= state.module_graph.module_count[0] || line < 1
-		return "//line main.go:1:1"
-	end
-	path := load_string(state.module_graph.module_files, source)
-	if path == "" || path[0] != "/"
-		return "//line main.go:1:1"
-	end
-	mut index := 0
-	while index < path.size()
-		if path[index] == "\n" || path[index] == "\r"
-			return "//line main.go:1:1"
-		end
-		index += 1
-	end
-	return "//line " + path + ":" + integer_string(line) + ":1"
-end
-
-# A TypeRB name may be a keyword, a generated operand or an invalid Go
-# identifier. Keep those variables under their generated names.
-def go_source_debug_name(name: String): Boolean
-	if name == "" || name == "_" || string_starts_with(name, "typeRB") || character_in(name[0], "0123456789")
-		return false
-	end
-	mut index := 0
-	while index < name.size()
-		if !character_in(name[index], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789")
-			return false
-		end
-		index += 1
-	end
-	reserved := [
-		"break", "default", "func", "interface", "select", "case", "defer", "go", "map", "struct", "chan", "else", "goto", "package", "switch", "const", "fallthrough", "if", "range", "type", "continue", "for", "import", "return", "var",
-		"fmt", "os", "append", "len", "new", "rune", "byte", "true", "false", "int64", "bool", "string", "panic", "typeRBInteger", "typeRBMultiply",
-	]
-	if reserved.include?(name)
-		return false
-	end
-	mut suffix := 0
-	if string_starts_with(name, "function")
-		suffix = 8
-	elsif name[0] == "v"
-		suffix = 1
-	end
-	if suffix > 0 && suffix < name.size()
-		while suffix < name.size()
-			if !character_in(name[suffix], "0123456789")
-				return true
-			end
-			suffix += 1
-		end
-		return false
-	end
-	return true
-end
-
-def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean, compiled_tests: Boolean, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
+def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean, compiled_tests: Boolean, scopes: Hash<String, Integer>, return_lines: Hash<String, Integer>, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
 	native_module := state.scalar_mir
 	signature := native_module.signatures[function.id]
 	mut parameters: Array<String> := []
@@ -246,11 +186,6 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 		end
 	end
 	lines.push("goto block" + integer_string(function.entry_block))
-	mut bindings: Array<SourceDebugBinding> := []
-	if debug && function.block_count == 2 && function.id < state.callables.source_debug[0].bindings.size()
-		bindings = state.callables.source_debug[0].bindings[function.id]
-	end
-	mut binding := 0
 	index = function.block_start
 	while index < function.block_start + function.block_count && !has_diagnostic(state)
 		block := native_module.blocks[index]
@@ -259,14 +194,23 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 		mut position := block.instruction_start
 		if block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch() || block.terminator == mir_terminator_return()
 			lines.push("block" + integer_string(block.id) + ":")
+			mut open_scope := false
+			mut scope_prefix := ""
+			mut previous_line := ""
+			if debug
+				previous_line = go_source_debug_line(state, block.source_id, block.line)
+				scope_prefix = go_debug_block_key(function.id, block.id) + ":"
+			end
 			while position <= block.instruction_start + block.instruction_count && !has_diagnostic(state)
-				while binding < bindings.size() && bindings[binding].instruction_count == position - block.instruction_start
-					local := bindings[binding]
-					if go_source_debug_name(local.name)
-						lines.push(go_source_debug_line(state, block.source_id, local.line))
-						lines.push(local.name + " := " + source_operand(local.value) + "; _ = " + local.name)
+				if debug
+					key := scope_prefix + integer_string(position - block.instruction_start)
+					if scopes.key?(key)
+						if open_scope
+							lines.push("}")
+						end
+						go_debug_open_scope(state, function, state.callables.source_debug[0][scopes[key]], previous_line, lines)
+						open_scope = true
 					end
-					binding += 1
 				end
 				if position == block.instruction_start + block.instruction_count
 					break
@@ -277,7 +221,8 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 					source_output_error(state, instruction.source_id, instruction.line, "Go source output does not support operation " + integer_string(instruction.kind))
 				else
 					if debug
-						lines.push(go_source_debug_line(state, instruction.source_id, instruction.line))
+						previous_line = go_source_debug_line(state, instruction.source_id, instruction.line)
+						lines.push(previous_line)
 					end
 					lines.push(text)
 				end
@@ -285,13 +230,16 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 			end
 			if debug
 				mut line := block.line
-				block_key := source_debug_block_key(function.id, block.id)
-				if block.terminator == mir_terminator_return() && state.callables.source_debug[0].return_lines.key?(block_key)
-					line = state.callables.source_debug[0].return_lines[block_key]
+				block_key := go_debug_block_key(function.id, block.id)
+				if block.terminator == mir_terminator_return() && return_lines.key?(block_key)
+					line = return_lines[block_key]
 				end
 				lines.push(go_source_debug_line(state, block.source_id, line))
 			end
 			lines.push(go_source_terminator(native_module, function, block))
+			if open_scope
+				lines.push("}")
+			end
 			if debug
 				lines.push("//line main.go:1:1")
 			end
@@ -363,12 +311,23 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 	if debug
 		literals = mir_literal_data(native_module)
 	end
+	mut scopes: Hash<String, Integer> := {}
+	mut return_lines: Hash<String, Integer> := {}
+	if debug
+		state.callables.source_debug[0].each.with_index do |scope, index|
+			key := go_debug_block_key(scope.function, scope.block)
+			scopes[key + ":" + integer_string(scope.offset)] = index
+			if scope.return_line > 0
+				return_lines[key] = scope.return_line
+			end
+		end
+	end
 	grouped := mir_function_value_groups(native_module)
 	mut index := 0
 	while index < native_module.functions.size() && !has_diagnostic(state)
 		function := native_module.functions[index]
 		if native_module.signatures[function.id].kind == mir_signature_ordinary()
-			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, layouts, support))
+			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, scopes, return_lines, layouts, support))
 		end
 		index += 1
 	end

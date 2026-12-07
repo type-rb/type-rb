@@ -1,6 +1,6 @@
 import { concurrent_assignment, concurrent_bind, concurrent_values } from frontend/checking/body/concurrency
 import { contained_scoped_resource, scoped_resource_name } from frontend/types/resource_types
-import { record_debug_binding } from frontend/checking/body/source_debug
+import { record_debug_location } from frontend/checking/body/source_debug
 import { checked_category_value } from frontend/types/value_categories
 import { block_collection_escape, fresh_pending_collection_literal, inferred_collection_context, pending_collection_declaration } from frontend/checking/collections/context_analysis
 import { binding_use_catch, binding_use_local, binding_use_result } from state/binding_kinds
@@ -168,9 +168,6 @@ def check_declaration(
 	end
 	if added && value.type_name != "Never"
 		mir_binding_initialize(state, locals, locals.count[0] - 1, value, origin)
-		if mutable == 0 && state.callables.source_debug.size() > 0
-			record_debug_binding(state, locals, checked_mir_value(value), line, name)
-		end
 	end
 	store_string(state.callables.checked[0].local_types, origin, local_type)
 	mut presentation := ""
@@ -464,6 +461,9 @@ def check_block_value(mut state: CompilerState, mut position: Array<Integer>, mu
 			# Continue checking unreachable syntax and types without creating
 			# instructions after a terminator or manufacturing a Never operand.
 			scalar_mir_disable(locals)
+		end
+		if state.callables.source_debug.size() > 0
+			record_debug_location(state, locals, 0)
 		end
 		result = checked_value("Void", checked_category_value(), 9007199254740991, 0)
 		if syntax_loop_transfer_kind(state, position[0]) > loop_transfer_none() || token_is(state, position[0], "return")

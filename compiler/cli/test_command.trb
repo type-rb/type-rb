@@ -1,7 +1,6 @@
 import { cli_execute_script } from script_command
 import { emit_script_source } from script_source
 import { emit_go_source } from go_source
-import { source_debug_info } from state/callable_state
 import { package_json_quote } from project/package_json
 import { cli_absolute, cli_create_directory, cli_error, cli_execute_go, cli_find_config, cli_program_path } from main
 import { CompilerProjectSources, check, compiler_collect_test_paths, compiler_file_exists, compiler_read_source, emit_qbe, load_configured_test_sources } from compiler
@@ -117,7 +116,7 @@ def cli_test_command(arguments: Array<String>): Integer
 	bundle := CompilerProjectSources.new(paths: selected.paths, sources: sources, error: "")
 	mut state := load_configured_test_sources(config, config_path, source_root, out_root, bundle, tests, options.reporter)
 	if options.debug
-		state.callables.source_debug.push(source_debug_info())
+		state.callables.source_debug.push([])
 	end
 	if !has_diagnostic(state)
 		resolve(state)
