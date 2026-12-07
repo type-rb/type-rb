@@ -1,5 +1,6 @@
 import { type_display } from frontend/resolution/type_resolution
 import { source_operand, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
+import { GoSourceSupport, go_require } from go_strings
 import { go_source_globals } from go_globals
 import { go_test_views } from go_test_views
 import { go_test_structures_runtime } from go_test_structures
@@ -30,7 +31,7 @@ import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string } from support/literals
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
-def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction, mut layouts: Array<Integer>): String
+def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
 	kind := instruction.kind
 	first := source_operand(instruction.first)
 	second := source_operand(instruction.second)
@@ -86,7 +87,7 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		end
 	end
 	if expression == ""
-		return go_data_instruction(native_module, instruction)
+		return go_data_instruction(native_module, instruction, support)
 	end
 	if instruction.result < 0
 		return expression
@@ -185,7 +186,7 @@ def go_source_debug_name(name: String): Boolean
 	return true
 end
 
-def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean, compiled_tests: Boolean, mut layouts: Array<Integer>): String
+def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean, compiled_tests: Boolean, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
 	native_module := state.scalar_mir
 	signature := native_module.signatures[function.id]
 	mut parameters: Array<String> := []
@@ -271,7 +272,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 					break
 				end
 				instruction := native_module.instructions[position]
-				text := go_source_instruction(native_module, literals, instruction, layouts)
+				text := go_source_instruction(native_module, literals, instruction, layouts, support)
 				if text == ""
 					source_output_error(state, instruction.source_id, instruction.line, "Go source output does not support operation " + integer_string(instruction.kind))
 				else
@@ -313,10 +314,11 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 		diagnostic(state, "TRBN4004", 1, "Go source output requires a main function")
 		return ""
 	end
-	mut output := ["package main", "import \"fmt\""]
+	mut support := GoSourceSupport.new(imports: ["fmt"], helpers: [])
+	mut output: Array<String> := []
 	mut layouts: Array<Integer> := []
 	if compiled_tests
-		output.push("import \"encoding/json\"")
+		go_require(support.imports, "encoding/json")
 	end
 	mut assertions := false
 	mut capture_runtime := ""
@@ -333,10 +335,10 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 		end
 	end
 	if assertions || capture_runtime != ""
-		output.push("import \"os\"")
-		output.push("import \"strings\"")
-		output.push("import \"reflect\"")
-		output.push("import \"sort\"")
+		go_require(support.imports, "os")
+		go_require(support.imports, "strings")
+		go_require(support.imports, "reflect")
+		go_require(support.imports, "sort")
 		output.push(go_test_runtime())
 		output.push(go_test_structures_runtime())
 		output.push(capture_runtime)
@@ -366,7 +368,7 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 	while index < native_module.functions.size() && !has_diagnostic(state)
 		function := native_module.functions[index]
 		if native_module.signatures[function.id].kind == mir_signature_ordinary()
-			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, layouts))
+			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, layouts, support))
 		end
 		index += 1
 	end
@@ -380,5 +382,16 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 	if !has_diagnostic(state) && (assertions || capture_runtime != "")
 		output.push(go_test_views(native_module, layouts))
 	end
-	return output.join("\n") + "\n"
+	mut header := ["package main"]
+	support.imports.each do |path|
+		# Expressions in authored functions can have debug locals named strings or unicode.
+		mut import_name := ""
+		if path == "strings"
+			import_name = "typeRBStrings "
+		elsif path == "unicode"
+			import_name = "typeRBUnicode "
+		end
+		header.push("import " + import_name + "\"" + path + "\"")
+	end
+	return header.join("\n") + "\n" + support.helpers.join("\n") + "\n" + output.join("\n") + "\n"
 end
