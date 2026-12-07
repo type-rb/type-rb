@@ -1110,6 +1110,8 @@ class TypeRBDebugConfigurationProvider {
 		return {
 			...resolved,
 			mode: "exec",
+			// Delve restarts the session executable built by the TypeRB compiler.
+			rebuild: false,
 			standaloneDebugBuild: standalone,
 			configuredDebugBuild: !standalone,
 			program: artifact.program,

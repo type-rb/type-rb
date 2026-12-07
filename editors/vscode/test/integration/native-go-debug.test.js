@@ -27,8 +27,26 @@ async function exists(filename) {
 	}
 }
 
+async function checkBindings(session, threadId, source, line, bindings) {
+	const { stackFrames: [frame] } = await session.customRequest("stackTrace", { threadId, levels: 1 });
+	assert.equal(frame.source.path, source.fsPath);
+	assert.equal(frame.line, line);
+	for (const [expression, value] of Object.entries(bindings)) {
+		const evaluate = () => session.customRequest("evaluate", { frameId: frame.id, expression, context: "watch" });
+		if (value === null) {
+			await assert.rejects(evaluate, /could not find symbol|not found/);
+		} else {
+			assert.equal((await evaluate()).result, value, expression);
+		}
+	}
+}
+
+function lineBreakpoint(source, line) {
+	return new vscode.SourceBreakpoint(new vscode.Location(source, new vscode.Position(line - 1, 1)));
+}
+
 suite("Native Go application debugging", () => {
-	test("stops in TypeRB and owns separate binaries for overlapping sessions", async function () {
+	test("steps through authored branches with independent session binaries", async function () {
 		this.timeout(90000);
 		assert.equal(spawnSync("dlv", ["version"], { stdio: "ignore" }).status, 0, "Delve is required");
 		const folder = vscode.workspace.workspaceFolders[0];
@@ -39,8 +57,8 @@ suite("Native Go application debugging", () => {
 		const settings = vscode.workspace.getConfiguration("typerb");
 		await settings.update("server.path", compiler, vscode.ConfigurationTarget.Global);
 		await extension.activate();
-		const breakpoint = new vscode.SourceBreakpoint(new vscode.Location(totals, new vscode.Position(1, 1)));
-		vscode.debug.addBreakpoints([breakpoint]);
+		const breakpoints = [2, 13, 19, 23].map((line) => lineBreakpoint(totals, line));
+		vscode.debug.addBreakpoints(breakpoints);
 		const sessions = new Map();
 		const stops = new Map();
 		const listener = vscode.debug.onDidStartDebugSession((session) => {
@@ -100,21 +118,43 @@ suite("Native Go application debugging", () => {
 			});
 			assert.equal(answer.result, "42");
 
+			for (const [line, bindings] of [
+				[13, { base: "40", total: "42", inside: "42", label: '"positive"' }],
+				[23, { total: "42", result: "43", inside: null, label: '"outer"' }],
+				[19, { total: "-42", inside: "-42", label: '"negative"' }],
+				[23, { total: "-42", result: "-41", inside: null, label: '"outer"' }],
+			]) {
+				const threadId = stops.get(first.id);
+				stops.delete(first.id);
+				await first.customRequest("continue", { threadId });
+				const stoppedThread = await until(() => stops.get(first.id), "a branch or join breakpoint");
+				await checkBindings(first, stoppedThread, totals, line, bindings);
+			}
+
 			await vscode.debug.stopDebugging(second);
 			await until(async () => !(await exists(otherProgram)), "the second session binary to be released");
 			assert.equal(await exists(program), true);
-			await vscode.debug.stopDebugging(first);
+			stops.delete(first.id);
+			await vscode.commands.executeCommand("workbench.action.debug.restart", undefined, { sessionId: first.id });
+			const restarted = await until(() => {
+				const session = sessions.get(first.name);
+				return session && stops.has(session.id) ? session : undefined;
+			}, "a restarted application breakpoint");
+			await checkBindings(restarted, stops.get(restarted.id), totals, 2, { left: "40", right: "2" });
+			const restartedProgram = restarted.configuration.program;
+			await vscode.debug.stopDebugging(restarted);
+			await until(async () => !(await exists(restartedProgram)), "the restarted binary to be released");
 			await until(async () => !(await exists(program)), "the first session binary to be released");
 		} finally {
 			await Promise.allSettled([...sessions.values()].map((session) => vscode.debug.stopDebugging(session)));
 			tracker.dispose();
 			listener.dispose();
-			vscode.debug.removeBreakpoints([breakpoint]);
+			vscode.debug.removeBreakpoints(breakpoints);
 			await settings.update("server.path", undefined, vscode.ConfigurationTarget.Global);
 		}
 	});
 
-	test("debugs the selected test file when two test names match", async function () {
+	test("tracks branch and loop locals in the selected same-name test", async function () {
 		this.timeout(90000);
 		const folder = vscode.workspace.workspaceFolders[0];
 		const extension = vscode.extensions.getExtension("type-rb.typerb");
@@ -125,8 +165,9 @@ suite("Native Go application debugging", () => {
 		const file = (name) => vscode.Uri.file(path.join(folder.uri.fsPath, "src", name));
 		const first = file("first_test.trb");
 		const second = file("second_test.trb");
-		const breakpoints = [[first, 4], [second, 5]].map(([uri, line]) =>
-			new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line, 2))));
+		const totals = file("totals.trb");
+		const breakpoints = [lineBreakpoint(first, 5), lineBreakpoint(second, 6), lineBreakpoint(totals, 13),
+			lineBreakpoint(totals, 37), lineBreakpoint(totals, 41)];
 		let active;
 		let stopped;
 		const tracker = vscode.debug.registerDebugAdapterTrackerFactory("typerb", {
@@ -145,6 +186,18 @@ suite("Native Go application debugging", () => {
 			const stack = await active.customRequest("stackTrace", { threadId, levels: 1 });
 			assert.equal(stack.stackFrames[0].source.path, second.fsPath);
 			assert.equal(stack.stackFrames[0].line, 6);
+			for (const [line, bindings] of [
+				[13, { base: "40", total: "42", inside: "42", label: '"positive"' }],
+				[37, { round: "0", before: "40", after: "41", total: "41" }],
+				[37, { round: "1", before: "41", after: "42", total: "42" }],
+				[41, { round: "2", total: "42", before: null, after: null }],
+			]) {
+				const currentThread = stopped;
+				stopped = undefined;
+				await active.customRequest("continue", { threadId: currentThread });
+				const nextThread = await until(() => stopped, "a selected test breakpoint");
+				await checkBindings(active, nextThread, totals, line, bindings);
+			}
 			const program = active.configuration.program;
 			await vscode.debug.stopDebugging(active);
 			await until(async () => !(await exists(program)), "the test executable to be released");
