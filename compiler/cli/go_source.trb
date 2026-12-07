@@ -1,4 +1,4 @@
-import { go_debug_block_key, go_debug_open_scope, go_source_debug_line, go_source_debug_name } from go_debug
+import { GoDebugLocal, go_debug_block_key, go_debug_close_scopes, go_debug_update_scopes, go_debug_visible, go_source_debug_line, go_source_debug_name } from go_debug
 import { type_display } from frontend/resolution/type_resolution
 import { source_operand, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
 import { GoSourceSupport, go_require } from go_strings
@@ -194,7 +194,7 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 		mut position := block.instruction_start
 		if block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch() || block.terminator == mir_terminator_return()
 			lines.push("block" + integer_string(block.id) + ":")
-			mut open_scope := false
+			mut visible: Array<GoDebugLocal> := []
 			mut scope_prefix := ""
 			mut previous_line := ""
 			if debug
@@ -205,11 +205,9 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 				if debug
 					key := scope_prefix + integer_string(position - block.instruction_start)
 					if scopes.key?(key)
-						if open_scope
-							lines.push("}")
-						end
-						go_debug_open_scope(state, function, state.callables.source_debug[0][scopes[key]], previous_line, lines)
-						open_scope = true
+						current := go_debug_visible(state, function, state.callables.source_debug[0][scopes[key]])
+						go_debug_update_scopes(visible, current, previous_line, lines)
+						visible = current
 					end
 				end
 				if position == block.instruction_start + block.instruction_count
@@ -237,10 +235,8 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 				lines.push(go_source_debug_line(state, block.source_id, line))
 			end
 			lines.push(go_source_terminator(native_module, function, block))
-			if open_scope
-				lines.push("}")
-			end
 			if debug
+				go_debug_close_scopes(visible.size(), lines)
 				lines.push("//line main.go:1:1")
 			end
 		end

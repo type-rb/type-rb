@@ -210,7 +210,8 @@ in the generated function.
 
 The official VS Code extension offers Run on the top-level `main()`
 declaration and Debug on a standalone Go entry. Compiled Go tests use
-the same authored locations and local-variable information.
+the same authored locations and local-variable information. Restart reruns
+the current session executable. Starting a new session rebuilds edited source.
 
 ```sh
 trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug
