@@ -138,6 +138,13 @@ are supported by Go output. A transaction callback can take a record and
 return a `Result` with either a receipt or an error. A returned callback
 keeps its captured values after its creator returns. Callbacks created
 in the same scope share writes to a captured mutable binding.
+Go output supports String case conversion, whitespace trimming, prefix,
+suffix and substring tests, and `index` and `rindex`. Indexed searches
+report Unicode code-point positions. Literal predicates compare bytes.
+For example, a header parser can split fields, trim whitespace, normalize
+names with `downcase` and join selected fields. It can also use `chars`,
+`codepoints`, `reverse` and literal `replace_all`. An empty split separator
+or replacement pattern fails after its arguments have been evaluated.
 Unsupported operations report a source diagnostic before the Go tool is
 launched. Project assets and external package integrations
 are outside this subset.
@@ -173,8 +180,9 @@ encodes that name as `$trb$question$617661696c61626c653f` and uses
 unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
-executable. With the Native CLI, Go output reaches cookie name
-normalization (`String#downcase`) in `trb/web`. Ruby and TypeScript output
+executable. With the Native CLI, Go output processes the cookie validation code in
+`trb/web` and stops at the `Any` parameter of `trb/orm.enum_column`.
+Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 

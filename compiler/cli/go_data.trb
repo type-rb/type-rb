@@ -1,3 +1,4 @@
+import { GoSourceSupport, go_string_expression } from go_strings
 import { go_closure_name } from go_closures
 import { source_operand, source_operands } from source_operands
 import { hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
@@ -16,7 +17,7 @@ def go_source_string(bytes: Array<Integer>): String
 	return text + "\""
 end
 
-def go_data_instruction(m: MirModule, op: MirInstruction): String
+def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceSupport): String
 	kind := op.kind
 	left := source_operand(op.first)
 	right := source_operand(op.second)
@@ -116,6 +117,8 @@ def go_data_instruction(m: MirModule, op: MirInstruction): String
 		elsif op.payload == mir_string_compare_before()
 			expression = left + " < " + right
 		end
+	else
+		expression = go_string_expression(op, left, right, support)
 	end
 	if expression == "" || op.result < 0
 		return expression

@@ -67,7 +67,7 @@ def go_test_runtime(): String
 		"}",
 		"",
 		"func typeRBTestQuote(value string) string {",
-		"    var text strings.Builder",
+		"    var text typeRBStrings.Builder",
 		"    text.WriteByte('\"')",
 		"    count := 0",
 		"    for _, r := range value {",

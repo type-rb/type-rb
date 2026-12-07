@@ -1,0 +1,150 @@
+import { MirInstruction } from mir/model/module
+import { mir_op_array_join, mir_op_string_case, mir_op_string_query, mir_op_string_replace, mir_op_string_sequence, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
+import { mir_string_case_upper, mir_string_query_contains, mir_string_query_first, mir_string_query_last, mir_string_query_prefix, mir_string_query_suffix, mir_string_sequence_chars, mir_string_sequence_codepoints, mir_string_sequence_reverse, mir_string_trim_left, mir_string_trim_right } from mir/model/operation_modes
+import { source_operand } from source_operands
+
+record GoSourceSupport
+	imports: Array<String>
+	helpers: Array<String>
+end
+
+def go_require(mut entries: Array<String>, entry: String)
+	if !entries.include?(entry)
+		entries.push(entry)
+	end
+end
+
+def go_string_search(): String
+	return [
+		"func typeRBStringSearch(s, pattern string, last bool) int64 {",
+		"    // Indexed search compares decoded code points. The predicates compare raw bytes.",
+		"    if !utf8.ValidString(s) { s = string([]rune(s)) }",
+		"    if !utf8.ValidString(pattern) { pattern = string([]rune(pattern)) }",
+		"    var i int",
+		"    if last { i = typeRBStrings.LastIndex(s, pattern) } else { i = typeRBStrings.Index(s, pattern) }",
+		"    if i < 0 { return -1 }",
+		"    return int64(utf8.RuneCountInString(s[:i]))",
+		"}",
+	].join("\n")
+end
+
+def go_string_match(): String
+	return [
+		"func typeRBStringMatch(found bool) int64 {",
+		"    if found { return 0 }",
+		"    return -1",
+		"}",
+	].join("\n")
+end
+
+def go_string_split(): String
+	return [
+		"func typeRBStringSplit(s, separator string) *[]string {",
+		"    if separator == \"\" { panic(\"String split separator is empty\") }",
+		"    fields := typeRBStrings.Split(s, separator)",
+		"    return &fields",
+		"}",
+	].join("\n")
+end
+
+def go_string_replace(): String
+	return [
+		"func typeRBStringReplace(s, pattern, replacement string) string {",
+		"    if pattern == \"\" { panic(\"String replacement pattern is empty\") }",
+		"    return typeRBStrings.ReplaceAll(s, pattern, replacement)",
+		"}",
+	].join("\n")
+end
+
+def go_codepoints(): String
+	return [
+		"func typeRBCodepoints(s string) *[]int64 {",
+		"    values := make([]int64, 0, utf8.RuneCountInString(s))",
+		"    for _, r := range s { values = append(values, int64(r)) }",
+		"    return &values",
+		"}",
+	].join("\n")
+end
+
+def go_characters(): String
+	return [
+		"func typeRBCharacters(s string) *[]string {",
+		"    values := make([]string, 0, utf8.RuneCountInString(s))",
+		"    for _, r := range s { values = append(values, string(r)) }",
+		"    return &values",
+		"}",
+	].join("\n")
+end
+
+def go_reverse(): String
+	return [
+		"func typeRBReverse(s string) string {",
+		"    runes := []rune(s)",
+		"    slices.Reverse(runes)",
+		"    return string(runes)",
+		"}",
+	].join("\n")
+end
+
+# The MIR verifier checks the operand types and the closed operation modes.
+def go_string_expression(op: MirInstruction, left: String, right: String, mut support: GoSourceSupport): String
+	args := "(" + left + ", " + right + ")"
+	if op.kind == mir_op_string_sequence()
+		if op.payload == mir_string_sequence_reverse()
+			go_require(support.imports, "slices")
+			go_require(support.helpers, go_reverse())
+			return "typeRBReverse(" + left + ")"
+		end
+		go_require(support.imports, "unicode/utf8")
+		if op.payload == mir_string_sequence_codepoints()
+			go_require(support.helpers, go_codepoints())
+			return "typeRBCodepoints(" + left + ")"
+		elsif op.payload == mir_string_sequence_chars()
+			go_require(support.helpers, go_characters())
+			return "typeRBCharacters(" + left + ")"
+		end
+	elsif op.kind == mir_op_string_query()
+		go_require(support.imports, "strings")
+		if op.payload == mir_string_query_first() || op.payload == mir_string_query_last()
+			go_require(support.imports, "unicode/utf8")
+			go_require(support.helpers, go_string_search())
+			return "typeRBStringSearch(" + left + ", " + right + ", " + (op.payload == mir_string_query_last()).to_s() + ")"
+		end
+		go_require(support.helpers, go_string_match())
+		if op.payload == mir_string_query_prefix()
+			return "typeRBStringMatch(typeRBStrings.HasPrefix" + args + ")"
+		elsif op.payload == mir_string_query_suffix()
+			return "typeRBStringMatch(typeRBStrings.HasSuffix" + args + ")"
+		elsif op.payload == mir_string_query_contains()
+			return "typeRBStringMatch(typeRBStrings.Contains" + args + ")"
+		end
+	elsif op.kind == mir_op_string_case()
+		go_require(support.imports, "strings")
+		if op.payload == mir_string_case_upper()
+			return "typeRBStrings.ToUpper(" + left + ")"
+		end
+		return "typeRBStrings.ToLower(" + left + ")"
+	elsif op.kind == mir_op_string_trim()
+		go_require(support.imports, "strings")
+		go_require(support.imports, "unicode")
+		mut function := "TrimFunc"
+		if op.payload == mir_string_trim_left()
+			function = "TrimLeftFunc"
+		elsif op.payload == mir_string_trim_right()
+			function = "TrimRightFunc"
+		end
+		return "typeRBStrings." + function + "(" + left + ", typeRBUnicode.IsSpace)"
+	elsif op.kind == mir_op_string_split()
+		go_require(support.imports, "strings")
+		go_require(support.helpers, go_string_split())
+		return "typeRBStringSplit" + args
+	elsif op.kind == mir_op_string_replace()
+		go_require(support.imports, "strings")
+		go_require(support.helpers, go_string_replace())
+		return "typeRBStringReplace(" + left + ", " + right + ", " + source_operand(op.payload) + ")"
+	elsif op.kind == mir_op_array_join()
+		go_require(support.imports, "strings")
+		return "typeRBStrings.Join(*" + left + ", " + right + ")"
+	end
+	return ""
+end
