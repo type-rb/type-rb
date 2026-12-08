@@ -176,8 +176,10 @@ def check_global_diagnostic(project, mode):
     (project / "trbconfig.jsonc").write_text(json.dumps(config))
     (src / "main.trb").write_text("import { BASE_PRICE } from pricing\ndef main()\n _price := BASE_PRICE\nend\n")
     declaration = src / "pricing.trb"
-    value = "Range<Integer> := 40..45" if mode == "go" else "Float := 42.5"
-    declaration.write_text(f"# Price declaration.\n\nBASE_PRICE: {value}\n")
+    if mode == "go":
+        declaration.write_text("newtype Price = Integer\n\nBASE_PRICE: Price := Price.new(42)\n")
+    else:
+        declaration.write_text("# Price declaration.\n\nBASE_PRICE: Float := 42.5\n")
     run([native, "check"], project)
     error = build(project, status=1).stderr
     assert str(declaration) + ":3:" in error and "BASE_PRICE" in error, error

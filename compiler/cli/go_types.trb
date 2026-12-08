@@ -19,6 +19,11 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 			return "int"
 		end
 		return "typeRBInt"
+	elsif name == "Range<Integer>"
+		if public_api
+			return "[3]int"
+		end
+		return "[3]typeRBInt"
 	elsif name == "Float"
 		return "float64"
 	elsif name == "Boolean"
@@ -29,6 +34,8 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 		return "any"
 	elsif name == "Nil" && !public_api
 		return "*struct{}"
+	elsif name == "StringBuilder"
+		return "*typeRBBuilder"
 	elsif name == "Bytes"
 		return "[]byte"
 	end

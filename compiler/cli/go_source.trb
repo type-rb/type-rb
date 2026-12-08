@@ -1,3 +1,5 @@
+import { go_builder_call } from go_builder
+import { builder_kind } from mir/model/string_builder_contract
 import { go_float_binary, go_float_conversion, go_float_display, go_float_literal } from go_floats
 import { go_source_functions } from go_reachability
 import { go_export_functions, go_export_records } from go_exports
@@ -16,14 +18,14 @@ import { go_witness_methods } from go_dispatch
 import { go_source_layouts } from go_layouts
 import { go_source_type } from go_types
 import { go_test_call, go_test_capture_runtime, go_test_launcher, go_test_runtime } from go_test_runtime
-import { test_adapter_capture, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
+import { mir_test_value_id, test_adapter_capture, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 import { mir_literal_data } from mir/analysis/literal_data
 import { mir_function_value_groups } from mir/analysis/flow
-import { mir_adapter_runtime_fail, mir_adapter_sqrt, mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
+import { mir_adapter_runtime_recover, mir_adapter_runtime_fail, mir_adapter_sqrt, mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { mir_op_integer_to_float, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_literal_widen, mir_op_object_convert, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirLiteralData, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
-import { mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
+import { mir_convert_string_to_integer, mir_convert_string_integer_status, mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
 import { mir_type_string } from mir/model/type_ids
 import { mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
@@ -31,6 +33,34 @@ import { unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string } from support/literals
 import { load_integer, load_string, sparse_integer_at } from support/storage
+
+def go_integer_conversion(op: MirInstruction, mut support: GoSourceSupport): String
+	go_require(support.imports, "strconv")
+	go_require(support.imports, "regexp")
+	go_require(support.helpers, [
+			"var typeRBIntegerText = regexp.MustCompile(\"^[+-]?[0-9]+$\")",
+			"func typeRBParseInteger(s string) (typeRBInt, typeRBInt) {",
+			"    if !typeRBIntegerText.MatchString(s) { return 1, 0 }",
+			"    n, err := strconv.ParseInt(s, 10, 64)",
+			"    if err != nil || n < -typeRBIntegerLimit || n > typeRBIntegerLimit { return 2, 0 }",
+			"    return 0, typeRBInteger(n)",
+			"}",
+		].join("\n"))
+	dest := source_operand(op.result)
+	value := source_operand(op.first)
+	if op.payload == mir_convert_string_integer_status()
+		return dest + ", _ = typeRBParseInteger(" + value + ")"
+	end
+	go_require(support.helpers, [
+			"func typeRBMustInteger(s string) typeRBInt {",
+			"    status, n := typeRBParseInteger(s)",
+			"    if status == 1 { panic(\"invalid Integer\") }",
+			"    if status == 2 { panic(\"Integer is outside the portable range\") }",
+			"    return n",
+			"}",
+		].join("\n"))
+	return dest + " = typeRBMustInteger(" + value + ")"
+end
 
 def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction, floats: Hash<Integer, String>, mut declarations: Array<String>, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
 	kind := instruction.kind
@@ -83,6 +113,8 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 	elsif kind == mir_op_scalar_conversion()
 		if instruction.payload == mir_convert_integer_to_string() || instruction.payload == mir_convert_boolean_to_string()
 			expression = "fmt.Sprint(" + first + ")"
+		elsif instruction.payload == mir_convert_string_integer_status() || instruction.payload == mir_convert_string_to_integer()
+			return go_integer_conversion(instruction, support)
 		else
 			return go_float_conversion(instruction, declarations, support)
 		end
@@ -105,8 +137,18 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			arguments := source_operands(native_module, call.argument_start + 1, call.argument_count - 1)
 			expression = values[0] + ".method" + integer_string(sig.id) + "(" + arguments.join(", ") + ")"
 		elsif sig.kind == mir_signature_standard()
-			if sig.adapter == mir_adapter_runtime_fail()
+			if builder_kind(sig.adapter) >= 0
+				expression = go_builder_call(builder_kind(sig.adapter), values, support)
+			elsif sig.adapter == mir_adapter_runtime_fail()
 				return "panic(" + values[0] + ")"
+			elsif sig.adapter == mir_adapter_runtime_recover()
+				go_require(support.helpers, [
+						"func typeRBRecover[T any](action func() T, fallback T) (result T) {",
+						"    defer func() { if recover() != nil { result = fallback } }()",
+						"    return action()",
+						"}",
+					].join("\n"))
+				expression = "typeRBRecover(" + values.join(", ") + ")"
 			elsif sig.adapter == mir_adapter_sqrt()
 				go_require(support.imports, "math")
 				expression = "typeRBMath.Sqrt(" + values[0] + ")"
@@ -336,6 +378,10 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	mut support := GoSourceSupport.new(imports: ["fmt"], helpers: [], record_names: go_export_records(state, authored))
 	mut output: Array<String> := []
 	mut layouts: Array<Integer> := []
+	if mir_test_value_id(native_module, "StringBuilder") > 0
+		go_require(support.imports, "strings")
+		output.push("type typeRBBuilder = typeRBStrings.Builder")
+	end
 	if compiled_tests
 		go_require(support.imports, "encoding/json")
 	end
@@ -432,6 +478,8 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 			import_name = "typeRBStrings "
 		elsif path == "math"
 			import_name = "typeRBMath "
+		elsif path == "unicode/utf8"
+			import_name = "typeRBUtf8 "
 		elsif path == "unicode"
 			import_name = "typeRBUnicode "
 		end
