@@ -1,0 +1,44 @@
+import { GoSourceSupport, go_require } from go_strings
+import { builder_append, builder_append_bytes, builder_append_codepoint, builder_clear, builder_empty, builder_from_string, builder_length, builder_new, builder_snapshot_bytes, builder_to_string } from mir/model/string_builder_contract
+
+def go_builder_call(kind: Integer, values: Array<String>, mut support: GoSourceSupport): String
+	if kind == builder_new()
+		return "new(typeRBBuilder)"
+	elsif kind == builder_from_string()
+		go_require(support.helpers, "func typeRBBuilderFrom(s string) *typeRBBuilder { b := new(typeRBBuilder); b.WriteString(s); return b }")
+		return "typeRBBuilderFrom(" + values[0] + ")"
+	end
+	receiver := values[0]
+	if kind == builder_append()
+		return receiver + ".WriteString(" + values[1] + ")"
+	elsif kind == builder_append_codepoint()
+		go_require(support.helpers, [
+				"func typeRBAppendCodepoint(b *typeRBBuilder, point typeRBInt) {",
+				"    if point < 0 || point > 0x10ffff || (0xd800 <= point && point <= 0xdfff) { panic(\"invalid Unicode code point\") }",
+				"    b.WriteRune(rune(point))",
+				"}",
+			].join("\n"))
+		return "typeRBAppendCodepoint(" + values.join(", ") + ")"
+	elsif kind == builder_length()
+		go_require(support.imports, "unicode/utf8")
+		return "typeRBInt(typeRBUtf8.RuneCountInString(" + receiver + ".String()))"
+	elsif kind == builder_empty()
+		return receiver + ".Len() == 0"
+	elsif kind == builder_to_string()
+		return receiver + ".String()"
+	elsif kind == builder_clear()
+		return receiver + ".Reset()"
+	end
+	go_require(support.helpers, [
+			"func typeRBByteSpan(data []byte, start, end typeRBInt) []byte {",
+			"    if start < 0 || start > end || end > typeRBInt(len(data)) { panic(\"StringBuilder byte range is out of bounds\") }",
+			"    return data[start:end]",
+			"}",
+		].join("\n"))
+	if kind == builder_snapshot_bytes()
+		return "string(typeRBByteSpan(" + values.join(", ") + "))"
+	elsif kind == builder_append_bytes()
+		return receiver + ".Write(typeRBByteSpan(" + values[1] + ", " + values[2] + ", " + values[3] + "))"
+	end
+	return ""
+end

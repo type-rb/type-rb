@@ -1,5 +1,5 @@
 import { MirInstruction } from mir/model/module
-import { mir_op_array_join, mir_op_string_case, mir_op_string_query, mir_op_string_replace, mir_op_string_sequence, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
+import { mir_op_string_slice, mir_op_array_join, mir_op_string_case, mir_op_string_query, mir_op_string_replace, mir_op_string_sequence, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
 import { mir_string_case_upper, mir_string_query_contains, mir_string_query_first, mir_string_query_last, mir_string_query_prefix, mir_string_query_suffix, mir_string_sequence_chars, mir_string_sequence_codepoints, mir_string_sequence_reverse, mir_string_trim_left, mir_string_trim_right } from mir/model/operation_modes
 import { source_operand } from source_operands
 
@@ -15,16 +15,30 @@ def go_require(mut entries: Array<String>, entry: String)
 	end
 end
 
+# Check the end before adding one, including for host-supplied range values.
+def go_slice_bounds(): String
+	return [
+		"func typeRBSliceBounds(bounds [3]typeRBInt, size int, kind string) (typeRBInt, typeRBInt) {",
+		"    start, end, exclusive := bounds[0], bounds[1], bounds[2] == 1",
+		"    if start < 0 || start > end || end > typeRBInt(size) || (!exclusive && end == typeRBInt(size)) {",
+		"        panic(kind + \" slice range is out of bounds\")",
+		"    }",
+		"    if !exclusive { end++ }",
+		"    return start, end",
+		"}",
+	].join("\n")
+end
+
 def go_string_search(): String
 	return [
 		"func typeRBStringSearch(s, pattern string, last bool) typeRBInt {",
 		"    // Indexed search compares decoded code points. The predicates compare raw bytes.",
-		"    if !utf8.ValidString(s) { s = string([]rune(s)) }",
-		"    if !utf8.ValidString(pattern) { pattern = string([]rune(pattern)) }",
+		"    if !typeRBUtf8.ValidString(s) { s = string([]rune(s)) }",
+		"    if !typeRBUtf8.ValidString(pattern) { pattern = string([]rune(pattern)) }",
 		"    var i int",
 		"    if last { i = typeRBStrings.LastIndex(s, pattern) } else { i = typeRBStrings.Index(s, pattern) }",
 		"    if i < 0 { return -1 }",
-		"    return typeRBInt(utf8.RuneCountInString(s[:i]))",
+		"    return typeRBInt(typeRBUtf8.RuneCountInString(s[:i]))",
 		"}",
 	].join("\n")
 end
@@ -60,7 +74,7 @@ end
 def go_codepoints(): String
 	return [
 		"func typeRBCodepoints(s string) *[]typeRBInt {",
-		"    values := make([]typeRBInt, 0, utf8.RuneCountInString(s))",
+		"    values := make([]typeRBInt, 0, typeRBUtf8.RuneCountInString(s))",
 		"    for _, r := range s { values = append(values, typeRBInt(r)) }",
 		"    return &values",
 		"}",
@@ -70,7 +84,7 @@ end
 def go_characters(): String
 	return [
 		"func typeRBCharacters(s string) *[]string {",
-		"    values := make([]string, 0, utf8.RuneCountInString(s))",
+		"    values := make([]string, 0, typeRBUtf8.RuneCountInString(s))",
 		"    for _, r := range s { values = append(values, string(r)) }",
 		"    return &values",
 		"}",
@@ -90,7 +104,17 @@ end
 # The MIR verifier checks the operand types and the closed operation modes.
 def go_string_expression(op: MirInstruction, left: String, right: String, mut support: GoSourceSupport): String
 	args := "(" + left + ", " + right + ")"
-	if op.kind == mir_op_string_sequence()
+	if op.kind == mir_op_string_slice()
+		go_require(support.helpers, go_slice_bounds())
+		go_require(support.helpers, [
+				"func typeRBStringSlice(text string, bounds [3]typeRBInt) string {",
+				"    chars := []rune(text)",
+				"    start, stop := typeRBSliceBounds(bounds, len(chars), \"String\")",
+				"    return string(chars[start:stop])",
+				"}",
+			].join("\n"))
+		return "typeRBStringSlice" + args
+	elsif op.kind == mir_op_string_sequence()
 		if op.payload == mir_string_sequence_reverse()
 			go_require(support.imports, "slices")
 			go_require(support.helpers, go_reverse())

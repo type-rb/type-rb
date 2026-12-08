@@ -182,6 +182,12 @@ For example, a header parser can split fields, trim whitespace, normalize
 names with `downcase` and join selected fields. It can also use `chars`,
 `codepoints`, `reverse` and literal `replace_all`. An empty split separator
 or replacement pattern fails after its arguments have been evaluated.
+An Integer range keeps its inclusive (`..`) or exclusive (`...`) end when
+passed to a function or callback. Go callers can pass `[3]int{start, end, flag}`,
+where the flag is 0 for an inclusive end and 1 for an exclusive end.
+String slices use Unicode code-point offsets. Array slices copy the selected
+elements into a new array. Negative, reversed or out-of-bounds slice endpoints
+raise an error. An exclusive empty slice at the end is valid.
 Unsupported operations report a source diagnostic before the Go tool is
 launched. Project assets and external package integrations
 are outside this subset.
@@ -217,14 +223,16 @@ encodes that name as `$trb$question$617661696c61626c653f` and uses
 unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
-executable. The Native CLI checks the project in Go mode. Go output can read
-a Float from a JSON object and construct a Web response with a cookie.
-The complete report reaches the network host's `start` call in
-`trb/internal/web_server`. A project importing only the SQLite report
-model reaches `trb/internal/sqlite.query`. Enqueuing the report job reaches
-`trb/internal/time_host.clock`. Go output still needs these host calls.
-Running the route tests without the listening entry also needs Integer
-ranges in Web dispatch. Ruby and TypeScript output
+executable. In Go mode, an in-process test can dispatch a request to a
+file-based route, decode a percent-encoded path parameter, bind typed path
+and body fields, and return a JSON response. For example, a POST can parse
+`{"ms":2.25}` and return the same JSON with status 202. The dispatcher also
+handles HEAD, unsupported methods and handler failures.
+The complete report still reaches the network host's `start` call in
+`trb/internal/web_server`. Without the listening entry, the report route
+tests reach `trb/internal/time_host.clock` through the job configuration.
+A project importing only the SQLite model reaches `trb/internal/sqlite.query`.
+Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 

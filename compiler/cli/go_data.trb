@@ -1,12 +1,12 @@
 import { go_public_identifier } from go_names
-import { GoSourceSupport, go_require, go_string_expression } from go_strings
+import { go_slice_bounds, GoSourceSupport, go_require, go_string_expression } from go_strings
 import { go_closure_name } from go_closures
 import { source_operand, source_operands } from source_operands
-import { hash_action_fetch, hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
+import { hash_action_keys, hash_action_fetch, hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
 import { MirInstruction, MirModule } from mir/model/module
-import { mir_op_array_mutate, mir_op_guard, mir_op_array_copy, mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_record_field, mir_op_record_new, mir_op_string_compare, mir_op_string_index, mir_op_string_size, mir_op_string_to_bytes } from mir/model/instructions
+import { mir_op_range_field, mir_op_range_new, mir_op_bytes_valid_utf8, mir_op_bytes_concat, mir_op_bytes_to_string, mir_op_array_mutate, mir_op_guard, mir_op_array_copy, mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_record_field, mir_op_record_new, mir_op_string_compare, mir_op_string_index, mir_op_string_size, mir_op_string_to_bytes } from mir/model/instructions
 import { binary_not_equal } from frontend/types/operators
-import { mir_array_mutate_shift, mir_array_mutate_pop, mir_array_mutate_unshift, mir_guard_array_not_empty, mir_array_copy_duplicate, mir_nil_test_not_equal, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
+import { mir_array_copy_reverse, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_guard_slice_size, mir_range_field_exclusive, mir_array_copy_slice, mir_array_mutate_shift, mir_array_mutate_pop, mir_array_mutate_unshift, mir_guard_array_not_empty, mir_array_copy_duplicate, mir_nil_test_not_equal, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { integer_string } from support/literals
 
 def go_source_string(bytes: Array<Integer>): String
@@ -18,13 +18,39 @@ def go_source_string(bytes: Array<Integer>): String
 	return text + "\""
 end
 
+# Decode one replacement character per maximal ill-formed subpart.
+def go_decode_bytes(): String
+	return [
+		"func typeRBDecodeBytes(data []byte) string {",
+		"    if typeRBUtf8.Valid(data) { return string(data) }",
+		"    var out typeRBStrings.Builder",
+		"    for len(data) > 0 {",
+		"        r, n := typeRBUtf8.DecodeRune(data)",
+		"        if r == typeRBUtf8.RuneError && n == 1 {",
+		"            for n < len(data) && !typeRBUtf8.FullRune(data[:n+1]) { n++ }",
+		"        }",
+		"        out.WriteRune(r)",
+		"        data = data[n:]",
+		"    }",
+		"    return out.String()",
+		"}",
+	].join("\n")
+end
+
 def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceSupport): String
 	kind := op.kind
 	left := source_operand(op.first)
 	right := source_operand(op.second)
 	dest := source_operand(op.result)
 	mut expression := ""
-	if kind == mir_op_record_new()
+	if kind == mir_op_range_new()
+		expression = "[3]typeRBInt{" + left + ", " + right + ", " + integer_string(op.payload) + "}"
+	elsif kind == mir_op_range_field()
+		expression = left + "[" + integer_string(op.payload) + "]"
+		if op.payload == mir_range_field_exclusive()
+			expression += " == 1"
+		end
+	elsif kind == mir_op_record_new()
 		layout := m.records[op.payload].type_id
 		mut constructor := "&typeRBLayout" + integer_string(layout)
 		if support.record_names.key?(layout)
@@ -90,16 +116,48 @@ def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceS
 			expression = "typeRBInt(len(" + left + "))"
 		elsif op.payload == hash_action_empty()
 			expression = "len(" + left + ") == 0"
+		elsif op.payload == hash_action_keys()
+			go_require(support.imports, "maps")
+			go_require(support.imports, "slices")
+			go_require(support.helpers, "func typeRBHashKeys[K comparable, V any](items map[K]V) *[]K { keys := slices.Collect(maps.Keys(items)); return &keys }")
+			expression = "typeRBHashKeys(" + left + ")"
 		elsif op.payload == hash_action_has_key()
 			return "_, " + dest + " = " + left + "[" + right + "]"
 		end
 	elsif kind == mir_op_array_copy() && op.payload == mir_array_copy_duplicate()
 		go_require(support.helpers, "func typeRBDuplicate[T any](items *[]T) *[]T { copy := append([]T{}, (*items)...); return &copy }")
 		expression = "typeRBDuplicate(" + left + ")"
+	elsif kind == mir_op_array_copy() && op.payload == mir_array_copy_reverse()
+		go_require(support.imports, "slices")
+		go_require(support.helpers, "func typeRBReverseArray[T any](items *[]T) *[]T { result := slices.Clone(*items); slices.Reverse(result); return &result }")
+		expression = "typeRBReverseArray(" + left + ")"
+	elsif kind == mir_op_array_copy() && op.payload == mir_array_copy_slice()
+		go_require(support.imports, "slices")
+		go_require(support.helpers, go_slice_bounds())
+		go_require(support.helpers, [
+				"func typeRBArraySlice[T any](items *[]T, bounds [3]typeRBInt) *[]T {",
+				"    start, stop := typeRBSliceBounds(bounds, len(*items), \"Array\")",
+				"    result := slices.Clone((*items)[start:stop])",
+				"    return &result",
+				"}",
+			].join("\n"))
+		expression = "typeRBArraySlice(" + left + ", " + right + ")"
 	elsif kind == mir_op_guard() && op.payload == mir_guard_array_not_empty()
 		return "if !" + left + " { panic(\"Array is empty\") }"
+	elsif kind == mir_op_guard() && op.payload == mir_guard_slice_size()
+		return "if !" + left + " { panic(\"each_slice size must be greater than zero\") }"
 	elsif kind == mir_op_array_mutate()
-		if op.payload == mir_array_mutate_unshift()
+		if op.payload == mir_array_mutate_sort_ascending() || op.payload == mir_array_mutate_sort_descending()
+			go_require(support.imports, "slices")
+			go_require(support.helpers, [
+					"func typeRBSortStrings(items *[]string, descending bool) bool {",
+					"    slices.Sort(*items)",
+					"    if descending { slices.Reverse(*items) }",
+					"    return true",
+					"}",
+				].join("\n"))
+			expression = "typeRBSortStrings(" + left + ", " + (op.payload == mir_array_mutate_sort_descending()).to_s() + ")"
+		elsif op.payload == mir_array_mutate_unshift()
 			go_require(support.helpers, "func typeRBUnshift[T any](items *[]T, v T) { *items = append([]T{v}, (*items)...) }")
 			return "typeRBUnshift(" + left + ", " + right + ")"
 		elsif op.payload == mir_array_mutate_shift() || op.payload == mir_array_mutate_pop()
@@ -136,6 +194,17 @@ def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceS
 		expression = "typeRBCharacter(" + left + ", " + right + ")"
 	elsif kind == mir_op_string_to_bytes()
 		expression = "[]byte(" + left + ")"
+	elsif kind == mir_op_bytes_valid_utf8()
+		go_require(support.imports, "unicode/utf8")
+		expression = "typeRBUtf8.Valid(" + left + ")"
+	elsif kind == mir_op_bytes_concat()
+		go_require(support.helpers, "func typeRBConcatBytes(a, b []byte) []byte { return append(append([]byte{}, a...), b...) }")
+		expression = "typeRBConcatBytes(" + left + ", " + right + ")"
+	elsif kind == mir_op_bytes_to_string()
+		go_require(support.imports, "unicode/utf8")
+		go_require(support.imports, "strings")
+		go_require(support.helpers, go_decode_bytes())
+		expression = "typeRBDecodeBytes(" + left + ")"
 	elsif kind == mir_op_bytes_size()
 		expression = "typeRBInt(len(" + left + "))"
 	elsif kind == mir_op_bytes_at()
