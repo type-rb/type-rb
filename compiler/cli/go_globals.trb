@@ -8,7 +8,7 @@ import { integer_string } from support/literals
 
 # The verified initialization order crosses module boundaries. Inactive
 # modules retain typed storage but never evaluate their initializers.
-def go_source_globals(mut state: CompilerState, mut layouts: Array<Integer>): String
+def go_source_globals(mut state: CompilerState, mut layouts: Array<Integer>, all_modules: Boolean): String
 	m := state.scalar_mir
 	mut lines := [
 		"type typeRBGlobal[T any] struct {",
@@ -36,7 +36,7 @@ def go_source_globals(mut state: CompilerState, mut layouts: Array<Integer>): St
 	lines.push("func init() {")
 	m.global_initialization.each do |identity|
 		global := m.globals[mir_global_index(m, identity)]
-		if global.runtime
+		if all_modules || global.runtime
 			slot := "typeRBGlobal" + integer_string(identity)
 			lines.push(slot + ".value = function" + integer_string(global.initializer) + "()")
 			lines.push(slot + ".ready = true")

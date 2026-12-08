@@ -237,6 +237,7 @@ jobs:
       - name: Exercise Go project source output and test execution
         run: |
           python3 tools/native-go-source-test.py bin/trbn
+          python3 tools/native-go-package-test.py bin/trbn
           python3 tools/native-go-globals-test.py bin/trbn
           python3 tools/native-go-callbacks-test.py bin/trbn
           python3 tools/native-go-strings-test.py bin/trbn

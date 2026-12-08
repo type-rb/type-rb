@@ -1,4 +1,5 @@
 import { cli_script_command } from script_command
+import { cli_go_project } from go_project
 import { emit_go_source } from go_source
 import { cli_lsp_command } from lsp/server
 import { cli_test_command } from test_command
@@ -519,6 +520,9 @@ def native_cli_main(): Integer
 		return 0
 	end
 	if mode == "go"
+		if config != "" && (command == "check" || (command == "build" && options.compile[0] == 0 && options.stdout[0] == 0))
+			return cli_go_project(config, options, command == "check")
+		end
 		if command == "build" && options.stdout[0] == 1
 			return compiler_file_main(compiler_read_source(source), source, "emit-go", true)
 		end

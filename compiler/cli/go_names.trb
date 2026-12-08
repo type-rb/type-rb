@@ -1,0 +1,47 @@
+import { compiler_string_bytes } from support/compiler_bytes
+import { string_ends_with } from support/path
+
+def go_name_hex(name: String): String
+	digits := "0123456789abcdef"
+	mut text := ""
+	compiler_string_bytes(name).each do |byte|
+		text += digits[byte / 16] + digits[byte % 16]
+	end
+	return text
+end
+
+def go_public_identifier(name: String): String
+	mut result := ""
+	mut capitalize := true
+	alphabet := "abcdefghijklmnopqrstuvwxyz"
+	upper := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	mut index := 0
+	while index < name.size()
+		ch := name[index]
+		if ch == "_" || ch == "." || ch == ":" || ch == "/" || ch == "-"
+			capitalize = true
+		elsif alphabet.include?(ch) || upper.include?(ch) || "0123456789".include?(ch)
+			mut letter := ch
+			if capitalize && alphabet.include?(ch)
+				letter = ch.upcase()
+			end
+			result += letter
+			capitalize = false
+		else
+			return "X__trb_unicode_" + go_name_hex(name)
+		end
+		index += 1
+	end
+	return result
+end
+
+def go_public_function_name(name: String): String
+	if name == "main"
+		return "TrbMain"
+	elsif string_ends_with(name, "?")
+		return "TrbQuestion_" + go_name_hex(name)
+	elsif string_ends_with(name, "!")
+		return "TrbBang_" + go_name_hex(name)
+	end
+	return go_public_identifier(name)
+end

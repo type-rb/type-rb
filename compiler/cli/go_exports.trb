@@ -1,0 +1,103 @@
+import { go_name_hex, go_public_function_name, go_public_identifier } from go_names
+import { go_source_type, go_type_name } from go_types
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_storage_type_name } from mir/model/types
+import { script_public_name } from script_exports
+import { compiler_source_slice } from frontend/syntax/lexer
+import { package_checksum } from project/package_checksum
+import { source_output_error } from source_operands
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { load_string } from support/storage
+
+def go_export_records(mut state: CompilerState, authored: Hash<String, Boolean>): Hash<Integer, String>
+	mut names: Hash<Integer, String> := {}
+	mut counts: Hash<String, Integer> := {}
+	state.scalar_mir.records.each do |row|
+		if authored.key?(load_string(state.module_graph.module_files, row.source_id)) && script_public_name(row.name)
+			name := go_public_identifier(row.name)
+			names[row.type_id] = name
+			if counts.key?(name)
+				counts[name] = counts[name] + 1
+			else
+				counts[name] = 1
+			end
+		end
+	end
+	state.scalar_mir.records.each do |row|
+		if names.key?(row.type_id) && counts[names[row.type_id]] > 1
+			owner := load_string(state.module_graph.module_names, row.source_id)
+			digest := package_checksum(owner + "\x00record\x00" + row.name)
+			mut name := "TrbType" + compiler_source_slice(digest, 7, 23)
+			while counts.key?(name)
+				name += "X"
+			end
+			names[row.type_id] = name
+			counts[name] = 1
+		end
+	end
+	return names
+end
+
+def go_export_functions(mut state: CompilerState, authored: Hash<String, Boolean>, records: Hash<Integer, String>, mut layouts: Array<Integer>, mut entry: Array<String>): String
+	m := state.scalar_mir
+	mut counts: Hash<String, Integer> := {}
+	mut lines: Array<String> := []
+	m.records.each do |row|
+		if records.key?(row.type_id)
+			counts[records[row.type_id]] = 1
+			go_source_type(m, mir_storage_type_name(m, row.type_id), layouts)
+		end
+	end
+	m.signatures.each do |sig|
+		if sig.kind == mir_signature_ordinary() && authored.key?(load_string(state.module_graph.module_files, sig.source_id)) && script_public_name(sig.name)
+			name := go_public_function_name(sig.name)
+			if counts.key?(name)
+				counts[name] = counts[name] + 1
+			else
+				counts[name] = 1
+			end
+		end
+	end
+	m.signatures.each do |sig|
+		if sig.kind != mir_signature_ordinary() || !authored.key?(load_string(state.module_graph.module_files, sig.source_id)) || !script_public_name(sig.name)
+			next
+		end
+		mut name := go_public_function_name(sig.name)
+		if counts[name] > 1
+			owner := load_string(state.module_graph.module_names, sig.source_id)
+			name = "TrbFunction_" + go_name_hex(owner + "\x00" + sig.name + "\x00" + sig.name)
+		end
+		mut params: Array<String> := []
+		mut args: Array<String> := []
+		mut available := true
+		sig.parameter_types.each.with_index do |parameter, slot|
+			t := go_type_name(m, parameter, layouts, true, records)
+			if t == ""
+				available = false
+			end
+			arg := "p" + integer_string(slot)
+			params.push(arg + " " + t)
+			args.push(arg)
+		end
+		mut result := ""
+		mut action := ""
+		if sig.result_type != "Void"
+			result = go_type_name(m, sig.result_type, layouts, true, records)
+			if result == ""
+				available = false
+			end
+			action = "return "
+		end
+		if available
+			if m.program.size() > 0 && sig.id == m.program[0].main_function
+				entry[0] = name
+			end
+			lines.push("func " + name + "(" + params.join(", ") + ") " + result + " { " + action + "function" + integer_string(sig.id) + "(" + args.join(", ") + ") }")
+		elsif m.program.size() == 0 || m.program[0].main_function < 0
+			source_output_error(state, sig.source_id, sig.line, "unsupported public Go signature for " + sig.name)
+			return ""
+		end
+	end
+	return lines.join("\n")
+end

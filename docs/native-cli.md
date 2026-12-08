@@ -109,12 +109,38 @@ its basename supplies the project name. `--outfile` is for executable builds.
 returns the program's exit status. Failed executable builds preserve an
 existing output.
 
-In mode `go`, a configured project or a standalone file can build a Go module
-with `go.mod` and `main.go` under `<outDir>/trb`. Use `build --stdout` to print
-the generated Go program. Run `go run .` from the generated module, or use
-`trbn run` to build and run it in a temporary module. `build --compile` uses
-the project's normal executable destination. Install Go on `PATH` for
-execution and executable builds.
+In mode `go`, `trbn build` writes a configured project's `go.mod` at the
+root of `outDir`. Go callers import its authored API from
+`<go.module>/trb/application`. A library can omit `main`. For an application,
+run `go run ./trb` from the output directory or use `trbn run`. An
+application exports public functions from the modules its entry imports and
+from the entry module itself. A library exports from all its source modules.
+
+For example, given `go.module` of `example.com/metrics` and a public
+`def relay(value: Any): Any` that returns `value`, another Go module can use
+the generated package locally with `go mod edit -require=example.com/metrics@v0.0.0`
+and `go mod edit -replace=example.com/metrics=../metrics/build`:
+
+```go
+import metrics "example.com/metrics/trb/application"
+
+func same(item *int) bool {
+    return metrics.Relay(item) == item
+}
+```
+
+Supported public signatures include `Integer` (`int`), `String` (`string`),
+`Boolean` (`bool`), `Bytes` (`[]byte`), and `Any` (`any`). Typed callbacks use Go function types and records are named Go structs. Arrays use `*[]T` so a caller observes growth and mutation. Hashes
+use Go maps, and nullable values use pointers. Ordinary names such as
+`add_value` become `AddValue`. File-private helpers remain internal.
+
+A standalone file builds an executable module under `<outDir>/trb`. For both
+standalone files and configured applications, `build --stdout` prints a
+self-contained Go program and `build --compile` writes the executable.
+Execution and executable builds require Go on `PATH`. Keep the generated
+module in a dedicated output directory. A rebuild migrates earlier generated
+application trees. If Go tooling has updated the module file, the compiler preserves
+it when the module path matches and the Go version is supported.
 
 Go mode currently supports modules with ordinary functions, imported scalar
 functions, scalar control flow and output, and selected Integer, Boolean and

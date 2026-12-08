@@ -1,3 +1,5 @@
+import { go_export_functions, go_export_records } from go_exports
+import { mir_op_union_extract, mir_op_union_inject, mir_op_union_test } from mir/model/instructions
 import { GoDebugLocal, go_debug_block_key, go_debug_close_scopes, go_debug_update_scopes, go_debug_visible, go_source_debug_line, go_source_debug_name } from go_debug
 import { type_display } from frontend/resolution/type_resolution
 import { source_operand, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
@@ -39,6 +41,30 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		expression = source_scalar_literal(native_module.literal_texts[instruction.payload])
 	elsif kind == mir_op_value_copy() || kind == mir_op_literal_widen() || kind == mir_op_object_convert()
 		expression = first
+	elsif kind == mir_op_union_inject()
+		if mir_storage_type_name(native_module, instruction.payload) == "Nil"
+			expression = "nil"
+		else
+			expression = first
+		end
+	elsif kind == mir_op_union_extract() || kind == mir_op_union_test()
+		name := mir_storage_type_name(native_module, instruction.payload)
+		if name == "Nil"
+			if kind == mir_op_union_test()
+				expression = first + " == nil"
+			else
+				return "if " + first + " != nil { panic(\"expected nil\") }; " + source_operand(instruction.result) + " = nil"
+			end
+		else
+			target := go_source_type(native_module, name, layouts)
+			if target == ""
+				return ""
+			end
+			expression = first + ".(" + target + ")"
+			if kind == mir_op_union_test()
+				return "_, " + source_operand(instruction.result) + " = " + expression
+			end
+		end
 	elsif kind == mir_op_global_read()
 		expression = "typeRBGlobal" + integer_string(instruction.payload) + ".read()"
 	elsif kind == mir_op_global_write()
@@ -70,7 +96,7 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		end
 		expression = first + " " + operator + " " + second
 		if operator == "+" || operator == "-"
-			expression = "typeRBInteger(" + expression + ")"
+			expression = "typeRBInteger(typeRBOperand(" + first + ") " + operator + " typeRBOperand(" + second + "))"
 		elsif operator == "*"
 			expression = "typeRBMultiply(" + first + ", " + second + ")"
 		end
@@ -247,18 +273,25 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 end
 
 def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean): String
+	return go_source_bundle(state, debug, compiled_tests, false, {}, [""])
+end
+
+def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean, library: Boolean, authored: Hash<String, Boolean>, mut entry_name: Array<String>): String
 	native_module := state.scalar_mir
 	error := mir_program_error(native_module)
 	if error != ""
 		diagnostic(state, "TRBN4004", 1, error)
 		return ""
 	end
-	entry := native_module.program[0].main_function
-	if entry < 0 || mir_function_index(native_module, entry) < 0
+	mut entry := -1
+	if native_module.program.size() > 0
+		entry = native_module.program[0].main_function
+	end
+	if !library && (entry < 0 || mir_function_index(native_module, entry) < 0)
 		diagnostic(state, "TRBN4004", 1, "Go source output requires a main function")
 		return ""
 	end
-	mut support := GoSourceSupport.new(imports: ["fmt"], helpers: [])
+	mut support := GoSourceSupport.new(imports: ["fmt"], helpers: [], record_names: go_export_records(state, authored))
 	mut output: Array<String> := []
 	mut layouts: Array<Integer> := []
 	if compiled_tests
@@ -288,7 +321,7 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 		output.push(capture_runtime)
 	end
 	if native_module.globals.size() > 0
-		output.push(go_source_globals(state, layouts))
+		output.push(go_source_globals(state, layouts, library && entry < 0))
 		if has_diagnostic(state)
 			return ""
 		end
@@ -297,11 +330,18 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 	[
 		"var _ = fmt.Println",
 		"const typeRBIntegerLimit int64 = 9007199254740991",
-		"func typeRBInteger(v int64) int64 { if v < -typeRBIntegerLimit || v > typeRBIntegerLimit { panic(\"Integer is outside the portable range\") }; return v }",
-		"func typeRBMultiply(a, b int64) int64 { x, y := a, b; if x < 0 { x = -x }; if y < 0 { y = -y }; if y != 0 && x > typeRBIntegerLimit / y { panic(\"Integer is outside the portable range\") }; return a*b }",
-		"func main() { function" + integer_string(entry) + "() }",
+		"func typeRBInteger(v int64) typeRBInt { if v < -typeRBIntegerLimit || v > typeRBIntegerLimit || int64(typeRBInt(v)) != v { panic(\"Integer is outside the portable range\") }; return typeRBInt(v) }",
+		"func typeRBOperand(v typeRBInt) int64 { return int64(typeRBInteger(int64(v))) }",
+		"func typeRBMultiply(a, b typeRBInt) typeRBInt { x, y := typeRBOperand(a), typeRBOperand(b); if x < 0 { x = -x }; if y < 0 { y = -y }; if y != 0 && x > typeRBIntegerLimit / y { panic(\"Integer is outside the portable range\") }; return typeRBInteger(int64(a)*int64(b)) }",
 	].each do |line|
 		output.push(line)
+	end
+	if library
+		output.push("type typeRBInt = int")
+		output.push(go_export_functions(state, authored, support.record_names, layouts, entry_name))
+	else
+		output.push("type typeRBInt = int64")
+		output.push("func main() { function" + integer_string(entry) + "() }")
 	end
 	mut literals := native_module.literal_data
 	if debug
@@ -333,11 +373,14 @@ def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boo
 	if native_module.object_witnesses.size() > 0 && !has_diagnostic(state)
 		output.push(go_witness_methods(state, layouts))
 	end
-	output.push(go_source_layouts(state, layouts))
+	output.push(go_source_layouts(state, layouts, support.record_names))
 	if !has_diagnostic(state) && (assertions || capture_runtime != "")
-		output.push(go_test_views(native_module, layouts))
+		output.push(go_test_views(native_module, layouts, support.record_names))
 	end
 	mut header := ["package main"]
+	if library
+		header[0] = "package application"
+	end
 	support.imports.each do |path|
 		# Expressions in authored functions can have debug locals named strings or unicode.
 		mut import_name := ""
