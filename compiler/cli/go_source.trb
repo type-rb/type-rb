@@ -1,3 +1,5 @@
+import { go_float_binary, go_float_conversion, go_float_display, go_float_literal } from go_floats
+import { go_source_functions } from go_reachability
 import { go_export_functions, go_export_records } from go_exports
 import { mir_op_union_extract, mir_op_union_inject, mir_op_union_test } from mir/model/instructions
 import { GoDebugLocal, go_debug_block_key, go_debug_close_scopes, go_debug_update_scopes, go_debug_visible, go_source_debug_line, go_source_debug_name } from go_debug
@@ -17,9 +19,9 @@ import { go_test_call, go_test_capture_runtime, go_test_launcher, go_test_runtim
 import { test_adapter_capture, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 import { mir_literal_data } from mir/analysis/literal_data
 import { mir_function_value_groups } from mir/analysis/flow
-import { mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
+import { mir_adapter_runtime_fail, mir_adapter_sqrt, mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
-import { mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_literal_widen, mir_op_object_convert, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
+import { mir_op_integer_to_float, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_literal_widen, mir_op_object_convert, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirLiteralData, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
 import { mir_type_string } from mir/model/type_ids
@@ -30,7 +32,7 @@ import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string } from support/literals
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
-def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
+def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralData>, instruction: MirInstruction, floats: Hash<Integer, String>, mut declarations: Array<String>, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
 	kind := instruction.kind
 	first := source_operand(instruction.first)
 	second := source_operand(instruction.second)
@@ -38,7 +40,12 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 	if kind == mir_op_string_literal() || (kind == mir_op_singleton_literal() && instruction.first == mir_type_string())
 		expression = go_source_string(literals[instruction.payload].bytes)
 	elsif kind == mir_op_scalar_literal() || kind == mir_op_singleton_literal()
-		expression = source_scalar_literal(native_module.literal_texts[instruction.payload])
+		text := native_module.literal_texts[instruction.payload]
+		if floats.key?(instruction.result)
+			expression = go_float_literal(text, instruction.payload, support)
+		else
+			expression = source_scalar_literal(text)
+		end
 	elsif kind == mir_op_value_copy() || kind == mir_op_literal_widen() || kind == mir_op_object_convert()
 		expression = first
 	elsif kind == mir_op_union_inject()
@@ -71,11 +78,22 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		return "typeRBGlobal" + integer_string(instruction.payload) + ".write(" + first + ")"
 	elsif kind == mir_op_string_concat()
 		expression = first + " + " + second
+	elsif kind == mir_op_integer_to_float()
+		expression = "float64(" + first + ")"
 	elsif kind == mir_op_scalar_conversion()
 		if instruction.payload == mir_convert_integer_to_string() || instruction.payload == mir_convert_boolean_to_string()
 			expression = "fmt.Sprint(" + first + ")"
+		else
+			return go_float_conversion(instruction, declarations, support)
 		end
 	elsif kind == mir_op_puts()
+		if floats.key?(instruction.first)
+			go_float_display(support)
+			if floats[instruction.first] == "*float64"
+				return "if " + first + " == nil { fmt.Println(nil) } else { fmt.Println(typeRBFloatString(*" + first + ")) }"
+			end
+			return "fmt.Println(typeRBFloatString(" + first + "))"
+		end
 		return "fmt.Println(" + first + ")"
 	elsif kind == mir_op_direct_call()
 		call := native_module.calls[instruction.payload]
@@ -87,18 +105,29 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			arguments := source_operands(native_module, call.argument_start + 1, call.argument_count - 1)
 			expression = values[0] + ".method" + integer_string(sig.id) + "(" + arguments.join(", ") + ")"
 		elsif sig.kind == mir_signature_standard()
-			expression = go_test_call(native_module, sig, values, layouts)
+			if sig.adapter == mir_adapter_runtime_fail()
+				return "panic(" + values[0] + ")"
+			elsif sig.adapter == mir_adapter_sqrt()
+				go_require(support.imports, "math")
+				expression = "typeRBMath.Sqrt(" + values[0] + ")"
+			else
+				expression = go_test_call(native_module, sig, values, layouts)
+			end
 		end
 	elsif kind == mir_op_scalar_binary()
-		operator := source_binary_operator(instruction.payload)
-		if operator == ""
-			return ""
-		end
-		expression = first + " " + operator + " " + second
-		if operator == "+" || operator == "-"
-			expression = "typeRBInteger(typeRBOperand(" + first + ") " + operator + " typeRBOperand(" + second + "))"
-		elsif operator == "*"
-			expression = "typeRBMultiply(" + first + ", " + second + ")"
+		if floats.key?(instruction.first) || floats.key?(instruction.second)
+			expression = go_float_binary(instruction, floats, support)
+		else
+			operator := source_binary_operator(instruction.payload)
+			if operator == ""
+				return ""
+			end
+			expression = first + " " + operator + " " + second
+			if operator == "+" || operator == "-"
+				expression = "typeRBInteger(typeRBOperand(" + first + ") " + operator + " typeRBOperand(" + second + "))"
+			elsif operator == "*"
+				expression = "typeRBMultiply(" + first + ", " + second + ")"
+			end
 		end
 	elsif kind == mir_op_scalar_unary()
 		if instruction.payload == unary_not()
@@ -199,10 +228,14 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 			lines.push(text)
 		end
 	end
+	mut floats: Hash<Integer, String> := {}
 	values.each do |value|
+		name := mir_storage_type_name(native_module, value.type_id)
+		go_type := go_source_type(native_module, name, layouts)
+		if go_type == "float64" || go_type == "*float64"
+			floats[value.id] = go_type
+		end
 		if !parameter_values.include?(value.id)
-			name := mir_storage_type_name(native_module, value.type_id)
-			go_type := go_source_type(native_module, name, layouts)
 			if go_type == ""
 				source_output_error(state, value.source_id, value.line, "Go source output does not support " + type_display(state, name))
 			else
@@ -211,6 +244,8 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 			end
 		end
 	end
+	mut declarations: Array<String> := []
+	declaration_line := lines.size()
 	lines.push("goto block" + integer_string(function.entry_block))
 	index = function.block_start
 	while index < function.block_start + function.block_count && !has_diagnostic(state)
@@ -240,9 +275,13 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 					break
 				end
 				instruction := native_module.instructions[position]
-				text := go_source_instruction(native_module, literals, instruction, layouts, support)
+				text := go_source_instruction(native_module, literals, instruction, floats, declarations, layouts, support)
 				if text == ""
-					source_output_error(state, instruction.source_id, instruction.line, "Go source output does not support operation " + integer_string(instruction.kind))
+					mut detail := "operation " + integer_string(instruction.kind)
+					if instruction.kind == mir_op_direct_call()
+						detail = "call to " + native_module.signatures[native_module.calls[instruction.payload].callee].name
+					end
+					source_output_error(state, instruction.source_id, instruction.line, "Go source output does not support " + detail)
 				else
 					if debug
 						previous_line = go_source_debug_line(state, instruction.source_id, instruction.line)
@@ -267,6 +306,9 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 			end
 		end
 		index += 1
+	end
+	if declarations.size() > 0
+		lines[declaration_line] = declarations.join("\n") + "\n" + lines[declaration_line]
 	end
 	lines.push("}")
 	return lines.join("\n")
@@ -297,10 +339,11 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	if compiled_tests
 		go_require(support.imports, "encoding/json")
 	end
+	plan := go_source_functions(state, entry, library && entry < 0)
 	mut assertions := false
 	mut capture_runtime := ""
 	native_module.signatures.each do |sig|
-		if sig.kind != mir_signature_standard()
+		if sig.kind != mir_signature_standard() || !plan.selected.key?(sig.id)
 			next
 		end
 		if sig.adapter == test_adapter_capture()
@@ -314,6 +357,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	if assertions || capture_runtime != ""
 		go_require(support.imports, "os")
 		go_require(support.imports, "strings")
+		go_float_display(support)
 		go_require(support.imports, "reflect")
 		go_require(support.imports, "sort")
 		output.push(go_test_runtime())
@@ -362,16 +406,16 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	mut index := 0
 	while index < native_module.functions.size() && !has_diagnostic(state)
 		function := native_module.functions[index]
-		if native_module.signatures[function.id].kind == mir_signature_ordinary()
+		if plan.selected.key?(function.id) && native_module.signatures[function.id].kind == mir_signature_ordinary()
 			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, scopes, return_lines, layouts, support))
 		end
 		index += 1
 	end
-	if native_module.callables.size() > 0 && !has_diagnostic(state)
-		output.push(go_closure_factories(native_module, layouts))
+	if plan.closures.size() > 0 && !has_diagnostic(state)
+		output.push(go_closure_factories(native_module, plan.closures, layouts))
 	end
-	if native_module.object_witnesses.size() > 0 && !has_diagnostic(state)
-		output.push(go_witness_methods(state, layouts))
+	if plan.conversions.size() > 0 && !has_diagnostic(state)
+		output.push(go_witness_methods(state, plan.conversions, layouts))
 	end
 	output.push(go_source_layouts(state, layouts, support.record_names))
 	if !has_diagnostic(state) && (assertions || capture_runtime != "")
@@ -386,6 +430,8 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 		mut import_name := ""
 		if path == "strings"
 			import_name = "typeRBStrings "
+		elsif path == "math"
+			import_name = "typeRBMath "
 		elsif path == "unicode"
 			import_name = "typeRBUnicode "
 		end

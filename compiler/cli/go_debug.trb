@@ -45,7 +45,7 @@ def go_source_debug_name(name: String): Boolean
 	end
 	reserved := [
 		"break", "default", "func", "interface", "select", "case", "defer", "go", "map", "struct", "chan", "else", "goto", "package", "switch", "const", "fallthrough", "if", "range", "type", "continue", "for", "import", "return", "var",
-		"fmt", "os", "append", "len", "new", "rune", "byte", "true", "false", "int64", "int", "any", "nil", "bool", "string", "panic",
+		"fmt", "os", "append", "len", "new", "rune", "byte", "true", "false", "float64", "int64", "int", "any", "nil", "bool", "string", "panic",
 	]
 	if reserved.include?(name)
 		return false

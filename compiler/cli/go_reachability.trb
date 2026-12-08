@@ -1,0 +1,73 @@
+import { CompilerState } from state/state
+import { standard_source_unowned } from state/standard_source_kinds
+import { sparse_integer_at } from support/storage
+import { mir_op_callable_new, mir_op_direct_call, mir_op_object_convert } from mir/model/instructions
+import { MirInstruction } from mir/model/module
+
+# The application and its public package keep their authored functions.
+# Declaration dependencies of the standard library can bring unrelated
+# runtime code into MIR (e.g. NumberParseError also imports Path).
+record GoSourceFunctions
+	selected: Hash<Integer, Boolean>
+	closures: Array<MirInstruction>
+	conversions: Array<MirInstruction>
+end
+
+def go_select_function(id: Integer, mut selected: Hash<Integer, Boolean>, mut pending: Array<Integer>)
+	if id >= 0 && !selected.key?(id)
+		selected[id] = true
+		pending.push(id)
+	end
+end
+
+def go_source_functions(state: CompilerState, entry: Integer, all_globals: Boolean): GoSourceFunctions
+	m := state.scalar_mir
+	mut plan := GoSourceFunctions.new(selected: {}, closures: [], conversions: [])
+	mut pending: Array<Integer> := []
+	mut functions: Hash<Integer, Integer> := {}
+	m.functions.each.with_index do |function, index|
+		functions[function.id] = index
+		if sparse_integer_at(state.standard_modules, function.source_id) == standard_source_unowned()
+			go_select_function(function.id, plan.selected, pending)
+		end
+	end
+	go_select_function(entry, plan.selected, pending)
+	m.globals.each do |global|
+		if all_globals || global.runtime
+			go_select_function(global.initializer, plan.selected, pending)
+		end
+	end
+	mut index := 0
+	while index < pending.size()
+		id := pending[index]
+		index += 1
+		if !functions.key?(id)
+			next
+		end
+		function := m.functions[functions[id]]
+		mut b := function.block_start
+		while b < function.block_start + function.block_count
+			block := m.blocks[b]
+			mut i := block.instruction_start
+			while i < block.instruction_start + block.instruction_count
+				op := m.instructions[i]
+				if op.kind == mir_op_direct_call()
+					go_select_function(m.calls[op.payload].callee, plan.selected, pending)
+				elsif op.kind == mir_op_callable_new()
+					go_select_function(op.payload, plan.selected, pending)
+					if op.second > 0
+						plan.closures.push(op)
+					end
+				elsif op.kind == mir_op_object_convert()
+					plan.conversions.push(op)
+					m.object_witnesses[op.payload].methods.each do |method|
+						go_select_function(m.object_methods[method].function, plan.selected, pending)
+					end
+				end
+				i += 1
+			end
+			b += 1
+		end
+	end
+	return plan
+end
