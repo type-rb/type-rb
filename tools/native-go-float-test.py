@@ -62,6 +62,8 @@ end
     # Exercise the official JSON and Web package bodies together.
     main.write_text('''import trb/std/json
 import { Response, ResponseCookie } from trb/web
+RESPONSE_MS: Float := 2.25
+
 def sample(value: JSON::Value): String
  field := JSON.field(value, "ms") catch |error|
   return error.path
@@ -72,7 +74,7 @@ def sample(value: JSON::Value): String
  return ms.to_s()
 end
 def main()
- number := sample(JSON::Value::Object({"ms": JSON::Value::Float(2.25)}))
+ number := sample(JSON::Value::Object({"ms": JSON::Value::Float(RESPONSE_MS)}))
  response := Response.empty(202).set_cookie(ResponseCookie.new(name: "ms", value: number))
  puts(response.status)
  puts(response.header_values("set-cookie")[0])
