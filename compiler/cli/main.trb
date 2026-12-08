@@ -1,5 +1,4 @@
 import { cli_script_command } from script_command
-import { source_debug_info } from state/callable_state
 import { emit_go_source } from go_source
 import { cli_lsp_command } from lsp/server
 import { cli_test_command } from test_command
@@ -674,7 +673,7 @@ end
 def cli_go_command(source: String, command: String, options: CliOptions, output_root: String, source_output: String, project_name: String, go_module: String, go_version: String): Integer
 	mut state := cli_load_compile_source(source)
 	if options.debug[0] == 1
-		state.callables.source_debug.push(source_debug_info())
+		state.callables.source_debug.push([])
 	end
 	if !has_diagnostic(state)
 		resolve(state)

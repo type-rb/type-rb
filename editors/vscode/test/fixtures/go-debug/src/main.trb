@@ -1,5 +1,7 @@
-import { sum } from totals
+import { adjust, sum } from totals
 
 def main()
 	puts(sum(40, 2))
+	puts(adjust(40))
+	puts(adjust(-40))
 end

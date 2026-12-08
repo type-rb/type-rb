@@ -201,13 +201,17 @@ For a Go-mode application, add `--debug` to `build --compile` to retain
 authored statement locations in the executable. The binary can be opened with
 Delve after the temporary Go module is removed. Use `--outfile` to give each
 debugger session its own executable. Stepping to an explicit return shows its
-TypeRB line. Delve can inspect immutable parameters by name and, in
-straight-line functions, immutable locals after their declaration. These
-names must be ASCII Go identifiers available in the generated function.
-For a Go application the official VS Code extension offers Run on the
-top-level `main()` declaration and Debug on a standalone entry. Go test
-executables also retain authored breakpoints. Mutable bindings and
-locals across control-flow blocks still have limited debugger visibility.
+TypeRB line. At a statement breakpoint Delve can inspect authored parameters
+and visible locals by name. For example, after a branch updates a mutable
+local, its value at the join reflects the branch taken. A name declared
+inside that branch leaves scope at the join, and a shadowed outer name
+becomes visible again. These names must be ASCII Go identifiers available
+in the generated function.
+
+The official VS Code extension offers Run on the top-level `main()`
+declaration and Debug on a standalone Go entry. Compiled Go tests use
+the same authored locations and local-variable information. Restart reruns
+the current session executable. Starting a new session rebuilds edited source.
 
 ```sh
 trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug

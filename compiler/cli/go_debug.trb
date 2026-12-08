@@ -1,0 +1,138 @@
+import { character_in } from frontend/syntax/lexer
+import { MirFunction } from mir/model/module
+import { source_operand } from source_operands
+import { SourceDebugScope } from state/callable_state
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { string_starts_with } from support/path
+import { load_integer, load_string } from support/storage
+
+def go_debug_block_key(function: Integer, block: Integer): String
+	return integer_string(function) + ":" + integer_string(block)
+end
+
+# Go records these directives in DWARF even after the generated module is removed.
+def go_source_debug_line(state: CompilerState, source: Integer, line: Integer): String
+	if source < 0 || source >= state.module_graph.module_count[0] || line < 1
+		return "//line main.go:1:1"
+	end
+	path := load_string(state.module_graph.module_files, source)
+	if path == "" || path[0] != "/"
+		return "//line main.go:1:1"
+	end
+	mut index := 0
+	while index < path.size()
+		if path[index] == "\n" || path[index] == "\r"
+			return "//line main.go:1:1"
+		end
+		index += 1
+	end
+	return "//line " + path + ":" + integer_string(line) + ":1"
+end
+
+# A TypeRB name may be a keyword, a generated operand or an invalid Go
+# identifier. Keep those variables under their generated names.
+def go_source_debug_name(name: String): Boolean
+	if name == "" || name == "_" || string_starts_with(name, "typeRB") || character_in(name[0], "0123456789")
+		return false
+	end
+	mut index := 0
+	while index < name.size()
+		if !character_in(name[index], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789")
+			return false
+		end
+		index += 1
+	end
+	reserved := [
+		"break", "default", "func", "interface", "select", "case", "defer", "go", "map", "struct", "chan", "else", "goto", "package", "switch", "const", "fallthrough", "if", "range", "type", "continue", "for", "import", "return", "var",
+		"fmt", "os", "append", "len", "new", "rune", "byte", "true", "false", "int64", "bool", "string", "panic",
+	]
+	if reserved.include?(name)
+		return false
+	end
+	mut suffix := 0
+	if string_starts_with(name, "function")
+		suffix = 8
+	elsif name[0] == "v"
+		suffix = 1
+	end
+	if suffix > 0 && suffix < name.size()
+		while suffix < name.size()
+			if !character_in(name[suffix], "0123456789")
+				return true
+			end
+			suffix += 1
+		end
+		return false
+	end
+	return true
+end
+
+record GoDebugLocal
+	name: String
+	value: Integer
+	cell: Boolean
+end
+
+# Keep the innermost visible binding for each name. Immutable parameters are
+# already named in the Go function signature.
+def go_debug_visible(state: CompilerState, function: MirFunction, scope: SourceDebugScope): Array<GoDebugLocal>
+	mut visible: Array<GoDebugLocal> := []
+	mut innermost: Hash<String, Integer> := {}
+	scope.names.each.with_index do |name, slot|
+		innermost[name] = slot
+	end
+	scope.names.each.with_index do |name, slot|
+		if innermost[name] != slot || !go_source_debug_name(name)
+			next
+		end
+		if scope.values[slot] < 0
+			next
+		end
+		if slot < function.parameter_count && function.id < state.declarations.function_count[0]
+			parameter := load_integer(state.declarations.function_parameter_starts, function.id) + slot
+			if load_integer(state.declarations.parameter_mutable, parameter) == 0 && load_string(state.declarations.parameter_names, parameter) == name
+				next
+			end
+		end
+		visible.push(GoDebugLocal.new(name: name, value: scope.values[slot], cell: scope.cells[slot]))
+	end
+	return visible
+end
+
+def go_debug_close_scopes(count: Integer, mut lines: Array<String>)
+	mut remaining := count
+	while remaining > 0
+		lines.push("}")
+		remaining -= 1
+	end
+end
+
+# Each Go lexical scope owns one authored name. Keep the common outer prefix
+# across statements, and recreate only bindings whose values or visibility
+# changed. A captured cell can be updated by a call using the same operand.
+def go_debug_update_scopes(previous: Array<GoDebugLocal>, current: Array<GoDebugLocal>, previous_line: String, mut lines: Array<String>)
+	mut shared := 0
+	while shared < previous.size() && shared < current.size()
+		old := previous[shared]
+		local := current[shared]
+		if old.name != local.name || old.value != local.value || old.cell || local.cell
+			break
+		end
+		shared += 1
+	end
+	go_debug_close_scopes(previous.size() - shared, lines)
+	mut slot := shared
+	while slot < current.size()
+		local := current[slot]
+		mut value := source_operand(local.value)
+		if local.cell
+			value = "(*" + value + ")[0]"
+		end
+		lines.push("{")
+		# The next authored instruction must see every alias already initialized.
+		lines.push(previous_line)
+		lines.push(local.name + " := " + value + "; _ = " + local.name)
+		slot += 1
+	end
+end

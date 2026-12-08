@@ -42,7 +42,7 @@ import { check_expression } from frontend/checking/body/expressions
 import { checked_mir_value, scalar_mir_disable } from frontend/checking/body/values
 import { checked_hash_verify } from frontend/checking/collections/hashes
 import { mir_add_parameter, scalar_mir_begin, scalar_mir_commit } from mir/build/functions
-import { record_debug_return } from frontend/checking/body/source_debug
+import { record_debug_location } from frontend/checking/body/source_debug
 import { mir_control_active, mir_control_prepare, mir_control_return } from mir/build/control
 import { mir_refine_call_effects } from mir/analysis/call_effects
 import { optimize_verified_mir } from mir/passes/optimize
@@ -188,7 +188,7 @@ def check_function_body(mut state: CompilerState, function_index: Integer, mut l
 		)
 	end
 	if result_type == "Void" && mir_control_active(locals) && locals.mir_control[mir_control_terminated_slot()] == 0
-		record_debug_return(state, locals, load_integer(state.source_tokens.token_lines, position[0]))
+		record_debug_location(state, locals, load_integer(state.source_tokens.token_lines, position[0]))
 		mir_control_return(state, locals, -1)
 	end
 	if !has_diagnostic(state) && !state.type_resolution.generic_template_mode[0] && state.callables.lambda_phase[0] != checking_discovery()

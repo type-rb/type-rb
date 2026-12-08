@@ -2,3 +2,42 @@ def sum(left: Integer, right: Integer): Integer
 	answer := left + right
 	return answer
 end
+
+def adjust(base: Integer): Integer
+	mut total := base
+	label := "outer"
+	if base > 0
+		label := "positive"
+		total += 2
+		inside := total
+		puts(label)
+		puts(inside)
+	else
+		label := "negative"
+		total -= 2
+		inside := total
+		puts(label)
+		puts(inside)
+	end
+	result := total + 1
+	puts(label)
+	return result
+end
+
+def count_updates(base: Integer): Integer
+	mut total := base
+	increment := fn(): Integer
+		total += 1
+		return total
+	end
+	mut round := 0
+	while round < 2
+		before := total
+		after := increment()
+		puts(before)
+		puts(after)
+		round += 1
+	end
+	puts(total)
+	return total
+end

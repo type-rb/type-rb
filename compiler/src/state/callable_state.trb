@@ -14,28 +14,21 @@ record CheckedScopeQuery
 	count: Array<Integer>
 end
 
-# Positions in the verified, unoptimized function body. Multiple declarations
-# can follow the same instruction when an initializer aliases another binding.
-record SourceDebugBinding
-	instruction_count: Integer
-	value: Integer
-	line: Integer
-	name: String
-end
-
-record SourceDebugInfo
-	return_lines: Hash<String, Integer>
-	bindings: Array<Array<SourceDebugBinding>>
-end
-
-def source_debug_info(): SourceDebugInfo
-	return SourceDebugInfo.new(return_lines: {}, bindings: [])
+# Debug builds keep the checked lexical bindings at unoptimized MIR positions.
+record SourceDebugScope
+	function: Integer
+	block: Integer
+	offset: Integer
+	return_line: Integer
+	names: Array<String>
+	values: Array<Integer>
+	cells: Array<Boolean>
 end
 
 # Parsed lambda syntax is shared with template checks. Checked bodies, phase
 # progress and function-to-lambda bindings are specific to each program fork.
 record CompilerCallableAnalysis
-	source_debug: Array<SourceDebugInfo>
+	source_debug: Array<Array<SourceDebugScope>>
 	scope_queries: Array<CheckedScopeQuery>
 	# Reachability is discovered from checked call identities, including defaults.
 	concurrent_functions: Array<Integer>

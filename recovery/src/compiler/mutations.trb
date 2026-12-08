@@ -418,6 +418,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/analysis/decimal_fragments", "== 0", "== 1"],
 		["backend/qbe/runtime/split_spans", "%selected =w culel %relative, %span", "%selected =w cultl %relative, %span"],
 		["mir/analysis/hash_entry_copies", "> 8", "> 9"],
-		["frontend/checking/body/source_debug", "== 1", "== 2"],
+		["frontend/checking/body/source_debug", "== 0", "== 1"],
 	]
 end
