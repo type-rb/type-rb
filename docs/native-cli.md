@@ -130,9 +130,14 @@ func same(item *int) bool {
 ```
 
 Supported public signatures include `Integer` (`int`), `String` (`string`),
-`Boolean` (`bool`), `Bytes` (`[]byte`), and `Any` (`any`). Typed callbacks use Go function types and records are named Go structs. Arrays use `*[]T` so a caller observes growth and mutation. Hashes
+`Boolean` (`bool`), `Bytes` (`[]byte`), and `Any` (`any`). Typed callbacks use Go function
+types and records are named Go structs. Arrays use `*[]T` so a caller observes
+growth and mutation. Hashes
 use Go maps, and nullable values use pointers. Ordinary names such as
-`add_value` become `AddValue`. File-private helpers remain internal.
+`add_value` become `AddValue`. Omitted positional arguments
+use a variadic `...any` tail. When a function also takes named-only arguments,
+pass its optional positional values in `[]any` and its named arguments in
+`map[string]any`. File-private helpers remain internal.
 
 A standalone file builds an executable module under `<outDir>/trb`. For both
 standalone files and configured applications, `build --stdout` prints a
@@ -206,9 +211,10 @@ encodes that name as `$trb$question$617661696c61626c653f` and uses
 unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
-executable. With the Native CLI, Go output processes the cookie validation code in
-`trb/web` and stops at the `Any` parameter of `trb/orm.enum_column`.
-Ruby and TypeScript output
+executable. The Native CLI checks the project in Go mode. Generating the full
+report currently stops at a `Float` in `trb/std/json`. For a project that
+imports only the SQLite ORM model, Go emission reaches the subquery scope
+check, which uses `Runtime.fail`. Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 

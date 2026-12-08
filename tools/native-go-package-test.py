@@ -84,6 +84,14 @@ def mark(): Token
  return Token.new(label: "relay")
 end
 
+def choose(value: Any = "fallback"): Any
+ return value
+end
+
+def labeled(first: Integer, second: Integer = first + 1, *, meta: Any, last: Integer = second + 1): Integer
+ return first + second + last
+end
+
 def through(value: Any, visit: (Any) -> Any): Any
  return visit(value)
 end
@@ -103,6 +111,12 @@ func main() {
  row := &struct{ n int }{37}
  var empty *int
  api.Marker("row", row)
+ defer func() {
+  if p := recover(); p != "missing named argument meta" { panic(fmt.Sprintf("unexpected panic: %v", p)) }
+ }()
+ fmt.Println(api.Choose() == "fallback", api.Choose(nil) == nil, api.Choose(row) == row)
+ fmt.Println(api.Labeled(10, nil, map[string]any{"meta": nil}),
+  api.Labeled(1, []any{4}, map[string]any{"meta": row, "last": 7}))
  var one api.NUMBER_TOKEN = api.NUMBER_MARK()
  var two api.RELAY_TOKEN = api.RELAY_MARK()
  fmt.Println(one.Number, two.Label, api.Through(row, func(v any) any { return v }) == row)
@@ -120,6 +134,7 @@ func main() {
  fmt.Println(api.Unpack(rows[0]), api.Unpack((*copied)[0]), copied != &rows,
   api.Lookup(map[string]any{"item": row}, "item") == row, api.SourceNil() == nil)
  fmt.Println(made.Value, api.Maybe(nil) == nil, api.Maybe(&n) == &n, api.TrbQuestion_72656164793f())
+ api.Labeled(1, nil, nil)
 }
 """
 # Distinct source modules can declare the same record and function.
@@ -128,7 +143,7 @@ for prefix, owner in [("NUMBER", "numbers"), ("RELAY", "nested/relay")]:
     function_id = (owner + "\0mark\0mark").encode().hex()
     consumer = consumer.replace(prefix + "_TOKEN", "TrbType" + record_id)
     consumer = consumer.replace(prefix + "_MARK", "TrbFunction_" + function_id)
-expected = "1 relay true\ntrue true true\n19 true [37 42] 1\n17 5 true true true\n42 true true true\n"
+expected = "true true true\n33 12\n1 relay true\ntrue true true\n19 true [37 42] 1\n17 5 true true true\n42 true true true\n"
 
 
 def run(args, directory, *, ok=True):
