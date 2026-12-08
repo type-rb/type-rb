@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     assert run([native, "run"], project).stdout == "42\n"
     run([native, "build"], project)
     generated_module = project / "build" / "trb"
-    module_text = (generated_module / "go.mod").read_text()
+    module_text = (generated_module.parent / "go.mod").read_text()
     assert "example.com/source-check" in module_text
     assert "go 1.27" in module_text.splitlines(), module_text
     assert run(["go", "run", "."], generated_module).stdout == "42\n"
@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     del config["go"]["version"]
     config_path.write_text(json.dumps(config))
     run([native, "build"], project)
-    assert f"go {default_go_version}" in (generated_module / "go.mod").read_text().splitlines()
+    assert f"go {default_go_version}" in (generated_module.parent / "go.mod").read_text().splitlines()
     assert extra.read_text() == "unrelated output"
     assert run(["go", "run", "."], generated_module).stdout == "42\n"
 

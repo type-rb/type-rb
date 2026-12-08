@@ -34,11 +34,11 @@ def go_test_call(m: MirModule, sig: MirSignature, args: Array<String>, mut layou
 		if target == "Boolean"
 			return "typeRBTestBool(" + values + ")"
 		elsif target == "Nil"
-			return "int64(0)"
+			return "typeRBInt(0)"
 		elsif mir_nullable_element(m, mir_test_value_id(m, target)) > 0
 			return "typeRBTestOptionalKind(" + values + ")"
 		end
-		return "int64(3)"
+		return "typeRBInt(3)"
 	end
 	return ""
 end
@@ -47,21 +47,21 @@ def go_test_runtime(): String
 	return [
 		"type typeRBTestFailure struct {",
 		"    message, path string",
-		"    line, column int64",
+		"    line, column typeRBInt",
 		"}",
 		"",
-		"func typeRBTestFail[T any](message, path string, line, column int64) T {",
+		"func typeRBTestFail[T any](message, path string, line, column typeRBInt) T {",
 		"    panic(typeRBTestFailure{message, path, line, column})",
 		"}",
 		"",
-		"func typeRBTestFinish(code int64) { os.Exit(int(code)) }",
+		"func typeRBTestFinish(code typeRBInt) { os.Exit(int(code)) }",
 		"",
-		"func typeRBTestBool(value bool) int64 {",
+		"func typeRBTestBool(value bool) typeRBInt {",
 		"    if value { return 1 }",
 		"    return 2",
 		"}",
 		"",
-		"func typeRBTestOptionalKind[T any](value *T) int64 {",
+		"func typeRBTestOptionalKind[T any](value *T) typeRBInt {",
 		"    if value == nil { return 0 }",
 		"    return 3",
 		"}",
@@ -93,7 +93,7 @@ end
 def go_test_capture_runtime(m: MirModule, sig: MirSignature): String
 	outcome := "typeRBLayout" + integer_string(mir_test_value_id(m, sig.result_type))
 	return [
-		"func typeRBTestCapture(action func(), path string, line, column int64) (result *" + outcome + ") {",
+		"func typeRBTestCapture(action func(), path string, line, column typeRBInt) (result *" + outcome + ") {",
 		"    result = &" + outcome + "{false, \"\", path, line, column}",
 		"    defer func() {",
 		"        if trapped := recover(); trapped != nil {",

@@ -1,3 +1,4 @@
+import { go_public_identifier } from go_names
 import { go_interface_declaration } from go_dispatch
 import { go_source_type } from go_types
 import { mir_object_id } from mir/model/objects
@@ -5,14 +6,14 @@ import { mir_enum_id, mir_record_id, mir_semantic_type_name, mir_storage_type_na
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string } from support/literals
 
-def go_layout_field(mut state: CompilerState, mut layouts: Array<Integer>, field: Integer, slot: Integer, source: Integer, line: Integer): String
+def go_layout_field(mut state: CompilerState, mut layouts: Array<Integer>, field: Integer, name: String, source: Integer, line: Integer): String
 	m := state.scalar_mir
 	go_type := go_source_type(m, mir_storage_type_name(m, field), layouts)
 	if go_type == ""
 		state.module_graph.active_module[0] = source
 		diagnostic(state, "TRBN4004", line, "Go source output does not support field type " + mir_semantic_type_name(m, field))
 	end
-	return "field" + integer_string(slot) + " " + go_type
+	return name + " " + go_type
 end
 
 def go_enum_layout(mut state: CompilerState, mut layouts: Array<Integer>, owner: Integer): String
@@ -25,7 +26,7 @@ def go_enum_layout(mut state: CompilerState, mut layouts: Array<Integer>, owner:
 		mut slot := row.field_start
 		while slot < row.field_start + row.field_count
 			field := m.enum_fields[slot]
-			fields.push(go_layout_field(state, layouts, field.type_id, slot, field.source_id, field.line))
+			fields.push(go_layout_field(state, layouts, field.type_id, "field" + integer_string(slot), field.source_id, field.line))
 			slot += 1
 		end
 		variant += 1
@@ -33,7 +34,7 @@ def go_enum_layout(mut state: CompilerState, mut layouts: Array<Integer>, owner:
 	return "type typeRBEnum" + integer_string(owner) + " struct { " + fields.join("; ") + " }"
 end
 
-def go_source_layouts(mut state: CompilerState, mut layouts: Array<Integer>): String
+def go_source_layouts(mut state: CompilerState, mut layouts: Array<Integer>, names: Hash<Integer, String>): String
 	m := state.scalar_mir
 	mut definitions: Array<String> := []
 	mut index := 0
@@ -73,9 +74,26 @@ def go_source_layouts(mut state: CompilerState, mut layouts: Array<Integer>): St
 		end
 		mut declarations: Array<String> := []
 		fields.each.with_index do |field, slot|
-			declarations.push(go_layout_field(state, layouts, field, slot, source, line))
+			mut name := "field" + integer_string(slot)
+			if names.key?(id)
+				name = go_public_identifier(m.fields[m.records[record_id].field_start + slot].name)
+			end
+			mut member := go_layout_field(state, layouts, field, name, source, line)
+			if names.key?(id)
+				member += " `json:\"" + m.fields[m.records[record_id].field_start + slot].name + "\"`"
+			end
+			declarations.push(member)
 		end
-		definitions.push("type typeRBLayout" + integer_string(id) + " struct { " + declarations.join("; ") + " }")
+		mut name := "typeRBLayout" + integer_string(id)
+		if record_id >= 0
+			mut storage := "*" + name
+			if names.key?(id)
+				name = names[id]
+				storage = name
+			end
+			definitions.push("type typeRBRecord" + integer_string(id) + " = " + storage)
+		end
+		definitions.push("type " + name + " struct { " + declarations.join("; ") + " }")
 	end
 	return definitions.join("\n")
 end

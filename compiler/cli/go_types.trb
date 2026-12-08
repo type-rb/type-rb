@@ -8,13 +8,24 @@ import { integer_string } from support/literals
 # Keep nominal layouts distinct even when their authored names match. Only
 # emit layouts used by a function or another reachable layout.
 def go_source_type(native_module: MirModule, name: String, mut layouts: Array<Integer>): String
+	return go_type_name(native_module, name, layouts, false, {})
+end
+
+# Public signatures use Go's int and the actual names of exported records.
+# Containers and callbacks recursively use the same representation as method bodies.
+def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Integer>, public_api: Boolean, records: Hash<Integer, String>): String
 	if name == "Integer"
-		return "int64"
+		if public_api
+			return "int"
+		end
+		return "typeRBInt"
 	elsif name == "Boolean"
 		return "bool"
 	elsif name == "String"
 		return "string"
-	elsif name == "Nil"
+	elsif name == "Any"
+		return "any"
+	elsif name == "Nil" && !public_api
 		return "*struct{}"
 	elsif name == "Bytes"
 		return "[]byte"
@@ -28,7 +39,7 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 		signature := native_module.callables[callable_id]
 		mut parameters: Array<String> := []
 		signature.parameters.each do |parameter|
-			target := go_source_type(native_module, mir_storage_type_name(native_module, parameter), layouts)
+			target := go_type_name(native_module, mir_storage_type_name(native_module, parameter), layouts, public_api, records)
 			if target == ""
 				return ""
 			end
@@ -36,7 +47,7 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 		end
 		mut target := "func(" + parameters.join(", ") + ")"
 		if signature.result != 0
-			result := go_source_type(native_module, mir_storage_type_name(native_module, signature.result), layouts)
+			result := go_type_name(native_module, mir_storage_type_name(native_module, signature.result), layouts, public_api, records)
 			if result == ""
 				return ""
 			end
@@ -46,7 +57,7 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 	end
 	optional := mir_nullable_element(native_module, id)
 	if optional > 0
-		item := go_source_type(native_module, mir_storage_type_name(native_module, optional), layouts)
+		item := go_type_name(native_module, mir_storage_type_name(native_module, optional), layouts, public_api, records)
 		if item != ""
 			return "*" + item
 		end
@@ -58,17 +69,23 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 		if key_name != "String" && key_name != "Integer"
 			return ""
 		end
-		value := go_source_type(native_module, mir_storage_type_name(native_module, mir_hash_value_type(native_module, id)), layouts)
+		value := go_type_name(native_module, mir_storage_type_name(native_module, mir_hash_value_type(native_module, id)), layouts, public_api, records)
 		if value == ""
 			return ""
 		end
-		return "*map[" + go_source_type(native_module, key_name, layouts) + "]" + value
+		return "map[" + go_type_name(native_module, key_name, layouts, public_api, records) + "]" + value
 	end
 	element := mir_element_type(native_module, id)
 	if element > 0
-		item := go_source_type(native_module, mir_storage_type_name(native_module, element), layouts)
+		item := go_type_name(native_module, mir_storage_type_name(native_module, element), layouts, public_api, records)
 		if item != ""
 			return "*[]" + item
+		end
+		return ""
+	end
+	if public_api
+		if records.key?(id)
+			return records[id]
 		end
 		return ""
 	end
@@ -79,8 +96,14 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 		end
 		return "*typeRBEnum" + integer_string(enum_id)
 	end
+	if mir_record_id(native_module, id) >= 0
+		if !layouts.include?(id)
+			layouts.push(id)
+		end
+		return "typeRBRecord" + integer_string(id)
+	end
 	owner := mir_object_id(native_module, id)
-	if mir_record_id(native_module, id) < 0 && (owner < 0 || native_module.objects[owner].resource_kind != 0)
+	if owner < 0 || native_module.objects[owner].resource_kind != 0
 		return ""
 	end
 	if !layouts.include?(id)

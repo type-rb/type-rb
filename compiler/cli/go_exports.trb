@@ -1,0 +1,159 @@
+import { default_function } from frontend/resolution/default_arguments
+import { package_json_quote } from project/package_json
+import { go_name_hex, go_public_function_name, go_public_identifier } from go_names
+import { go_source_type, go_type_name } from go_types
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_test_value_id } from mir/model/test_contract
+import { MirSignature } from mir/model/module
+import { mir_nullable_element, mir_storage_type_name } from mir/model/types
+import { script_public_name } from script_exports
+import { compiler_source_slice } from frontend/syntax/lexer
+import { package_checksum } from project/package_checksum
+import { source_output_error } from source_operands
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+def go_export_records(mut state: CompilerState, authored: Hash<String, Boolean>): Hash<Integer, String>
+	mut names: Hash<Integer, String> := {}
+	mut counts: Hash<String, Integer> := {}
+	state.scalar_mir.records.each do |row|
+		if authored.key?(load_string(state.module_graph.module_files, row.source_id)) && script_public_name(row.name)
+			name := go_public_identifier(row.name)
+			names[row.type_id] = name
+			if counts.key?(name)
+				counts[name] = counts[name] + 1
+			else
+				counts[name] = 1
+			end
+		end
+	end
+	state.scalar_mir.records.each do |row|
+		if names.key?(row.type_id) && counts[names[row.type_id]] > 1
+			owner := load_string(state.module_graph.module_names, row.source_id)
+			digest := package_checksum(owner + "\x00record\x00" + row.name)
+			mut name := "TrbType" + compiler_source_slice(digest, 7, 23)
+			while counts.key?(name)
+				name += "X"
+			end
+			names[row.type_id] = name
+			counts[name] = 1
+		end
+	end
+	return names
+end
+
+# A missing argument evaluates its checked default with the already-bound
+# prefix. An explicitly supplied nil is still a supplied argument.
+def go_export_wrapper(state: CompilerState, sig: MirSignature, name: String, records: Hash<Integer, String>, mut layouts: Array<Integer>): String
+	m := state.scalar_mir
+	start := load_integer(state.declarations.function_parameter_starts, sig.id)
+	mut params: Array<String> := []
+	mut args: Array<String> := []
+	mut body: Array<String> := []
+	mut optional := 0
+	mut named := false
+	sig.parameter_types.each.with_index do |parameter, slot|
+		t := go_type_name(m, parameter, layouts, true, records)
+		if t == ""
+			return ""
+		end
+		arg := "p" + integer_string(slot)
+		default_id := default_function(state, sparse_integer_at(state.parsed.parameter_defaults, start + slot))
+		is_named := load_integer(state.declarations.parameter_named_only, start + slot) != 0
+		if !is_named && default_id < 0
+			params.push(arg + " " + t)
+		else
+			body.push("var " + arg + " " + t)
+			mut value := "v"
+			mut missing := ""
+			if is_named
+				named = true
+				label := load_string(state.declarations.parameter_names, start + slot)
+				body.push("if v, ok := named[" + package_json_quote(label) + "]; ok {")
+				missing = "panic(" + package_json_quote("missing named argument " + label) + ")"
+			else
+				index := integer_string(optional)
+				body.push("if len(optional) > " + index + " {")
+				value = "optional[" + index + "]"
+				optional += 1
+			end
+			if parameter == "Any"
+				body.push(arg + " = " + value)
+			elsif mir_nullable_element(m, mir_test_value_id(m, parameter)) > 0
+				body.push("if " + value + " != nil { " + arg + " = " + value + ".(" + t + ") }")
+			else
+				body.push(arg + " = " + value + ".(" + t + ")")
+			end
+			if default_id >= 0
+				missing = arg + " = function" + integer_string(default_id) + "(" + args.join(", ") + ")"
+			end
+			body.push("} else { " + missing + " }")
+		end
+		args.push(arg)
+	end
+	if optional > 0
+		mut t := "...any"
+		if named
+			t = "[]any"
+		end
+		params.push("optional " + t)
+	end
+	if named
+		params.push("named map[string]any")
+	end
+	mut result := ""
+	mut action := ""
+	if sig.result_type != "Void"
+		result = go_type_name(m, sig.result_type, layouts, true, records)
+		if result == ""
+			return ""
+		end
+		action = "return "
+	end
+	body.push(action + "function" + integer_string(sig.id) + "(" + args.join(", ") + ")")
+	return "func " + name + "(" + params.join(", ") + ") " + result + " {\n" + body.join("\n") + "\n}"
+end
+
+def go_export_functions(mut state: CompilerState, authored: Hash<String, Boolean>, records: Hash<Integer, String>, mut layouts: Array<Integer>, mut entry: Array<String>): String
+	m := state.scalar_mir
+	mut counts: Hash<String, Integer> := {}
+	mut lines: Array<String> := []
+	m.records.each do |row|
+		if records.key?(row.type_id)
+			counts[records[row.type_id]] = 1
+			go_source_type(m, mir_storage_type_name(m, row.type_id), layouts)
+		end
+	end
+	m.signatures.each do |sig|
+		if sig.kind == mir_signature_ordinary() && authored.key?(load_string(state.module_graph.module_files, sig.source_id)) && script_public_name(sig.name)
+			name := go_public_function_name(sig.name)
+			if counts.key?(name)
+				counts[name] = counts[name] + 1
+			else
+				counts[name] = 1
+			end
+		end
+	end
+	m.signatures.each do |sig|
+		if sig.kind != mir_signature_ordinary() || !authored.key?(load_string(state.module_graph.module_files, sig.source_id)) || !script_public_name(sig.name)
+			next
+		end
+		mut name := go_public_function_name(sig.name)
+		if counts[name] > 1
+			owner := load_string(state.module_graph.module_names, sig.source_id)
+			name = "TrbFunction_" + go_name_hex(owner + "\x00" + sig.name + "\x00" + sig.name)
+		end
+		wrapper := go_export_wrapper(state, sig, name, records, layouts)
+		if wrapper != ""
+			if m.program.size() > 0 && sig.id == m.program[0].main_function
+				entry[0] = name
+			end
+			lines.push(wrapper)
+		elsif m.program.size() == 0 || m.program[0].main_function < 0
+			source_output_error(state, sig.source_id, sig.line, "unsupported public Go signature for " + sig.name)
+			return ""
+		end
+	end
+	return lines.join("\n")
+end

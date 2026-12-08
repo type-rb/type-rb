@@ -1,3 +1,4 @@
+import { go_public_identifier } from go_names
 import { MirModule } from mir/model/module
 import { mir_test_inspection_node } from mir/analysis/test_inspection
 import { mir_enum_id } from mir/model/types
@@ -8,7 +9,7 @@ import { go_source_string } from go_data
 
 # The MIR inspection plan supplies authored names and field order. Generated
 # methods read only stored fields and never dispatch to an authored formatter.
-def go_test_view(name: String, tag: Integer, labels: Array<String>, first: Integer, count: Integer, identity: Boolean, scalar: Boolean): String
+def go_test_view(name: String, tag: Integer, labels: Array<String>, first: Integer, count: Integer, identity: Boolean, scalar: Boolean, exported_record: Boolean): String
 	mut names: Array<String> := []
 	mut values: Array<String> := []
 	labels.each do |label|
@@ -16,7 +17,11 @@ def go_test_view(name: String, tag: Integer, labels: Array<String>, first: Integ
 	end
 	mut slot := 0
 	while slot < count
-		values.push("v.field" + integer_string(first + slot))
+		if exported_record
+			values.push("v." + go_public_identifier(labels[slot]))
+		else
+			values.push("v.field" + integer_string(first + slot))
+		end
 		slot += 1
 	end
 	mut display := go_source_string(compiler_string_bytes(name))
@@ -33,7 +38,7 @@ def go_test_view(name: String, tag: Integer, labels: Array<String>, first: Integ
 	return result + "}"
 end
 
-def go_test_views(m: MirModule, layouts: Array<Integer>): String
+def go_test_views(m: MirModule, layouts: Array<Integer>, records: Hash<Integer, String>): String
 	mut methods: Array<String> := []
 	layouts.each do |id|
 		object_id := mir_object_id(m, id)
@@ -48,7 +53,7 @@ def go_test_views(m: MirModule, layouts: Array<Integer>): String
 			node.value.variants.each.with_index do |tag, index|
 				variant := m.enum_variants[tag]
 				methods.push("case " + integer_string(tag) + ":")
-				methods.push(go_test_view(node.labels[index], tag, [], variant.field_start, variant.field_count, false, node.kind == "enum_scalar"))
+				methods.push(go_test_view(node.labels[index], tag, [], variant.field_start, variant.field_count, false, node.kind == "enum_scalar", false))
 			end
 			methods.push("}")
 			methods.push("panic(\"invalid enum tag\")")
@@ -59,9 +64,13 @@ def go_test_views(m: MirModule, layouts: Array<Integer>): String
 					index += 1
 				end
 			end
-			methods.push("func (v *typeRBLayout" + integer_string(id) + ") typeRBTestView() typeRBTestShape {")
+			mut receiver := "*typeRBLayout" + integer_string(id)
+			if records.key?(id)
+				receiver = records[id]
+			end
+			methods.push("func (v " + receiver + ") typeRBTestView() typeRBTestShape {")
 			names := node.field_labels[index]
-			methods.push(go_test_view(node.labels[index], -1, names, 0, names.size(), node.value.identity, false))
+			methods.push(go_test_view(node.labels[index], -1, names, 0, names.size(), node.value.identity, false, records.key?(id)))
 		end
 		methods.push("}")
 	end

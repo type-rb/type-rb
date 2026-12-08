@@ -1,11 +1,12 @@
-import { GoSourceSupport, go_string_expression } from go_strings
+import { go_public_identifier } from go_names
+import { GoSourceSupport, go_require, go_string_expression } from go_strings
 import { go_closure_name } from go_closures
 import { source_operand, source_operands } from source_operands
 import { hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
 import { MirInstruction, MirModule } from mir/model/module
-import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_record_field, mir_op_record_new, mir_op_string_compare, mir_op_string_index, mir_op_string_size, mir_op_string_to_bytes } from mir/model/instructions
+import { mir_op_array_copy, mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_record_field, mir_op_record_new, mir_op_string_compare, mir_op_string_index, mir_op_string_size, mir_op_string_to_bytes } from mir/model/instructions
 import { binary_not_equal } from frontend/types/operators
-import { mir_nil_test_not_equal, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
+import { mir_array_copy_duplicate, mir_nil_test_not_equal, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { integer_string } from support/literals
 
 def go_source_string(bytes: Array<Integer>): String
@@ -25,7 +26,11 @@ def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceS
 	mut expression := ""
 	if kind == mir_op_record_new()
 		layout := m.records[op.payload].type_id
-		expression = "&typeRBLayout" + integer_string(layout) + "{" + source_operands(m, op.first, op.second).join(", ") + "}"
+		mut constructor := "&typeRBLayout" + integer_string(layout)
+		if support.record_names.key?(layout)
+			constructor = support.record_names[layout]
+		end
+		expression = constructor + "{" + source_operands(m, op.first, op.second).join(", ") + "}"
 	elsif kind == mir_op_nullable_none()
 		expression = "nil"
 	elsif kind == mir_op_nullable_inject()
@@ -58,7 +63,11 @@ def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceS
 		expression = "new(typeRBLayout" + integer_string(m.objects[op.payload].type_id) + ")"
 	elsif kind == mir_op_record_field()
 		row := m.fields[op.payload]
-		expression = left + ".field" + integer_string(op.payload - m.records[row.owner].field_start)
+		if support.record_names.key?(m.records[row.owner].type_id)
+			expression = left + "." + go_public_identifier(row.name)
+		else
+			expression = left + ".field" + integer_string(op.payload - m.records[row.owner].field_start)
+		end
 	elsif kind == mir_op_object_field()
 		expression = left + ".field" + integer_string(op.payload)
 	elsif kind == mir_op_object_store()
@@ -73,23 +82,26 @@ def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceS
 	elsif kind == mir_op_hash_new()
 		return "typeRBNewHash(&" + dest + ")"
 	elsif kind == mir_op_hash_set()
-		return "(*" + left + ")[" + right + "] = " + source_operand(op.payload)
+		return left + "[" + right + "] = " + source_operand(op.payload)
 	elsif kind == mir_op_hash_get()
 		expression = "typeRBHashGet(" + left + ", " + right + ")"
 	elsif kind == mir_op_hash_method()
 		if op.payload == hash_action_size()
-			expression = "int64(len(*" + left + "))"
+			expression = "typeRBInt(len(" + left + "))"
 		elsif op.payload == hash_action_empty()
-			expression = "len(*" + left + ") == 0"
+			expression = "len(" + left + ") == 0"
 		elsif op.payload == hash_action_has_key()
-			return "_, " + dest + " = (*" + left + ")[" + right + "]"
+			return "_, " + dest + " = " + left + "[" + right + "]"
 		end
+	elsif kind == mir_op_array_copy() && op.payload == mir_array_copy_duplicate()
+		go_require(support.helpers, "func typeRBDuplicate[T any](items *[]T) *[]T { copy := append([]T{}, (*items)...); return &copy }")
+		expression = "typeRBDuplicate(" + left + ")"
 	elsif kind == mir_op_array_new()
 		return "typeRBNewArray(&" + dest + ")"
 	elsif kind == mir_op_array_push()
 		return "*" + left + " = append(*" + left + ", " + right + ")"
 	elsif kind == mir_op_array_size()
-		expression = "int64(len(*" + left + "))"
+		expression = "typeRBInt(len(*" + left + "))"
 	elsif kind == mir_op_array_load() || kind == mir_op_array_position() || kind == mir_op_array_store()
 		position := "typeRBIndex(" + right + ", len(*" + left + "), \"Array\")"
 		expression = position
@@ -100,13 +112,13 @@ def go_data_instruction(m: MirModule, op: MirInstruction, mut support: GoSourceS
 			end
 		end
 	elsif kind == mir_op_string_size()
-		expression = "int64(len([]rune(" + left + ")))"
+		expression = "typeRBInt(len([]rune(" + left + ")))"
 	elsif kind == mir_op_string_index()
 		expression = "typeRBCharacter(" + left + ", " + right + ")"
 	elsif kind == mir_op_string_to_bytes()
 		expression = "[]byte(" + left + ")"
 	elsif kind == mir_op_bytes_size()
-		expression = "int64(len(" + left + "))"
+		expression = "typeRBInt(len(" + left + "))"
 	elsif kind == mir_op_bytes_at()
 		expression = "typeRBByte(" + left + ", " + right + ")"
 	elsif kind == mir_op_string_compare()
@@ -147,9 +159,9 @@ def go_data_runtime(m: MirModule): String
 	end
 	if hashes
 		helpers.push([
-				"func typeRBNewHash[K comparable, V any](dest **map[K]V) { value := make(map[K]V); *dest = &value }",
-				"func typeRBHashGet[K comparable, V any](m *map[K]V, key K) V {",
-				"    v, ok := (*m)[key]",
+				"func typeRBNewHash[K comparable, V any](dest *map[K]V) { *dest = make(map[K]V) }",
+				"func typeRBHashGet[K comparable, V any](m map[K]V, key K) V {",
+				"    v, ok := m[key]",
 				"    if !ok { panic(\"Hash key is missing\") }",
 				"    return v",
 				"}",
@@ -160,18 +172,18 @@ def go_data_runtime(m: MirModule): String
 	end
 	helpers.push([
 			"func typeRBNewArray[T any](array **[]T) { *array = new([]T) }",
-			"func typeRBIndex(index int64, length int, kind string) int64 {",
-			"    if index < 0 { index += int64(length) }",
-			"    if index < 0 || index >= int64(length) { panic(kind + \" index is out of bounds\") }",
+			"func typeRBIndex(index typeRBInt, length int, kind string) typeRBInt {",
+			"    if index < 0 { index += typeRBInt(length) }",
+			"    if index < 0 || index >= typeRBInt(length) { panic(kind + \" index is out of bounds\") }",
 			"    return index",
 			"}",
-			"func typeRBCharacter(s string, index int64) string {",
+			"func typeRBCharacter(s string, index typeRBInt) string {",
 			"    characters := []rune(s)",
 			"    return string(characters[typeRBIndex(index, len(characters), \"String\")])",
 			"}",
-			"func typeRBByte(b []byte, index int64) int64 {",
-			"    if index < 0 || index >= int64(len(b)) { panic(\"Bytes index is out of bounds\") }",
-			"    return int64(b[index])",
+			"func typeRBByte(b []byte, index typeRBInt) typeRBInt {",
+			"    if index < 0 || index >= typeRBInt(len(b)) { panic(\"Bytes index is out of bounds\") }",
+			"    return typeRBInt(b[index])",
 			"}",
 		].join("\n"))
 	return helpers.join("\n")

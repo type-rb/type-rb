@@ -109,12 +109,43 @@ its basename supplies the project name. `--outfile` is for executable builds.
 returns the program's exit status. Failed executable builds preserve an
 existing output.
 
-In mode `go`, a configured project or a standalone file can build a Go module
-with `go.mod` and `main.go` under `<outDir>/trb`. Use `build --stdout` to print
-the generated Go program. Run `go run .` from the generated module, or use
-`trbn run` to build and run it in a temporary module. `build --compile` uses
-the project's normal executable destination. Install Go on `PATH` for
-execution and executable builds.
+In mode `go`, `trbn build` writes a configured project's `go.mod` at the
+root of `outDir`. Go callers import its authored API from
+`<go.module>/trb/application`. A library can omit `main`. For an application,
+run `go run ./trb` from the output directory or use `trbn run`. An
+application exports public functions from the modules its entry imports and
+from the entry module itself. A library exports from all its source modules.
+
+For example, given `go.module` of `example.com/metrics` and a public
+`def relay(value: Any): Any` that returns `value`, another Go module can use
+the generated package locally with `go mod edit -require=example.com/metrics@v0.0.0`
+and `go mod edit -replace=example.com/metrics=../metrics/build`:
+
+```text
+import metrics "example.com/metrics/trb/application"
+
+func same(item *int) bool {
+    return metrics.Relay(item) == item
+}
+```
+
+Supported public signatures include `Integer` (`int`), `String` (`string`),
+`Boolean` (`bool`), `Bytes` (`[]byte`), and `Any` (`any`). Typed callbacks use Go function
+types and records are named Go structs. Arrays use `*[]T` so a caller observes
+growth and mutation. Hashes
+use Go maps, and nullable values use pointers. Ordinary names such as
+`add_value` become `AddValue`. Omitted positional arguments
+use a variadic `...any` tail. When a function also takes named-only arguments,
+pass its optional positional values in `[]any` and its named arguments in
+`map[string]any`. File-private helpers remain internal.
+
+A standalone file builds an executable module under `<outDir>/trb`. For both
+standalone files and configured applications, `build --stdout` prints a
+self-contained Go program and `build --compile` writes the executable.
+Execution and executable builds require Go on `PATH`. Keep the generated
+module in a dedicated output directory. A rebuild migrates earlier generated
+application trees. If Go tooling has updated the module file, the compiler preserves
+it when the module path matches and the Go version is supported.
 
 Go mode currently supports modules with ordinary functions, imported scalar
 functions, scalar control flow and output, and selected Integer, Boolean and
@@ -180,9 +211,10 @@ encodes that name as `$trb$question$617661696c61626c653f` and uses
 unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
-executable. With the Native CLI, Go output processes the cookie validation code in
-`trb/web` and stops at the `Any` parameter of `trb/orm.enum_column`.
-Ruby and TypeScript output
+executable. The Native CLI checks the project in Go mode. Generating the full
+report currently stops at a `Float` in `trb/std/json`. For a project that
+imports only the SQLite ORM model, Go emission reaches the subquery scope
+check, which uses `Runtime.fail`. Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 

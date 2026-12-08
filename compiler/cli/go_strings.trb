@@ -4,6 +4,7 @@ import { mir_string_case_upper, mir_string_query_contains, mir_string_query_firs
 import { source_operand } from source_operands
 
 record GoSourceSupport
+	record_names: Hash<Integer, String>
 	imports: Array<String>
 	helpers: Array<String>
 end
@@ -16,21 +17,21 @@ end
 
 def go_string_search(): String
 	return [
-		"func typeRBStringSearch(s, pattern string, last bool) int64 {",
+		"func typeRBStringSearch(s, pattern string, last bool) typeRBInt {",
 		"    // Indexed search compares decoded code points. The predicates compare raw bytes.",
 		"    if !utf8.ValidString(s) { s = string([]rune(s)) }",
 		"    if !utf8.ValidString(pattern) { pattern = string([]rune(pattern)) }",
 		"    var i int",
 		"    if last { i = typeRBStrings.LastIndex(s, pattern) } else { i = typeRBStrings.Index(s, pattern) }",
 		"    if i < 0 { return -1 }",
-		"    return int64(utf8.RuneCountInString(s[:i]))",
+		"    return typeRBInt(utf8.RuneCountInString(s[:i]))",
 		"}",
 	].join("\n")
 end
 
 def go_string_match(): String
 	return [
-		"func typeRBStringMatch(found bool) int64 {",
+		"func typeRBStringMatch(found bool) typeRBInt {",
 		"    if found { return 0 }",
 		"    return -1",
 		"}",
@@ -58,9 +59,9 @@ end
 
 def go_codepoints(): String
 	return [
-		"func typeRBCodepoints(s string) *[]int64 {",
-		"    values := make([]int64, 0, utf8.RuneCountInString(s))",
-		"    for _, r := range s { values = append(values, int64(r)) }",
+		"func typeRBCodepoints(s string) *[]typeRBInt {",
+		"    values := make([]typeRBInt, 0, utf8.RuneCountInString(s))",
+		"    for _, r := range s { values = append(values, typeRBInt(r)) }",
 		"    return &values",
 		"}",
 	].join("\n")
