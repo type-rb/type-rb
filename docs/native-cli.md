@@ -129,11 +129,11 @@ func same(item *int) bool {
 }
 ```
 
-Supported public signatures include `Integer` (`int`), `String` (`string`),
-`Boolean` (`bool`), `Bytes` (`[]byte`), and `Any` (`any`). Typed callbacks use Go function
-types and records are named Go structs. Arrays use `*[]T` so a caller observes
-growth and mutation. Hashes
-use Go maps, and nullable values use pointers. Ordinary names such as
+Supported public signatures include `Integer` (`int`), `Float` (`float64`),
+`String` (`string`), `Boolean` (`bool`), `Bytes` (`[]byte`), and `Any` (`any`).
+Typed callbacks use Go function types and records are named Go structs.
+Arrays use `*[]T` so a caller observes growth and mutation. Hashes use Go
+maps, and nullable values use pointers. Ordinary names such as
 `add_value` become `AddValue`. Omitted positional arguments
 use a variadic `...any` tail. When a function also takes named-only arguments,
 pass its optional positional values in `[]any` and its named arguments in
@@ -148,13 +148,19 @@ application trees. If Go tooling has updated the module file, the compiler prese
 it when the module path matches and the Go version is supported.
 
 Go mode currently supports modules with ordinary functions, imported scalar
-functions, scalar control flow and output, and selected Integer, Boolean and
-String operations. Functions can pass and return nullable values and enum
-variants with supported payload types. For example, a parser can accept a
+functions, scalar control flow and output, and selected numeric, Boolean and
+String operations. Float arithmetic and comparisons can mix Float and Integer.
+`Math.sqrt`, rounding, `to_i`, decimal formatting, and both `String.to_f`
+and `String.try_to_f` operate on binary64 values. For example, a report can
+accept `Array<Float>` samples, scale them through a Go callback, and return a
+record with Float totals and averages.
+
+Functions can pass and return nullable values and enum variants with
+supported payload types. For example, a parser can accept a
 `String?` and return `Result<Integer, String>`. Callers can use `try` to
 propagate an error or `case` to handle `Ok(value)` and `Err(error)`.
 Hashes keyed by String or Integer support literals, reads, writes,
-`key?`, `size` and `empty?` with supported value types.
+`fetch`, `key?`, `size` and `empty?` with supported value types.
 Go applications and tests can use module constants and mutable file-level
 bindings with supported Go output types. Imports determine initializer order.
 For example, a catalog can initialize a pricing record once and use a
@@ -211,10 +217,14 @@ encodes that name as `$trb$question$617661696c61626c653f` and uses
 unsupported public declarations with their source locations. Project assets,
 public nominal types, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
-executable. The Native CLI checks the project in Go mode. Generating the full
-report currently stops at a `Float` in `trb/std/json`. For a project that
-imports only the SQLite ORM model, Go emission reaches the subquery scope
-check, which uses `Runtime.fail`. Ruby and TypeScript output
+executable. The Native CLI checks the project in Go mode. Go output can read
+a Float from a JSON object and construct a Web response with a cookie.
+The complete report reaches the network host's `start` call in
+`trb/internal/web_server`. A project importing only the SQLite report
+model reaches `trb/internal/sqlite.query`. Enqueuing the report job reaches
+`trb/internal/time_host.clock`. Go output still needs these host calls.
+Running the route tests without the listening entry also needs Integer
+ranges in Web dispatch. Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 
