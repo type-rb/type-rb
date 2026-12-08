@@ -158,14 +158,14 @@ end
             assert run([reference, "run"], root) == expected, case
 
     binary.write_bytes(b"prior executable")
-    for signature in ("(Price) -> Integer", "() -> Price"):
-        main.write_text(f"newtype Price = Integer\ndef accepts(callback: {signature})\nend\ndef main()\nend\n")
+    for signature in ("(Integer | String) -> Integer", "() -> Integer | String"):
+        main.write_text(f"def accepts(callback: {signature})\nend\ndef main()\nend\n")
         run([native, "check"], root)
         failed = subprocess.run([native, "build", "--compile", "--outfile", binary],
                                 cwd=root, capture_output=True, text=True, timeout=90)
         assert failed.returncode != 0 and not failed.stdout, failed
         message = f"Go source output does not support parameter type {signature}"
-        assert f"main.trb:2: error[TRBN4004]: {message}" in failed.stderr, failed
+        assert f"main.trb:1: error[TRBN4004]: {message}" in failed.stderr, failed
         assert binary.read_bytes() == b"prior executable"
 
 print("Go callback transactions, capture lifetimes, generated source and compiled tests passed")
