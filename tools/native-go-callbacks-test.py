@@ -158,7 +158,7 @@ end
             assert run([reference, "run"], root) == expected, case
 
     binary.write_bytes(b"prior executable")
-    for signature in ("(Float) -> Integer", "() -> Float"):
+    for signature in ("(Range<Integer>) -> Integer", "() -> Range<Integer>"):
         main.write_text(f"def accepts(callback: {signature})\nend\ndef main()\nend\n")
         run([native, "check"], root)
         failed = subprocess.run([native, "build", "--compile", "--outfile", binary],

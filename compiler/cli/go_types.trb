@@ -19,6 +19,8 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 			return "int"
 		end
 		return "typeRBInt"
+	elsif name == "Float"
+		return "float64"
 	elsif name == "Boolean"
 		return "bool"
 	elsif name == "String"

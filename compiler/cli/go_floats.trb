@@ -1,0 +1,121 @@
+import { GoSourceSupport, go_require } from go_strings
+import { integer_string, number_without_underscores } from support/literals
+import { MirInstruction } from mir/model/module
+import { mir_convert_float_to_integer, mir_convert_float_to_string, mir_convert_parsed_float, mir_convert_string_float_status, mir_convert_string_to_float } from mir/model/operation_modes
+import { binary_power } from frontend/types/operators
+import { mir_scalar_contract_multiply } from mir/model/scalar_operators
+import { source_binary_operator, source_operand } from source_operands
+
+# Long decimal literals can exceed Go's compile-time constant precision. Round
+# checked source decimals to binary64 once, even when they occur inside a loop.
+def go_float_literal(text: String, id: Integer, mut support: GoSourceSupport): String
+	decimal := number_without_underscores(text)
+	# Short fixed-point decimals fit Go's guaranteed constant precision.
+	if decimal.size() <= 18
+		return decimal
+	end
+	name := "typeRBFloatLiteral" + integer_string(id)
+	go_require(support.imports, "strconv")
+	go_require(support.helpers, "var " + name + ", _ = strconv.ParseFloat(\"" + decimal + "\", 64)")
+	return name
+end
+
+# A mixed MIR operation can retain its Integer operand on either side.
+def go_float_operand(id: Integer, floats: Hash<Integer, String>): String
+	value := source_operand(id)
+	if floats.key?(id)
+		return value
+	end
+	return "float64(" + value + ")"
+end
+
+def go_float_binary(op: MirInstruction, floats: Hash<Integer, String>, mut support: GoSourceSupport): String
+	left := go_float_operand(op.first, floats)
+	right := go_float_operand(op.second, floats)
+	if op.payload == binary_power()
+		go_require(support.imports, "math")
+		return "typeRBMath.Pow(" + left + ", " + right + ")"
+	end
+	mut operator := source_binary_operator(op.payload)
+	if op.payload == mir_scalar_contract_multiply()
+		operator = "*"
+	end
+	if operator == ""
+		return ""
+	end
+	expression := left + " " + operator + " " + right
+	if operator == "*" || operator == "+" || operator == "-" || operator == "/"
+		# Explicit rounding preserves observable products across later additions.
+		return "float64(" + expression + ")"
+	end
+	return expression
+end
+
+# Inspection retains the sign of zero and prints whole numbers without a suffix.
+def go_float_display(mut support: GoSourceSupport)
+	go_require(support.imports, "math")
+	go_require(support.imports, "strconv")
+	go_require(support.imports, "strings")
+	go_require(support.helpers, [
+			"func typeRBInspectFloat(v float64) string {",
+			"    if typeRBMath.IsInf(v, 1) { return \"Infinity\" }",
+			"    if typeRBMath.IsInf(v, -1) { return \"-Infinity\" }",
+			"    return strconv.FormatFloat(v, 'f', -1, 64)",
+			"}",
+			"func typeRBFloatString(v float64) string {",
+			"    if v == 0 { return \"0.0\" }",
+			"    text := typeRBInspectFloat(v)",
+			"    if !typeRBMath.IsNaN(v) && !typeRBMath.IsInf(v, 0) && !typeRBStrings.Contains(text, \".\") { return text + \".0\" }",
+			"    return text",
+			"}",
+		].join("\n"))
+end
+
+def go_float_conversion(op: MirInstruction, mut declarations: Array<String>, mut support: GoSourceSupport): String
+	value := source_operand(op.first)
+	dest := source_operand(op.result)
+	if op.payload == mir_convert_float_to_string()
+		go_float_display(support)
+		return dest + " = typeRBFloatString(" + value + ")"
+	elsif op.payload == mir_convert_float_to_integer()
+		go_require(support.imports, "math")
+		go_require(support.helpers, [
+				"func typeRBFloatInteger(v float64) typeRBInt {",
+				"    if typeRBMath.IsNaN(v) || typeRBMath.IsInf(v, 0) { panic(\"Float cannot be converted to Integer\") }",
+				"    n := typeRBMath.Trunc(v)",
+				"    if n < -float64(typeRBIntegerLimit) || n > float64(typeRBIntegerLimit) { panic(\"Integer is outside the portable range\") }",
+				"    return typeRBInteger(int64(n))",
+				"}",
+			].join("\n"))
+		return dest + " = typeRBFloatInteger(" + value + ")"
+	elsif op.payload == mir_convert_parsed_float()
+		return dest + " = typeRBParsed" + integer_string(op.first)
+	elsif op.payload == mir_convert_string_to_float() || op.payload == mir_convert_string_float_status()
+		go_require(support.imports, "regexp")
+		go_require(support.imports, "strconv")
+		go_require(support.helpers, [
+				"var typeRBDecimal = regexp.MustCompile(\"^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$\")",
+				"func typeRBParseFloat(s string) (typeRBInt, float64) {",
+				"    if !typeRBDecimal.MatchString(s) { return 1, 0 }",
+				"    v, err := strconv.ParseFloat(s, 64)",
+				"    if err != nil { return 2, 0 }",
+				"    return 0, v",
+				"}",
+			].join("\n"))
+		if op.payload == mir_convert_string_float_status()
+			parsed := "typeRBParsed" + integer_string(op.result)
+			declarations.push("var " + parsed + " float64; _ = " + parsed)
+			return dest + ", " + parsed + " = typeRBParseFloat(" + value + ")"
+		end
+		go_require(support.helpers, [
+				"func typeRBMustFloat(s string) float64 {",
+				"    status, value := typeRBParseFloat(s)",
+				"    if status == 1 { panic(\"invalid Float\") }",
+				"    if status == 2 { panic(\"Float is outside the portable range\") }",
+				"    return value",
+				"}",
+			].join("\n"))
+		return dest + " = typeRBMustFloat(" + value + ")"
+	end
+	return ""
+end

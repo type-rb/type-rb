@@ -1,8 +1,7 @@
 import { type_display } from frontend/resolution/type_resolution
 import { go_source_type } from go_types
 import { source_output_error } from source_operands
-import { mir_op_object_convert } from mir/model/instructions
-import { MirSignature } from mir/model/module
+import { MirInstruction, MirSignature } from mir/model/module
 import { CompilerState, has_diagnostic } from state/state
 import { integer_string } from support/literals
 
@@ -46,12 +45,12 @@ end
 
 # Go carries the concrete pointer in the interface. Each method forwards to
 # the checked implementation with the argument permutation from its witness.
-def go_witness_methods(mut state: CompilerState, mut layouts: Array<Integer>): String
+def go_witness_methods(mut state: CompilerState, conversions: Array<MirInstruction>, mut layouts: Array<Integer>): String
 	m := state.scalar_mir
 	mut seen: Array<Integer> := []
 	mut methods: Array<String> := []
-	m.instructions.each do |op|
-		if op.kind != mir_op_object_convert() || seen.include?(op.payload) || has_diagnostic(state)
+	conversions.each do |op|
+		if seen.include?(op.payload) || has_diagnostic(state)
 			next
 		end
 		seen.push(op.payload)
