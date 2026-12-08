@@ -121,7 +121,7 @@ For example, given `go.module` of `example.com/metrics` and a public
 the generated package locally with `go mod edit -require=example.com/metrics@v0.0.0`
 and `go mod edit -replace=example.com/metrics=../metrics/build`:
 
-```go
+```text
 import metrics "example.com/metrics/trb/application"
 
 func same(item *int) bool {
