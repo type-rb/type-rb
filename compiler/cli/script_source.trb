@@ -14,7 +14,7 @@ import { mir_adapter_argv, mir_signature_ordinary, mir_signature_standard } from
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call, mir_op_literal_widen, mir_op_object_new, mir_op_object_field, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
-import { mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
+import { mir_puts_integer_mode, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { mir_type_string } from mir/model/type_ids
 import { mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
@@ -66,6 +66,9 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	elsif kind == mir_op_puts()
 		if ruby
 			return "$stdout.puts(" + a + ")"
+		end
+		if op.payload == mir_puts_integer_mode()
+			return "console.log(" + b + ")"
 		end
 		return "console.log(" + a + ")"
 	elsif kind == mir_op_direct_call()

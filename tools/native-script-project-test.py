@@ -194,6 +194,14 @@ end
             else:
                 actual = run([runtime, entry], project).stdout
             assert actual == expected, (runtime, case["id"], actual, expected)
+        main.write_text('def main()\n value := "-0".to_i()\n puts(value)\n puts(value.to_s())\nend\n')
+        run([native, "build"], project)
+        if runtime == "browser":
+            run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
+            shown = run(["node", "-e", smoke, js / "main.js"], project).stdout
+        else:
+            shown = run([runtime, entry], project).stdout
+        assert shown == ("0\n0\n" if runtime == "ruby" else "-0\n0\n"), (runtime, shown)
         if runtime != "browser":
             for expression, message in [
                 ('"words".replace_all("", "!")', "String replacement pattern is empty"),
