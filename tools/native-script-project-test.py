@@ -14,6 +14,15 @@ native = Path(sys.argv[1]).resolve()
 fixtures = Path(__file__).resolve().parents[1] / "fixtures/projects/test-positional-duplicate-names/app"
 reference = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 
+corpus = json.loads(Path(__file__).with_name("native-language-cases.json").read_text())
+by_id = {case["id"]: case for case in corpus["cases"]}
+string_cases = [by_id[name] for name in (
+    "string-trimming-unicode-white-space", "string-trimming-non-white-space",
+    "string-trimming-interior-and-nul", "string-trimming-invalid-bytes",
+    "string-query-unicode", "string-query-boundaries", "string-transform-replace-literal",
+    "builtin-number-i",
+)]
+
 
 def run(command, project, status=0, env=None):
     result = subprocess.run(command, cwd=project, text=True, capture_output=True,
@@ -168,6 +177,28 @@ end
         if runtime != "browser":
             for compiler in [native] + ([reference] if reference else []):
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
+        # Exercise the same inputs and expected output as the Native language corpus.
+        for case in string_cases:
+            main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
+            run([native, "build"], project)
+            expected = case["native"]["execute"]["stdout"]
+            if runtime == "browser":
+                run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
+                actual = run(["node", "-e", smoke, js / "main.js"], project).stdout
+            else:
+                actual = run([runtime, entry], project).stdout
+            assert actual == expected, (runtime, case["id"], actual, expected)
+        if runtime != "browser":
+            for expression, message in [
+                ('"words".replace_all("", "!")', "String replacement pattern is empty"),
+                ('"1\\n".to_i()', "invalid Integer"),
+                ('"9007199254740992".to_i()', "Integer is outside the portable range"),
+            ]:
+                main.write_text("def main()\n puts(" + expression + ")\nend\n")
+                run([native, "build"], project)
+                failure = subprocess.run([runtime, entry], cwd=project, text=True, capture_output=True, timeout=30)
+                assert failure.returncode and message in failure.stderr, (expression, failure)
+
         original = entry.read_bytes()
         main.write_text("def main()\n puts(missing)\nend\n")
         failure = run([native, "build"], project, 1)

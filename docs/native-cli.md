@@ -215,7 +215,10 @@ generate a bundled source entry at `<outDir>/trb/entry/application/main.rb`
 or `main.ts`. The entry includes checked functions from imported modules.
 It supports Integer arithmetic, Boolean control flow, String output, and
 arrays, String- or Integer-keyed hashes, records, plain classes, nullable
-values and enum payloads.
+values and enum payloads. Ruby and TypeScript output support Unicode whitespace
+trimming, literal replacement, prefix/suffix/substring tests, and code-point
+offsets from `String#index` and `rindex`. Both outputs also support strict
+decimal `to_i` and `try_to_i` within the portable Integer range.
 
 A Ruby or TypeScript project can also contain only library functions. For
 example, `src/prices/unit.trb` with `def quote(count: Integer): Integer`
