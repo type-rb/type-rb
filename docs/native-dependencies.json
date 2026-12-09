@@ -146,9 +146,11 @@
       "evidence": [
         "tools/qbe/backend.json",
         "tools/qbe/README.md",
-        "docs/native-dependency-policy.md"
+        "docs/native-dependency-policy.md",
+        "tools/package-native-alpha.py",
+        ".github/workflows/release-native-alpha.yml"
       ],
-      "next": "Verify the archived QBE hash, backend manifest and fixed point for each alpha archive. Complete additional host qualification before expanding the supported platform list.",
+      "next": "For each Arm64 alpha archive, match its QBE binary and build identity to the exact Main validation artifact. Complete additional host qualification before expanding the supported platform list.",
       "pin": "qbe",
       "requiredBy": [
         "native.qualification"
