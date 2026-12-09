@@ -1,0 +1,78 @@
+import { mir_adapter_time_clock, mir_adapter_time_zone_environment, mir_adapter_time_zone_data, mir_adapter_entropy } from mir/model/call_kinds
+import { GoSourceSupport, go_require } from go_strings
+
+def go_system_call(adapter: Integer, values: Array<String>, mut support: GoSourceSupport): String
+	if adapter == mir_adapter_time_clock()
+		go_require(support.imports, "time")
+		go_require(support.helpers, [
+				"func typeRBClock(out *[]typeRBInt) bool {",
+				"    if len(*out) != 2 { return false }",
+				"    now := time.Now()",
+				"    (*out)[0], (*out)[1] = typeRBInt(now.Unix()), typeRBInt(now.Nanosecond())",
+				"    return true",
+				"}",
+			].join("\n"))
+		return "typeRBClock(" + values.join(", ") + ")"
+	elsif adapter == mir_adapter_time_zone_environment()
+		go_require(support.imports, "os")
+		go_require(support.helpers, [
+				"func typeRBZoneEnvironment(out *[]string) bool {",
+				"    if len(*out) != 2 { return false }",
+				"    tz, present := os.LookupEnv(\"TZ\")",
+				"    (*out)[0], (*out)[1] = tz, os.Getenv(\"ZONEINFO\")",
+				"    return present",
+				"}",
+			].join("\n"))
+		return "typeRBZoneEnvironment(" + values.join(", ") + ")"
+	elsif adapter == mir_adapter_time_zone_data()
+		go_require(support.imports, "errors")
+		go_require(support.imports, "io")
+		go_require(support.imports, "os")
+		go_require(support.imports, "syscall")
+		go_require(support.helpers, [
+				"func typeRBZoneData(path string, start, length typeRBInt, out *[]string) typeRBInt {",
+				"    if len(*out) != 2 { return typeRBInt(syscall.EINVAL) }",
+				"    (*out)[0], (*out)[1] = \"\", \"\"",
+				"    failed := func(err error) typeRBInt {",
+				"        var errno syscall.Errno",
+				"        if !errors.As(err, &errno) { errno = syscall.EIO }",
+				"        (*out)[1] = errno.Error()",
+				"        return typeRBInt(errno)",
+				"    }",
+				"    file, err := os.Open(path)",
+				"    if err != nil { return failed(err) }",
+				"    defer file.Close()",
+				"    size, err := file.Seek(0, io.SeekEnd)",
+				"    if err != nil { return failed(err) }",
+				"    offset, count := int64(start), int64(length)",
+				"    if count == -1 {",
+				"        if size > 10<<20 { return -1 }",
+				"        if offset != 0 { return -2 }",
+				"        count = size",
+				"    } else if offset < 0 {",
+				"        offset += size",
+				"    }",
+				"    if offset < 0 || offset > size || count < 0 || count > size-offset { return -2 }",
+				"    data := make([]byte, int(count))",
+				"    n, err := file.ReadAt(data, offset)",
+				"    if err != nil && err != io.EOF { return failed(err) }",
+				"    if int64(n) != count { return -2 }",
+				"    (*out)[0] = string(data)",
+				"    return 0",
+				"}",
+			].join("\n"))
+		return "typeRBZoneData(" + values.join(", ") + ")"
+	elsif adapter == mir_adapter_entropy()
+		go_require(support.imports, "crypto/rand")
+		go_require(support.helpers, [
+				"func typeRBEntropy(length typeRBInt) string {",
+				"    if length < 0 || length > 65536 { return \"\" }",
+				"    data := make([]byte, int(length))",
+				"    if _, err := rand.Read(data); err != nil { return \"\" }",
+				"    return string(data)",
+				"}",
+			].join("\n"))
+		return "typeRBEntropy(" + values.join(", ") + ")"
+	end
+	return ""
+end

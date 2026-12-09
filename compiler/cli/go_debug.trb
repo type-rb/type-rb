@@ -30,6 +30,12 @@ def go_source_debug_line(state: CompilerState, source: Integer, line: Integer): 
 	return "//line " + path + ":" + integer_string(line) + ":1"
 end
 
+# One MIR operation can emit a guard and its value on separate Go lines.
+# Keep each executable line at the authored location until the next operation.
+def go_debug_lines(text: String, location: String): String
+	return location + "\n" + text.strip().replace_all("\n", "\n" + location + "\n")
+end
+
 # A TypeRB name may be a keyword, a generated operand or an invalid Go
 # identifier. Keep those variables under their generated names.
 def go_source_debug_name(name: String): Boolean

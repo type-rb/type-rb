@@ -1,5 +1,5 @@
 import { CompilerState } from state/state
-import { standard_source_unowned } from state/standard_source_kinds
+import { standard_source_test_runner, standard_source_unowned } from state/standard_source_kinds
 import { sparse_integer_at } from support/storage
 import { mir_op_callable_new, mir_op_direct_call, mir_op_object_convert } from mir/model/instructions
 import { MirInstruction } from mir/model/module
@@ -23,12 +23,15 @@ end
 def go_source_functions(state: CompilerState, entry: Integer, all_globals: Boolean): GoSourceFunctions
 	m := state.scalar_mir
 	mut plan := GoSourceFunctions.new(selected: {}, closures: [], conversions: [])
+	# Test executables start at the generated runner. Only emit a listening
+	# application entry if a selected test actually reaches it.
+	test_runner := sparse_integer_at(state.standard_modules, state.module_graph.entry_module[0]) == standard_source_test_runner()
 	mut pending: Array<Integer> := []
 	mut functions: Hash<Integer, Integer> := {}
 	m.functions.each.with_index do |function, index|
 		functions[function.id] = index
 		# Schema-generated helpers enter through the model operations that call them.
-		if sparse_integer_at(state.standard_modules, function.source_id) == standard_source_unowned() && !state.module_graph.orm_model_modules.include?(function.source_id)
+		if !test_runner && sparse_integer_at(state.standard_modules, function.source_id) == standard_source_unowned() && !state.module_graph.orm_model_modules.include?(function.source_id)
 			go_select_function(function.id, plan.selected, pending)
 		end
 	end

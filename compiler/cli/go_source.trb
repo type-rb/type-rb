@@ -1,3 +1,4 @@
+import { go_system_call } from go_system
 import { sqlite_kind } from mir/model/sqlite_contract
 import { process_kind } from mir/model/process_contract
 import { go_sqlite_call } from go_sqlite
@@ -7,7 +8,7 @@ import { go_float_binary, go_float_conversion, go_float_display, go_float_litera
 import { go_source_functions } from go_reachability
 import { go_export_functions, go_export_records } from go_exports
 import { mir_op_union_extract, mir_op_union_inject, mir_op_union_test } from mir/model/instructions
-import { GoDebugLocal, go_debug_block_key, go_debug_close_scopes, go_debug_update_scopes, go_debug_visible, go_source_debug_line, go_source_debug_name } from go_debug
+import { GoDebugLocal, go_debug_lines, go_debug_block_key, go_debug_close_scopes, go_debug_update_scopes, go_debug_visible, go_source_debug_line, go_source_debug_name } from go_debug
 import { type_display } from frontend/resolution/type_resolution
 import { source_operand, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
 import { GoSourceSupport, go_require } from go_strings
@@ -141,7 +142,13 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			expression = values[0] + ".method" + integer_string(sig.id) + "(" + arguments.join(", ") + ")"
 		elsif sig.kind == mir_signature_standard()
 			sqlite := sqlite_kind(sig.adapter)
-			if sqlite == 1 || sqlite == 2
+			system := go_system_call(sig.adapter, values, support)
+			if system != ""
+				expression = system
+			elsif sqlite == 5
+				dest := source_operand(instruction.result)
+				return dest + " = " + go_sqlite_call(sqlite, values, support) + "\nif " + dest + " > 0 { defer typeRBSQLiteAbandon(" + dest + ") }"
+			elsif sqlite >= 0 && sqlite <= 2
 				expression = go_sqlite_call(sqlite, values, support)
 			elsif process_kind(sig.adapter) == 1
 				go_require(support.imports, "os")
@@ -341,27 +348,26 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 						detail = "call to " + native_module.signatures[native_module.calls[instruction.payload].callee].name
 					end
 					source_output_error(state, instruction.source_id, instruction.line, "Go source output does not support " + detail)
+				elsif debug
+					previous_line = go_source_debug_line(state, instruction.source_id, instruction.line)
+					lines.push(go_debug_lines(text, previous_line))
 				else
-					if debug
-						previous_line = go_source_debug_line(state, instruction.source_id, instruction.line)
-						lines.push(previous_line)
-					end
 					lines.push(text)
 				end
 				position += 1
 			end
+			terminator := go_source_terminator(native_module, function, block)
 			if debug
 				mut line := block.line
 				block_key := go_debug_block_key(function.id, block.id)
 				if block.terminator == mir_terminator_return() && return_lines.key?(block_key)
 					line = return_lines[block_key]
 				end
-				lines.push(go_source_debug_line(state, block.source_id, line))
-			end
-			lines.push(go_source_terminator(native_module, function, block))
-			if debug
+				lines.push(go_debug_lines(terminator, go_source_debug_line(state, block.source_id, line)))
 				go_debug_close_scopes(visible.size(), lines)
 				lines.push("//line main.go:1:1")
+			else
+				lines.push(terminator)
 			end
 		end
 		index += 1

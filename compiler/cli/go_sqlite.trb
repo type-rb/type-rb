@@ -1,3 +1,4 @@
+import { go_sqlite_scopes, go_sqlite_transaction } from go_sqlite_scopes
 import { go_require, GoSourceSupport } from go_strings
 
 def go_sqlite_call(kind: Integer, values: Array<String>, mut support: GoSourceSupport): String
@@ -9,6 +10,16 @@ def go_sqlite_call(kind: Integer, values: Array<String>, mut support: GoSourceSu
 	go_require(support.imports, "unsafe")
 	go_require(support.imports, "strings")
 	go_require(support.helpers, go_sqlite_statement())
+	if kind == 0
+		go_require(support.helpers, go_sqlite_write())
+		return "typeRBSQLiteWrite(" + values.join(", ") + ")"
+	end
+	go_require(support.imports, "sync")
+	go_require(support.helpers, go_sqlite_scopes())
+	if kind == 5
+		go_require(support.helpers, go_sqlite_transaction())
+		return "typeRBSQLiteTransaction(" + values.join(", ") + ")"
+	end
 	go_require(support.helpers, go_sqlite_rows())
 	go_require(support.helpers, go_sqlite_query())
 	return "typeRBSQLiteQuery(" + values.join(", ") + ")"
@@ -17,7 +28,7 @@ end
 def go_sqlite_statement(): String
 	return [
 		"// The translated SQLite API uses explicit handles and storage classes.",
-		"// Keep statement and connection ownership inside each host call.",
+		"// A statement belongs to its call. A transaction keeps its connection until finish.",
 		"type typeRBSQLite struct {",
 		"    tls *libc.TLS",
 		"    db uintptr",
@@ -83,6 +94,27 @@ def go_sqlite_statement(): String
 		"    }",
 		"    return sqlite3.SQLITE_OK",
 		"}",
+		"",
+		"func (c *typeRBSQLite) open(source string, readOnly bool, busy typeRBInt) int32 {",
+		"    path, err := libc.CString(source)",
+		"    if err != nil { return sqlite3.SQLITE_NOMEM }",
+		"    defer libc.Xfree(c.tls, path)",
+		"    flags := int32(sqlite3.SQLITE_OPEN_READONLY)",
+		"    if !readOnly { flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE }",
+		"    slot := c.tls.Alloc(int(unsafe.Sizeof(uintptr(0))))",
+		"    defer c.tls.Free(int(unsafe.Sizeof(uintptr(0))))",
+		"    code := sqlite3.Xsqlite3_open_v2(c.tls, path, slot, flags | sqlite3.SQLITE_OPEN_URI | sqlite3.SQLITE_OPEN_FULLMUTEX, 0)",
+		"    c.db = *(*uintptr)(unsafe.Pointer(slot))",
+		"    if code != sqlite3.SQLITE_OK { return code }",
+		"    return sqlite3.Xsqlite3_busy_timeout(c.tls, c.db, int32(busy))",
+		"}",
+		"",
+		"func (c *typeRBSQLite) close() int32 {",
+		"    if c.db == 0 { return sqlite3.SQLITE_OK }",
+		"    code := sqlite3.Xsqlite3_close(c.tls, c.db)",
+		"    if code == sqlite3.SQLITE_OK { c.db = 0 }",
+		"    return code",
+		"}",
 	].join("\n")
 end
 
@@ -138,6 +170,19 @@ end
 
 def go_sqlite_query(): String
 	return [
+		"func (c typeRBSQLite) query(query string, kinds, words *[]typeRBInt, reals *[]float64, buffers *[][]byte, mode typeRBInt, rowKinds *[]typeRBInt, rows *typeRBSQLiteRows) int32 {",
+		"    width := len(*rowKinds)",
+		"    stmt, code := c.prepare(query)",
+		"    if code != sqlite3.SQLITE_OK { return code }",
+		"    if int(sqlite3.Xsqlite3_column_count(c.tls, stmt)) != width || (mode != 1 && sqlite3.Xsqlite3_stmt_readonly(c.tls, stmt) == 0) { code = sqlite3.SQLITE_MISUSE }",
+		"    if code == sqlite3.SQLITE_OK { code = c.bind(stmt, *kinds, *words, *reals, *buffers) }",
+		"    if code == sqlite3.SQLITE_OK { code = rows.collect(c, stmt, *rowKinds, mode == 3) }",
+		"    finished := sqlite3.Xsqlite3_finalize(c.tls, stmt)",
+		"    if code != sqlite3.SQLITE_OK && code != sqlite3.SQLITE_DONE { return code }",
+		"    if finished != sqlite3.SQLITE_OK { return finished }",
+		"    return code",
+		"}",
+		"",
 		"func typeRBSQLiteQuery(source, query string, kinds, words *[]typeRBInt, reals *[]float64, buffers *[][]byte, mode, busy typeRBInt, rowKinds, rowWords *[]typeRBInt, rowReals *[]float64, rowBuffers *[][]byte, scope typeRBInt) typeRBInt {",
 		"    width, count := len(*rowKinds), len(*kinds)",
 		"    if width < 1 || width > 32767 || len(*rowWords) != width || len(*rowReals) != width || len(*rowBuffers) != width ||",
@@ -145,36 +190,28 @@ def go_sqlite_query(): String
 		"        busy < 0 || busy > 2147483647 || typeRBStrings.IndexByte(source, 0) >= 0 || typeRBStrings.IndexByte(query, 0) >= 0 {",
 		"        return sqlite3.SQLITE_MISUSE",
 		"    }",
-		"    if scope != 0 { return -1 }",
-		"    c := typeRBSQLite{tls: libc.NewTLS()}",
-		"    defer c.tls.Close()",
-		"    path, err := libc.CString(source)",
-		"    if err != nil { return sqlite3.SQLITE_NOMEM }",
-		"    defer libc.Xfree(c.tls, path)",
-		"    flags := int32(sqlite3.SQLITE_OPEN_READONLY)",
-		"    if mode != 0 { flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE }",
-		"    slot := c.tls.Alloc(int(unsafe.Sizeof(uintptr(0))))",
-		"    defer c.tls.Free(int(unsafe.Sizeof(uintptr(0))))",
-		"    code := sqlite3.Xsqlite3_open_v2(c.tls, path, slot, flags | sqlite3.SQLITE_OPEN_URI | sqlite3.SQLITE_OPEN_FULLMUTEX, 0)",
-		"    c.db = *(*uintptr)(unsafe.Pointer(slot))",
-		"    defer sqlite3.Xsqlite3_close(c.tls, c.db)",
-		"    if code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
-		"    if code = sqlite3.Xsqlite3_busy_timeout(c.tls, c.db, int32(busy)); code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
-		"    if mode == 1 {",
-		"        if code = c.exec(\"BEGIN IMMEDIATE\"); code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
-		"        // Closing the connection also rolls back an uncommitted write.",
-		"    }",
-		"    stmt, code := c.prepare(query)",
-		"    if code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
-		"    if int(sqlite3.Xsqlite3_column_count(c.tls, stmt)) != width || (mode != 1 && sqlite3.Xsqlite3_stmt_readonly(c.tls, stmt) == 0) { code = sqlite3.SQLITE_MISUSE }",
-		"    if code == sqlite3.SQLITE_OK { code = c.bind(stmt, *kinds, *words, *reals, *buffers) }",
 		"    var rows typeRBSQLiteRows",
-		"    if code == sqlite3.SQLITE_OK { code = rows.collect(c, stmt, *rowKinds, mode == 3) }",
-		"    finished := sqlite3.Xsqlite3_finalize(c.tls, stmt)",
-		"    if code != sqlite3.SQLITE_OK && code != sqlite3.SQLITE_DONE { return typeRBInt(code) }",
-		"    if finished != sqlite3.SQLITE_OK { return typeRBInt(finished) }",
-		"    if mode == 1 {",
-		"        if committed := c.exec(\"COMMIT\"); committed != sqlite3.SQLITE_OK { return typeRBInt(committed) }",
+		"    var code int32",
+		"    if scope != 0 {",
+		"        session := typeRBSQLiteLockScope(scope)",
+		"        if session == nil { return -1 }",
+		"        defer session.root.Unlock()",
+		"        if session.root.poison != 0 { return -1 }",
+		"        code = session.root.conn.query(query, kinds, words, reals, buffers, mode, rowKinds, &rows)",
+		"    } else {",
+		"        c := typeRBSQLite{tls: libc.NewTLS()}",
+		"        defer c.tls.Close()",
+		"        code = c.open(source, mode == 0, busy)",
+		"        defer c.close()",
+		"        if code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
+		"        if mode == 1 {",
+		"            if code = c.exec(\"BEGIN IMMEDIATE\"); code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
+		"        }",
+		"        code = c.query(query, kinds, words, reals, buffers, mode, rowKinds, &rows)",
+		"        if mode == 1 && (code == sqlite3.SQLITE_OK || code == sqlite3.SQLITE_DONE) {",
+		"            if committed := c.exec(\"COMMIT\"); committed != sqlite3.SQLITE_OK { return typeRBInt(committed) }",
+		"        }",
+		"        if closed := c.close(); closed != sqlite3.SQLITE_OK { return typeRBInt(closed) }",
 		"    }",
 		"    if code == sqlite3.SQLITE_OK {",
 		"        if mode == 3 {",
@@ -190,6 +227,68 @@ def go_sqlite_query(): String
 		"        }",
 		"    }",
 		"    return typeRBInt(code)",
+		"}",
+	].join("\n")
+end
+
+def go_sqlite_write(): String
+	return [
+		"func (c typeRBSQLite) write(sql string, kinds, words []typeRBInt, reals []float64, buffers [][]byte) int32 {",
+		"    stmt, code := c.prepare(sql)",
+		"    if code != sqlite3.SQLITE_OK { return code }",
+		"    if sqlite3.Xsqlite3_column_count(c.tls, stmt) != 0 {",
+		"        code = sqlite3.SQLITE_MISUSE",
+		"    } else if code = c.bind(stmt, kinds, words, reals, buffers); code == sqlite3.SQLITE_OK {",
+		"        code = sqlite3.Xsqlite3_step(c.tls, stmt)",
+		"        switch code {",
+		"        case sqlite3.SQLITE_DONE:",
+		"            code = sqlite3.SQLITE_OK",
+		"        case sqlite3.SQLITE_ROW:",
+		"            code = sqlite3.SQLITE_MISUSE",
+		"        }",
+		"    }",
+		"    closed := sqlite3.Xsqlite3_finalize(c.tls, stmt)",
+		"    if code != sqlite3.SQLITE_OK { return code }",
+		"    return closed",
+		"}",
+		"",
+		"func typeRBSQLiteWrite(source string, statements *[]string, offsets, kinds, words *[]typeRBInt, reals *[]float64, buffers *[][]byte, transactional bool, busy typeRBInt, changes *[]typeRBInt) typeRBInt {",
+		"    n, count := len(*statements), len(*kinds)",
+		"    if n == 0 || len(*offsets) != n+1 || (*offsets)[0] != 0 || int64((*offsets)[n]) != int64(count) ||",
+		"        len(*words) != count || len(*reals) != count || len(*buffers) != count || len(*changes) != 1 ||",
+		"        busy < 0 || busy > 2147483647 || typeRBStrings.IndexByte(source, 0) >= 0 {",
+		"        return sqlite3.SQLITE_MISUSE",
+		"    }",
+		"    for i, sql := range *statements {",
+		"        start, end := (*offsets)[i], (*offsets)[i+1]",
+		"        if end < start || int64(end) > int64(count) || end-start > 2147483647 || typeRBStrings.IndexByte(sql, 0) >= 0 {",
+		"            return sqlite3.SQLITE_MISUSE",
+		"        }",
+		"    }",
+		"    for _, kind := range *kinds {",
+		"        if kind < 1 || kind > 5 { return sqlite3.SQLITE_MISUSE }",
+		"    }",
+		"    c := typeRBSQLite{tls: libc.NewTLS()}",
+		"    defer c.tls.Close()",
+		"    code := c.open(source, false, busy)",
+		"    defer c.close()",
+		"    if code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
+		"    if transactional {",
+		"        if code = c.exec(\"BEGIN IMMEDIATE\"); code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
+		"    }",
+		"    for i, sql := range *statements {",
+		"        a, b := (*offsets)[i], (*offsets)[i+1]",
+		"        code = c.write(sql, (*kinds)[a:b], (*words)[a:b], (*reals)[a:b], (*buffers)[a:b])",
+		"        if code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
+		"    }",
+		"    if transactional {",
+		"        if code = c.exec(\"COMMIT\"); code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
+		"    }",
+		"    if sqlite3.Xsqlite3_get_autocommit(c.tls, c.db) == 0 { c.exec(\"ROLLBACK\") }",
+		"    total := sqlite3.Xsqlite3_total_changes64(c.tls, c.db)",
+		"    if code = c.close(); code != sqlite3.SQLITE_OK { return typeRBInt(code) }",
+		"    (*changes)[0] = typeRBInt(total)",
+		"    return sqlite3.SQLITE_OK",
 		"}",
 	].join("\n")
 end
