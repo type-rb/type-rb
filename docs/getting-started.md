@@ -43,7 +43,7 @@ end
 ```
 
 TypeRB needs only the toolchain for the target you choose. The Go examples in
-this guide use Go 1.27.4. The Ruby target runs on Ruby 4.0.10. TypeScript
+this guide use Go 1.27.5. The Ruby target runs on Ruby 4.0.10. TypeScript
 output is checked with TypeScript 7.0.2 and runs on Node.js 26.14.0 or Bun
 1.4.5. Install the tools for the target you plan to run.
 

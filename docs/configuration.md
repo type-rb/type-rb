@@ -25,7 +25,7 @@ accepts line and block comments. Trailing commas are not allowed.
   "devDependencies": {},
   "go": {
     "module": "example.com/my-app",
-    "version": "1.27.4"
+    "version": "1.27.5"
   }
 }
 ```
