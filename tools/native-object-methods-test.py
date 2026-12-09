@@ -84,10 +84,10 @@ with tempfile.TemporaryDirectory(prefix='native-object-methods-') as temporary:
             if line == '}':
                 ordinary = False
             # A literal-return static call can fold away while its allocating
-            # Integer-to-String conversion remains a collection boundary.
+            # Integer formatter remains a collection boundary for puts and to_s.
             if ordinary and any(marker in line for marker in (
                     'call $trbn_gc_alloc(', 'call $trbnf', 'call $trbn_hash_',
-                    'call $trbn_integer_to_string(')):
+                    'call $trbn_integer_to_string(', 'call $trbn_puts_integer(')):
                 forced.append('\tcall $trbn_gc_collect(w 0)')
                 hooks += 1
             forced.append(line)
