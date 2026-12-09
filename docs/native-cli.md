@@ -141,7 +141,7 @@ pass its optional positional values in `[]any` and its named arguments in
 
 A standalone file builds an executable module under `<outDir>/trb`. For both
 standalone files and configured applications, `build --stdout` prints a
-self-contained Go program and `build --compile` writes the executable.
+single Go source file and `build --compile` writes the executable.
 Execution and executable builds require Go on `PATH`. Keep the generated
 module in a dedicated output directory. A rebuild migrates earlier generated
 application trees. If Go tooling has updated the module file, the compiler preserves
@@ -188,9 +188,23 @@ where the flag is 0 for an inclusive end and 1 for an exclusive end.
 String slices use Unicode code-point offsets. Array slices copy the selected
 elements into a new array. Negative, reversed or out-of-bounds slice endpoints
 raise an error. An exclusive empty slice at the end is valid.
-Unsupported operations report a source diagnostic before the Go tool is
-launched. Project assets and external package integrations
-are outside this subset.
+
+A Go report handler can bind an Integer path parameter, call `Report.find(id)`
+and return JSON or a missing-row response. Unscoped SQLite queries also
+support creating a row, updating selected columns, reading an ordered result
+set and deleting a row. The compiler reads the schema lock at build time.
+The generated application reads the configured database path at runtime.
+
+When the program uses SQLite, `trbn build` emits `go.mod` and `go.sum`
+with the SQLite module versions and checksums. Compile from the generated
+directory with `go build -mod=readonly ./trb`. The first Go compilation
+needs the pinned modules in the Go module cache or access to a module proxy.
+The application can build with `CGO_ENABLED=0`. Callers that maintain their
+own `go.mod` can add the pinned requirements with
+`go get modernc.org/sqlite@v1.53.0 modernc.org/libc@v1.73.4`. Scoped transactions, Jobs
+execution and listening HTTP servers remain outside this Go output subset.
+
+Unsupported operations report a source diagnostic before the Go tool is launched.
 
 In mode `ruby` or `typescript`, build a project with a top-level `main()` to
 generate a bundled source entry at `<outDir>/trb/entry/application/main.rb`
@@ -231,7 +245,8 @@ handles HEAD, unsupported methods and handler failures.
 The complete report still reaches the network host's `start` call in
 `trb/internal/web_server`. Without the listening entry, the report route
 tests reach `trb/internal/time_host.clock` through the job configuration.
-A project importing only the SQLite model reaches `trb/internal/sqlite.query`.
+A lookup route reads the persisted report and returns 200, 404 for a missing row,
+or 400 for an invalid ID.
 Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.

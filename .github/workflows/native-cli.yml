@@ -243,6 +243,7 @@ jobs:
           python3 tools/native-go-strings-test.py bin/trbn
           python3 tools/native-go-float-test.py bin/trbn
           python3 tools/native-go-routes-test.py bin/trbn
+          python3 tools/native-go-sqlite-test.py bin/trbn
           python3 tools/native-go-test-runner-test.py bin/trbn
       - name: Set up Node for generated TypeScript
         if: matrix.platform == 'linux-arm64'
