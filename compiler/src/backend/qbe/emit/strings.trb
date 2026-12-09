@@ -28,6 +28,23 @@ def emit_mir_string_concat(plan: MirStringConcat, operands: Array<String>, mut c
 	return emitted_value(result, "String")
 end
 
+def emit_mir_puts(mode: Integer, type_id: Integer, operand: String, mut output: QbeOutput): QbeValue
+	mut runtime := "$trbn_puts"
+	if mode == mir_puts_any_mode()
+		runtime = "$trbn_puts_any"
+		output.runtime_flags[qbe_runtime_process_slot()] = 1
+		output.runtime_flags[qbe_runtime_float_string_slot()] = 1
+	elsif mode == mir_puts_integer_mode()
+		runtime = "$trbn_puts_integer"
+		output.runtime_flags[qbe_runtime_process_slot()] = 1
+	elsif type_id == mir_type_boolean()
+		runtime = "$trbn_puts_boolean"
+		output.runtime_flags[qbe_runtime_boolean_output_slot()] = 1
+	end
+	qbe_output_line(output, "\tcall " + runtime + "(l " + operand + ")")
+	return emitted_value("", "Void")
+end
+
 # Runtime calls implement the verified operation, with no source inspection or
 # root/effect inference here. The control adapter publishes the MIR root plan.
 def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, symbols: Array<String>, stack_decimal: Boolean, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
@@ -38,20 +55,7 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 	end
 	first := operands[instruction.first]
 	if kind == mir_op_puts()
-		mut runtime := "$trbn_puts"
-		if instruction.payload == mir_puts_any_mode()
-			runtime = "$trbn_puts_any"
-			output.runtime_flags[qbe_runtime_process_slot()] = 1
-			output.runtime_flags[qbe_runtime_float_string_slot()] = 1
-		elsif instruction.payload == mir_puts_integer_mode()
-			runtime = "$trbn_puts_integer"
-			output.runtime_flags[qbe_runtime_process_slot()] = 1
-		elsif mir_operand_type(value_types, instruction.first) == mir_type_boolean()
-			runtime = "$trbn_puts_boolean"
-			output.runtime_flags[qbe_runtime_boolean_output_slot()] = 1
-		end
-		qbe_output_line(output, "\tcall " + runtime + "(l " + first + ")")
-		return emitted_value("", "Void")
+		return emit_mir_puts(instruction.payload, mir_operand_type(value_types, instruction.first), first, output)
 	end
 	result := emit_temporary(context)
 	if kind == mir_op_string_split()
