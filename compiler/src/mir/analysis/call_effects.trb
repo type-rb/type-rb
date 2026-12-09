@@ -1,7 +1,7 @@
 import { mir_op_deadline_checkpoint } from mir/model/instructions
 import { test_adapter_fail } from mir/model/test_contract
 import { mir_op_file_scope, mir_op_object_copy, mir_op_object_identity } from mir/model/instructions
-import { mir_array_mutate_unshift, mir_convert_boolean_to_string, mir_convert_float_to_string, mir_convert_integer_to_string, mir_puts_any_mode } from mir/model/operation_modes
+import { mir_array_mutate_unshift, mir_convert_boolean_to_string, mir_convert_float_to_string, mir_convert_integer_to_string, mir_puts_any_mode, mir_puts_integer_mode } from mir/model/operation_modes
 import { hash_action_copy, hash_action_delete, hash_action_fetch, hash_action_keys, hash_action_update, hash_action_values } from mir/model/hash_actions
 import { mir_adapter_runtime_fail, mir_adapter_sqrt, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
 import { mir_function_control, mir_function_scalar, mir_terminator_jump, mir_terminator_trap } from mir/model/control
@@ -92,7 +92,7 @@ def mir_instruction_effects(native_module: MirModule, instruction: MirInstructio
 		return mir_effect_failure()
 	end
 	if kind == mir_op_puts()
-		if instruction.payload == mir_puts_any_mode()
+		if instruction.payload == mir_puts_any_mode() || instruction.payload == mir_puts_integer_mode()
 			return mir_effect_allocation_io_failure()
 		end
 		return mir_effect_io_failure()

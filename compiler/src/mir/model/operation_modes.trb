@@ -52,6 +52,10 @@ def mir_puts_any_mode(): Integer
 	return 1
 end
 
+def mir_puts_integer_mode(): Integer
+	return 2
+end
+
 # compare
 
 def mir_string_compare_equal(): Integer

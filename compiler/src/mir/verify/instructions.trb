@@ -128,7 +128,7 @@ def mir_instruction_error(
 		return mir_array_instruction_error(flow, native_module, function, block, instruction_index, instruction)
 	end
 	if (instruction.kind >= mir_op_string_literal() && instruction.kind <= mir_op_puts()) || instruction.kind == mir_op_string_query() || instruction.kind == mir_op_string_sequence() || instruction.kind == mir_op_string_slice() || instruction.kind == mir_op_array_join() || instruction.kind == mir_op_string_trim() || (instruction.kind >= mir_op_string_split() && instruction.kind <= mir_op_string_case())
-		return mir_string_instruction_error(flow, native_module, function, block, instruction_index, instruction)
+		return mir_string_instruction_error(flow, native_module, block, instruction_index, instruction)
 	end
 	if instruction.kind == mir_op_direct_call()
 		return mir_call_error(flow, native_module, function, block, instruction_index, instruction, call_effects)

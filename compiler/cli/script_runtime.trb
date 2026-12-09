@@ -18,6 +18,8 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
 		return "void"
 	elsif name == "Nil"
 		return "null"
+	elsif name == "Range<Integer>"
+		return "[number, number, boolean]"
 	elsif name == "Bytes"
 		return "Uint8Array"
 	elsif name == callable_type([], "Void")

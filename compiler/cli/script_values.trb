@@ -1,6 +1,6 @@
 import { binary_not_equal } from frontend/types/operators
 import { hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
-import { mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none } from mir/model/instructions
+import { mir_op_range_field, mir_op_range_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none } from mir/model/instructions
 import { MirInstruction, MirModule } from mir/model/module
 import { mir_nil_test_not_equal } from mir/model/operation_modes
 import { mir_storage_type_name } from mir/model/types
@@ -30,7 +30,21 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 		none = "nil"
 	end
 	mut expression := ""
-	if kind == mir_op_nullable_none()
+	if kind == mir_op_range_new()
+		exclusive := (op.payload != 0).to_s()
+		if ruby
+			expression = "Range.new(" + a + ", " + b + ", " + exclusive + ")"
+		else
+			expression = "[" + a + ", " + b + ", " + exclusive + "]"
+		end
+	elsif kind == mir_op_range_field()
+		if ruby
+			fields := [".begin", ".end", ".exclude_end?"]
+			expression = a + fields[op.payload]
+		else
+			expression = a + "[" + integer_string(op.payload) + "]"
+		end
+	elsif kind == mir_op_nullable_none()
 		expression = none
 	elsif kind == mir_op_nullable_inject()
 		expression = "[" + a + "]"

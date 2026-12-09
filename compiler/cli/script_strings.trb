@@ -1,0 +1,164 @@
+import { MirInstruction } from mir/model/module
+import { mir_op_string_slice, mir_op_scalar_conversion, mir_op_string_query, mir_op_string_replace, mir_op_string_trim } from mir/model/instructions
+import { mir_convert_string_integer_status, mir_convert_string_to_integer, mir_string_query_contains, mir_string_query_first, mir_string_query_last, mir_string_query_prefix, mir_string_query_suffix, mir_string_trim_left, mir_string_trim_right } from mir/model/operation_modes
+import { source_operand } from source_operands
+
+def script_string_helper(mut helpers: Array<String>, source: String)
+	if !helpers.include?(source)
+		helpers.push(source)
+	end
+end
+
+def script_integer_parser(ruby: Boolean): String
+	if ruby
+		return [
+			"def parse_integer(text, status_only)",
+			"  unless text.ascii_only? && /\\A[+-]?[0-9]+\\z/.match?(text)",
+			"    return 1 if status_only",
+			"    raise ArgumentError, 'invalid Integer'",
+			"  end",
+			"  digits = text.sub(/\\A[+-]?0*/, '')",
+			"  if digits.length > 16 || (digits.length == 16 && digits > '9007199254740991')",
+			"    return 2 if status_only",
+			"    raise RangeError, 'Integer is outside the portable range'",
+			"  end",
+			"  return 0 if status_only",
+			"  text.start_with?('-') ? -digits.to_i : digits.to_i",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function parse_integer(text: string, statusOnly: boolean): number {",
+		"  if (!/^[+-]?[0-9]+$/.test(text)) {",
+		"    if (statusOnly) return 1;",
+		"    throw new Error('invalid Integer');",
+		"  }",
+		"  const value = Number(text);",
+		"  if (!Number.isSafeInteger(value)) {",
+		"    if (statusOnly) return 2;",
+		"    throw new RangeError('Integer is outside the portable range');",
+		"  }",
+		"  return statusOnly ? 0 : value;",
+		"}",
+	].join("\n")
+end
+
+def script_trim_expression(value: String, mode: Integer, ruby: Boolean, mut helpers: Array<String>): String
+	left := mode != mir_string_trim_right()
+	right := mode != mir_string_trim_left()
+	if ruby
+		# Invalid bytes stop a whitespace run. Measure only the two valid edges
+		# on a scrubbed view, then take the bytes from the original string.
+		script_string_helper(helpers, [
+				"def trim_text(text, left, right)",
+				"  view = text.valid_encoding? ? text : text.scrub",
+				"  start = left ? view[/\\A\\p{White_Space}+/u].to_s.bytesize : 0",
+				"  stop = right ? text.bytesize - view[/\\p{White_Space}+\\z/u].to_s.bytesize : text.bytesize",
+				"  text.byteslice(start, [stop - start, 0].max)",
+				"end",
+			].join("\n"))
+		return "trim_text(" + value + ", " + left.to_s() + ", " + right.to_s() + ")"
+	end
+	# Unicode White_Space includes NEL and excludes the BOM.
+	mut expression := value
+	if left
+		expression += ".replace(/^\\p{White_Space}+/u, '')"
+	end
+	if right
+		expression += ".replace(/\\p{White_Space}+$/u, '')"
+	end
+	return expression
+end
+
+def script_query_expression(value: String, pattern: String, mode: Integer, ruby: Boolean, mut helpers: Array<String>): String
+	if mode == mir_string_query_first() || mode == mir_string_query_last()
+		last := mode == mir_string_query_last()
+		if ruby
+			mut method := "index"
+			if last
+				method = "rindex"
+			end
+			return "(" + value + "." + method + "(" + pattern + ") || -1)"
+		end
+		script_string_helper(helpers, [
+				"function string_index(text: string, pattern: string, last: boolean): number {",
+				"  const offset = last ? text.lastIndexOf(pattern) : text.indexOf(pattern);",
+				"  return offset < 0 ? -1 : Array.from(text.slice(0, offset)).length;",
+				"}",
+			].join("\n"))
+		return "string_index(" + value + ", " + pattern + ", " + last.to_s() + ")"
+	end
+	mut method := ""
+	if mode == mir_string_query_prefix()
+		method = "startsWith"
+		if ruby
+			method = "start_with?"
+		end
+	elsif mode == mir_string_query_suffix()
+		method = "endsWith"
+		if ruby
+			method = "end_with?"
+		end
+	elsif mode == mir_string_query_contains()
+		method = "includes"
+		if ruby
+			method = "include?"
+		end
+	end
+	if method == ""
+		return ""
+	end
+	return "(" + value + "." + method + "(" + pattern + ") ? 0 : -1)"
+end
+
+def script_string_expression(op: MirInstruction, value: String, pattern: String, ruby: Boolean, mut helpers: Array<String>): String
+	if op.kind == mir_op_string_slice()
+		if ruby
+			script_string_helper(helpers, [
+					"def slice_text(text, bounds)",
+					"  start, finish = bounds.begin, bounds.end",
+					"  if start < 0 || finish < start || finish > text.length || (!bounds.exclude_end? && finish == text.length)",
+					"    raise IndexError, 'String slice range is out of bounds'",
+					"  end",
+					"  text[bounds]",
+					"end",
+				].join("\n"))
+		else
+			script_string_helper(helpers, [
+					"function slice_text(text: string, [start, end, exclusive]: [number, number, boolean]): string {",
+					"  const chars = Array.from(text);",
+					"  if (start < 0 || end < start || end > chars.length || (!exclusive && end === chars.length)) {",
+					"    throw new RangeError('String slice range is out of bounds');",
+					"  }",
+					"  return chars.slice(start, exclusive ? end : end + 1).join('');",
+					"}",
+				].join("\n"))
+		end
+		return "slice_text(" + value + ", " + pattern + ")"
+	elsif op.kind == mir_op_string_trim()
+		return script_trim_expression(value, op.payload, ruby, helpers)
+	elsif op.kind == mir_op_string_query()
+		return script_query_expression(value, pattern, op.payload, ruby, helpers)
+	elsif op.kind == mir_op_string_replace()
+		if ruby
+			script_string_helper(helpers, [
+					"def replace_literal(text, pattern, replacement)",
+					"  raise ArgumentError, 'String replacement pattern is empty' if pattern.empty?",
+					"  text.gsub(pattern) { replacement }",
+					"end",
+				].join("\n"))
+		else
+			script_string_helper(helpers, [
+					"function replace_literal(text: string, pattern: string, replacement: string): string {",
+					"  if (!pattern.length) throw new Error('String replacement pattern is empty');",
+					"  return text.split(pattern).join(replacement);",
+					"}",
+				].join("\n"))
+		end
+		return "replace_literal(" + value + ", " + pattern + ", " + source_operand(op.payload) + ")"
+	elsif op.kind == mir_op_scalar_conversion() && (op.payload == mir_convert_string_to_integer() || op.payload == mir_convert_string_integer_status())
+		script_string_helper(helpers, script_integer_parser(ruby))
+		return "parse_integer(" + value + ", " + (op.payload == mir_convert_string_integer_status()).to_s() + ")"
+	end
+	return ""
+end

@@ -1,4 +1,4 @@
-import { mir_convert_boolean_to_string, mir_convert_float_to_integer, mir_convert_float_to_string, mir_convert_integer_to_string, mir_convert_parsed_float, mir_convert_string_float_status, mir_convert_string_integer_status, mir_convert_string_to_float, mir_convert_string_to_integer, mir_nil_test_not_equal, mir_puts_any_mode, mir_puts_scalar_mode, mir_string_case_lower, mir_string_case_upper, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal, mir_string_query_contains, mir_string_query_first, mir_string_sequence_chars, mir_string_sequence_codepoints, mir_string_sequence_reverse, mir_string_trim_both, mir_string_trim_right } from mir/model/operation_modes
+import { mir_convert_boolean_to_string, mir_convert_float_to_integer, mir_convert_float_to_string, mir_convert_integer_to_string, mir_convert_parsed_float, mir_convert_string_float_status, mir_convert_string_integer_status, mir_convert_string_to_float, mir_convert_string_to_integer, mir_nil_test_not_equal, mir_puts_any_mode, mir_puts_integer_mode, mir_puts_scalar_mode, mir_string_case_lower, mir_string_case_upper, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal, mir_string_query_contains, mir_string_query_first, mir_string_sequence_chars, mir_string_sequence_codepoints, mir_string_sequence_reverse, mir_string_trim_both, mir_string_trim_right } from mir/model/operation_modes
 import { checked_category_value } from frontend/types/value_categories
 import { mir_type_boolean, mir_type_float, mir_type_integer, mir_type_string } from mir/model/type_ids
 import { mir_op_array_join, mir_op_nil_test, mir_op_nullable_extract, mir_op_puts, mir_op_scalar_conversion, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_query, mir_op_string_replace, mir_op_string_sequence, mir_op_string_size, mir_op_string_slice, mir_op_string_split, mir_op_string_trim, mir_op_union_extract, mir_op_union_inject, mir_op_union_test } from mir/model/instructions
@@ -9,7 +9,7 @@ import { mir_checked_nullable } from mir/lowering/nullable
 import { mir_union_operation } from mir/lowering/unions
 import { union_parts } from frontend/types/union_types
 import { CheckedValue, checked_mir_value, checked_value, mir_checked_value, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
-import { MirBlock, MirFunction, MirInstruction, MirModule } from mir/model/module
+import { MirBlock, MirInstruction, MirModule } from mir/model/module
 import { mir_control_active, mir_control_allocate, mir_control_branch, mir_control_enter, mir_control_jump, mir_control_prepare } from mir/build/control
 import { MirFlow, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_semantic_type_id, mir_semantic_type_name } from mir/model/types
@@ -155,8 +155,7 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		value = checked_mir_value(widened)
 	end
 	if locals.mir_value_rows[value].type_id == mir_type_integer()
-		converted := mir_checked_string_operation(state, locals, mir_op_scalar_conversion(), value, -1, mir_convert_integer_to_string(), "String", origin)
-		value = checked_mir_value(converted)
+		return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_integer_mode(), "Void", origin)
 	elsif locals.mir_value_rows[value].type_id == mir_type_float()
 		converted := mir_checked_string_operation(state, locals, mir_op_scalar_conversion(), value, -1, mir_convert_float_to_string(), "String", origin)
 		value = checked_mir_value(converted)
@@ -164,7 +163,52 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 	return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_scalar_mode(), "Void", origin)
 end
 
-def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, function: MirFunction, block: MirBlock, index: Integer, instruction: MirInstruction): String
+# Parsed Float payloads also require their matching status producer.
+def mir_scalar_conversion_types(mode: Integer, first: Integer, result: Integer): Boolean
+	if result == mir_type_string()
+		if first == mir_type_integer()
+			return mode == mir_convert_integer_to_string()
+		elsif first == mir_type_float()
+			return mode == mir_convert_float_to_string()
+		end
+		if first == mir_type_boolean() && mode == mir_convert_boolean_to_string()
+			return true
+		end
+		return false
+	elsif result == mir_type_integer()
+		if first == mir_type_string()
+			if mode == mir_convert_string_to_integer() || mode == mir_convert_string_integer_status() || mode == mir_convert_string_float_status()
+				return true
+			end
+			return false
+		end
+		if first == mir_type_float() && mode == mir_convert_float_to_integer()
+			return true
+		end
+		return false
+	end
+	if first == mir_type_string() && result == mir_type_float() && mode == mir_convert_string_to_float()
+		return true
+	end
+	return false
+end
+
+def mir_valid_puts_operand(native_module: MirModule, mode: Integer, first: Integer): Boolean
+	if mode == mir_puts_scalar_mode()
+		if first == mir_type_string() || first == mir_type_boolean()
+			return true
+		end
+		return false
+	elsif mode == mir_puts_integer_mode()
+		return first == mir_type_integer()
+	end
+	if mode == mir_puts_any_mode() && mir_semantic_type_name(native_module, first) == "Any"
+		return true
+	end
+	return false
+end
+
+def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, block: MirBlock, index: Integer, instruction: MirInstruction): String
 	if instruction.failure != -1
 		return "MIR String operation failure shape differs"
 	end
@@ -286,21 +330,14 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 				end
 				return "MIR Float payload requires its checked parse"
 			end
-			if first == mir_type_string() && ((instruction.payload == mir_convert_string_to_float() && result == mir_type_float()) || ((instruction.payload == mir_convert_string_integer_status() || instruction.payload == mir_convert_string_float_status()) && result == mir_type_integer()))
-				return ""
-			end
-			if result == mir_type_string() && ((instruction.payload == mir_convert_integer_to_string() && first == mir_type_integer()) || (instruction.payload == mir_convert_float_to_string() && first == mir_type_float()) || (instruction.payload == mir_convert_boolean_to_string() && first == mir_type_boolean()))
-				return ""
-			end
-			if result == mir_type_integer() && ((instruction.payload == mir_convert_string_to_integer() && first == mir_type_string()) || (instruction.payload == mir_convert_float_to_integer() && first == mir_type_float()))
+			if mir_scalar_conversion_types(instruction.payload, first, result)
 				return ""
 			end
 		end
-		if kind == mir_op_puts() && instruction.payload == mir_puts_scalar_mode() && instruction.result == -1 && (first == mir_type_string() || first == mir_type_boolean())
-			return ""
-		end
-		if kind == mir_op_puts() && instruction.payload == mir_puts_any_mode() && instruction.result == -1 && mir_semantic_type_name(native_module, first) == "Any"
-			return ""
+		if kind == mir_op_puts() && instruction.result == -1
+			if mir_valid_puts_operand(native_module, instruction.payload, first)
+				return ""
+			end
 		end
 	end
 	return "MIR String operation type or payload differs"

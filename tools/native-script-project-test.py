@@ -14,6 +14,16 @@ native = Path(sys.argv[1]).resolve()
 fixtures = Path(__file__).resolve().parents[1] / "fixtures/projects/test-positional-duplicate-names/app"
 reference = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 
+corpus = json.loads(Path(__file__).with_name("native-language-cases.json").read_text())
+by_id = {case["id"]: case for case in corpus["cases"]}
+string_cases = [by_id[name] for name in (
+    "string-trimming-unicode-white-space", "string-trimming-non-white-space",
+    "string-trimming-interior-and-nul", "string-trimming-invalid-bytes",
+    "string-query-unicode", "string-query-boundaries", "string-transform-replace-literal",
+    "string-slice-success", "string-slice-range-values", "string-slice-transfer",
+    "range-iteration", "range-max-endpoint", "builtin-number-i",
+)]
+
 
 def run(command, project, status=0, env=None):
     result = subprocess.run(command, cwd=project, text=True, capture_output=True,
@@ -168,6 +178,45 @@ end
         if runtime != "browser":
             for compiler in [native] + ([reference] if reference else []):
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
+        # Exercise the same inputs and expected output as the Native language corpus.
+        for case in string_cases:
+            main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
+            run([native, "build"], project)
+            expected = case["native"]["execute"]["stdout"]
+            if mode == "typescript" and case["id"] == "builtin-number-i":
+                # The first two successful inputs are "0" and "-0". The pinned
+                # TypeScript backend passes both Numbers directly to console.log.
+                zeros = "ok\n0\nok\n0\n"
+                assert expected.startswith(zeros)
+                expected = "ok\n0\nok\n-0\n" + expected[len(zeros):]
+            if runtime == "browser":
+                run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
+                actual = run(["node", "-e", smoke, js / "main.js"], project).stdout
+            else:
+                actual = run([runtime, entry], project).stdout
+            assert actual == expected, (runtime, case["id"], actual, expected)
+        main.write_text('def main()\n value := "-0".to_i()\n puts(value)\n puts(value.to_s())\nend\n')
+        run([native, "build"], project)
+        if runtime == "browser":
+            run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
+            shown = run(["node", "-e", smoke, js / "main.js"], project).stdout
+        else:
+            shown = run([runtime, entry], project).stdout
+        assert shown == ("0\n0\n" if runtime == "ruby" else "-0\n0\n"), (runtime, shown)
+        if runtime != "browser":
+            for expression, message in [
+                ('"words".replace_all("", "!")', "String replacement pattern is empty"),
+                ('"1\\n".to_i()', "invalid Integer"),
+                ('"9007199254740992".to_i()', "Integer is outside the portable range"),
+                ('"ab".slice(-1...1)', "String slice range is out of bounds"),
+                ('"ab".slice(2...1)', "String slice range is out of bounds"),
+                ('"ab".slice(1..2)', "String slice range is out of bounds"),
+            ]:
+                main.write_text("def main()\n puts(" + expression + ")\nend\n")
+                run([native, "build"], project)
+                failure = subprocess.run([runtime, entry], cwd=project, text=True, capture_output=True, timeout=30)
+                assert failure.returncode and message in failure.stderr, (expression, failure)
+
         original = entry.read_bytes()
         main.write_text("def main()\n puts(missing)\nend\n")
         failure = run([native, "build"], project, 1)
