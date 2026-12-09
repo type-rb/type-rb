@@ -52,8 +52,6 @@ def mir_puts_any_mode(): Integer
 	return 1
 end
 
-# The text operand is the portable rendering. The second operand retains the
-# original Integer for hosts with observable numeric console formatting.
 def mir_puts_integer_mode(): Integer
 	return 2
 end

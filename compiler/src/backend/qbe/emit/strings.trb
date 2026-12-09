@@ -1,4 +1,4 @@
-import { mir_convert_boolean_to_string, mir_convert_float_to_integer, mir_convert_float_to_string, mir_convert_parsed_float, mir_convert_string_float_status, mir_convert_string_integer_status, mir_convert_string_to_float, mir_convert_string_to_integer, mir_puts_any_mode, mir_string_compare_before, mir_string_compare_not_equal, mir_string_sequence_reverse } from mir/model/operation_modes
+import { mir_convert_boolean_to_string, mir_convert_float_to_integer, mir_convert_float_to_string, mir_convert_parsed_float, mir_convert_string_float_status, mir_convert_string_integer_status, mir_convert_string_to_float, mir_convert_string_to_integer, mir_puts_any_mode, mir_puts_integer_mode, mir_string_compare_before, mir_string_compare_not_equal, mir_string_sequence_reverse } from mir/model/operation_modes
 import { qbe_runtime_boolean_output_slot, qbe_runtime_float_string_slot, qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { mir_type_boolean } from mir/model/type_ids
 import { mir_op_array_join, mir_op_puts, mir_op_scalar_conversion, mir_op_string_case, mir_op_string_compare, mir_op_string_index, mir_op_string_literal, mir_op_string_query, mir_op_string_replace, mir_op_string_sequence, mir_op_string_size, mir_op_string_slice, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
@@ -39,15 +39,20 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 	first := operands[instruction.first]
 	if kind == mir_op_puts()
 		mut runtime := "$trbn_puts"
+		mut argument := first
 		if instruction.payload == mir_puts_any_mode()
 			runtime = "$trbn_puts_any"
 			output.runtime_flags[qbe_runtime_process_slot()] = 1
 			output.runtime_flags[qbe_runtime_float_string_slot()] = 1
+		elsif instruction.payload == mir_puts_integer_mode()
+			argument = emit_temporary(context)
+			qbe_output_line(output, "\t" + argument + " =l call $trbn_integer_to_string(l " + first + ")")
+			output.runtime_flags[qbe_runtime_process_slot()] = 1
 		elsif mir_operand_type(value_types, instruction.first) == mir_type_boolean()
 			runtime = "$trbn_puts_boolean"
 			output.runtime_flags[qbe_runtime_boolean_output_slot()] = 1
 		end
-		qbe_output_line(output, "\tcall " + runtime + "(l " + first + ")")
+		qbe_output_line(output, "\tcall " + runtime + "(l " + argument + ")")
 		return emitted_value("", "Void")
 	end
 	result := emit_temporary(context)

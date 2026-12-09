@@ -155,8 +155,7 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		value = checked_mir_value(widened)
 	end
 	if locals.mir_value_rows[value].type_id == mir_type_integer()
-		converted := mir_checked_string_operation(state, locals, mir_op_scalar_conversion(), value, -1, mir_convert_integer_to_string(), "String", origin)
-		return mir_checked_string_operation(state, locals, mir_op_puts(), checked_mir_value(converted), value, mir_puts_integer_mode(), "Void", origin)
+		return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_integer_mode(), "Void", origin)
 	elsif locals.mir_value_rows[value].type_id == mir_type_float()
 		converted := mir_checked_string_operation(state, locals, mir_op_scalar_conversion(), value, -1, mir_convert_float_to_string(), "String", origin)
 		value = checked_mir_value(converted)
@@ -172,13 +171,14 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 	first := mir_flow_type(flow, instruction.first)
 	second := mir_flow_type(flow, instruction.second)
 	kind := instruction.kind
+	payload := instruction.payload
 	# Replacement carries its third SSA operand in payload, like Array/Hash stores.
 	if kind >= mir_op_string_split() && kind <= mir_op_string_case()
 		if !mir_value_available(flow, block, index, instruction.first) || first != mir_type_string()
 			return "MIR String transform receiver is unavailable or not String"
 		end
 		if kind == mir_op_string_case()
-			if result != mir_type_string() || instruction.second != -1 || instruction.payload < mir_string_case_upper() || instruction.payload > mir_string_case_lower()
+			if result != mir_type_string() || instruction.second != -1 || payload < mir_string_case_upper() || payload > mir_string_case_lower()
 				return "MIR String case conversion shape differs"
 			end
 			return ""
@@ -187,10 +187,10 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 			return "MIR String transform pattern is unavailable or not String"
 		end
 		if kind == mir_op_string_split()
-			if mir_semantic_type_name(native_module, result) != "Array<String>" || instruction.payload != 0
+			if mir_semantic_type_name(native_module, result) != "Array<String>" || payload != 0
 				return "MIR String split result or payload differs"
 			end
-		elsif result != mir_type_string() || !mir_value_available(flow, block, index, instruction.payload) || mir_flow_type(flow, instruction.payload) != mir_type_string()
+		elsif result != mir_type_string() || !mir_value_available(flow, block, index, payload) || mir_flow_type(flow, payload) != mir_type_string()
 			return "MIR String replacement result or operand differs"
 		end
 		return ""
@@ -199,7 +199,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		if !mir_value_available(flow, block, index, instruction.first)
 			return "MIR String trim operand is undefined"
 		end
-		if first != mir_type_string() || result != mir_type_string() || instruction.second != -1 || instruction.payload < mir_string_trim_both() || instruction.payload > mir_string_trim_right()
+		if first != mir_type_string() || result != mir_type_string() || instruction.second != -1 || payload < mir_string_trim_both() || payload > mir_string_trim_right()
 			return "MIR String trim type or mode differs"
 		end
 		return ""
@@ -208,7 +208,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		if result != mir_type_string() || instruction.first != -1 || instruction.second != -1
 			return "MIR String literal shape differs"
 		end
-		if instruction.payload < 0 || instruction.payload >= native_module.literal_texts.size()
+		if payload < 0 || payload >= native_module.literal_texts.size()
 			return "MIR String literal index is invalid"
 		end
 		return ""
@@ -220,7 +220,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		if !mir_value_available(flow, block, index, instruction.second)
 			return "MIR Array join separator is undefined"
 		end
-		if mir_semantic_type_name(native_module, first) != "Array<String>" || second != mir_type_string() || result != mir_type_string() || instruction.payload != 0
+		if mir_semantic_type_name(native_module, first) != "Array<String>" || second != mir_type_string() || result != mir_type_string() || payload != 0
 			return "MIR Array join type or shape differs"
 		end
 		return ""
@@ -229,37 +229,25 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		if !mir_value_available(flow, block, index, instruction.second)
 			return "MIR String slice Range is undefined"
 		end
-		if first != mir_type_string() || result != mir_type_string() || mir_semantic_type_name(native_module, second) != "Range<Integer>" || instruction.payload != 0
+		if first != mir_type_string() || result != mir_type_string() || mir_semantic_type_name(native_module, second) != "Range<Integer>" || payload != 0
 			return "MIR String slice type or shape differs"
 		end
 		return ""
 	end
 	if kind == mir_op_string_sequence()
-		if first != mir_type_string() || instruction.second != -1 || instruction.payload < mir_string_sequence_codepoints() || instruction.payload > mir_string_sequence_reverse()
+		if first != mir_type_string() || instruction.second != -1 || payload < mir_string_sequence_codepoints() || payload > mir_string_sequence_reverse()
 			return "MIR String sequence operand or mode differs"
 		end
 		mut expected := "Array<Integer>"
-		if instruction.payload == mir_string_sequence_chars()
+		if payload == mir_string_sequence_chars()
 			expected = "Array<String>"
-		elsif instruction.payload == mir_string_sequence_reverse()
+		elsif payload == mir_string_sequence_reverse()
 			expected = "String"
 		end
 		if mir_semantic_type_name(native_module, result) != expected
 			return "MIR String sequence result type differs"
 		end
 		return ""
-	end
-	if kind == mir_op_puts() && instruction.payload == mir_puts_integer_mode()
-		if instruction.result == -1 && first == mir_type_string() && second == mir_type_integer() && mir_value_available(flow, block, index, instruction.second)
-			position := mir_flow_position(flow, instruction.first)
-			if position >= 0
-				conversion := native_module.instructions[position]
-				if conversion.kind == mir_op_scalar_conversion() && conversion.payload == mir_convert_integer_to_string() && conversion.first == instruction.second
-					return ""
-				end
-			end
-		end
-		return "MIR Integer output requires its formatted operand"
 	end
 	if kind == mir_op_string_concat() || kind == mir_op_string_compare() || kind == mir_op_string_index() || kind == mir_op_string_query()
 		if !mir_value_available(flow, block, index, instruction.second)
@@ -269,13 +257,13 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 			return "MIR String operand type differs"
 		end
 		# String search: first/last code-point search or prefix/suffix/contains predicates.
-		if kind == mir_op_string_query() && second == mir_type_string() && result == mir_type_integer() && instruction.payload >= mir_string_query_first() && instruction.payload <= mir_string_query_contains()
+		if kind == mir_op_string_query() && second == mir_type_string() && result == mir_type_integer() && payload >= mir_string_query_first() && payload <= mir_string_query_contains()
 			return ""
 		end
-		if kind == mir_op_string_compare() && second == mir_type_string() && result == mir_type_boolean() && instruction.payload >= mir_string_compare_equal() && instruction.payload <= mir_string_compare_before()
+		if kind == mir_op_string_compare() && second == mir_type_string() && result == mir_type_boolean() && payload >= mir_string_compare_equal() && payload <= mir_string_compare_before()
 			return ""
 		end
-		if instruction.payload == 0 && result == mir_type_string()
+		if payload == 0 && result == mir_type_string()
 			if (kind == mir_op_string_concat() && second == mir_type_string()) || (kind == mir_op_string_index() && second == mir_type_integer())
 				return ""
 			end
@@ -284,11 +272,11 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		if instruction.second != -1
 			return "MIR String unary shape differs"
 		end
-		if kind == mir_op_string_size() && instruction.payload == 0 && first == mir_type_string() && result == mir_type_integer()
+		if kind == mir_op_string_size() && payload == 0 && first == mir_type_string() && result == mir_type_integer()
 			return ""
 		end
 		if kind == mir_op_scalar_conversion()
-			if instruction.payload == mir_convert_parsed_float() && first == mir_type_integer() && result == mir_type_float()
+			if payload == mir_convert_parsed_float() && first == mir_type_integer() && result == mir_type_float()
 				position := mir_flow_position(flow, instruction.first)
 				if position >= 0
 					producer := native_module.instructions[position]
@@ -298,21 +286,24 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 				end
 				return "MIR Float payload requires its checked parse"
 			end
-			if first == mir_type_string() && ((instruction.payload == mir_convert_string_to_float() && result == mir_type_float()) || ((instruction.payload == mir_convert_string_integer_status() || instruction.payload == mir_convert_string_float_status()) && result == mir_type_integer()))
+			if first == mir_type_string() && ((payload == mir_convert_string_to_float() && result == mir_type_float()) || ((payload == mir_convert_string_integer_status() || payload == mir_convert_string_float_status()) && result == mir_type_integer()))
 				return ""
 			end
-			if result == mir_type_string() && ((instruction.payload == mir_convert_integer_to_string() && first == mir_type_integer()) || (instruction.payload == mir_convert_float_to_string() && first == mir_type_float()) || (instruction.payload == mir_convert_boolean_to_string() && first == mir_type_boolean()))
+			if result == mir_type_string() && ((payload == mir_convert_integer_to_string() && first == mir_type_integer()) || (payload == mir_convert_float_to_string() && first == mir_type_float()) || (payload == mir_convert_boolean_to_string() && first == mir_type_boolean()))
 				return ""
 			end
-			if result == mir_type_integer() && ((instruction.payload == mir_convert_string_to_integer() && first == mir_type_string()) || (instruction.payload == mir_convert_float_to_integer() && first == mir_type_float()))
+			if result == mir_type_integer() && ((payload == mir_convert_string_to_integer() && first == mir_type_string()) || (payload == mir_convert_float_to_integer() && first == mir_type_float()))
 				return ""
 			end
 		end
-		if kind == mir_op_puts() && instruction.payload == mir_puts_scalar_mode() && instruction.result == -1 && (first == mir_type_string() || first == mir_type_boolean())
-			return ""
-		end
-		if kind == mir_op_puts() && instruction.payload == mir_puts_any_mode() && instruction.result == -1 && mir_semantic_type_name(native_module, first) == "Any"
-			return ""
+		if kind == mir_op_puts() && instruction.result == -1
+			if payload == mir_puts_scalar_mode() && (first == mir_type_string() || first == mir_type_boolean())
+				return ""
+			elsif payload == mir_puts_integer_mode() && first == mir_type_integer()
+				return ""
+			elsif payload == mir_puts_any_mode() && mir_semantic_type_name(native_module, first) == "Any"
+				return ""
+			end
 		end
 	end
 	return "MIR String operation type or payload differs"
