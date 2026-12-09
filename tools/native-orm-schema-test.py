@@ -276,7 +276,7 @@ def check_model_rows(cli, reference, root, config, environment):
         expect_output(app, root, no_url, "Connection\ndatabase connection failed\n" * 3)
 
 
-def check_model_worker(cli, reference, root):
+def check_model_worker(cli, reference, root, go_submission=False):
     src = root / "src"
     (src / "config").mkdir(parents=True)
     (src / "models.trb").write_text("import { Model } from trb/orm\nclass Report < Model\nend\n")
@@ -305,13 +305,39 @@ end
 """)
     (src / "main.trb").write_text("""import { Report } from models
 import { PublishJob } from publish
+import { Database, DbResult } from trb/orm
+
+def create_report(): DbResult<Integer>
+    return Database.transaction() do |outer|
+        row := try Report.using(outer).create(status: "pending")
+        found := try outer.transaction() do |inner|
+            copy := try Report.using(inner).find(row.id)
+            if copy != nil
+                copy.id
+            else
+                0
+            end
+        end
+        found
+    end
+end
+
+def abort_report()
+    _value := Database.transaction() do |outer|
+        _row := try Report.using(outer).create(status: "abandoned")
+        empty: Array<Integer> := []
+        empty.first()
+    end catch |_error|
+        return
+    end
+end
 
 def main()
-    report := Report.create(status: "pending") catch |error|
+    id := create_report() catch |error|
         puts(error.message)
         return
     end
-    receipt := PublishJob.perform_later(report.id) catch |error|
+    receipt := PublishJob.perform_later(id) catch |error|
         puts(error.message)
         return
     end
@@ -323,7 +349,8 @@ end
                     "status": {"type": "String"}},
         "uniqueConstraints": {"primary:id": {"primary": True, "columns": ["id"]}}}}}
     (root / "lock.json").write_text(json.dumps(schema))
-    for mode, tool in [("trb", cli), ("go", reference)]:
+    submitters = [("go", cli)] if go_submission else [("trb", cli), ("go", reference)]
+    for mode, tool in submitters:
         if not tool:
             continue
         queue = root / (mode + "-queue.sqlite")
@@ -347,20 +374,41 @@ end
             assert connection.execute("SELECT state FROM trb_jobs WHERE id = ?", (job,)).fetchone() == ("ready",)
         with sqlite3.connect(data) as connection:
             assert connection.execute("SELECT id, status FROM reports").fetchall() == [(1, "pending")]
-        run([str(tool), "jobs", "start", "--once"], root, environment)
+        if go_submission:
+            # The production worker consumes the same persisted queue protocol.
+            config.pop("go")
+            config["mode"] = "trb"
+            (root / "worker.jsonc").write_text(json.dumps(config))
+            run([cli, "jobs", "start", "--once", "--config", str(root / "worker.jsonc")], root, environment)
+        else:
+            run([str(tool), "jobs", "start", "--once"], root, environment)
         with sqlite3.connect(data) as connection:
             assert connection.execute("SELECT id, status FROM reports").fetchall() == [(1, "ready")]
         with sqlite3.connect(queue) as connection:
             assert connection.execute("SELECT state FROM trb_jobs WHERE id = ?", (job,)).fetchone() is None
+        if go_submission:
+            run([cli, "build"], root, environment)
+            module = root / "build"
+            probe = Path(__file__).resolve().parent / "fixtures/go-sqlite/transaction_test.go"
+            shutil.copy(probe, module / "trb/application/transaction_test.go")
+            run(["go", "test", "-mod=readonly", "./trb/application"], module,
+                dict(environment, CGO_ENABLED="0", GOWORK="off"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--go-submission", action="store_true",
+                        help="submit from generated Go and consume with the Native worker")
     args = parser.parse_args()
     cli = str(args.native.resolve())
     reference = str(args.reference.resolve()) if args.reference else None
+    if args.go_submission:
+        with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
+            check_model_worker(cli, None, Path(directory), go_submission=True)
+        print("Generated Go report transactions, SQLite job submission and Native worker consumption passed")
+        return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
         root = Path(directory)
         src = root / "src"

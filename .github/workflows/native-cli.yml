@@ -344,6 +344,8 @@ jobs:
           python3 tools/native-worker-lifecycle-test.py --native bin/trbn --report "$RUNNER_TEMP/jobs-lifecycle.json"
       - name: Verify offline SQLite model builds and runtime CRUD
         run: python3 tools/native-orm-schema-test.py --native bin/trbn
+      - name: Verify Go report submission and Native worker consumption
+        run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Retain SQLite Jobs lifecycle and archive observations
         if: always()
         uses: actions/upload-artifact@v6

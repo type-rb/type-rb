@@ -1,10 +1,11 @@
 import { describe, expect, test } from trb/std/test
-import { adjust, count_updates, sum } from totals
+import { adjust, count_updates, Report, report_title, sum } from totals
 
 describe("Numbers") do
 	test("same name") do
 		expect(sum(19, 23)).to_equal(42)
 		expect(adjust(40)).to_equal(43)
 		expect(count_updates(40)).to_equal(42)
+		expect(report_title(Report.new(title: "April"))).to_equal("April")
 	end
 end
