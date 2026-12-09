@@ -38,7 +38,7 @@ def script_integer_parser(ruby: Boolean): String
 		"    if (statusOnly) return 2;",
 		"    throw new RangeError('Integer is outside the portable range');",
 		"  }",
-		"  return statusOnly || value === 0 ? 0 : value;",
+		"  return statusOnly ? 0 : value;",
 		"}",
 	].join("\n")
 end
