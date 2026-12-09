@@ -173,23 +173,41 @@ def mir_scalar_conversion_types(mode: Integer, first: Integer, result: Integer):
 		elsif first == mir_type_float()
 			return mode == mir_convert_float_to_string()
 		end
-		return first == mir_type_boolean() && mode == mir_convert_boolean_to_string()
+		if first == mir_type_boolean() && mode == mir_convert_boolean_to_string()
+			return true
+		end
+		return false
 	elsif result == mir_type_integer()
 		if first == mir_type_string()
-			return mode == mir_convert_string_to_integer() || mode == mir_convert_string_integer_status() || mode == mir_convert_string_float_status()
+			if mode == mir_convert_string_to_integer() || mode == mir_convert_string_integer_status() || mode == mir_convert_string_float_status()
+				return true
+			end
+			return false
 		end
-		return first == mir_type_float() && mode == mir_convert_float_to_integer()
+		if first == mir_type_float() && mode == mir_convert_float_to_integer()
+			return true
+		end
+		return false
 	end
-	return first == mir_type_string() && result == mir_type_float() && mode == mir_convert_string_to_float()
+	if first == mir_type_string() && result == mir_type_float() && mode == mir_convert_string_to_float()
+		return true
+	end
+	return false
 end
 
 def mir_valid_puts_operand(native_module: MirModule, mode: Integer, first: Integer): Boolean
 	if mode == mir_puts_scalar_mode()
-		return first == mir_type_string() || first == mir_type_boolean()
+		if first == mir_type_string() || first == mir_type_boolean()
+			return true
+		end
+		return false
 	elsif mode == mir_puts_integer_mode()
 		return first == mir_type_integer()
 	end
-	return mode == mir_puts_any_mode() && mir_semantic_type_name(native_module, first) == "Any"
+	if mode == mir_puts_any_mode() && mir_semantic_type_name(native_module, first) == "Any"
+		return true
+	end
+	return false
 end
 
 def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, block: MirBlock, index: Integer, instruction: MirInstruction): String
