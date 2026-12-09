@@ -20,7 +20,8 @@ string_cases = [by_id[name] for name in (
     "string-trimming-unicode-white-space", "string-trimming-non-white-space",
     "string-trimming-interior-and-nul", "string-trimming-invalid-bytes",
     "string-query-unicode", "string-query-boundaries", "string-transform-replace-literal",
-    "builtin-number-i",
+    "string-slice-success", "string-slice-range-values", "string-slice-transfer",
+    "range-iteration", "range-max-endpoint", "builtin-number-i",
 )]
 
 
@@ -207,6 +208,9 @@ end
                 ('"words".replace_all("", "!")', "String replacement pattern is empty"),
                 ('"1\\n".to_i()', "invalid Integer"),
                 ('"9007199254740992".to_i()', "Integer is outside the portable range"),
+                ('"ab".slice(-1...1)', "String slice range is out of bounds"),
+                ('"ab".slice(2...1)', "String slice range is out of bounds"),
+                ('"ab".slice(1..2)', "String slice range is out of bounds"),
             ]:
                 main.write_text("def main()\n puts(" + expression + ")\nend\n")
                 run([native, "build"], project)

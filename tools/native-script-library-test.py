@@ -65,6 +65,19 @@ end
 def title!(): String
  return "stock"
 end
+def lookup(term: String?, fallback: String): String
+ return fallback if term == nil
+ return term
+end
+def discount(value: Integer?): Integer?
+ return value
+end
+def flag(value: Boolean?): Boolean?
+ return value
+end
+def inventory(values: Array<Integer>?): Array<Integer>?
+ return values
+end
 """)
     dist = project / "dist"
     assert run([native, "check"], project).stdout == "ok\n"
@@ -79,6 +92,20 @@ end
             'console.log(quote(40), available(1), title());\n',
             'require_relative "single"\nputs [quote(40), available?(1), title!].join(" ")\n',
             "42 true stock\n")
+
+    consume(project, mode, "use_nullable", """import { lookup, discount, flag, inventory } from "./single.ts";
+const values = [1, 2];
+const selected: number[] | null = inventory(values);
+const checked: boolean | null = flag(false);
+console.log(lookup(null, "all"), lookup("", "all") === "", lookup("sku", "all"));
+console.log(discount(null) === null, discount(0) === 0, discount(42) === 42);
+console.log(checked === false, flag(null) === null, selected === values, inventory(null) === null);
+""", '''require_relative "single"
+values = [1, 2]
+puts [lookup(nil, "all"), lookup("", "all") == "", lookup("sku", "all")].join(" ")
+puts [discount(nil).nil?, discount(0) == 0, discount(42) == 42].join(" ")
+puts [flag(false) == false, flag(nil).nil?, inventory(values).equal?(values), inventory(nil).nil?].join(" ")
+''', "all true sku\ntrue true true\ntrue true true true\n")
 
     totals = src / "totals.trb"
     totals.write_text("""import { quote as unit_quote } from prices/unit
@@ -155,7 +182,7 @@ puts [{unit_quote}(40), {retail_quote}(38), report([10,28])].join(" ")
         ("record Price\n cents: Integer\nend\n", "Price"),
         ("def identity<T>(value: T): T\n return value\nend\n", "identity"),
         ("def priced(count: Integer = 2): Integer\n return count\nend\n", "priced"),
-        ("def value(x: Integer?): Integer?\n return x\nend\n", "value"),
+        ("def value(x: Array<Integer?>): Array<Integer?>\n return x\nend\n", "value"),
     ]:
         invalid = src / "unsupported.trb"
         invalid.write_text(authored)

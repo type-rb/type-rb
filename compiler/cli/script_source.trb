@@ -424,7 +424,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		end
 	end
 	if library
-		lines.push(script_bind_exports(ruby, roots, names))
+		lines.push(script_bind_exports(m, ruby, roots, names))
 		return lines.join("\n") + "\n"
 	end
 	call := "function" + integer_string(entry) + "()"

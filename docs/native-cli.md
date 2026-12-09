@@ -217,7 +217,8 @@ It supports Integer arithmetic, Boolean control flow, String output, and
 arrays, String- or Integer-keyed hashes, records, plain classes, nullable
 values and enum payloads. Ruby and TypeScript output support Unicode whitespace
 trimming, literal replacement, prefix/suffix/substring tests, and code-point
-offsets from `String#index` and `rindex`. Both outputs also support strict
+offsets from `String#index` and `rindex`. Integer ranges support iteration and
+inclusive or exclusive Unicode code-point slices. Both outputs also support strict
 decimal `to_i` and `try_to_i` within the portable Integer range.
 
 A Ruby or TypeScript project can also contain only library functions. For
@@ -238,7 +239,10 @@ the generated entry and uses a tree build.
 
 The host-facing functions accept fixed positional parameters and use
 `Integer`, `String`, `Boolean`, arrays of those values, or a `Void`
-return. Ruby retains callable suffixes such as `available?`. TypeScript
+return. A nullable parameter or result around a supported scalar or array
+uses Ruby `nil` or TypeScript `null` for absence. Present values, including
+`false`, zero and an empty string, pass through as ordinary host values.
+Ruby retains callable suffixes such as `available?`. TypeScript
 encodes that name as `$trb$question$617661696c61626c653f` and uses
 `$trb$bang$` for the corresponding bang suffix. Library-only builds report
 unsupported public declarations with their source locations. Project assets,

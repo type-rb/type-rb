@@ -1,5 +1,5 @@
 import { MirInstruction } from mir/model/module
-import { mir_op_scalar_conversion, mir_op_string_query, mir_op_string_replace, mir_op_string_trim } from mir/model/instructions
+import { mir_op_string_slice, mir_op_scalar_conversion, mir_op_string_query, mir_op_string_replace, mir_op_string_trim } from mir/model/instructions
 import { mir_convert_string_integer_status, mir_convert_string_to_integer, mir_string_query_contains, mir_string_query_first, mir_string_query_last, mir_string_query_prefix, mir_string_query_suffix, mir_string_trim_left, mir_string_trim_right } from mir/model/operation_modes
 import { source_operand } from source_operands
 
@@ -112,7 +112,30 @@ def script_query_expression(value: String, pattern: String, mode: Integer, ruby:
 end
 
 def script_string_expression(op: MirInstruction, value: String, pattern: String, ruby: Boolean, mut helpers: Array<String>): String
-	if op.kind == mir_op_string_trim()
+	if op.kind == mir_op_string_slice()
+		if ruby
+			script_string_helper(helpers, [
+					"def slice_text(text, bounds)",
+					"  start, finish = bounds.begin, bounds.end",
+					"  if start < 0 || finish < start || finish > text.length || (!bounds.exclude_end? && finish == text.length)",
+					"    raise IndexError, 'String slice range is out of bounds'",
+					"  end",
+					"  text[bounds]",
+					"end",
+				].join("\n"))
+		else
+			script_string_helper(helpers, [
+					"function slice_text(text: string, [start, end, exclusive]: [number, number, boolean]): string {",
+					"  const chars = Array.from(text);",
+					"  if (start < 0 || end < start || end > chars.length || (!exclusive && end === chars.length)) {",
+					"    throw new RangeError('String slice range is out of bounds');",
+					"  }",
+					"  return chars.slice(start, exclusive ? end : end + 1).join('');",
+					"}",
+				].join("\n"))
+		end
+		return "slice_text(" + value + ", " + pattern + ")"
+	elsif op.kind == mir_op_string_trim()
 		return script_trim_expression(value, op.payload, ruby, helpers)
 	elsif op.kind == mir_op_string_query()
 		return script_query_expression(value, pattern, op.payload, ruby, helpers)

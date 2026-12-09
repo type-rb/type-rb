@@ -1,9 +1,10 @@
 import { compiler_source_slice } from frontend/syntax/lexer
 import { mir_signature_ordinary } from mir/model/call_kinds
-import { MirSignature } from mir/model/module
-import { mir_element_type, mir_storage_type_name } from mir/model/types
+import { MirModule, MirSignature } from mir/model/module
+import { mir_element_type, mir_nullable_element, mir_storage_type_name } from mir/model/types
 import { mir_test_value_id } from mir/model/test_contract
 import { package_checksum } from project/package_checksum
+import { script_type } from script_runtime
 import { source_output_error } from source_operands
 import { CompilerState } from state/state
 import { compiler_string_bytes } from support/compiler_bytes
@@ -95,13 +96,29 @@ def script_check_library_declarations(mut state: CompilerState, source: Integer)
 	return true
 end
 
-def script_export_type(state: CompilerState, name: String): Boolean
+def script_plain_export_type(m: MirModule, name: String): Boolean
 	if name == "String" || name == "Integer" || name == "Boolean" || name == "Void"
 		return true
 	end
-	m := state.scalar_mir
 	element := mir_element_type(m, mir_test_value_id(m, name))
-	return element > 0 && script_export_type(state, mir_storage_type_name(m, element))
+	return element > 0 && script_plain_export_type(m, mir_storage_type_name(m, element))
+end
+
+def script_optional_payload(m: MirModule, name: String): String
+	element := mir_nullable_element(m, mir_test_value_id(m, name))
+	if element > 0
+		return mir_storage_type_name(m, element)
+	end
+	return ""
+end
+
+def script_export_type(state: CompilerState, name: String): Boolean
+	m := state.scalar_mir
+	payload := script_optional_payload(m, name)
+	if payload != ""
+		return payload != "Void" && script_plain_export_type(m, payload)
+	end
+	return script_plain_export_type(m, name)
 end
 
 def script_export_signature(state: CompilerState, sig: MirSignature): Boolean
@@ -145,12 +162,66 @@ def script_export_name(state: CompilerState, sig: MirSignature, ruby: Boolean): 
 	return name
 end
 
-def script_bind_exports(ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
+# Internally a present optional occupies a one-element tuple. Only the host
+# entry wraps arguments and unwraps the result, preserving array references.
+def script_optional_wrapper(m: MirModule, sig: MirSignature, ruby: Boolean): String
+	mut parameters: Array<String> := []
+	mut arguments: Array<String> := []
+	return_optional := script_optional_payload(m, sig.result_type) != ""
+	mut needed := return_optional
+	sig.parameter_types.each.with_index do |name, index|
+		arg := "p" + integer_string(index)
+		mut parameter := arg
+		mut value := arg
+		payload := script_optional_payload(m, name)
+		mut type_name := name
+		mut suffix := ""
+		if payload != ""
+			needed = true
+			type_name = payload
+			suffix = " | null"
+			value = arg + " === null ? null : [" + arg + "]"
+			if ruby
+				value = arg + ".nil? ? nil : [" + arg + "]"
+			end
+		end
+		if !ruby
+			mut layouts: Array<Integer> := []
+			parameter += ": " + script_type(m, type_name, layouts) + suffix
+		end
+		parameters.push(parameter)
+		arguments.push(value)
+	end
+	if !needed
+		return ""
+	end
+	id := integer_string(sig.id)
+	signature := "export" + id + "(" + parameters.join(", ") + ")"
+	call := "function" + id + "(" + arguments.join(", ") + ")"
+	if ruby
+		if return_optional
+			return "def " + signature + "\nvalue = " + call + "\nvalue.nil? ? nil : value[0]\nend"
+		end
+		return "def " + signature + "\n" + call + "\nend"
+	end
+	if return_optional
+		return "function " + signature + " {\nconst value = " + call + ";\nreturn value === null ? null : value[0];\n}"
+	end
+	return "function " + signature + " {\nreturn " + call + ";\n}"
+end
+
+def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
+	mut wrappers: Array<String> := []
 	mut bindings: Array<String> := []
 	mut values: Array<String> := []
 	roots.each.with_index do |root, index|
 		name := names[index]
-		function := "function" + integer_string(root)
+		mut function := "function" + integer_string(root)
+		wrapper := script_optional_wrapper(m, m.signatures[root], ruby)
+		if wrapper != ""
+			wrappers.push(wrapper)
+			function = "export" + integer_string(root)
+		end
 		if ruby
 			bindings.push("define_method(:" + name + ", __trb_library.method(:" + function + ").to_proc)")
 			bindings.push("private :" + name)
@@ -162,7 +233,9 @@ def script_bind_exports(ruby: Boolean, roots: Array<Integer>, names: Array<Strin
 		end
 	end
 	if ruby
-		return "end\nend\n" + bindings.join("\n")
+		wrappers.push("end\nend\n" + bindings.join("\n"))
+	else
+		wrappers.push("return [" + values.join(", ") + "] as const;\n})();\n" + bindings.join("\n"))
 	end
-	return "return [" + values.join(", ") + "] as const;\n})();\n" + bindings.join("\n")
+	return wrappers.join("\n")
 end
