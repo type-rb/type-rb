@@ -463,6 +463,20 @@ TypeScript/Bun. It creates fresh databases, runs this request test, checks the
 pending row and queued Job, runs one worker, and checks the ready row and empty
 queue.
 
+### Submit from Native-generated Go
+
+The Native compiler can run the example's request tests directly with its
+original Go-mode configuration and `src/main.trb`. Start with fresh
+databases and run `trb test src/report_api_test.trb`. The test runner
+dispatches requests in-process. POST persists the pending report and
+queues `GenerateReportJob`. GET returns the stored record.
+
+Point a Native-mode worker project containing the same job at the same
+`DATABASE_URL` and `JOBS_DATABASE_URL`. Run
+`trb jobs start --once --queue reports` in that project. The worker
+changes the status to `ready` and removes the completed job. The
+listening server and worker command in this configuration run in Native mode.
+
 ## Switch source backends
 
 All files under `src/` and `db/` stay unchanged. Select one target in

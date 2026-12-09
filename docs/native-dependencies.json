@@ -7,7 +7,7 @@
       "status": "current",
       "scope": "Application runtime",
       "role": "Allocation, scoped file I/O, ambient directory operations, process entry and capture, clocks, entropy and dynamic loading. Native-managed values, resource ownership and GC remain TypeRB implementations.",
-      "configuration": "Darwin: libSystem. Linux: libc, libm and target-specific system linkage. File/Dir use target-qualified LP64 constants and layouts; fstat/stat/lstat/readdir resolve the header-selected symbols, including Darwin amd64 INODE64. No separate filesystem library or runtime library-directory override. Supplied by the target system; no universal library version is claimed. Time services also use getenv, bounded stdio ranges and platform errno access resolved from the process C runtime. Managed deadline scopes use clock_gettime(CLOCK_MONOTONIC) with header-qualified LP64 timespec layout and the existing libc setjmp/longjmp boundary; no timer library is added. Process uses explicit POSIX spawn actions, pipes, polling and waitpid; captured text is decoded by the managed Bytes API. The Native CLI uses flock on the output directory, link for temporary backups and rename when publishing Ruby and TypeScript module files on Darwin and Linux.",
+      "configuration": "Darwin: libSystem. Linux: libc, libm and target-specific system linkage. File/Dir use target-qualified LP64 constants and layouts; fstat/stat/lstat/readdir resolve the header-selected symbols, including Darwin amd64 INODE64. No separate filesystem library or runtime library-directory override. Supplied by the target system; no universal library version is claimed. Time services also use getenv, bounded stdio ranges and platform errno access resolved from the process C runtime. Managed deadline scopes use clock_gettime(CLOCK_MONOTONIC) with header-qualified LP64 timespec layout and the existing libc setjmp/longjmp boundary; no timer library is added. Process uses explicit POSIX spawn actions, pipes, polling and waitpid; captured text is decoded by the managed Bytes API. The Native CLI uses flock on the output directory, link for temporary backups and rename when publishing Ruby and TypeScript module files on Darwin and Linux. Generated Go uses the Go standard library for wall-clock time and bounded cryptographic entropy.",
       "evidence": [
         "docs/architecture.md",
         "compiler/src/backend/qbe/runtime/entropy.trb",
@@ -26,7 +26,9 @@
         "compiler/src/backend/qbe/runtime/deadlines.trb",
         "tools/native-web-deadline-test.py",
         "compiler/src/backend/qbe/runtime/process.trb",
-        "tools/native-process-test.py"
+        "tools/native-process-test.py",
+        "compiler/cli/go_system.trb",
+        "tools/fixtures/go-sqlite/transaction_test.go"
       ],
       "next": "Record actual executable imports and deployment baseline for each release target. Keep four-host filesystem ABI qualification separate from the current Darwin/Linux arm64 ordinary CLI semantics; complete release-host qualification is still required.",
       "requiredBy": [
@@ -47,7 +49,7 @@
       "status": "current",
       "scope": "Runtime data",
       "role": "Local and named time zones use configured or system TZif data; TypeRB owns source selection and ZIP/TZif decoding.",
-      "configuration": "TZ and ZONEINFO follow the pinned reference on Darwin/Linux. Local initializes once; configured directories or stored ZIP entries precede system locations. Whole TZif reads are bounded at 10 MiB; selected ZIP ranges are bounded by file size. No decompression dependency or embedded tzdata artifact is introduced. Data version follows the configured source or installed OS.",
+      "configuration": "TZ and ZONEINFO follow the pinned reference on Darwin/Linux. Local initializes once; configured directories or stored ZIP entries precede system locations. Whole TZif reads are bounded at 10 MiB; selected ZIP ranges are bounded by file size. No decompression dependency or embedded tzdata artifact is introduced. Data version follows the configured source or installed OS. Generated Go supplies environment values and bounded file reads to the same TypeRB zone decoder.",
       "evidence": [
         "compiler/packages/internal/time_zones.trb",
         "compiler/src/backend/qbe/runtime/time_host.trb",
@@ -55,7 +57,9 @@
         "tools/native-time-services.json",
         "tools/native-time-service-test.py",
         "tools/native-time-host-test.py",
-        ".github/workflows/native-cli.yml"
+        ".github/workflows/native-cli.yml",
+        "compiler/cli/go_system.trb",
+        "tools/fixtures/go-sqlite/transaction_test.go"
       ],
       "next": "Record data source/version in distributable images and qualify embedded tzdata under the artifact initiative. Initial service scenarios and four-host adapter ABI evidence do not establish complete timezone or release parity.",
       "requiredBy": [
@@ -435,7 +439,7 @@
       "status": "current",
       "scope": "Application runtime",
       "role": "Storage engine for SQLite Jobs enqueue, claim, lease, acknowledgement and queue administration and for schema-derived ORM filtering, ordering, pagination, counts, aggregates, primary-key lookups, inserts, updates, deletes and scoped transactions.",
-      "configuration": "SQLite 3.53.2 public-domain amalgamation, selectively linked as libsqlite3.a with embedded identity. Archives are built for Darwin and Linux on arm64 and amd64. Worker execution is exercised on the two ordinary arm64 CLI hosts. Generated Go modules that use SQLite queries also use SQLite 3.53.2 through modernc.org/sqlite/lib v1.53.0 and modernc.org/libc v1.73.4. Go links these modules into the application with CGO_ENABLED=0. The compiler emits their versions and Go checksums with the generated source.",
+      "configuration": "SQLite 3.53.2 public-domain amalgamation, selectively linked as libsqlite3.a with embedded identity. Archives are built for Darwin and Linux on arm64 and amd64. Worker execution is exercised on the two ordinary arm64 CLI hosts. Generated Go modules that use SQLite queries, scoped transactions or job submission also use SQLite 3.53.2 through modernc.org/sqlite/lib v1.53.0 and modernc.org/libc v1.73.4. Go links these modules into the application with CGO_ENABLED=0. The compiler emits their versions and Go checksums with the generated source.",
       "evidence": [
         "docs/decisions/0086-production-web-application-path.md",
         "https://www.sqlite.org/cintro.html",
@@ -446,9 +450,11 @@
         "vendor/type-rb/official/packages/trb/orm/trbpackage.json",
         "compiler/cli/go_module.trb",
         "compiler/cli/go_sqlite.trb",
-        "tools/native-go-sqlite-test.py"
+        "tools/native-go-sqlite-test.py",
+        "compiler/cli/go_sqlite_scopes.trb",
+        "tools/fixtures/go-sqlite/transaction_test.go"
       ],
-      "next": "Qualify immutable release artifacts and the remaining ORM query and Jobs behavior. Extend generated Go coverage to scoped transactions and Jobs operations.",
+      "next": "Qualify immutable release artifacts and remaining ORM and Jobs behavior. Generated Go can submit jobs to a Native worker. Worker execution from Go output remains open.",
       "requiredBy": [
         "package.jobs",
         "cli.jobs",

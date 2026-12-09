@@ -167,7 +167,7 @@ suite("Native Go application debugging", () => {
 		const second = file("second_test.trb");
 		const totals = file("totals.trb");
 		const breakpoints = [lineBreakpoint(first, 5), lineBreakpoint(second, 6), lineBreakpoint(totals, 13),
-			lineBreakpoint(totals, 37), lineBreakpoint(totals, 41)];
+			lineBreakpoint(totals, 37), lineBreakpoint(totals, 41), lineBreakpoint(totals, 54)];
 		let active;
 		let stopped;
 		const tracker = vscode.debug.registerDebugAdapterTrackerFactory("typerb", {
@@ -191,6 +191,7 @@ suite("Native Go application debugging", () => {
 				[37, { round: "0", before: "40", after: "41", total: "41" }],
 				[37, { round: "1", before: "41", after: "42", total: "42" }],
 				[41, { round: "2", total: "42", before: null, after: null }],
+				[54, { saved_title: '"April"' }],
 			]) {
 				const currentThread = stopped;
 				stopped = undefined;

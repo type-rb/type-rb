@@ -201,8 +201,12 @@ directory with `go build -mod=readonly ./trb`. The first Go compilation
 needs the pinned modules in the Go module cache or access to a module proxy.
 The application can build with `CGO_ENABLED=0`. Callers that maintain their
 own `go.mod` can add the pinned requirements with
-`go get modernc.org/sqlite@v1.53.0 modernc.org/libc@v1.73.4`. Scoped transactions, Jobs
-execution and listening HTTP servers remain outside this Go output subset.
+`go get modernc.org/sqlite@v1.53.0 modernc.org/libc@v1.73.4`.
+
+Generated Go can use `Database.transaction`, nested savepoints and
+`Model.using(tx)`. A callback failure rolls back its changes. A Go process
+can also enqueue a SQLite job with `perform_later`. Use a Native worker
+configured for the same queue database to process it.
 
 Unsupported operations report a source diagnostic before the Go tool is launched.
 
@@ -242,11 +246,12 @@ file-based route, decode a percent-encoded path parameter, bind typed path
 and body fields, and return a JSON response. For example, a POST can parse
 `{"ms":2.25}` and return the same JSON with status 202. The dispatcher also
 handles HEAD, unsupported methods and handler failures.
-The complete report still reaches the network host's `start` call in
-`trb/internal/web_server`. Without the listening entry, the report route
-tests reach `trb/internal/time_host.clock` through the job configuration.
-A lookup route reads the persisted report and returns 200, 404 for a missing row,
-or 400 for an invalid ID.
+The tutorial's Go tests dispatch requests in-process. POST creates a pending
+report in a transaction, queues its job and returns 202. GET reads the
+persisted report and returns 200, 404 for a missing row, or 400 for an
+invalid ID. One Native worker changes the report to `ready` and removes
+the job from the queue. Building the listening application still reaches
+the network host's `start` call in `trb/internal/web_server`.
 Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.

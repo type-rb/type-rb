@@ -41,3 +41,15 @@ def count_updates(base: Integer): Integer
 	puts(total)
 	return total
 end
+
+record Report
+	title: String
+end
+
+def report_title(report: Report?): String
+	if report == nil
+		return "missing"
+	end
+	saved_title := report.title
+	return saved_title
+end

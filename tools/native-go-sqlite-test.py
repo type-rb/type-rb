@@ -176,6 +176,10 @@ func TestLookup(t *testing.T) {
     assert "checksum differs" in run(root, env, NATIVE, "build", success=False).stderr
     assert (manifest.read_bytes(), source.read_bytes(), sums.read_bytes()) == original
 
+    # Keep the listening application entry in the project. A route test starts
+    # at its generated runner and reaches the database through dispatch.
+    (root / "src/main.trb").write_text(
+        'import trb/web\ndef main()\n Web.serve(Web::ServerConfig.new(host: "127.0.0.1", port: 3000))\nend\n')
     selected = ("test", "--reporter", "json", "src/lookup_test.trb")
     tests_ok(run(root, env, NATIVE, *selected))
     debug = root / "debug-tests"
