@@ -39,20 +39,18 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 	first := operands[instruction.first]
 	if kind == mir_op_puts()
 		mut runtime := "$trbn_puts"
-		mut argument := first
 		if instruction.payload == mir_puts_any_mode()
 			runtime = "$trbn_puts_any"
 			output.runtime_flags[qbe_runtime_process_slot()] = 1
 			output.runtime_flags[qbe_runtime_float_string_slot()] = 1
 		elsif instruction.payload == mir_puts_integer_mode()
-			argument = emit_temporary(context)
-			qbe_output_line(output, "\t" + argument + " =l call $trbn_integer_to_string(l " + first + ")")
+			runtime = "$trbn_puts_integer"
 			output.runtime_flags[qbe_runtime_process_slot()] = 1
 		elsif mir_operand_type(value_types, instruction.first) == mir_type_boolean()
 			runtime = "$trbn_puts_boolean"
 			output.runtime_flags[qbe_runtime_boolean_output_slot()] = 1
 		end
-		qbe_output_line(output, "\tcall " + runtime + "(l " + argument + ")")
+		qbe_output_line(output, "\tcall " + runtime + "(l " + first + ")")
 		return emitted_value("", "Void")
 	end
 	result := emit_temporary(context)

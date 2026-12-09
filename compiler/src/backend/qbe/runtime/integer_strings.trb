@@ -44,6 +44,7 @@ end
 def emit_integer_to_string_runtime(mut output: QbeOutput, fragments: Array<Array<Integer>>)
 	emit_integer_string_tables(output)
 	emit_integer_string_formatter(output, false)
+	qbe_output_line(output, "function $trbn_puts_integer(l %value) {\n@start\n %text =l call $trbn_integer_to_string(l %value)\n call $trbn_puts(l %text)\n ret\n}\n")
 	fragments.each do |sites|
 		if sites.size() > 0
 			emit_integer_string_formatter(output, true)

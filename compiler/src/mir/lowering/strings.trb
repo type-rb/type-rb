@@ -9,7 +9,7 @@ import { mir_checked_nullable } from mir/lowering/nullable
 import { mir_union_operation } from mir/lowering/unions
 import { union_parts } from frontend/types/union_types
 import { CheckedValue, checked_mir_value, checked_value, mir_checked_value, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
-import { MirBlock, MirFunction, MirInstruction, MirModule } from mir/model/module
+import { MirBlock, MirInstruction, MirModule } from mir/model/module
 import { mir_control_active, mir_control_allocate, mir_control_branch, mir_control_enter, mir_control_jump, mir_control_prepare } from mir/build/control
 import { MirFlow, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_semantic_type_id, mir_semantic_type_name } from mir/model/types
@@ -94,16 +94,14 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		return checked_value("Void", checked_category_value(), 9007199254740991, 0)
 	end
 	mut value := arguments[0]
-	type_name := mir_semantic_type_name(state.scalar_mir, locals.mir_value_rows[value].type_id)
+	mut type_name := mir_semantic_type_name(state.scalar_mir, locals.mir_value_rows[value].type_id)
 	if type_name == "Bytes" || type_name == "StringBuilder"
 		boxed := mir_union_operation(state, locals, mir_op_union_inject(), mir_checked_value(type_name, value, origin, 0), type_name, "Any", origin)
-		return mir_checked_puts(state, locals, [checked_mir_value(boxed)], origin)
+		type_name = "Any"
+		value = checked_mir_value(boxed)
 	end
 	if type_name == "Nil"
 		return mir_puts_nil(state, locals, origin)
-	end
-	if type_name == "Any"
-		return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_any_mode(), "Void", origin)
 	end
 	element := nullable_element(type_name)
 	if element != ""
@@ -154,16 +152,20 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		widened := mir_literal_widen(state, locals, mir_checked_value(type_name, value, origin, 0), origin)
 		value = checked_mir_value(widened)
 	end
-	if locals.mir_value_rows[value].type_id == mir_type_integer()
-		return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_integer_mode(), "Void", origin)
-	elsif locals.mir_value_rows[value].type_id == mir_type_float()
+	type_id := locals.mir_value_rows[value].type_id
+	mut mode := mir_puts_scalar_mode()
+	if type_name == "Any"
+		mode = mir_puts_any_mode()
+	elsif type_id == mir_type_integer()
+		mode = mir_puts_integer_mode()
+	elsif type_id == mir_type_float()
 		converted := mir_checked_string_operation(state, locals, mir_op_scalar_conversion(), value, -1, mir_convert_float_to_string(), "String", origin)
 		value = checked_mir_value(converted)
 	end
-	return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_scalar_mode(), "Void", origin)
+	return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mode, "Void", origin)
 end
 
-def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, function: MirFunction, block: MirBlock, index: Integer, instruction: MirInstruction): String
+def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, block: MirBlock, index: Integer, instruction: MirInstruction, first_available: Boolean, second_available: Boolean): String
 	if instruction.failure != -1
 		return "MIR String operation failure shape differs"
 	end
@@ -174,7 +176,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 	payload := instruction.payload
 	# Replacement carries its third SSA operand in payload, like Array/Hash stores.
 	if kind >= mir_op_string_split() && kind <= mir_op_string_case()
-		if !mir_value_available(flow, block, index, instruction.first) || first != mir_type_string()
+		if !first_available || first != mir_type_string()
 			return "MIR String transform receiver is unavailable or not String"
 		end
 		if kind == mir_op_string_case()
@@ -183,7 +185,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 			end
 			return ""
 		end
-		if !mir_value_available(flow, block, index, instruction.second) || second != mir_type_string()
+		if !second_available || second != mir_type_string()
 			return "MIR String transform pattern is unavailable or not String"
 		end
 		if kind == mir_op_string_split()
@@ -196,7 +198,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		return ""
 	end
 	if kind == mir_op_string_trim()
-		if !mir_value_available(flow, block, index, instruction.first)
+		if !first_available
 			return "MIR String trim operand is undefined"
 		end
 		if first != mir_type_string() || result != mir_type_string() || instruction.second != -1 || payload < mir_string_trim_both() || payload > mir_string_trim_right()
@@ -213,11 +215,11 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		end
 		return ""
 	end
-	if !mir_value_available(flow, block, index, instruction.first)
+	if !first_available
 		return "MIR String operand is undefined"
 	end
 	if kind == mir_op_array_join()
-		if !mir_value_available(flow, block, index, instruction.second)
+		if !second_available
 			return "MIR Array join separator is undefined"
 		end
 		if mir_semantic_type_name(native_module, first) != "Array<String>" || second != mir_type_string() || result != mir_type_string() || payload != 0
@@ -226,7 +228,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		return ""
 	end
 	if kind == mir_op_string_slice()
-		if !mir_value_available(flow, block, index, instruction.second)
+		if !second_available
 			return "MIR String slice Range is undefined"
 		end
 		if first != mir_type_string() || result != mir_type_string() || mir_semantic_type_name(native_module, second) != "Range<Integer>" || payload != 0
@@ -250,7 +252,7 @@ def mir_string_instruction_error(flow: MirFlow, native_module: MirModule, functi
 		return ""
 	end
 	if kind == mir_op_string_concat() || kind == mir_op_string_compare() || kind == mir_op_string_index() || kind == mir_op_string_query()
-		if !mir_value_available(flow, block, index, instruction.second)
+		if !second_available
 			return "MIR String operand is undefined"
 		end
 		if first != mir_type_string()
