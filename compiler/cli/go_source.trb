@@ -1,3 +1,6 @@
+import { sqlite_kind } from mir/model/sqlite_contract
+import { process_kind } from mir/model/process_contract
+import { go_sqlite_call } from go_sqlite
 import { go_builder_call } from go_builder
 import { builder_kind } from mir/model/string_builder_contract
 import { go_float_binary, go_float_conversion, go_float_display, go_float_literal } from go_floats
@@ -137,7 +140,21 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			arguments := source_operands(native_module, call.argument_start + 1, call.argument_count - 1)
 			expression = values[0] + ".method" + integer_string(sig.id) + "(" + arguments.join(", ") + ")"
 		elsif sig.kind == mir_signature_standard()
-			if builder_kind(sig.adapter) >= 0
+			sqlite := sqlite_kind(sig.adapter)
+			if sqlite == 1 || sqlite == 2
+				expression = go_sqlite_call(sqlite, values, support)
+			elsif process_kind(sig.adapter) == 1
+				go_require(support.imports, "os")
+				go_require(support.helpers, [
+						"func typeRBLookupEnv(key string, out *[]string) bool {",
+						"    if len(*out) != 1 { return false }",
+						"    value, found := os.LookupEnv(key)",
+						"    if found { (*out)[0] = value }",
+						"    return found",
+						"}",
+					].join("\n"))
+				expression = "typeRBLookupEnv(" + values.join(", ") + ")"
+			elsif builder_kind(sig.adapter) >= 0
 				expression = go_builder_call(builder_kind(sig.adapter), values, support)
 			elsif sig.adapter == mir_adapter_runtime_fail()
 				return "panic(" + values[0] + ")"
@@ -356,16 +373,21 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	return lines.join("\n")
 end
 
-def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean): String
+record GoSourceBundle
+	source: String
+	sqlite: Boolean
+end
+
+def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean): GoSourceBundle
 	return go_source_bundle(state, debug, compiled_tests, false, {}, [""])
 end
 
-def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean, library: Boolean, authored: Hash<String, Boolean>, mut entry_name: Array<String>): String
+def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean, library: Boolean, authored: Hash<String, Boolean>, mut entry_name: Array<String>): GoSourceBundle
 	native_module := state.scalar_mir
 	error := mir_program_error(native_module)
 	if error != ""
 		diagnostic(state, "TRBN4004", 1, error)
-		return ""
+		return GoSourceBundle.new(source: "", sqlite: false)
 	end
 	mut entry := -1
 	if native_module.program.size() > 0
@@ -373,7 +395,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	end
 	if !library && (entry < 0 || mir_function_index(native_module, entry) < 0)
 		diagnostic(state, "TRBN4004", 1, "Go source output requires a main function")
-		return ""
+		return GoSourceBundle.new(source: "", sqlite: false)
 	end
 	mut support := GoSourceSupport.new(imports: ["fmt"], helpers: [], record_names: go_export_records(state, authored))
 	mut output: Array<String> := []
@@ -413,7 +435,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	if native_module.globals.size() > 0
 		output.push(go_source_globals(state, layouts, library && entry < 0))
 		if has_diagnostic(state)
-			return ""
+			return GoSourceBundle.new(source: "", sqlite: false)
 		end
 	end
 	output.push(go_data_runtime(native_module))
@@ -474,7 +496,9 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	support.imports.each do |path|
 		# Expressions in authored functions can have debug locals named strings or unicode.
 		mut import_name := ""
-		if path == "strings"
+		if path == "modernc.org/sqlite/lib"
+			import_name = "sqlite3 "
+		elsif path == "strings"
 			import_name = "typeRBStrings "
 		elsif path == "math"
 			import_name = "typeRBMath "
@@ -485,5 +509,6 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 		end
 		header.push("import " + import_name + "\"" + path + "\"")
 	end
-	return header.join("\n") + "\n" + support.helpers.join("\n") + "\n" + output.join("\n") + "\n"
+	source := header.join("\n") + "\n" + support.helpers.join("\n") + "\n" + output.join("\n") + "\n"
+	return GoSourceBundle.new(source: source, sqlite: support.imports.include?("modernc.org/sqlite/lib"))
 end

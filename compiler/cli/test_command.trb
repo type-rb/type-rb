@@ -1,3 +1,4 @@
+import { go_module_text } from go_module
 import { cli_execute_script } from script_command
 import { emit_script_source } from script_source
 import { emit_go_source } from go_source
@@ -164,7 +165,7 @@ def cli_test_command(arguments: Array<String>): Integer
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
 		end
-		module_text := "module " + package_json_quote(config.go_config.module_name) + "\n\ngo " + config.go_config.version + "\n"
+		module_text := go_module_text(config.go_config.module_name, config.go_config.version, contents.sqlite)
 		status := cli_execute_go(contents, module_text, destination, options.debug, [])
 		if status == 0 && options.compile
 			puts("test executable -> " + destination)
