@@ -1,7 +1,7 @@
 import { mir_callable_id } from mir/lowering/callables
 import { MirModule } from mir/model/module
 import { mir_object_id } from mir/model/objects
-import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
+import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_union_id, mir_semantic_type_name, mir_storage_type_name } from mir/model/types
 import { mir_test_value_id } from mir/model/test_contract
 import { integer_string } from support/literals
 
@@ -71,6 +71,23 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 			return "*" + item
 		end
 		return ""
+	end
+	# The ORM's omitted argument sentinel is a nominal record. These internal
+	# unions have distinct Go dynamic types for every alternative.
+	union := mir_union_id(native_module, id)
+	if union >= 0 && !public_api
+		mut has_record := false
+		native_module.unions[union].alternatives.each do |alternative|
+			t := mir_semantic_type_name(native_module, alternative)
+			if mir_record_id(native_module, alternative) >= 0
+				has_record = true
+			elsif t != "Integer" && t != "String" && t != "Float" && t != "Boolean" && t != "Bytes" && t != "Nil"
+				return ""
+			end
+		end
+		if has_record
+			return "any"
+		end
 	end
 	key := mir_hash_key_type(native_module, id)
 	if key > 0

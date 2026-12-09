@@ -1,13 +1,14 @@
+import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_changes } from script_publish
+import { go_module_text, go_sqlite_checksums } from go_module
 import { cli_script_command } from script_command
-import { cli_go_project } from go_project
-import { emit_go_source } from go_source
+import { cli_go_project, go_stage_checksums } from go_project
+import { emit_go_source, GoSourceBundle } from go_source
 import { cli_lsp_command } from lsp/server
 import { cli_test_command } from test_command
 import { cli_jobs_command } from jobs_command
 import { cli_format_command } from format_command
 import { cli_package_command, cli_package_install, cli_package_remove_tree, cli_package_save } from packages
 import { project_packages_lock } from project/packages
-import { package_json_quote } from project/package_json
 import { cli_diagnostic } from diagnostics
 import { CompilerState, has_diagnostic } from state/state
 import { resolve } from frontend/checking/program/resolution
@@ -19,7 +20,7 @@ import { compiler_main as core_main, compiler_file_exists, compiler_read_source,
 import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_project_config, project_config_declared_mode, project_default_go_version } from project/config
 import { path_directory, path_basename, path_join, path_normalize, string_ends_with, string_starts_with, string_without_suffix } from support/path
-import { native_cli_env, native_cli_cwd, native_cli_program, native_cli_tty, native_cli_write, native_cli_mkdir, native_cli_remove, native_cli_temp, native_cli_tempdir, native_cli_execute, native_cli_signals, native_cli_package_signals, native_cli_interrupt, native_cli_target, native_cli_emit, native_cli_tempfile, native_cli_rename, native_cli_save, native_cli_chmod } from host
+import { native_cli_env, native_cli_cwd, native_cli_program, native_cli_tty, native_cli_write, native_cli_mkdir, native_cli_remove, native_cli_temp, native_cli_execute, native_cli_signals, native_cli_package_signals, native_cli_interrupt, native_cli_target, native_cli_emit, native_cli_tempfile, native_cli_rename, native_cli_save, native_cli_chmod } from host
 import { repl_run } from repl/session
 
 # The entry adapters preserve the internal bootstrap protocol without exposing
@@ -52,7 +53,7 @@ def cli_compile_state(mut state: CompilerState, path: String, mode: String, file
 		if mode == "emit-go"
 			output := emit_go_source(state, false, false)
 			if !has_diagnostic(state)
-				native_cli_write(output, 1)
+				native_cli_write(output.source, 1)
 				return 0
 			end
 		elsif mode == "emit-qbe"
@@ -637,38 +638,21 @@ def cli_load_compile_source(path: String): CompilerState
 	return load_configured_project(source, path)
 end
 
-# Publish into the generated Go subtree and leave other build outputs in place.
-# Stage beside the target so a first build can publish the whole module at once.
-def cli_publish_go_sources(directory: String, module_text: String, contents: String): Integer
-	if !cli_create_directory(directory)
-		return cli_error("cannot create output directory")
+# Publish the standalone module and its optional dependency checksums together.
+def cli_publish_go_sources(directory: String, module_text: String, contents: GoSourceBundle): Integer
+	lock := script_lock_output(directory)
+	if lock < 0
+		return cli_error("cannot lock source output directory " + directory)
 	end
-	stage := native_cli_tempdir(path_join(directory, ".go-source"))
-	if stage == ""
-		return cli_error("cannot stage Go output")
+	mut artifacts := [ScriptArtifact.new(path: "trb/go.mod", text: module_text), ScriptArtifact.new(path: "trb/main.go", text: contents.source)]
+	mut error := ""
+	if contents.sqlite
+		error = go_stage_checksums(directory, "trb/go.sum", artifacts)
 	end
-	module_path := path_join(stage, "go.mod")
-	main_path := path_join(stage, "main.go")
-	if native_cli_save(module_path, module_text, 0) != 0 || native_cli_save(main_path, contents, 0) != 0
-		cli_package_remove_tree(stage)
-		return cli_error("cannot stage Go output")
+	if error == ""
+		error = script_stage_changes(directory, artifacts, [])
 	end
-	output := path_join(directory, "trb")
-	if native_cli_rename(stage, output) == 0
-		return 0
-	end
-	# Go source in this module has no imports from its own package path. Each
-	# file therefore stays usable during replacement on a repeated build.
-	status := native_cli_rename(module_path, path_join(output, "go.mod"))
-	mut result := status
-	if status == 0
-		result = native_cli_rename(main_path, path_join(output, "main.go"))
-	end
-	cli_package_remove_tree(stage)
-	if result != 0
-		return cli_error("cannot publish Go output")
-	end
-	return 0
+	return script_finish_output(directory, lock, error)
 end
 
 # Compile the checked Go output before starting the application. Running the
@@ -685,7 +669,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 	if !has_diagnostic(state)
 		check(state)
 	end
-	mut contents := ""
+	mut contents := GoSourceBundle.new(source: "", sqlite: false)
 	if !has_diagnostic(state)
 		contents = emit_go_source(state, options.debug[0] == 1, false)
 	end
@@ -693,7 +677,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 		native_cli_write(cli_diagnostic(state, source, 0) + "\n", 2)
 		return 1
 	end
-	module_text := "module " + package_json_quote(go_module) + "\n\ngo " + go_version + "\n"
+	module_text := go_module_text(go_module, go_version, contents.sqlite)
 	if command == "build" && options.compile[0] == 0
 		if options.output[0] != ""
 			return cli_error("--outfile requires --compile")
@@ -713,7 +697,7 @@ end
 
 # An empty destination runs the temporary executable. Otherwise build beside the
 # destination so failures and interruptions preserve its previous contents.
-def cli_execute_go(contents: String, module_text: String, output: String, debug: Boolean, arguments: Array<String>): Integer
+def cli_execute_go(contents: GoSourceBundle, module_text: String, output: String, debug: Boolean, arguments: Array<String>): Integer
 	go := cli_find_program(native_cli_cwd(), "go")
 	if go == ""
 		return cli_error("Go executable was not found on PATH")
@@ -725,7 +709,7 @@ def cli_execute_go(contents: String, module_text: String, output: String, debug:
 	end
 	module_path := path_join(workspace, "go.mod")
 	code_path := path_join(workspace, "main.go")
-	if native_cli_save(module_path, module_text, 0) != 0 || native_cli_save(code_path, contents, 0) != 0
+	if native_cli_save(module_path, module_text, 0) != 0 || native_cli_save(code_path, contents.source, 0) != 0 || (contents.sqlite && native_cli_save(path_join(workspace, "go.sum"), go_sqlite_checksums(), 0) != 0)
 		cli_package_remove_tree(workspace)
 		return cli_error("cannot write the temporary Go module")
 	end
@@ -742,6 +726,9 @@ def cli_execute_go(contents: String, module_text: String, output: String, debug:
 		end
 	end
 	mut build := [go, "-C", workspace, "build"]
+	if contents.sqlite
+		build.push("-mod=readonly")
+	end
 	if debug
 		build.push("-gcflags=all=-N -l")
 	end

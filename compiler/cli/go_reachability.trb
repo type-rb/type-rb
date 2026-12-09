@@ -27,7 +27,8 @@ def go_source_functions(state: CompilerState, entry: Integer, all_globals: Boole
 	mut functions: Hash<Integer, Integer> := {}
 	m.functions.each.with_index do |function, index|
 		functions[function.id] = index
-		if sparse_integer_at(state.standard_modules, function.source_id) == standard_source_unowned()
+		# Schema-generated helpers enter through the model operations that call them.
+		if sparse_integer_at(state.standard_modules, function.source_id) == standard_source_unowned() && !state.module_graph.orm_model_modules.include?(function.source_id)
 			go_select_function(function.id, plan.selected, pending)
 		end
 	end
