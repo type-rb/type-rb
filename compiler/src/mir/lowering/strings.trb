@@ -94,14 +94,16 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		return checked_value("Void", checked_category_value(), 9007199254740991, 0)
 	end
 	mut value := arguments[0]
-	mut type_name := mir_semantic_type_name(state.scalar_mir, locals.mir_value_rows[value].type_id)
+	type_name := mir_semantic_type_name(state.scalar_mir, locals.mir_value_rows[value].type_id)
 	if type_name == "Bytes" || type_name == "StringBuilder"
 		boxed := mir_union_operation(state, locals, mir_op_union_inject(), mir_checked_value(type_name, value, origin, 0), type_name, "Any", origin)
-		type_name = "Any"
-		value = checked_mir_value(boxed)
+		return mir_checked_puts(state, locals, [checked_mir_value(boxed)], origin)
 	end
 	if type_name == "Nil"
 		return mir_puts_nil(state, locals, origin)
+	end
+	if type_name == "Any"
+		return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_any_mode(), "Void", origin)
 	end
 	element := nullable_element(type_name)
 	if element != ""
@@ -152,17 +154,13 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		widened := mir_literal_widen(state, locals, mir_checked_value(type_name, value, origin, 0), origin)
 		value = checked_mir_value(widened)
 	end
-	type_id := locals.mir_value_rows[value].type_id
-	mut mode := mir_puts_scalar_mode()
-	if type_name == "Any"
-		mode = mir_puts_any_mode()
-	elsif type_id == mir_type_integer()
-		mode = mir_puts_integer_mode()
-	elsif type_id == mir_type_float()
+	if locals.mir_value_rows[value].type_id == mir_type_integer()
+		return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_integer_mode(), "Void", origin)
+	elsif locals.mir_value_rows[value].type_id == mir_type_float()
 		converted := mir_checked_string_operation(state, locals, mir_op_scalar_conversion(), value, -1, mir_convert_float_to_string(), "String", origin)
 		value = checked_mir_value(converted)
 	end
-	return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mode, "Void", origin)
+	return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_scalar_mode(), "Void", origin)
 end
 
 # Parsed Float payloads also require their matching status producer.
