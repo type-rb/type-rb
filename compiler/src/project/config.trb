@@ -60,7 +60,7 @@ record ProjectConfig
 end
 
 def project_default_go_version(): String
-	return "1.27.4"
+	return "1.27.5"
 end
 
 def parse_project_go_config(
