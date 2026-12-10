@@ -18,7 +18,6 @@ import { CompilerState } from state/state
 
 def emit_mir_scalar_instruction(
 		state: CompilerState,
-		function_index: Integer,
 		index: Integer,
 		operands: Array<String>,
 		types: Array<String>,
@@ -29,6 +28,39 @@ def emit_mir_scalar_instruction(
 		safe: Boolean,
 	): QbeValue
 	instruction := state.scalar_mir.instructions[index]
+	position := mir_numeric_position(plan, index)
+	if position < 0 && !safe && instruction.kind == mir_op_scalar_binary() && instruction.failure >= 0
+		operator_id := instruction.payload
+		if operator_id == binary_remainder() || operator_id == binary_multiply() || operator_id == mir_scalar_inline_multiply()
+			literal := mir_adjacent_integer_literal(state.scalar_mir, block_start, index, instruction.second)
+			if literal > 0
+				if operator_id == binary_remainder()
+					operand := emit_temporary(context)
+					qbe_output_line(output, "\t" + operand + " =l rem " + operands[instruction.first] + ", " + integer_string(literal))
+					return emitted_value(operand, types[instruction.result])
+				end
+				if literal < 67108864
+					operand := emit_temporary(context)
+					emit_guarded_integer_multiply(context, output, operand, operands[instruction.first], integer_string(literal))
+					return emitted_value(operand, types[instruction.result])
+				end
+			end
+		end
+	end
+	return emit_mir_planned_scalar_instruction(state, instruction, operands, types, plan, position, context, output, safe)
+end
+
+def emit_mir_planned_scalar_instruction(
+		state: CompilerState,
+		instruction: MirInstruction,
+		operands: Array<String>,
+		types: Array<String>,
+		plan: MirNumericPlan,
+		position: Integer,
+		mut context: QbeEmitContext,
+		mut output: QbeOutput,
+		safe: Boolean,
+	): QbeValue
 	if instruction.kind == mir_op_deadline_checkpoint()
 		qbe_output_line(output, "\tcall $trbn_deadline_checkpoint()")
 		return emitted_value("", "Void")
@@ -40,7 +72,6 @@ def emit_mir_scalar_instruction(
 	mut divisor := 0
 	mut reciprocal := 0
 	mut shift := 0
-	position := mir_numeric_position(plan, index)
 	if position >= 0
 		selection := plan.operations[position]
 		mode = selection.mode
@@ -75,17 +106,7 @@ def emit_mir_scalar_instruction(
 				operator_id = binary_add()
 			end
 			mut operand := ""
-			mut literal := -1
-			if mode == mir_numeric_default_mode() && !safe && instruction.failure >= 0 && (operator_id == binary_multiply() || operator_id == binary_remainder())
-				literal = mir_adjacent_integer_literal(state.scalar_mir, block_start, index, right_id)
-			end
-			if literal > 0 && operator_id == binary_remainder()
-				operand = emit_temporary(context)
-				qbe_output_line(output, "\t" + operand + " =l rem " + operands[left_id] + ", " + integer_string(literal))
-			elsif literal > 0 && literal < 67108864
-				operand = emit_temporary(context)
-				emit_guarded_integer_multiply(context, output, operand, operands[left_id], integer_string(literal))
-			elsif mode == mir_numeric_reciprocal_remainder_mode()
+			if mode == mir_numeric_reciprocal_remainder_mode()
 				operand = emit_constant_integer_remainder(context, output, operands[left_id], divisor, reciprocal, shift)
 			elsif mode == mir_numeric_power_remainder_mode() || mode == mir_numeric_nonnegative_power_remainder_mode()
 				operand = emit_power_integer_remainder(context, output, operands[left_id], divisor, mode == mir_numeric_nonnegative_power_remainder_mode())
@@ -197,7 +218,7 @@ def emit_scalar_mir_body(
 		if instruction.kind == mir_op_object_field() || instruction.kind == mir_op_object_store()
 			result = emit_mir_object_instruction(state, value_types, instruction, operands, context, output)
 		else
-			result = emit_mir_scalar_instruction(state, function_index, index, operands, types, plan, block.instruction_start, context, output, safe)
+			result = emit_mir_scalar_instruction(state, index, operands, types, plan, block.instruction_start, context, output, safe)
 		end
 		if instruction.result >= 0
 			operands[instruction.result] = result.operand

@@ -328,10 +328,10 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 					end
 					value = emit_scalar_mir(state, call_plan.function_id, arguments, argument_types, call_plan, context, output, true)
 				else
-					value = emit_mir_scalar_instruction(state, function_index, index, operands, types, numeric, block.instruction_start, context, output, false)
+					value = emit_mir_scalar_instruction(state, index, operands, types, numeric, block.instruction_start, context, output, false)
 				end
 			else
-				value = emit_mir_scalar_instruction(state, function_index, index, operands, types, numeric, block.instruction_start, context, output, false)
+				value = emit_mir_scalar_instruction(state, index, operands, types, numeric, block.instruction_start, context, output, false)
 			end
 			if cache != ""
 				qbe_output_line(output, "\t" + cache + " =" + qbe_type(types[instruction.result]) + " copy " + value.operand)

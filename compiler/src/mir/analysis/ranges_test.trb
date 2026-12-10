@@ -2,7 +2,7 @@ import { check, emit_qbe } from compiler
 import { intrinsic_mir_erase } from testing/mir/intrinsics
 import { lex } from frontend/syntax/lexer
 import { MirInstruction, MirModule, mir_function_index, mir_instruction_with_payload } from mir/model/module
-import { mir_scalar_literal } from mir/analysis/ranges
+import { mir_adjacent_integer_literal, mir_scalar_literal } from mir/analysis/ranges
 import { mir_numeric_plans_equal } from mir/analysis/numeric
 import { mir_function_with_guard, optimize_verified_mir } from mir/passes/optimize
 import { verify_mir } from mir/verify/module
@@ -45,6 +45,17 @@ describe("MIR scalar Integer guards") do
 			expect(mir_scalar_literal(invalid[index]) == -1).to_be_true()
 			index += 1
 		end
+	end
+
+	test("reads only the adjacent literal defining the right operand in the same block") do
+		state := scalar_guard_state("(left % 37) * 1.0")
+		function := state.scalar_mir.functions[mir_function_index(state.scalar_mir, 0)]
+		block := state.scalar_mir.blocks[function.block_start]
+		index := block.instruction_start + 1
+		remainder := state.scalar_mir.instructions[index]
+		expect(mir_adjacent_integer_literal(state.scalar_mir, block.instruction_start, index, remainder.second)).to_equal(37)
+		expect(mir_adjacent_integer_literal(state.scalar_mir, block.instruction_start, index, remainder.first)).to_equal(-1)
+		expect(mir_adjacent_integer_literal(state.scalar_mir, index, index, remainder.second)).to_equal(-1)
 	end
 
 	test("rejects malformed Integer spellings independently of guard admission") do
