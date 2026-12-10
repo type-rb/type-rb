@@ -2,22 +2,56 @@ import { mir_op_deadline_checkpoint } from mir/model/instructions
 import { emit_mir_roots } from backend/qbe/emit/roots
 import { mir_numeric_default_mode, mir_numeric_nonnegative_power_division_mode, mir_numeric_nonnegative_power_remainder_mode, mir_numeric_power_division_mode, mir_numeric_power_remainder_mode, mir_numeric_reciprocal_remainder_mode, mir_numeric_remainder_test_mode } from mir/model/numeric_modes
 import { mir_scalar_inline_add, mir_scalar_inline_multiply } from mir/model/scalar_operators
-import { binary_add, binary_divide, binary_multiply, binary_not_equal, unary_negate, unary_not } from frontend/types/operators
+import { binary_add, binary_divide, binary_multiply, binary_not_equal, binary_remainder, unary_negate, unary_not } from frontend/types/operators
 import { mir_op_direct_call, mir_op_object_field, mir_op_object_store, mir_op_scalar_binary, mir_op_scalar_literal, mir_op_scalar_unary } from mir/model/instructions
 import { emit_mir_object_instruction } from backend/qbe/emit/objects
 import { emit_mir_call } from backend/qbe/emit/calls
 import { mir_storage_type_name } from mir/model/types
 import { integer_string, number_without_underscores } from support/literals
 import { MirInstruction, MirNumericPlan, mir_block_index, mir_function_index } from mir/model/module
+import { mir_adjacent_integer_literal } from mir/analysis/ranges
 import { mir_numeric_position } from mir/analysis/numeric
 import { QbeEmitContext, QbeValue, emit_address, emit_label, emit_temporary, emitted_value, qbe_type } from backend/qbe/context
-import { emit_checked_integer_operation, emit_constant_integer_remainder, emit_power_integer_division, emit_power_integer_remainder, lower_binary_operand } from backend/qbe/emit/numeric
+import { emit_checked_integer_operation, emit_constant_integer_remainder, emit_guarded_integer_multiply, emit_power_integer_division, emit_power_integer_remainder, lower_binary_operand } from backend/qbe/emit/numeric
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
 
 def emit_mir_scalar_instruction(
 		state: CompilerState,
-		function_index: Integer,
+		index: Integer,
+		operands: Array<String>,
+		types: Array<String>,
+		plan: MirNumericPlan,
+		block_start: Integer,
+		mut context: QbeEmitContext,
+		mut output: QbeOutput,
+		safe: Boolean,
+	): QbeValue
+	instruction := state.scalar_mir.instructions[index]
+	position := mir_numeric_position(plan, index)
+	if position < 0 && !safe && instruction.kind == mir_op_scalar_binary() && instruction.failure >= 0
+		operator_id := instruction.payload
+		if operator_id == binary_remainder() || operator_id == binary_multiply() || operator_id == mir_scalar_inline_multiply()
+			literal := mir_adjacent_integer_literal(state.scalar_mir, block_start, index, instruction.second)
+			if literal > 0
+				if operator_id == binary_remainder()
+					operand := emit_temporary(context)
+					qbe_output_line(output, "\t" + operand + " =l rem " + operands[instruction.first] + ", " + integer_string(literal))
+					return emitted_value(operand, types[instruction.result])
+				end
+				if literal < 67108864
+					operand := emit_temporary(context)
+					emit_guarded_integer_multiply(context, output, operand, operands[instruction.first], integer_string(literal))
+					return emitted_value(operand, types[instruction.result])
+				end
+			end
+		end
+	end
+	return emit_mir_planned_scalar_instruction(state, instruction, operands, types, plan, position, context, output, safe)
+end
+
+def emit_mir_planned_scalar_instruction(
+		state: CompilerState,
 		instruction: MirInstruction,
 		operands: Array<String>,
 		types: Array<String>,
@@ -184,7 +218,7 @@ def emit_scalar_mir_body(
 		if instruction.kind == mir_op_object_field() || instruction.kind == mir_op_object_store()
 			result = emit_mir_object_instruction(state, value_types, instruction, operands, context, output)
 		else
-			result = emit_mir_scalar_instruction(state, function_index, instruction, operands, types, plan, mir_numeric_position(plan, index), context, output, safe)
+			result = emit_mir_scalar_instruction(state, index, operands, types, plan, block.instruction_start, context, output, safe)
 		end
 		if instruction.result >= 0
 			operands[instruction.result] = result.operand

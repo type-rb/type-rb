@@ -58,6 +58,18 @@ def mir_scalar_literal(text: String): Integer
 	return value
 end
 
+# Read a decimal SSA operand only from its defining instruction in this block.
+def mir_adjacent_integer_literal(native_module: MirModule, block_start: Integer, index: Integer, operand: Integer): Integer
+	if index <= block_start
+		return -1
+	end
+	literal := native_module.instructions[index - 1]
+	if literal.kind != mir_op_scalar_literal() || literal.result != operand || literal.payload < 0 || literal.payload >= native_module.literal_texts.size()
+		return -1
+	end
+	return mir_scalar_literal(native_module.literal_texts[literal.payload])
+end
+
 # A true entry is a portable Integer known to be nonnegative on every reachable
 # path. Start optimistically and remove unsupported entries until loop-carried
 # parameters settle; checked additions preserve nonnegativity or terminate.

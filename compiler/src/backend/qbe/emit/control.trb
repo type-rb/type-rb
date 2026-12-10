@@ -27,7 +27,7 @@ import { emit_integer_array_push, emit_mir_array_headers, emit_mir_array_instruc
 import { mir_storage_type_name } from mir/model/types
 import { integer_string } from support/literals
 import { MirBlock, MirFunction, MirNumericPlan, MirValue, mir_block_index, mir_function_index } from mir/model/module
-import { mir_numeric_find, mir_numeric_guarded, mir_numeric_position } from mir/analysis/numeric
+import { mir_numeric_find, mir_numeric_guarded } from mir/analysis/numeric
 import { mir_string_concat_index } from mir/analysis/string_concats
 import { QbeEmitContext, emit_label, emit_temporary, emit_typed_store, emitted_value, qbe_type } from backend/qbe/context
 import { emit_guarded_interface_mir, emit_mir_scalar_instruction, emit_scalar_mir } from backend/qbe/emit/mir
@@ -328,10 +328,10 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 					end
 					value = emit_scalar_mir(state, call_plan.function_id, arguments, argument_types, call_plan, context, output, true)
 				else
-					value = emit_mir_scalar_instruction(state, function_index, instruction, operands, types, numeric, mir_numeric_position(numeric, index), context, output, false)
+					value = emit_mir_scalar_instruction(state, index, operands, types, numeric, block.instruction_start, context, output, false)
 				end
 			else
-				value = emit_mir_scalar_instruction(state, function_index, instruction, operands, types, numeric, mir_numeric_position(numeric, index), context, output, false)
+				value = emit_mir_scalar_instruction(state, index, operands, types, numeric, block.instruction_start, context, output, false)
 			end
 			if cache != ""
 				qbe_output_line(output, "\t" + cache + " =" + qbe_type(types[instruction.result]) + " copy " + value.operand)
