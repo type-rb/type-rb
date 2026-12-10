@@ -64,25 +64,6 @@ def emit_expanded_integer_add(
 	return
 end
 
-# For a positive factor, the portable product exists exactly when the other
-# operand lies in [-bound, bound]. The biased comparison fits a machine word.
-def emit_literal_integer_product(mut context: QbeEmitContext, mut output: QbeOutput, left: String, factor: Integer): String
-	if factor == 1
-		return left
-	end
-	bound := 9007199254740991 / factor
-	biased := emit_temporary(context)
-	overflow := emit_temporary(context)
-	complete := emit_label(context)
-	result := emit_temporary(context)
-	qbe_output_line(output, "\t" + biased + " =l add " + left + ", " + integer_string(bound))
-	qbe_output_line(output, "\t" + overflow + " =w cugtl " + biased + ", " + integer_string(bound * 2))
-	qbe_output_branch(output, overflow, integer_range_failure_label(context), complete)
-	qbe_output_line(output, complete)
-	qbe_output_line(output, "\t" + result + " =l mul " + left + ", " + integer_string(factor))
-	return result
-end
-
 def emit_guarded_integer_multiply(
 		mut context: QbeEmitContext,
 		mut output: QbeOutput,

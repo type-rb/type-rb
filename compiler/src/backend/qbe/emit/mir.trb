@@ -12,7 +12,7 @@ import { MirInstruction, MirNumericPlan, mir_block_index, mir_function_index } f
 import { mir_adjacent_integer_literal } from mir/analysis/ranges
 import { mir_numeric_position } from mir/analysis/numeric
 import { QbeEmitContext, QbeValue, emit_address, emit_label, emit_temporary, emitted_value, qbe_type } from backend/qbe/context
-import { emit_checked_integer_operation, emit_constant_integer_remainder, emit_literal_integer_product, emit_power_integer_division, emit_power_integer_remainder, lower_binary_operand } from backend/qbe/emit/numeric
+import { emit_checked_integer_operation, emit_constant_integer_remainder, emit_guarded_integer_multiply, emit_power_integer_division, emit_power_integer_remainder, lower_binary_operand } from backend/qbe/emit/numeric
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
 
@@ -79,11 +79,12 @@ def emit_mir_scalar_instruction(
 			if mode == mir_numeric_default_mode() && !safe && instruction.failure >= 0 && (operator_id == binary_multiply() || operator_id == binary_remainder())
 				literal = mir_adjacent_integer_literal(state.scalar_mir, block_start, index, right_id)
 			end
-			if literal > 0 && operator_id == binary_multiply()
-				operand = emit_literal_integer_product(context, output, operands[left_id], literal)
-			elsif literal > 0
+			if literal > 0 && operator_id == binary_remainder()
 				operand = emit_temporary(context)
 				qbe_output_line(output, "\t" + operand + " =l rem " + operands[left_id] + ", " + integer_string(literal))
+			elsif literal > 0 && literal < 67108864
+				operand = emit_temporary(context)
+				emit_guarded_integer_multiply(context, output, operand, operands[left_id], integer_string(literal))
 			elsif mode == mir_numeric_reciprocal_remainder_mode()
 				operand = emit_constant_integer_remainder(context, output, operands[left_id], divisor, reciprocal, shift)
 			elsif mode == mir_numeric_power_remainder_mode() || mode == mir_numeric_nonnegative_power_remainder_mode()
