@@ -678,33 +678,33 @@ def _pointer(name: String): String
 	return escaped
 end
 
-def _atomic_value(node: JsonNode): Result<PublicJSON::Value, PublicJSON::Error>
+# Containers are assembled by the caller and Number tokens need range checks.
+def _simple_value(node: JsonNode): PublicJSON::Value
 	case node
-	when JsonNode::Null
-		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Null)
 	when JsonNode::Boolean(boolean)
-		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Boolean(boolean))
+		return PublicJSON::Value::Boolean(boolean)
 	when JsonNode::PortableInteger(integer)
-		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Integer(integer))
-	when JsonNode::Number(text)
-		case text.try_to_f()
-		when Result::Ok(number)
-			if number < -9007199254740991.0 || number > 9007199254740991.0
-				return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Decode, "JSON integer is outside the portable range", ""))
-			end
-			integer := number.to_i()
-			if integer.to_f() == number
-				return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Integer(integer))
-			end
-			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Float(number))
-		when Result::Err(_cause)
-			return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Decode, "JSON number is not finite", ""))
-		end
+		return PublicJSON::Value::Integer(integer)
 	when JsonNode::String(text)
-		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::String(text))
+		return PublicJSON::Value::String(text)
 	else
-		# Container conversion is handled by the explicit traversal stack.
-		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Null)
+		return PublicJSON::Value::Null
+	end
+end
+
+def _number_value(text: String): Result<PublicJSON::Value, PublicJSON::Error>
+	case text.try_to_f()
+	when Result::Ok(number)
+		if number < -9007199254740991.0 || number > 9007199254740991.0
+			return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Decode, "JSON integer is outside the portable range", ""))
+		end
+		integer := number.to_i()
+		if integer.to_f() == number
+			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Integer(integer))
+		end
+		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Float(number))
+	when Result::Err(_cause)
+		return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Decode, "JSON number is not finite", ""))
 	end
 end
 
@@ -773,7 +773,12 @@ end
 def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, PublicJSON::Error>
 	root := parser.nodes[identity]
 	if _closing_byte(root) < 0
-		return _atomic_value(root)
+		case root
+		when JsonNode::Number(text)
+			return _number_value(text)
+		else
+			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(_simple_value(root))
+		end
 	end
 	mut pending := [identity]
 	mut positions := [0]
@@ -816,13 +821,15 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 			completed = PublicJSON::Value::Object(objects[objects.size() - 1])
 			objects.pop()
 			object_keys.pop()
-		else
-			case _atomic_value(node)
+		when JsonNode::Number(text)
+			case _number_value(text)
 			when Result::Ok(value)
 				completed = value
 			when Result::Err(error)
 				return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(error.kind, error.message, _decoding_path(parser, current)))
 			end
+		else
+			completed = _simple_value(node)
 		end
 		pending.pop()
 		positions.pop()
