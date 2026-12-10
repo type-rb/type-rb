@@ -2,6 +2,15 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.3 - 2026-12-09
+
+- Native `trb` builds runnable Go, Ruby and TypeScript applications and
+  importable libraries. Projects can run supported tests with Go, Ruby,
+  Node or Bun. Go debugging uses Delve and authored TypeRB source locations.
+- Generated Go can dispatch the report tutorial's Web routes, persist
+  reports in SQLite and enqueue jobs for a Native worker.
+- The Native performance and capability reports are linked from the README.
+
 ## 0.5.0-alpha.2 - 2026-11-25
 
 - `trb -v` reports the Native compiler version. The interactive REPL shows
