@@ -1,7 +1,8 @@
 import { parse_function } from frontend/syntax/declaration_syntax
 import { lex_module } from frontend/syntax/lexer
 import { compiler_reserve_source } from state/source_capacity
-import { orm_add_method, orm_lookup_methods } from frontend/providers/orm_lookup
+import { OrmAssociation, orm_association_plans, orm_install_association } from frontend/providers/orm_associations
+import { orm_add_method, orm_lookup_methods, orm_unused_field } from frontend/providers/orm_lookup
 import { find_visible_declaration } from frontend/resolution/declaration_lookup
 import { escape_scalar } from frontend/syntax/string_escapes
 import { web_dispatch_quote } from project/web_dispatch_source
@@ -44,7 +45,7 @@ def orm_lower_character(mut state: CompilerState, character: String, line: Integ
 	return character
 end
 
-def orm_table_name(mut state: CompilerState, model: String, line: Integer): String
+def orm_base_name(mut state: CompilerState, model: String, line: Integer): String
 	mut name := ""
 	mut index := 0
 	while index < model.size()
@@ -56,6 +57,11 @@ def orm_table_name(mut state: CompilerState, model: String, line: Integer): Stri
 		name += orm_lower_character(state, character, line)
 		index += 1
 	end
+	return name
+end
+
+def orm_table_name(mut state: CompilerState, model: String, line: Integer): String
+	name := orm_base_name(state, model, line)
 	if string_ends_with(name, "s") || string_ends_with(name, "x") || string_ends_with(name, "z") || string_ends_with(name, "ch") || string_ends_with(name, "sh")
 		return name + "es"
 	end
@@ -108,7 +114,7 @@ def orm_model_fields(mut state: CompilerState, table: OrmTable, index: Integer)
 		if column.nullable
 			field_type += "?"
 		end
-		state.nominal.objects[index].fields.push(ObjectField.new(name: "@" + column.name, type_name: field_type, line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
+		state.nominal.objects[index].fields.push(ObjectField.new(type_source: row.source_id, name: "@" + column.name, type_name: field_type, line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
 	end
 end
 
@@ -140,6 +146,8 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 	lex_module(state, root, runtime)
 	mut cursor := [start]
 	parse_function(state, cursor, "", [], false, false)
+	mut tables: Hash<Integer, OrmTable> := {}
+	mut leases: Hash<Integer, String> := {}
 	models.each do |index|
 		if !has_diagnostic(state)
 			row := state.nominal.objects[index]
@@ -150,17 +158,33 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 				if table.name == name
 					found = true
 					orm_model_fields(state, table, index)
-					if !has_diagnostic(state)
-						orm_count_method(state, index, name, database, environment)
-					end
-					if !has_diagnostic(state)
-						orm_lookup_methods(state, index, table, database, environment)
-					end
+					tables[index] = table
 				end
 			end
 			if !found
 				diagnostic(state, "TRBN4003", row.line, "trb/orm model " + row.name + " expects table " + name + ", but it was not found")
 			end
+		end
+	end
+	mut associations: Array<OrmAssociation> := []
+	models.each do |index|
+		if !has_diagnostic(state)
+			row := state.nominal.objects[index]
+			state.module_graph.active_module[0] = row.source_id
+			table := tables[index]
+			lease := orm_unused_field(state, index, "_orm_scope")
+			leases[index] = lease
+			mut caches: Array<String> := []
+			orm_association_plans(state, models, tables, index, orm_base_name(state, row.name, row.line) + "_id", associations, caches)
+			if !has_diagnostic(state)
+				orm_count_method(state, index, table.name, database, environment)
+				orm_lookup_methods(state, index, table, database, environment, lease, caches)
+			end
+		end
+	end
+	associations.each do |plan|
+		if !has_diagnostic(state)
+			orm_install_association(state, plan, leases[plan.owner])
 		end
 	end
 	state.module_graph.active_module[0] = previous

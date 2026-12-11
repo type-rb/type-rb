@@ -88,7 +88,22 @@ def orm_cell_reader(column: OrmColumn, slot: String, type_name: String, variant:
 	return source
 end
 
-def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable, database: String, environment: String)
+def orm_unused_field(state: CompilerState, index: Integer, mut name: String): String
+	row := state.nominal.objects[index]
+	mut collision := true
+	while collision
+		collision = false
+		row.fields.each do |field|
+			if field.name == "@" + name
+				name += "_"
+				collision = true
+			end
+		end
+	end
+	return name
+end
+
+def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable, database: String, environment: String, scope_field: String, caches: Array<String>)
 	row := state.nominal.objects[index]
 	mut key := ""
 	mut primary_columns := 0
@@ -172,18 +187,10 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 	if primary_columns != 1
 		key = ""
 	end
-	mut scope_field := "_orm_scope"
-	mut collision := true
-	while collision
-		collision = false
-		row.fields.each do |field|
-			if field.name == "@" + scope_field
-				scope_field += "_"
-				collision = true
-			end
-		end
+	caches.each do |cache|
+		initialize += "@" + cache + " = nil\n"
 	end
-	state.nominal.objects[index].fields.push(ObjectField.new(name: "@" + scope_field, type_name: "Integer", line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
+	state.nominal.objects[index].fields.push(ObjectField.new(type_source: row.source_id, name: "@" + scope_field, type_name: "Integer", line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
 	initialize += "@" + scope_field + " = values.scope\n"
 	fields += "end\n" + readers
 	fields += "def orm_read(raw: Array<SQLite::Parameter>, scope: Integer): " + model_result + "\n" + decode
@@ -275,7 +282,7 @@ def declare_orm_transaction(mut state: CompilerState, owner: Integer)
 	transaction := find_object_in_module(state, owner, "Transaction")
 	if transaction >= 0
 		row := state.nominal.objects[transaction]
-		state.nominal.objects[transaction].fields.push(ObjectField.new(name: "@_orm_lease", type_name: "OrmSql::Lease?", line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
+		state.nominal.objects[transaction].fields.push(ObjectField.new(type_source: row.source_id, name: "@_orm_lease", type_name: "OrmSql::Lease?", line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
 		orm_add_method(state, transaction, "def initialize(lease: OrmSql::Lease? = nil)\n@_orm_lease = lease\nend\n", "initialize", "Transaction")
 	end
 end

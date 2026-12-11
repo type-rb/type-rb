@@ -1,0 +1,301 @@
+import { orm_add_method, orm_bind, orm_unused_field } from frontend/providers/orm_lookup
+import { find_visible_function } from frontend/resolution/declaration_lookup
+import { character_in } from frontend/syntax/lexer
+import { advance, expect, expect_identifier, skip_newlines, token_is } from frontend/syntax/syntax_tokens
+import { ObjectDirective, ObjectField } from frontend/types/object_model
+import { official_source_kind } from project/official_catalog
+import { OrmTable } from project/orm_schema
+import { web_dispatch_quote } from project/web_dispatch_source
+import { web_route_has } from project/web_route_paths
+import { CompilerState, add_module, diagnostic_at, find_module, has_diagnostic } from state/state
+import { token_kind_number, token_kind_string } from state/token_kinds
+import { float_literal_in_range, integer_literal_in_range, integer_string, number_is_float } from support/literals
+import { path_directory } from support/path
+import { load_integer, load_string, sparse_integer_at } from support/storage
+import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
+
+record OrmAssociation
+	owner: Integer
+	target: Integer
+	origin: Integer
+	name: String
+	cache: String
+	query: String
+end
+
+def orm_association_error(mut state: CompilerState, token: Integer, message: String)
+	diagnostic_at(state, "TRBN4003", token, "trb/orm has_many: " + message)
+end
+
+def orm_option_identifier(value: String): Boolean
+	if value == "" || (!character_in(value[0], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") && !unicode_identifier_start(value[0]))
+		return false
+	end
+	mut i := 1
+	while i < value.size()
+		if !character_in(value[i], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789") && !unicode_identifier_part(value[i])
+			return false
+		end
+		i += 1
+	end
+	return true
+end
+
+def orm_association_options(mut state: CompilerState, mut cursor: Array<Integer>): Hash<String, String>
+	mut options: Hash<String, String> := {}
+	while token_is(state, cursor[0], ",") && !has_diagnostic(state)
+		advance(cursor)
+		skip_newlines(state, cursor)
+		key := expect_identifier(state, cursor)
+		if !web_route_has(["name", "foreign_key", "references"], key) || options.key?(key)
+			orm_association_error(state, cursor[0] - 1, "unsupported or repeated option " + key)
+			break
+		end
+		if !expect(state, cursor, ":")
+			break
+		end
+		if token_is(state, cursor[0], ":")
+			advance(cursor)
+		end
+		value := load_string(state.source_tokens.token_texts, cursor[0])
+		if load_integer(state.source_tokens.token_kinds, cursor[0]) != token_kind_string() || !orm_option_identifier(value)
+			orm_association_error(state, cursor[0], "expected a literal member name for " + key)
+			break
+		end
+		options[key] = value
+		advance(cursor)
+		skip_newlines(state, cursor)
+	end
+	return options
+end
+
+# Lower the scope to the same schema-checked, parameterized query operations
+# available on ordinary model reads. Values never become fragments of SQL.
+def orm_association_scope(mut state: CompilerState, mut cursor: Array<Integer>, finish: Integer, table: OrmTable): String
+	if cursor[0] == finish
+		return ""
+	end
+	if !expect(state, cursor, "do") || !expect(state, cursor, "|")
+		return ""
+	end
+	parameter := expect_identifier(state, cursor)
+	if !expect(state, cursor, "|")
+		return ""
+	end
+	skip_newlines(state, cursor)
+	if !expect(state, cursor, parameter)
+		return ""
+	end
+	mut query := ""
+	while token_is(state, cursor[0], ".") && !has_diagnostic(state)
+		advance(cursor)
+		method := expect_identifier(state, cursor)
+		if method != "where" && method != "order"
+			orm_association_error(state, cursor[0] - 1, "unsupported scope method " + method)
+			return ""
+		end
+		if !expect(state, cursor, "(")
+			return ""
+		end
+		skip_newlines(state, cursor)
+		mut more := true
+		while more && !has_diagnostic(state)
+			column := expect_identifier(state, cursor)
+			mut expected := ""
+			mut nullable := false
+			table.columns.each do |field|
+				if field.name == column
+					expected = field.type_name
+					nullable = field.nullable
+				end
+			end
+			if expected == ""
+				orm_association_error(state, cursor[0] - 1, "unknown scope column " + column)
+				return ""
+			end
+			if !expect(state, cursor, ":")
+				return ""
+			end
+			origin := cursor[0]
+			mut value := ""
+			if method == "order"
+				if !expect(state, cursor, ":")
+					return ""
+				end
+				direction := load_string(state.source_tokens.token_texts, cursor[0])
+				advance(cursor)
+				if direction != "asc" && direction != "desc"
+					orm_association_error(state, origin, "expected :asc or :desc")
+					return ""
+				end
+				value = ":" + direction
+			else
+				mut negative := ""
+				if token_is(state, cursor[0], "-")
+					advance(cursor)
+					negative = "-"
+				end
+				kind := load_integer(state.source_tokens.token_kinds, cursor[0])
+				literal := load_string(state.source_tokens.token_texts, cursor[0])
+				if kind == token_kind_number() && ((expected == "Integer" && !number_is_float(literal) && integer_literal_in_range(literal)) || (expected == "Float" && number_is_float(literal) && float_literal_in_range(literal)))
+					value = negative + literal
+				elsif negative == "" && expected == "String" && kind == token_kind_string()
+					value = web_dispatch_quote(literal)
+				elsif negative == "" && ((nullable && token_is(state, cursor[0], "nil")) || (expected == "Boolean" && (token_is(state, cursor[0], "true") || token_is(state, cursor[0], "false"))))
+					value = literal
+				else
+					orm_association_error(state, origin, "expected a " + expected + " literal for " + column)
+					return ""
+				end
+				advance(cursor)
+			end
+			query += "." + method + "(" + column + ": " + value + ")"
+			skip_newlines(state, cursor)
+			more = token_is(state, cursor[0], ",")
+			if more
+				advance(cursor)
+				skip_newlines(state, cursor)
+			end
+		end
+		if !expect(state, cursor, ")")
+			return ""
+		end
+	end
+	skip_newlines(state, cursor)
+	if !expect(state, cursor, "end") || cursor[0] != finish
+		orm_association_error(state, cursor[0], "expected one query expression")
+	end
+	return query
+end
+
+def orm_association_plan(mut state: CompilerState, models: Array<Integer>, tables: Hash<Integer, OrmTable>, owner: Integer, default_foreign: String, directive: ObjectDirective, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+	row := state.nominal.objects[owner]
+	origin := directive.origin
+	spelling := load_string(state.source_tokens.token_texts, origin)
+	function := find_visible_function(state, row.source_id, spelling)
+	if function < 0 || load_string(state.declarations.function_names, function) != "has_many" || sparse_integer_at(state.standard_modules, load_integer(state.declarations.function_modules, function)) != official_source_kind("trb/orm")
+		orm_association_error(state, origin, "expected an imported has_many declaration")
+		return
+	end
+	mut cursor := [origin + 1]
+	if !expect(state, cursor, "(")
+		return
+	end
+	skip_newlines(state, cursor)
+	target_token := cursor[0]
+	target_name := expect_identifier(state, cursor)
+	mut target := -1
+	models.each do |candidate|
+		if state.nominal.objects[candidate].name == target_name
+			target = candidate
+		end
+	end
+	if target < 0
+		orm_association_error(state, target_token, "unknown model " + target_name)
+		return
+	end
+	related := state.nominal.objects[target]
+	files := state.module_graph.module_files
+	if path_directory(load_string(files, related.source_id)) != path_directory(load_string(files, row.source_id))
+		orm_association_error(state, target_token, row.name + " and " + related.name + " must belong to the same model directory")
+		return
+	end
+	skip_newlines(state, cursor)
+	options := orm_association_options(state, cursor)
+	if has_diagnostic(state) || !expect(state, cursor, ")")
+		return
+	end
+	source_table := tables[owner]
+	target_table := tables[target]
+	mut primary := ""
+	mut primary_count := 0
+	source_table.columns.each do |column|
+		if column.primary_key
+			primary = column.name
+			primary_count += 1
+		end
+	end
+	if primary_count != 1
+		orm_association_error(state, origin, row.name + " requires one primary key")
+		return
+	end
+	mut foreign := default_foreign
+	mut name := target_table.name
+	if options.key?("name")
+		name = options["name"]
+	end
+	if options.key?("references")
+		primary = options["references"]
+	end
+	if options.key?("foreign_key")
+		foreign = options["foreign_key"]
+	end
+	key := foreign + "->" + source_table.name + "." + primary
+	if !web_route_has(target_table.foreign_keys, key)
+		orm_association_error(state, origin, "missing schema foreign key " + target_table.name + "." + key)
+		return
+	end
+	mut collision := false
+	row.fields.each do |field|
+		if field.name == "@" + name
+			collision = true
+		end
+	end
+	row.methods.each do |method|
+		if !method.class_member && (method.name == name || method.name == name + "_query")
+			collision = true
+		end
+	end
+	plans.each do |prior|
+		if prior.owner == owner && (prior.name == name || prior.name + "_query" == name || name + "_query" == prior.name)
+			collision = true
+		end
+	end
+	if collision
+		orm_association_error(state, origin, "duplicate association member " + name)
+		return
+	end
+	query := ".where(" + foreign + ": @" + primary + ")" + orm_association_scope(state, cursor, directive.finish, target_table)
+	if has_diagnostic(state)
+		return
+	end
+	cache := orm_unused_field(state, owner, "_orm_cached_" + name)
+	state.nominal.objects[owner].fields.push(ObjectField.new(type_source: related.source_id, name: "@" + cache, type_name: "Array<" + related.name + ">?", line: row.line, origin: origin, readonly: false, default_start: -1, default_finish: -1))
+	caches.push(cache)
+	plans.push(OrmAssociation.new(owner: owner, target: target, origin: origin, name: name, cache: cache, query: query))
+end
+
+def orm_association_plans(mut state: CompilerState, models: Array<Integer>, tables: Hash<Integer, OrmTable>, owner: Integer, foreign: String, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+	row := state.nominal.objects[owner]
+	state.nominal.object_directives.each do |directive|
+		if !has_diagnostic(state) && directive.source_id == row.source_id && directive.owner == row.name
+			orm_association_plan(state, models, tables, owner, foreign, directive, plans, caches)
+		end
+	end
+end
+
+def orm_install_association(mut state: CompilerState, plan: OrmAssociation, lease: String)
+	row := state.nominal.objects[plan.owner]
+	related := state.nominal.objects[plan.target]
+	target := find_module(state, "$orm:" + integer_string(plan.target))
+	if target < 0 || find_module(state, "$orm:" + integer_string(plan.owner)) < 0
+		state.module_graph.active_module[0] = row.source_id
+		orm_association_error(state, plan.origin, "both models require generated SQLite row readers")
+		return
+	end
+	generated := add_module(state, "$orm-association:" + integer_string(plan.origin), "<SQLite association " + row.name + "." + plan.name + ">")
+	state.module_graph.active_module[0] = generated
+	state.module_graph.orm_model_modules.push(generated)
+	orm_bind(state, row.source_id, row.name, "OrmOwner")
+	orm_bind(state, related.source_id, related.name, "OrmRelated")
+	orm_bind(state, target, "OrmQuery", "OrmRelatedQuery")
+	orm_bind(state, find_module(state, "trb/internal/orm/sql/index"), "OrmSql", "OrmSql")
+	orm_bind(state, find_module(state, "trb/std/result/index"), "Result", "Result")
+	orm_bind(state, find_module(state, "trb/orm/index"), "DbError", "DbError")
+	method := plan.name + "_query"
+	query := "def " + method + "(): OrmRelatedQuery\nreturn OrmRelatedQuery.new(OrmSql.selection(@" + lease + "))" + plan.query + "\nend\n"
+	orm_add_method(state, plan.owner, query, method, "OrmOwner")
+	result := "Result<Array<OrmRelated>, DbError>"
+	read := "def orm_association_read(): " + result + "\ncached := @" + plan.cache + "\nif cached != nil\nreturn " + result + "::Ok(cached)\nend\nrows := try self." + method + "().all()\n@" + plan.cache + " = rows\nreturn " + result + "::Ok(rows)\nend\n"
+	orm_add_method(state, plan.owner, read, "$association:" + plan.name, "OrmOwner")
+end
