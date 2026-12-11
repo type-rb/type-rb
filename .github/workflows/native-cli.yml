@@ -264,6 +264,7 @@ jobs:
           npm install --global "typescript@$(cat .typescript-version)"
           python3 tools/native-script-project-test.py bin/trbn
           python3 tools/native-script-library-test.py bin/trbn
+          python3 tools/native-npm-package-test.py bin/trbn
 
       - name: Exercise OIDC HTTP/2 and HTTP/1.1 fallback
         run: |
