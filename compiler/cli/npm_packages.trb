@@ -1,0 +1,105 @@
+import { compiler_file_exists, compiler_read_source } from compiler
+import { native_cli_cwd, native_cli_execute } from host
+import { cli_error, cli_find_program } from main
+import { cli_package_save } from packages
+import { ProjectConfig } from project/config
+import { package_json_quote } from project/package_json
+import { PackageNativeDependency } from project/package_manifest
+import { package_mapping_json } from project/packages
+import { path_join, string_starts_with } from support/path
+
+record CliNpmManifest
+	text: String
+	error: String
+end
+
+def cli_npm_entries(names: Array<String>, versions: Array<String>): Hash<String, String>
+	mut entries: Hash<String, String> := {}
+	names.each.with_index do |name, i|
+		entries[name] = versions[i]
+	end
+	return entries
+end
+
+def cli_npm_section(field: String, entries: Hash<String, String>): String
+	names := entries.keys()
+	if names.size() == 0
+		return ""
+	end
+	mut values: Array<String> := []
+	names.each do |name|
+		values.push(entries[name])
+	end
+	return ",\n  " + package_json_quote(field) + ": " + package_mapping_json(names, values, "  ")
+end
+
+def cli_npm_manifest(config: ProjectConfig, required: Array<PackageNativeDependency>): CliNpmManifest
+	npm := config.npm
+	mut dependencies := cli_npm_entries(npm.dependency_names, npm.dependency_versions)
+	mut development := cli_npm_entries(npm.dev_names, npm.dev_versions)
+	mut index := 0
+	while index < required.size()
+		name := required[index].name
+		version := required[index].version
+		mut configured := version
+		if dependencies.key?(name)
+			configured = dependencies[name]
+		elsif development.key?(name) && config.package_management == "managed"
+			configured = development[name]
+		elsif string_starts_with(name, "@types/")
+			development[name] = version
+		else
+			dependencies[name] = version
+		end
+		if configured != version
+			return CliNpmManifest.new(text: "", error: "dependency " + name + " is configured as " + configured + " but an imported TypeRB package requires " + version)
+		end
+		index += 1
+	end
+	if config.package_management == "external"
+		return CliNpmManifest.new(text: "", error: "")
+	end
+	mut text := "{\n  \"name\": " + package_json_quote(config.name) + ",\n  \"version\": " + package_json_quote(config.version) + ",\n  \"private\": true"
+	text += ",\n  \"type\": " + package_json_quote(npm.module_type) + ",\n  \"packageManager\": " + package_json_quote(npm.manager)
+	text += cli_npm_section("scripts", cli_npm_entries(npm.script_names, npm.script_commands))
+	text += cli_npm_section("dependencies", dependencies) + cli_npm_section("devDependencies", development)
+	return CliNpmManifest.new(text: text + "\n}\n", error: "")
+end
+
+def cli_npm_sync(root: String, manifest: CliNpmManifest): String
+	if manifest.error != "" || manifest.text == ""
+		return manifest.error
+	end
+	path := path_join(root, "package.json")
+	if compiler_file_exists(path) && compiler_read_source(path) == manifest.text
+		return ""
+	end
+	return cli_package_save(path, manifest.text)
+end
+
+def cli_npm_install(root: String, config: ProjectConfig, required: Array<PackageNativeDependency>): Integer
+	manifest := cli_npm_manifest(config, required)
+	if manifest.error != ""
+		return cli_error(manifest.error)
+	end
+	if config.package_management == "external"
+		puts("native package management is external")
+		return 0
+	end
+	manager := config.npm.manager
+	if manager != "npm" && manager != "bun"
+		return cli_error("unsupported TypeScript package manager " + package_json_quote(manager))
+	end
+	error := cli_npm_sync(root, manifest)
+	if error != ""
+		return cli_error(error)
+	end
+	program := cli_find_program(native_cli_cwd(), manager)
+	if program == ""
+		return cli_error("cannot find " + manager + " on PATH")
+	end
+	if manager == "bun"
+		return native_cli_execute([program, "install", "--cwd", root], 0)
+	end
+	return native_cli_execute([program, "--prefix", root, "install"], 0)
+end

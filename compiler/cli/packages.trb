@@ -1,7 +1,7 @@
 import { project_json_skip_ignored, project_json_string } from project/config_json
 import { compiler_file_exists, compiler_read_source, compiler_package_content, compiler_package_root, compiler_load_locked_package, compiler_load_package_lock } from compiler
 import { ProjectConfig, ProjectPackageRequirement, parse_project_config, project_config_trimmed } from project/config
-import { package_checksum } from project/package_checksum
+import { package_json_checksum } from project/package_checksum
 import { package_text_index, package_git_requirement_error, package_git_source, package_git_source_error, package_git_url, package_version_canonical, package_version_less } from project/package_git
 import { LockedPackage, PackageLock, package_lock_index, package_lock_parse } from project/package_lock
 import { package_manifest_parse, package_requirement_names, package_requirements_json, package_version_valid } from project/package_manifest
@@ -321,7 +321,7 @@ def cli_package_selected(selected: Array<String>, name: String): Boolean
 end
 
 def cli_package_install(config: ProjectConfig, config_path: String, frozen: Boolean, offline: Boolean, update: Boolean, selected: Array<String>): CliPackageInstall
-	mut packages := project_packages_new(package_checksum(package_requirements_json(config.packages)))
+	mut packages := project_packages_new(package_json_checksum(package_requirements_json(config.packages)))
 	if config.packages.size() == 0 && !update && selected.size() == 0
 		return CliPackageInstall.new(packages: packages, changed: false)
 	end

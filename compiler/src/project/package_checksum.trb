@@ -54,6 +54,27 @@ def package_word_rotate(value: Integer, divisor: Integer): Integer
 	return value / divisor + (value % divisor) * (4294967296 / divisor)
 end
 
+# Lock checksums use encoding/json's HTML escaping. Keep generated target files
+# and command output in their ordinary JSON spelling.
+def package_json_checksum(canonical: String): String
+	mut escaped := ""
+	mut i := 0
+	while i < canonical.size()
+		character := canonical[i]
+		if character == "<"
+			escaped += "\\u003c"
+		elsif character == ">"
+			escaped += "\\u003e"
+		elsif character == "&"
+			escaped += "\\u0026"
+		else
+			escaped += character
+		end
+		i += 1
+	end
+	return package_checksum(escaped)
+end
+
 def package_checksum(value: String): String
 	mut bytes := compiler_string_bytes(value)
 	return package_checksum_bytes(bytes)

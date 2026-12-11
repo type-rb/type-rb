@@ -1,9 +1,10 @@
-import { check, compiler_collect_project_sources, compiler_read_source, load_configured_sources_with_mode, project_select_entry } from compiler
+import { check, compiler_collect_project_sources, compiler_read_source, load_configured_package_sources, load_project_packages, project_select_entry } from compiler
 import { cli_diagnostic } from diagnostics
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
 import { native_cli_cwd, native_cli_write } from host
 import { CliOptions, cli_absolute, cli_error } from main
 import { mir_signature_ordinary } from mir/model/call_kinds
+import { cli_npm_manifest, cli_npm_sync } from npm_packages
 import { parse_project_config } from project/config
 import { script_check_library_declarations, script_export_name, script_export_signature, script_public_name } from script_exports
 import { ScriptArtifact, script_publish } from script_publish
@@ -84,7 +85,8 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	bundle.paths.each do |file|
 		authored[file] = true
 	end
-	mut state := load_configured_sources_with_mode(config, config_path, source_dir, output, bundle, false, false)
+	packages := load_project_packages(config, config_path)
+	mut state := load_configured_package_sources(config, config_path, source_dir, output, bundle, false, false, [], packages)
 	mut application := false
 	if !has_diagnostic(state)
 		application = script_project_entry(state)
@@ -102,6 +104,20 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 		return 1
+	end
+	mut npm_text := ""
+	if !ruby
+		manifest := cli_npm_manifest(config, packages.native_dependencies)
+		if manifest.error != ""
+			return cli_error(manifest.error)
+		end
+		if options.stdout[0] == 0
+			error := cli_npm_sync(root, manifest)
+			if error != ""
+				return cli_error(error)
+			end
+		end
+		npm_text = manifest.text
 	end
 	if check_only
 		puts("ok")
@@ -154,6 +170,9 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			return 1
 		end
 		artifacts.push(ScriptArtifact.new(path: entry, text: text))
+	end
+	if npm_text != ""
+		artifacts.push(ScriptArtifact.new(path: "package.json", text: npm_text))
 	end
 	return script_publish(output, artifacts)
 end
