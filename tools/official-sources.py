@@ -28,6 +28,7 @@ NATIVE_ADAPTERS.append("sqlite")
 NATIVE_ADAPTERS.append("jobs_sql")
 NATIVE_ADAPTERS.append("jobs_worker")
 NATIVE_ADAPTERS.append("orm_sql")
+NATIVE_ADAPTERS.append("unicode_ranges")
 REPOSITORY = "https://github.com/type-rb/type-rb"
 
 
@@ -129,7 +130,14 @@ def pinned_standard_source(data, name):
         end = b'\n`)\n\treturn source.String()\n}'
         if data.count(start) != 1 or data.count(end) != 1:
             raise ValidationError("unrecognized pinned UNICODE source boundary")
-        return data.split(start, 1)[1].split(end, 1)[0].decode("utf-8") + "\n"
+        body = data.split(start, 1)[1].split(end, 1)[0]
+        # Packed range storage supplies _in_ranges. Keep the pinned scalar
+        # predicates, public class and conversion implementation byte-for-byte.
+        boundary = b"def _valid_scalar(value: Integer): Boolean\n"
+        before, marker, operations = body.partition(boundary)
+        if not marker or before.count(b"def _in_ranges(") != 1 or boundary in operations:
+            raise ValidationError("unrecognized pinned Unicode range helper")
+        return (marker + operations).decode("utf-8") + "\n"
     if name == "test":
         # The wrapper is a single raw literal inside the registry, rather than
         # a source-returning function. Anchor both package entries so an added

@@ -1,5 +1,5 @@
 import { unicode_package_header } from project/unicode_package_tables
-import { pinned_unicode_source } from project/official_catalog
+import { native_unicode_ranges_source, pinned_unicode_source } from project/official_catalog
 import { standard_source_unicode } from state/standard_source_kinds
 import { declare_orm_transaction } from frontend/providers/orm_lookup
 import { native_jobs_sql_source, native_orm_sql_source, native_sqlite_source } from project/official_catalog
@@ -512,7 +512,7 @@ def standard_source_text(kind: Integer): String
 		return pinned_errors_source()
 	end
 	if kind == standard_source_unicode()
-		return unicode_package_header() + pinned_unicode_source()
+		return unicode_package_header() + native_unicode_ranges_source() + pinned_unicode_source()
 	end
 	return "record Unit\nend\n"
 end
