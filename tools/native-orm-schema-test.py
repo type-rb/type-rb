@@ -395,6 +395,54 @@ end
                 dict(environment, CGO_ENABLED="0", GOWORK="off"))
 
 
+def check_model_associations(cli, root, mode, *, diagnostics=True):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-associations"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode == "go":
+        config.update(mode="go", go={"module": "example.com/associations"})
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    check = [cli, "check"]
+    if diagnostics:
+        user = root / "src/models/user.trb"
+        source = user.read_text()
+        for old, new, expected in [
+                ("has_many(Post)", "has_many(Missing)", "unknown model"),
+                ("has_many(Post)", "has_many(Post, foreign_key: :other_id)", "missing schema foreign key"),
+                ("published: true", "unknown: true", "unknown scope column"),
+                ("published: true", 'published: "true"', "Boolean literal"),
+                ("id: :desc", "id: :other", "expected :asc or :desc"),
+                ("name: :published_posts", "name: :posts", "duplicate association member")]:
+            user.write_text(source.replace(old, new))
+            line = next(i for i, text in enumerate(source.splitlines(), 1) if old in text)
+            result = subprocess.run(check, cwd=root, env=environment, text=True, capture_output=True, timeout=60)
+            assert result.returncode != 0 and f"{user}:{line}:" in result.stderr and expected in result.stderr, result.stderr
+        user.write_text(source + "\ndef ordinary_count(): Integer\n    return Post.new().id\nend\n")
+        run(check, root, environment, "error[")
+        user.write_text(source)
+        post = root / "src/models/post.trb"
+        other = root / "src/other/post.trb"
+        other.parent.mkdir()
+        post.rename(other)
+        run(check, root, environment, "same model directory")
+        other.rename(post)
+    binary = root / "read-posts"
+    run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE users(id INTEGER PRIMARY KEY);
+            CREATE TABLE posts(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+                               published BOOLEAN NOT NULL);
+            INSERT INTO users VALUES (1), (2), (3);
+            INSERT INTO posts VALUES (1,1,1), (2,1,0), (3,1,1), (4,2,1);
+        """)
+    expect_output(binary, root, environment, "3\n3\n1\ntrue\n2\n1\n2\n1\n4\n1\n0\n0\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -407,6 +455,7 @@ def main():
     if args.go_submission:
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
             check_model_worker(cli, None, Path(directory), go_submission=True)
+            check_model_associations(cli, Path(directory) / "associations", "go")
         print("Generated Go report transactions, SQLite job submission and Native worker consumption passed")
         return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
@@ -532,6 +581,9 @@ end
             unavailable = root / "missing-directory" / "database.sqlite"
             expect_output(app, root, dict(environment, DATABASE_URL=str(unavailable)),
                           "Connection\ndatabase connection failed\n")
+        check_model_associations(cli, root / "associations", "trb")
+        if reference:
+            check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
         check_model_rows(cli, reference, root, config, environment)
         check_model_worker(cli, reference, root / "worker-project")
     print("SQLite ORM lock-only builds, typed projections, named lookups and page aggregates, counts, create/find/update/delete, nine column types, deferred saves, transaction isolation, nested rollback, failed commit cleanup and worker updates passed")

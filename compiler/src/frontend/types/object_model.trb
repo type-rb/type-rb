@@ -1,6 +1,8 @@
 # Authored object declarations retain nominal identity and source spans before
 # concrete layouts, initialization proofs and dispatch tables are resolved.
 record ObjectField
+	# Provider fields may name a type in a different declaration module.
+	type_source: Integer
 	name: String
 	type_name: String
 	line: Integer

@@ -1,3 +1,4 @@
+import { mir_checked_call } from mir/lowering/calls
 import { check_orm_query, orm_literal_column_method } from frontend/checking/body/orm_queries
 import { concurrent_mutation, concurrent_value } from frontend/checking/body/concurrency
 import { check_orm_transaction } from frontend/checking/body/orm_transactions
@@ -485,6 +486,13 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 				internal = true
 			end
 			return checked_object_field(state, locals, receiver, field, origin - 1, position[0], internal)
+		end
+		if receiver.category != checked_category_object() && method_arguments.size() == 0
+			target := object_method_function(state, receiver.type_name, "$association:" + member, false, [], origin - 1)
+			if target >= 0
+				result := load_string(state.declarations.function_result_types, target)
+				return mir_checked_call(state, locals, target, [checked_mir_value(receiver)], result, origin - 1)
+			end
 		end
 		return type_diagnostic(state, line, "unknown class field or missing method call")
 	end
