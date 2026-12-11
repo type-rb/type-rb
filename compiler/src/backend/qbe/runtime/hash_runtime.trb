@@ -1,5 +1,5 @@
 import { emit_hash_key_runtime } from backend/qbe/runtime/hash_key_runtime
-import { QbeOutput, qbe_hash_integer_reads, qbe_hash_string_reads, qbe_output_line } from backend/qbe/output
+import { QbeOutput, qbe_hash_integer_reads, qbe_hash_string_reads, qbe_hash_string_writes, qbe_output_line } from backend/qbe/output
 
 def hash_read_suffix(key_mode: String): String
 	if key_mode == "integer"
@@ -53,6 +53,18 @@ def emit_hash_reads(mut output: QbeOutput, key_mode: String)
 	qbe_output_line(output, " %found =l csgel %index, 0\n ret %found\n}\n")
 end
 
+# Both probes use the same key representation, including after rehash.
+def emit_hash_put(mut output: QbeOutput, operation: String, suffix: String)
+	qbe_output_line(output, "\nfunction $trbn_hash_" + operation + "(l %table, l %key, l %value) {\n@start\n %position =l call $trbn_hash_slot" + suffix + "(l %table, l %key)\n %found =w cslel 0, %position\n jnz %found, @replace, @capacity\n@replace\n %existing =l call $trbn_hash_value_address(l %table, l %position)\n storel %value, %existing\n ret")
+	qbe_output_line(output, "@capacity\n %capacity_slot =l add %table, 16\n %capacity =l loadl %capacity_slot\n %count_slot =l add %table, 8\n %count =l loadl %count_slot\n %tombs_slot =l add %table, 48\n %tombs =l loadl %tombs_slot\n %occupied =l add %count, %tombs\n %next_occupied =l add %occupied, 1\n %scaled =l mul %next_occupied, 4\n %limit =l mul %capacity, 3\n %full =w csgtl %scaled, %limit\n jnz %full, @resize, @insert")
+	qbe_output_line(output, "@resize\n %zero =w ceql %capacity, 0\n jnz %zero, @initial, @choose\n@initial\n jmp @rebuild\n@choose\n %live_next =l add %count, 1\n %live_scaled =l mul %live_next, 4\n %need_grow =w csgtl %live_scaled, %limit\n jnz %need_grow, @grow, @compact")
+	qbe_output_line(output, "@grow\n %too_large =w cslel 1125899906842624, %capacity\n jnz %too_large, @fail, @double\n@fail\n call $trbn_fatal(l $trbn_allocation_error, l 26)\n hlt\n@double\n %doubled =l mul %capacity, 2\n jmp @rebuild\n@compact\n jmp @rebuild")
+	qbe_output_line(output, "@rebuild\n %new_capacity =l phi @initial 8, @double %doubled, @compact %capacity\n call $trbn_hash_rehash(l %table, l %new_capacity)\n %resized_position =l call $trbn_hash_slot" + suffix + "(l %table, l %key)\n jmp @insert")
+	qbe_output_line(output, "@insert\n %available =l phi @capacity %position, @rebuild %resized_position\n %index =l sub -1, %available\n %keys_slot =l add %table, 24\n %keys =l loadl %keys_slot\n %data_slot =l add %keys, 24\n %data =l loadl %data_slot\n %offset =l mul %index, 8\n %key_address =l add %data, %offset\n %old_key =l loadl %key_address\n %reuse =w cnel %old_key, 0\n jnz %reuse, @reuse, @store")
+	qbe_output_line(output, "@reuse\n %old_tombs =l loadl %tombs_slot\n %less_tombs =l sub %old_tombs, 1\n storel %less_tombs, %tombs_slot\n jmp @store")
+	qbe_output_line(output, "@store\n storel %key, %key_address\n %value_address =l call $trbn_hash_value_address(l %table, l %index)\n storel %value, %value_address\n %new_count =l add %count, 1\n storel %new_count, %count_slot\n ret\n}\n")
+end
+
 # Two word arrays share the existing precise GC descriptors. Deleted slots
 # clear managed payloads immediately; geometric rebuilds release sparse backing.
 def emit_hash_runtime(mut output: QbeOutput)
@@ -69,7 +81,10 @@ def emit_hash_runtime(mut output: QbeOutput)
 		emit_hash_reads(output, "string")
 	end
 	qbe_output_line(output, "\nfunction $trbn_hash_rehash(l %table, l %capacity) {\n@start\n %copy =l call $trbn_hash_copy(l %table, l %capacity)\n %keys_slot =l add %table, 24\n %copy_keys_slot =l add %copy, 24\n %keys =l loadl %copy_keys_slot\n storel %keys, %keys_slot\n %values_slot =l add %table, 32\n %copy_values_slot =l add %copy, 32\n %values =l loadl %copy_values_slot\n storel %values, %values_slot\n %capacity_slot =l add %table, 16\n storel %capacity, %capacity_slot\n %tombs_slot =l add %table, 48\n storel 0, %tombs_slot\n ret\n}\n")
-	qbe_output_line(output, "\nfunction $trbn_hash_put(l %table, l %key, l %value) {\n@start\n %position =l call $trbn_hash_slot(l %table, l %key)\n %found =w cslel 0, %position\n jnz %found, @replace, @capacity\n@replace\n %existing =l call $trbn_hash_value_address(l %table, l %position)\n storel %value, %existing\n ret\n@capacity\n %capacity_slot =l add %table, 16\n %capacity =l loadl %capacity_slot\n %count_slot =l add %table, 8\n %count =l loadl %count_slot\n %tombs_slot =l add %table, 48\n %tombs =l loadl %tombs_slot\n %occupied =l add %count, %tombs\n %next_occupied =l add %occupied, 1\n %scaled =l mul %next_occupied, 4\n %limit =l mul %capacity, 3\n %full =w csgtl %scaled, %limit\n jnz %full, @resize, @insert\n@resize\n %zero =w ceql %capacity, 0\n jnz %zero, @initial, @choose\n@initial\n jmp @rebuild\n@choose\n %live_next =l add %count, 1\n %live_scaled =l mul %live_next, 4\n %need_grow =w csgtl %live_scaled, %limit\n jnz %need_grow, @grow, @compact\n@grow\n %too_large =w cslel 1125899906842624, %capacity\n jnz %too_large, @fail, @double\n@fail\n call $trbn_fatal(l $trbn_allocation_error, l 26)\n hlt\n@double\n %doubled =l mul %capacity, 2\n jmp @rebuild\n@compact\n jmp @rebuild\n@rebuild\n %new_capacity =l phi @initial 8, @double %doubled, @compact %capacity\n call $trbn_hash_rehash(l %table, l %new_capacity)\n %resized_position =l call $trbn_hash_slot(l %table, l %key)\n jmp @insert\n@insert\n %available =l phi @capacity %position, @rebuild %resized_position\n %index =l sub -1, %available\n %keys_slot =l add %table, 24\n %keys =l loadl %keys_slot\n %data_slot =l add %keys, 24\n %data =l loadl %data_slot\n %offset =l mul %index, 8\n %key_address =l add %data, %offset\n %old_key =l loadl %key_address\n %reuse =w cnel %old_key, 0\n jnz %reuse, @reuse, @store\n@reuse\n %old_tombs =l loadl %tombs_slot\n %less_tombs =l sub %old_tombs, 1\n storel %less_tombs, %tombs_slot\n jmp @store\n@store\n storel %key, %key_address\n %value_address =l call $trbn_hash_value_address(l %table, l %index)\n storel %value, %value_address\n %new_count =l add %count, 1\n storel %new_count, %count_slot\n ret\n}\n")
+	emit_hash_put(output, "put", "")
+	if qbe_hash_string_writes(output)
+		emit_hash_put(output, "set_string", "_string")
+	end
 	qbe_output_line(output, "\nfunction $trbn_hash_set(l %table, l %raw_key, l %value) {\n@start\n %key =l call $trbn_hash_key(l %table, l %raw_key)\n call $trbn_hash_put(l %table, l %key, l %value)\n ret\n}\n")
 	# The new backing has no tombstones. Its capacity is sufficient for all
 	# live source keys, which are distinct under this same hash and probe order.

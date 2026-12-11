@@ -1,4 +1,4 @@
-import { QbeOutput, qbe_hash_concat_reads, qbe_hash_integer_reads, qbe_hash_string_reads, qbe_output_line } from backend/qbe/output
+import { QbeOutput, qbe_hash_concat_reads, qbe_hash_integer_reads, qbe_hash_string_reads, qbe_hash_string_writes, qbe_output_line } from backend/qbe/output
 
 # Key flags come from verified MIR: bit 0 selects String content, and bit 2
 # retains a union object whose payload belongs to that same scalar domain.
@@ -47,7 +47,11 @@ def emit_hash_key_runtime(mut output: QbeOutput)
 	if qbe_hash_integer_reads(output)
 		emit_hash_probe(output, "integer")
 	end
-	if qbe_hash_string_reads(output)
+	mut string_probe := qbe_hash_string_reads(output)
+	if qbe_hash_string_writes(output)
+		string_probe = true
+	end
+	if string_probe
 		emit_hash_probe(output, "string")
 	end
 	if qbe_hash_concat_reads(output)
@@ -55,8 +59,8 @@ def emit_hash_key_runtime(mut output: QbeOutput)
 	end
 end
 
-# All adapters use one probe algorithm. Verified plain key reads omit only
-# representation decoding; generic mutation and boxed paths stay intact.
+# All adapters share the probe algorithm. Verified plain keys can skip
+# representation decoding at both reader and writer call sites.
 def emit_hash_probe(mut output: QbeOutput, key_mode: String)
 	integer := key_mode == "integer"
 	concat := key_mode == "concat"
