@@ -4,6 +4,7 @@ import { mir_function_control } from mir/model/control
 import { mir_op_direct_call, mir_op_enum_new } from mir/model/instructions
 import { mir_enum_id, mir_managed_type, mir_storage_name } from mir/model/types
 import { mir_enum_stack_result_type, mir_enum_stack_selected, mir_enum_stack_value_type } from mir/analysis/enum_stack
+import { mir_managed_contains } from mir/analysis/liveness
 import { mir_numeric_find } from mir/analysis/numeric
 import { native_managed_type } from frontend/types/hash_types
 import { integer_string } from support/literals
@@ -142,8 +143,11 @@ def emit_function(mut state: CompilerState, function_index: Integer, value_group
 				mut stack_slot := false
 				if instruction.kind == mir_op_direct_call()
 					stack_slot = mir_enum_stack_selected(state.scalar_mir.enum_stack_functions, state.scalar_mir.calls[instruction.payload].callee)
-				elsif instruction.kind == mir_op_enum_new() && enum_stack_type != 0
-					stack_slot = mir_enum_stack_value_type(state.scalar_mir, function_index, instruction.result) == enum_stack_type
+				elsif instruction.kind == mir_op_enum_new()
+					stack_slot = mir_managed_contains(context.local_enum_slots, instruction.result)
+					if !stack_slot && enum_stack_type != 0
+						stack_slot = mir_enum_stack_value_type(state.scalar_mir, function_index, instruction.result) == enum_stack_type
+					end
 				end
 				if stack_slot
 					slot := "%enum_slot" + integer_string(instruction.result)

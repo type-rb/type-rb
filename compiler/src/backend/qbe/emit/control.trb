@@ -298,7 +298,7 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 			elsif instruction.kind == mir_op_callable_new() || instruction.kind == mir_op_indirect_call()
 				value = emit_mir_callable(state, value_types, instruction, mir_callable_plan_at(state.scalar_mir.callable_plans[0], index), mir_numeric_find(state.scalar_mir.numeric_plans[0], -1, function.id, index), operands, context, output)
 			elsif instruction.kind >= mir_op_enum_new() && instruction.kind <= mir_op_enum_compare()
-				value = emit_mir_enum_instruction(state, value_types, instruction, operands, context, output)
+				value = emit_mir_enum_instruction(state, function, block, value_types, instruction, operands, context, output)
 			elsif instruction.kind >= mir_op_nullable_none() && instruction.kind <= mir_op_nullable_extract()
 				value = emit_mir_nullable_instruction(state, value_types, instruction, operands, context, output)
 			elsif instruction.kind == mir_op_range_new() || instruction.kind == mir_op_range_field()
