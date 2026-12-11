@@ -8,12 +8,46 @@ import { optimize_verified_mir } from mir/passes/optimize
 import { object_execution_state } from testing/objects
 import { store_string } from support/storage
 import { string_starts_with } from support/path
+import { logical_checked_source } from testing/pipeline
 import { logical_run_qbe } from testing/qbe_runner
 import { control_test_output } from testing/mir/control
 import { verify_mir } from mir/verify/module
 import { describe, expect, test } from trb/std/test
 import trb/std/process
 import trb/std/result
+
+describe("MIR local scalar enum slots") do
+	test("keeps signed zero and both parse errors across a typed join") do
+		mut state := logical_checked_source("import trb/std/result\ndef show(text: String)\ncase text.try_to_f()\nwhen Result::Ok(number)\nputs(1.0 / number < 0.0)\nwhen Result::Err(error)\nputs(error.input)\nend\nend\ndef main()\nshow(\"-0\")\nshow(\"0\")\nshow(\"bad\")\nshow(\"1e999\")\nend\n")
+		expect(check(state)).to_be_true()
+		output := control_test_output(emit_qbe(state))
+		body := output.split("function $trbnf0(")[1].split("\n}\n")[0]
+		expect(body.split("=l copy %enum_slot").size()).to_equal(2)
+		expect(body.split("call $trbn_gc_alloc(l $trbn_desc_enum").size()).to_equal(3)
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, output)
+			when Result::Ok(actual)
+				expect(actual).to_equal("true\nfalse\nbad\n1e999\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+
+	test("keeps loop constructors and values retained in an array on the heap") do
+		headers := ["function $trbnf0(", "function l $trbnf0("]
+		["import trb/std/result\ndef main()\n[\"-0\", \"0\", \"bad\"].each do |text|\ncase text.try_to_f()\nwhen Result::Ok(number)\nputs(1.0 / number < 0.0)\nwhen Result::Err(error)\nputs(error.input)\nend\nend\nend\n", "enum Token\nNumber(value: Integer)\nText(value: String)\nend\ndef keep(number: Integer): Array<Token>\nreturn [Token::Number(number)]\nend\ndef main()\ncase keep(42)[0]\nwhen Token::Number(value)\nputs(value)\nwhen Token::Text(value)\nputs(value)\nend\nend\n"].each.with_index do |source, index|
+			mut state := logical_checked_source(source)
+			expect(check(state)).to_be_true()
+			output := control_test_output(emit_qbe(state))
+			body := output.split(headers[index])[1].split("\n}\n")[0]
+			expect(body.include?("=l copy %enum_slot")).to_be_false()
+			expect(body.include?("call $trbn_gc_alloc(l $trbn_desc_enum")).to_be_true()
+		end
+	end
+end
 
 describe("MIR borrowed mixed enum") do
 	test("returns payload and payloadless variants through safe direct arguments") do

@@ -234,10 +234,9 @@ def mir_enum_stack_borrowed_edge(native_module: MirModule, function: MirFunction
 	return changed
 end
 
-# The borrowed argument may flow through control edges, but every resulting
-# SSA name must only be tested or extracted. Scalar payloads need no GC child
-# root; publishing their zero-descriptor caller slot is harmless.
-def mir_enum_stack_borrowed_parameter_safe(native_module: MirModule, function: MirFunction, value_id: Integer, type_id: Integer): Boolean
+# Follow the borrowed value through block arguments. Every alias may only be
+# tested or extracted. A zero-descriptor slot holding a scalar has no GC child.
+def mir_enum_stack_borrowed_value_safe(native_module: MirModule, function: MirFunction, value_id: Integer, type_id: Integer): Boolean
 	mut aliases: Array<Integer> := [value_id]
 	mut changed := true
 	while changed
@@ -282,6 +281,28 @@ def mir_enum_stack_borrowed_parameter_safe(native_module: MirModule, function: M
 	return true
 end
 
+# A fixed local slot can represent a constructor evaluated once per invocation.
+# Accept the entry and its direct successors only when no edge can re-enter
+# the entry or reach the constructor from another block.
+def mir_enum_stack_local_safe(native_module: MirModule, function: MirFunction, block: MirBlock, value_id: Integer, type_id: Integer): Boolean
+	entry := native_module.blocks[mir_block_index(native_module, function, function.entry_block)]
+	if block.id != entry.id && block.id != entry.first_target && block.id != entry.second_target
+		return false
+	end
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		predecessor := native_module.blocks[index]
+		if predecessor.first_target == entry.id || predecessor.second_target == entry.id
+			return false
+		end
+		if predecessor.id != entry.id && (predecessor.first_target == block.id || predecessor.second_target == block.id)
+			return false
+		end
+		index += 1
+	end
+	return mir_enum_stack_borrowed_value_safe(native_module, function, value_id, type_id)
+end
+
 # A borrowed scalar-payload enum may cross one direct-call argument boundary.
 # The callee must only test/extract that parameter; any forwarding, storage,
 # return, indirect call or managed child keeps the ordinary heap ABI.
@@ -309,7 +330,7 @@ def mir_enum_stack_argument_uses_safe(native_module: MirModule, function: MirFun
 						if mir_enum_stack_value_type(native_module, callee.id, parameter) != type_id
 							return false
 						end
-						if !mir_enum_stack_borrowed_parameter_safe(native_module, callee, parameter, type_id)
+						if !mir_enum_stack_borrowed_value_safe(native_module, callee, parameter, type_id)
 							return false
 						end
 					end

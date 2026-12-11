@@ -1,7 +1,9 @@
 import { binary_not_equal } from frontend/types/operators
 import { mir_op_enum_compare, mir_op_enum_new, mir_op_enum_test } from mir/model/instructions
 import { integer_string } from support/literals
-import { MirInstruction } from mir/model/module
+import { mir_enum_stack_local_safe } from mir/analysis/enum_stack
+import { mir_managed_add } from mir/analysis/liveness
+import { MirBlock, MirFunction, MirInstruction } from mir/model/module
 import { mir_managed_type, mir_operand_type, mir_storage_type_name } from mir/model/types
 import { QbeEmitContext, QbeValue, emit_address, emit_label, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
@@ -35,14 +37,21 @@ def emit_enum_descriptors(state: CompilerState, mut output: QbeOutput)
 	end
 end
 
-def emit_mir_enum_instruction(state: CompilerState, types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
+def emit_mir_enum_instruction(state: CompilerState, function: MirFunction, block: MirBlock, types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
 	native_module := state.scalar_mir
 	type_name := mir_storage_type_name(native_module, mir_operand_type(types, instruction.result))
 	result := emit_temporary(context)
 	mut variant := instruction.payload
 	if instruction.kind == mir_op_enum_new()
 		row := native_module.enum_variants[variant]
-		stack_slot := context.enum_stack_type[0] == mir_operand_type(types, instruction.result)
+		type_id := mir_operand_type(types, instruction.result)
+		mut stack_slot := context.enum_stack_type[0] == type_id
+		if !stack_slot && row.field_count == 1 && !mir_managed_type(native_module, native_module.enum_fields[row.field_start].type_id)
+			if mir_enum_stack_local_safe(native_module, function, block, instruction.result, type_id)
+				mir_managed_add(context.local_enum_slots, instruction.result)
+				stack_slot = true
+			end
+		end
 		if row.field_count == 0 && !stack_slot
 			qbe_output_line(output, "\t" + result + " =l copy $trbn_static_enum" + integer_string(variant))
 			return emitted_value(result, type_name)

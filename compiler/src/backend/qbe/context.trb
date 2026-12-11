@@ -7,6 +7,7 @@ record QbeEmitContext
 	integer_range_failure_used: Array<Boolean>
 	float_parse_slot_used: Array<Boolean>
 	enum_stack_type: Array<Integer>
+	local_enum_slots: Array<Integer>
 end
 
 record QbeValue
@@ -15,7 +16,7 @@ record QbeValue
 end
 
 def emit_context_new(): QbeEmitContext
-	return QbeEmitContext.new(temporary_count: [0], label_count: [0], integer_range_failure_used: [false], float_parse_slot_used: [false], enum_stack_type: [0])
+	return QbeEmitContext.new(temporary_count: [0], label_count: [0], integer_range_failure_used: [false], float_parse_slot_used: [false], enum_stack_type: [0], local_enum_slots: [])
 end
 
 def emitted_value(operand: String, type_name: String): QbeValue
