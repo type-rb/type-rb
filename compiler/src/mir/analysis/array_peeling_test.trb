@@ -123,7 +123,7 @@ describe("MIR first Array iteration") do
 		while slot < state.scalar_mir.array_loops[0].size()
 			plan := state.scalar_mir.array_loops[0][slot]
 			if plan.peel_body >= 0
-				state.scalar_mir.array_loops[0][slot] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: true)
+				state.scalar_mir.array_loops[0][slot] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: true, copy_load: plan.copy_load)
 				changed = true
 			end
 			slot += 1
@@ -188,7 +188,7 @@ describe("MIR first Array iteration") do
 		while index < state.scalar_mir.array_loops[0].size()
 			plan := state.scalar_mir.array_loops[0][index]
 			if plan.peel_body >= 0
-				state.scalar_mir.array_loops[0][index] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.preheader, peel_nonempty: false)
+				state.scalar_mir.array_loops[0][index] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.preheader, peel_nonempty: false, copy_load: -1)
 				changed = true
 			end
 			index += 1

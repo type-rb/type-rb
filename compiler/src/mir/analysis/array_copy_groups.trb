@@ -1,0 +1,93 @@
+import { binary_less } from frontend/types/operators
+import { MirArrayLoop, MirFunction, MirModule } from mir/model/module
+import { mir_terminator_branch, mir_terminator_jump } from mir/model/control
+import { mir_op_array_load, mir_op_array_position, mir_op_array_store, mir_op_scalar_binary } from mir/model/instructions
+import { mir_type_float_array, mir_type_integer_array } from mir/model/type_ids
+import { MirFlow, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_parameter_slot, mir_flow_position, mir_flow_type } from mir/analysis/flow
+import { mir_managed_contains } from mir/analysis/liveness
+import { mir_exact_integer_literal, mir_increment_operand } from mir/analysis/ranges
+
+# An enclosing loop can already own the stable header used by an inner copy.
+def mir_copy_access_bounded(plans: Array<MirArrayLoop>, position: Integer): Boolean
+	plans.each do |plan|
+		if mir_managed_contains(plan.accesses, position)
+			return true
+		end
+		plan.headers.each do |header|
+			if mir_managed_contains(header.bounded_accesses, position)
+				return true
+			end
+		end
+	end
+	return false
+end
+
+# Preserve the scalar tail and the original checked path. Only group complete
+# iterations whose loads, store and unit increment are already proven in range.
+def mir_array_copy_load(native_module: MirModule, function: MirFunction, flow: MirFlow, plan: MirArrayLoop, plans: Array<MirArrayLoop>): Integer
+	header_index := mir_flow_block_index(flow, plan.header)
+	header := native_module.blocks[function.block_start + header_index]
+	if header.terminator != mir_terminator_branch() || header.instruction_count != 1 || header.first_target == header.second_target || flow.predecessors[header_index].size() != 2
+		return -1
+	end
+	body_index := mir_flow_block_index(flow, header.first_target)
+	body := native_module.blocks[function.block_start + body_index]
+	if body.terminator != mir_terminator_jump() || body.first_target != header.id || (body.instruction_count != 5 && body.instruction_count != 6) || flow.predecessors[body_index].size() != 1
+		return -1
+	end
+	preheader := native_module.blocks[function.block_start + mir_flow_block_index(flow, plan.preheader)]
+	condition := native_module.instructions[header.instruction_start]
+	if preheader.terminator != mir_terminator_jump() || preheader.first_target != header.id || condition.kind != mir_op_scalar_binary() || condition.payload != binary_less() || condition.result != header.condition
+		return -1
+	end
+	index_slot := mir_flow_parameter_slot(native_module, header, condition.first)
+	if index_slot < 0
+		return -1
+	end
+	start := mir_flow_position(flow, native_module.arguments[preheader.first_argument_start + index_slot])
+	if start < 0 || !mir_exact_integer_literal(native_module, native_module.instructions[start], "0")
+		return -1
+	end
+	capture := native_module.instructions[body.instruction_start]
+	load_position := body.instruction_start + body.instruction_count - 4
+	load := native_module.instructions[load_position]
+	store := native_module.instructions[load_position + 1]
+	if capture.kind != mir_op_array_position() || load.kind != mir_op_array_load() || store.kind != mir_op_array_store() || store.first != capture.first || store.second != capture.result || store.payload != load.result
+		return -1
+	end
+	type_id := mir_flow_type(flow, load.first)
+	if (type_id != mir_type_integer_array() && type_id != mir_type_float_array()) || mir_flow_type(flow, store.first) != type_id
+		return -1
+	end
+	if body.instruction_count == 6
+		target := native_module.instructions[body.instruction_start + 1]
+		if target.kind != mir_op_array_load() || target.first != capture.first || target.second != capture.result || !mir_copy_access_bounded(plans, body.instruction_start + 1)
+			return -1
+		end
+	end
+	if !mir_copy_access_bounded(plans, body.instruction_start) || !mir_copy_access_bounded(plans, load_position) || !mir_copy_access_bounded(plans, load_position + 1)
+		return -1
+	end
+	aliases := mir_flow_aliases(native_module, function, flow, header)
+	update := native_module.instructions[load_position + 3]
+	if !mir_exact_integer_literal(native_module, native_module.instructions[load_position + 2], "1") || mir_flow_alias(aliases, mir_increment_operand(native_module, flow, update)) != condition.first
+		return -1
+	end
+	if mir_flow_alias(aliases, capture.second) != condition.first || mir_flow_alias(aliases, load.second) != condition.first
+		return -1
+	end
+	# Every other loop-carried value must pass through the backedge unchanged.
+	mut slot := 0
+	while slot < header.parameter_count
+		incoming := native_module.arguments[body.first_argument_start + slot]
+		if slot == index_slot
+			if incoming != update.result
+				return -1
+			end
+		elsif mir_flow_alias(aliases, incoming) != native_module.arguments[header.parameter_start + slot]
+			return -1
+		end
+		slot += 1
+	end
+	return load_position
+end

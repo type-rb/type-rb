@@ -1,3 +1,4 @@
+import { qbe_copy_group_label } from backend/qbe/emit/array_copy_groups
 import { MirArrayLoop } from mir/model/module
 import { qbe_array_cache_boundary_label } from backend/qbe/emit/array_caches
 import { integer_string } from support/literals
@@ -15,6 +16,9 @@ end
 # ordinary parallel copies and the original checked operand identities.
 def qbe_mir_edge_label(plans: Array<MirArrayLoop>, from: Integer, target: Integer, peeled: Boolean): String
 	plans.each do |plan|
+		if !peeled && from == plan.preheader && target == plan.header && plan.copy_load >= 0
+			return qbe_copy_group_label(plan.header)
+		end
 		if plan.cached_values.size() > 0
 			cache := plan.cached_values[0]
 			if from == plan.preheader && target == plan.header && !peeled
