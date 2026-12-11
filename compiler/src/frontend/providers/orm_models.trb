@@ -1,7 +1,7 @@
 import { parse_function } from frontend/syntax/declaration_syntax
 import { lex_module } from frontend/syntax/lexer
 import { compiler_reserve_source } from state/source_capacity
-import { OrmAssociation, orm_association_plans, orm_install_association } from frontend/providers/orm_associations
+import { OrmAssociation, OrmAssociationModel, orm_association_plans, orm_install_association } from frontend/providers/orm_associations
 import { orm_add_method, orm_lookup_methods, orm_unused_field } from frontend/providers/orm_lookup
 import { find_visible_declaration } from frontend/resolution/declaration_lookup
 import { escape_scalar } from frontend/syntax/string_escapes
@@ -146,8 +146,7 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 	lex_module(state, root, runtime)
 	mut cursor := [start]
 	parse_function(state, cursor, "", [], false, false)
-	mut tables: Hash<Integer, OrmTable> := {}
-	mut leases: Hash<Integer, String> := {}
+	mut catalog: Array<OrmAssociationModel> := []
 	models.each do |index|
 		if !has_diagnostic(state)
 			row := state.nominal.objects[index]
@@ -158,7 +157,8 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 				if table.name == name
 					found = true
 					orm_model_fields(state, table, index)
-					tables[index] = table
+					lease := orm_unused_field(state, index, "_orm_scope")
+					catalog.push(OrmAssociationModel.new(object_id: index, table: table, lease: lease))
 				end
 			end
 			if !found
@@ -167,24 +167,23 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 		end
 	end
 	mut associations: Array<OrmAssociation> := []
-	models.each do |index|
+	catalog.each do |model|
 		if !has_diagnostic(state)
+			index := model.object_id
 			row := state.nominal.objects[index]
 			state.module_graph.active_module[0] = row.source_id
-			table := tables[index]
-			lease := orm_unused_field(state, index, "_orm_scope")
-			leases[index] = lease
+			table := model.table
 			mut caches: Array<String> := []
-			orm_association_plans(state, models, tables, index, orm_base_name(state, row.name, row.line) + "_id", associations, caches)
+			orm_association_plans(state, catalog, model, orm_base_name(state, row.name, row.line) + "_id", associations, caches)
 			if !has_diagnostic(state)
 				orm_count_method(state, index, table.name, database, environment)
-				orm_lookup_methods(state, index, table, database, environment, lease, caches)
+				orm_lookup_methods(state, index, table, database, environment, model.lease, caches)
 			end
 		end
 	end
 	associations.each do |plan|
 		if !has_diagnostic(state)
-			orm_install_association(state, plan, leases[plan.owner])
+			orm_install_association(state, plan)
 		end
 	end
 	state.module_graph.active_module[0] = previous

@@ -14,7 +14,20 @@ import { path_directory } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
 import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
 
+record OrmAssociationModel
+	object_id: Integer
+	table: OrmTable
+	lease: String
+end
+
+record OrmAssociationOptions
+	name: String
+	foreign_key: String
+	references: String
+end
+
 record OrmAssociation
+	lease: String
 	owner: Integer
 	target: Integer
 	origin: Integer
@@ -41,13 +54,16 @@ def orm_option_identifier(value: String): Boolean
 	return true
 end
 
-def orm_association_options(mut state: CompilerState, mut cursor: Array<Integer>): Hash<String, String>
-	mut options: Hash<String, String> := {}
+def orm_association_options(mut state: CompilerState, mut cursor: Array<Integer>): OrmAssociationOptions
+	mut name := ""
+	mut foreign := ""
+	mut references := ""
+	mut seen: Hash<String, Integer> := {}
 	while token_is(state, cursor[0], ",") && !has_diagnostic(state)
 		advance(cursor)
 		skip_newlines(state, cursor)
 		key := expect_identifier(state, cursor)
-		if !web_route_has(["name", "foreign_key", "references"], key) || options.key?(key)
+		if !web_route_has(["name", "foreign_key", "references"], key) || seen.key?(key)
 			orm_association_error(state, cursor[0] - 1, "unsupported or repeated option " + key)
 			break
 		end
@@ -62,11 +78,18 @@ def orm_association_options(mut state: CompilerState, mut cursor: Array<Integer>
 			orm_association_error(state, cursor[0], "expected a literal member name for " + key)
 			break
 		end
-		options[key] = value
+		seen[key] = 1
+		if key == "name"
+			name = value
+		elsif key == "foreign_key"
+			foreign = value
+		else
+			references = value
+		end
 		advance(cursor)
 		skip_newlines(state, cursor)
 	end
-	return options
+	return OrmAssociationOptions.new(name: name, foreign_key: foreign, references: references)
 end
 
 # Lower the scope to the same schema-checked, parameterized query operations
@@ -168,7 +191,8 @@ def orm_association_scope(mut state: CompilerState, mut cursor: Array<Integer>, 
 	return query
 end
 
-def orm_association_plan(mut state: CompilerState, models: Array<Integer>, tables: Hash<Integer, OrmTable>, owner: Integer, default_foreign: String, directive: ObjectDirective, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, default_foreign: String, directive: ObjectDirective, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+	owner := model.object_id
 	row := state.nominal.objects[owner]
 	origin := directive.origin
 	spelling := load_string(state.source_tokens.token_texts, origin)
@@ -184,16 +208,15 @@ def orm_association_plan(mut state: CompilerState, models: Array<Integer>, table
 	skip_newlines(state, cursor)
 	target_token := cursor[0]
 	target_name := expect_identifier(state, cursor)
-	mut target := -1
-	models.each do |candidate|
-		if state.nominal.objects[candidate].name == target_name
-			target = candidate
-		end
+	mut slot := 0
+	while slot < models.size() && state.nominal.objects[models[slot].object_id].name != target_name
+		slot += 1
 	end
-	if target < 0
+	if slot == models.size()
 		orm_association_error(state, target_token, "unknown model " + target_name)
 		return
 	end
+	target := models[slot].object_id
 	related := state.nominal.objects[target]
 	files := state.module_graph.module_files
 	if path_directory(load_string(files, related.source_id)) != path_directory(load_string(files, row.source_id))
@@ -205,8 +228,8 @@ def orm_association_plan(mut state: CompilerState, models: Array<Integer>, table
 	if has_diagnostic(state) || !expect(state, cursor, ")")
 		return
 	end
-	source_table := tables[owner]
-	target_table := tables[target]
+	source_table := model.table
+	target_table := models[slot].table
 	mut primary := ""
 	mut primary_count := 0
 	source_table.columns.each do |column|
@@ -221,14 +244,14 @@ def orm_association_plan(mut state: CompilerState, models: Array<Integer>, table
 	end
 	mut foreign := default_foreign
 	mut name := target_table.name
-	if options.key?("name")
-		name = options["name"]
+	if options.name != ""
+		name = options.name
 	end
-	if options.key?("references")
-		primary = options["references"]
+	if options.references != ""
+		primary = options.references
 	end
-	if options.key?("foreign_key")
-		foreign = options["foreign_key"]
+	if options.foreign_key != ""
+		foreign = options.foreign_key
 	end
 	key := foreign + "->" + source_table.name + "." + primary
 	if !web_route_has(target_table.foreign_keys, key)
@@ -262,19 +285,20 @@ def orm_association_plan(mut state: CompilerState, models: Array<Integer>, table
 	cache := orm_unused_field(state, owner, "_orm_cached_" + name)
 	state.nominal.objects[owner].fields.push(ObjectField.new(type_source: related.source_id, name: "@" + cache, type_name: "Array<" + related.name + ">?", line: row.line, origin: origin, readonly: false, default_start: -1, default_finish: -1))
 	caches.push(cache)
-	plans.push(OrmAssociation.new(owner: owner, target: target, origin: origin, name: name, cache: cache, query: query))
+	plans.push(OrmAssociation.new(lease: model.lease, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query))
 end
 
-def orm_association_plans(mut state: CompilerState, models: Array<Integer>, tables: Hash<Integer, OrmTable>, owner: Integer, foreign: String, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, foreign: String, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+	owner := model.object_id
 	row := state.nominal.objects[owner]
 	state.nominal.object_directives.each do |directive|
 		if !has_diagnostic(state) && directive.source_id == row.source_id && directive.owner == row.name
-			orm_association_plan(state, models, tables, owner, foreign, directive, plans, caches)
+			orm_association_plan(state, models, model, foreign, directive, plans, caches)
 		end
 	end
 end
 
-def orm_install_association(mut state: CompilerState, plan: OrmAssociation, lease: String)
+def orm_install_association(mut state: CompilerState, plan: OrmAssociation)
 	row := state.nominal.objects[plan.owner]
 	related := state.nominal.objects[plan.target]
 	target := find_module(state, "$orm:" + integer_string(plan.target))
@@ -293,7 +317,7 @@ def orm_install_association(mut state: CompilerState, plan: OrmAssociation, leas
 	orm_bind(state, find_module(state, "trb/std/result/index"), "Result", "Result")
 	orm_bind(state, find_module(state, "trb/orm/index"), "DbError", "DbError")
 	method := plan.name + "_query"
-	query := "def " + method + "(): OrmRelatedQuery\nreturn OrmRelatedQuery.new(OrmSql.selection(@" + lease + "))" + plan.query + "\nend\n"
+	query := "def " + method + "(): OrmRelatedQuery\nreturn OrmRelatedQuery.new(OrmSql.selection(@" + plan.lease + "))" + plan.query + "\nend\n"
 	orm_add_method(state, plan.owner, query, method, "OrmOwner")
 	result := "Result<Array<OrmRelated>, DbError>"
 	read := "def orm_association_read(): " + result + "\ncached := @" + plan.cache + "\nif cached != nil\nreturn " + result + "::Ok(cached)\nend\nrows := try self." + method + "().all()\n@" + plan.cache + " = rows\nreturn " + result + "::Ok(rows)\nend\n"
