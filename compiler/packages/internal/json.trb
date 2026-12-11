@@ -967,14 +967,15 @@ end
 # once before taking that path; malformed UTF-8 still uses the reference's
 # per-code-point replacement and HTML/JavaScript escaping below.
 def _needs_escape(bytes: Bytes): Boolean
+	# Ordinary ASCII has a one-character JSON spelling in the writer's table.
+	spellings := JSON_ASCII_FRAGMENTS
 	mut index := 0
 	while index < bytes.size()
 		octet := bytes.at(index)
-		if octet < 32 || octet == 34 || octet == 92 || octet == 60 || octet == 62 || octet == 38
-			return true
-		end
-		# ASCII needs no further width or validity check after escape screening.
 		if octet < 128
+			if spellings[octet].size() != 1
+				return true
+			end
 			index += 1
 			next
 		end
