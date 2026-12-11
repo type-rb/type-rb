@@ -16,6 +16,7 @@ end
 record OrmTable
 	name: String
 	columns: Array<OrmColumn>
+	foreign_keys: Array<String>
 end
 
 record OrmSchema
@@ -127,7 +128,12 @@ def orm_sqlite_schema(source: String): OrmSchema
 				orm_check_keys(document, root, entry, "foreignKeys")
 				orm_check_keys(document, root, entry, "uniqueConstraints")
 			end
-			tables.push(OrmTable.new(name: name, columns: columns))
+			mut foreign_keys: Array<String> := []
+			keys := package_json_member(document, entry, "foreignKeys")
+			if keys >= 0 && document.nodes[keys].kind == json_object()
+				foreign_keys = document.nodes[keys].keys
+			end
+			tables.push(OrmTable.new(name: name, columns: columns, foreign_keys: foreign_keys))
 		end
 	end
 	return OrmSchema.new(tables: tables, error: document.error[0])

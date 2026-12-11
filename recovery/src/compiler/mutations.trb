@@ -420,5 +420,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/analysis/hash_entry_copies", "> 8", "> 9"],
 		["frontend/checking/body/source_debug", "== 0", "== 1"],
 		["project/unicode_package_tables", "\\\"17.0.0\\\"", "\\\"17.0.0~\\\""],
+		["frontend/providers/orm_associations", "\"TRBN4003\"", "\"TRBN4003~\""],
 	]
 end

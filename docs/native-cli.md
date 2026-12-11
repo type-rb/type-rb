@@ -429,6 +429,29 @@ def publish(title: String): DbResult<Integer>
 end
 ```
 
+For a one-to-many relation, place the two model declarations in the same
+directory. The locked table for the related model must have a foreign key to
+the owner's key. For example, with `posts.user_id` referencing `users.id`:
+
+```trb
+import { Model, has_many } from trb/orm
+
+class User < Model
+    has_many(Post)
+    has_many(Post, name: :published_posts) do |posts|
+        posts.where(published: true).order(id: :desc)
+    end
+end
+```
+
+`try user.posts` and `try user.published_posts` return arrays of the related
+model. A successful read is cached on that owner, including an empty result.
+`user.published_posts_query()` builds a fresh query with the same owner and
+scope. It uses the owner's transaction when the row came from a transaction.
+The supported scope is a chain of named literal equality filters and column
+orders. Use `name`, `foreign_key` and `references` for explicit names. Further
+association kinds, preloading and dependent writes remain open.
+
 Build a read query from the model or its transaction scope. Equality filters
 accept scalar values (including `nil` for nullable columns), integer ranges
 and single-column subqueries.
