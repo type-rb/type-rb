@@ -200,7 +200,7 @@ def mir_array_loop_peels(native_module: MirModule, function: MirFunction, flow: 
 			count += 1
 			nonempty = mir_array_peel_nonempty(native_module, function, flow, nonnegative, plan)
 		end
-		result.push(MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: body, peel_nonempty: nonempty))
+		result.push(MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: body, peel_nonempty: nonempty, copy_load: -1))
 	end
 	return result
 end

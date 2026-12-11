@@ -165,6 +165,8 @@ record MirArrayLoop
 	peel_body: Integer
 	# The first visit is known to enter; later visits still test the condition.
 	peel_nonempty: Boolean
+	# The adjacent load and store identify a completely checked prefix copy.
+	copy_load: Integer
 end
 
 # One lazy scalar result cache, reset on each entry from its loop preheader.

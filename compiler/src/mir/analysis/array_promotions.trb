@@ -249,7 +249,7 @@ def mir_array_promoted_loops(native_module: MirModule, function: MirFunction, fl
 				caches.push(cache)
 			end
 		end
-		result.push(MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: caches, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty))
+		result.push(MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: caches, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty, copy_load: plan.copy_load))
 	end
 	return result
 end

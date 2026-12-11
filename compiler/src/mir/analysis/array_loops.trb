@@ -1,3 +1,4 @@
+import { mir_array_copy_load } from mir/analysis/array_copy_groups
 import { mir_array_header_loop, mir_array_header_matches, mir_array_headers_across_pushes, mir_array_stable_headers } from mir/analysis/array_headers
 import { mir_array_cached_values_equal, mir_array_promoted_loops } from mir/analysis/array_promotions
 import { mir_array_loop_peels } from mir/analysis/array_peeling
@@ -28,7 +29,7 @@ def mir_loop_literal(native_module: MirModule, flow: MirFlow, value: Integer, te
 end
 
 def mir_no_array_loop(): MirArrayLoop
-	return MirArrayLoop.new(header: -1, preheader: -1, owner: -1, length: -1, accesses: [], headers: [], reserved_pushes: [], cached_values: [], peel_body: -1, peel_nonempty: false)
+	return MirArrayLoop.new(header: -1, preheader: -1, owner: -1, length: -1, accesses: [], headers: [], reserved_pushes: [], cached_values: [], peel_body: -1, peel_nonempty: false, copy_load: -1)
 end
 
 def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlow, nonnegative: MirNonnegative, header_index: Integer): MirArrayLoop
@@ -241,7 +242,7 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 		return mir_no_array_loop()
 	end
 	pushes := mir_array_reserved_pushes(native_module, function, flow, aliases, header, index_slot, preheader_block, owner, members, candidates)
-	return MirArrayLoop.new(header: header.id, preheader: preheader, owner: owner, length: length_index, accesses: accesses, headers: reused, reserved_pushes: pushes, cached_values: [], peel_body: -1, peel_nonempty: false)
+	return MirArrayLoop.new(header: header.id, preheader: preheader, owner: owner, length: length_index, accesses: accesses, headers: reused, reserved_pushes: pushes, cached_values: [], peel_body: -1, peel_nonempty: false, copy_load: -1)
 end
 
 def mir_function_array_loops(native_module: MirModule, function: MirFunction, values: Array<MirValue>): Array<MirArrayLoop>
@@ -277,7 +278,19 @@ def mir_function_array_loops(native_module: MirModule, function: MirFunction, va
 		end
 	end
 	promoted := mir_array_promoted_loops(native_module, function, flow, nonnegative, plans)
-	return mir_array_loop_peels(native_module, function, flow, nonnegative, promoted)
+	mut scheduled := mir_array_loop_peels(native_module, function, flow, nonnegative, promoted)
+	mut index_in_plans := 0
+	while index_in_plans < scheduled.size()
+		plan := scheduled[index_in_plans]
+		if plan.peel_body < 0 && plan.cached_values.size() == 0 && plan.reserved_pushes.size() == 0
+			copy_load := mir_array_copy_load(native_module, function, flow, plan, scheduled)
+			if copy_load >= 0
+				scheduled[index_in_plans] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty, copy_load: copy_load)
+			end
+		end
+		index_in_plans += 1
+	end
+	return scheduled
 end
 
 # Earlier plans already prove stable storage at the same instructions. Prefer
@@ -323,7 +336,7 @@ def mir_array_loop_distinct_headers(plan: MirArrayLoop, mut previous: Array<MirA
 			headers.push(MirArrayHeader.new(identity: header.identity, owner: header.owner, accesses: accesses, nonnegative_accesses: nonnegative, bounded_accesses: bounded))
 		end
 	end
-	return MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty)
+	return MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty, copy_load: plan.copy_load)
 end
 
 def mir_array_loop_candidate(native_module: MirModule, block: MirBlock): Boolean
@@ -360,7 +373,7 @@ def mir_array_loops_equal(left: Array<MirArrayLoop>, right: Array<MirArrayLoop>)
 	while index < left.size()
 		a := left[index]
 		b := right[index]
-		if a.header != b.header || a.preheader != b.preheader || a.owner != b.owner || a.length != b.length || !mir_live_equal(a.accesses, b.accesses) || a.headers.size() != b.headers.size() || !mir_live_equal(a.reserved_pushes, b.reserved_pushes) || !mir_array_cached_values_equal(a.cached_values, b.cached_values) || a.peel_body != b.peel_body || (a.peel_nonempty && !b.peel_nonempty) || (!a.peel_nonempty && b.peel_nonempty)
+		if a.copy_load != b.copy_load || a.header != b.header || a.preheader != b.preheader || a.owner != b.owner || a.length != b.length || !mir_live_equal(a.accesses, b.accesses) || a.headers.size() != b.headers.size() || !mir_live_equal(a.reserved_pushes, b.reserved_pushes) || !mir_array_cached_values_equal(a.cached_values, b.cached_values) || a.peel_body != b.peel_body || (a.peel_nonempty && !b.peel_nonempty) || (!a.peel_nonempty && b.peel_nonempty)
 			return false
 		end
 		mut header := 0

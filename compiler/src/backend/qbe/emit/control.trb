@@ -1,3 +1,4 @@
+import { emit_mir_copy_groups } from backend/qbe/emit/array_copy_groups
 import { qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { mir_managed_contains, mir_site_present } from mir/analysis/liveness
 import { mir_op_deadline_checkpoint, mir_op_file_scope } from mir/model/instructions
@@ -397,5 +398,6 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 		end
 		block_index += 1
 	end
+	emit_mir_copy_groups(state.scalar_mir, function, array_loops, operands, context, output)
 	emit_mir_array_cache_boundaries(state.scalar_mir, array_loops, operands, context, output)
 end

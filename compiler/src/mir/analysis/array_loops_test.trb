@@ -391,7 +391,7 @@ describe("Array loop CFG MIR") do
 			else
 				state.scalar_mir.array_loops.push([])
 			end
-			state.scalar_mir.array_loops[index][0] = MirArrayLoop.new(header: header, preheader: preheader, owner: owner, length: length, accesses: accesses, headers: old.headers, reserved_pushes: old.reserved_pushes, cached_values: old.cached_values, peel_body: old.peel_body, peel_nonempty: old.peel_nonempty)
+			state.scalar_mir.array_loops[index][0] = MirArrayLoop.new(header: header, preheader: preheader, owner: owner, length: length, accesses: accesses, headers: old.headers, reserved_pushes: old.reserved_pushes, cached_values: old.cached_values, peel_body: old.peel_body, peel_nonempty: old.peel_nonempty, copy_load: old.copy_load)
 			expect(verify_mir(state.scalar_mir, true).empty?()).to_be_false()
 			mode += 1
 		end

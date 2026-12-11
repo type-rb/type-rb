@@ -136,7 +136,7 @@ end
 # and inspect only paths that can continue around this natural loop. An
 # allocating return outside those paths cannot invalidate a later iteration.
 def mir_array_header_loop(native_module: MirModule, function: MirFunction, flow: MirFlow, nonnegative: MirNonnegative, header_index: Integer): MirArrayLoop
-	empty := MirArrayLoop.new(header: -1, preheader: -1, owner: -1, length: -1, accesses: [], headers: [], reserved_pushes: [], cached_values: [], peel_body: -1, peel_nonempty: false)
+	empty := MirArrayLoop.new(header: -1, preheader: -1, owner: -1, length: -1, accesses: [], headers: [], reserved_pushes: [], cached_values: [], peel_body: -1, peel_nonempty: false, copy_load: -1)
 	loop := mir_natural_loop(native_module, function, flow, header_index)
 	if loop.preheader < 0
 		return empty
@@ -187,5 +187,5 @@ def mir_array_header_loop(native_module: MirModule, function: MirFunction, flow:
 	if retained.size() == 0
 		return empty
 	end
-	return MirArrayLoop.new(header: header.id, preheader: preheader.id, owner: -1, length: -1, accesses: [], headers: retained, reserved_pushes: [], cached_values: [], peel_body: -1, peel_nonempty: false)
+	return MirArrayLoop.new(header: header.id, preheader: preheader.id, owner: -1, length: -1, accesses: [], headers: retained, reserved_pushes: [], cached_values: [], peel_body: -1, peel_nonempty: false, copy_load: -1)
 end

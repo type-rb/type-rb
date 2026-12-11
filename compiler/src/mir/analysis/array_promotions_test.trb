@@ -164,7 +164,7 @@ describe("MIR Array loop value promotion") do
 						exit_block = cache.body
 					end
 					caches := [MirArrayCachedValue.new(owner: owner, index: index, type_id: cache.type_id, body: cache.body, exit: exit_block, loads: loads, stores: stores), plan.cached_values[1]]
-					state.scalar_mir.array_loops[0][slot] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: caches, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty)
+					state.scalar_mir.array_loops[0][slot] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: caches, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty, copy_load: plan.copy_load)
 					changed = true
 				end
 				slot += 1

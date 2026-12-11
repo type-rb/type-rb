@@ -1,0 +1,64 @@
+import { MirArrayLoop, MirFunction, MirModule, mir_block_index } from mir/model/module
+import { mir_managed_contains } from mir/analysis/liveness
+import { QbeEmitContext, emit_temporary } from backend/qbe/context
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { integer_string } from support/literals
+
+# The verified plan names the ordinary load/store instructions. Reuse exactly
+# the stable Array data pointers selected for those bounded accesses.
+def qbe_copy_data(plans: Array<MirArrayLoop>, access: Integer): String
+	plans.each do |plan|
+		if mir_managed_contains(plan.accesses, access)
+			return "%mir_array_data" + integer_string(plan.header)
+		end
+		plan.headers.each do |header|
+			if mir_managed_contains(header.bounded_accesses, access)
+				return "%mir_array_data" + integer_string(plan.header) + "_" + integer_string(header.identity)
+			end
+		end
+	end
+	return ""
+end
+
+def qbe_copy_group_label(header: Integer): String
+	return "@mir_copy_group_" + integer_string(header)
+end
+
+def emit_mir_copy_groups(native_module: MirModule, function: MirFunction, plans: Array<MirArrayLoop>, operands: Array<String>, mut context: QbeEmitContext, mut output: QbeOutput)
+	plans.each do |plan|
+		if plan.copy_load >= 0
+			header := native_module.blocks[mir_block_index(native_module, function, plan.header)]
+			condition := native_module.instructions[header.instruction_start]
+			index := operands[condition.first]
+			test_label := qbe_copy_group_label(plan.header)
+			body_label := test_label + "_body"
+			qbe_output_line(output, test_label)
+			remaining := emit_temporary(context)
+			enough := emit_temporary(context)
+			qbe_output_line(output, "\t" + remaining + " =l sub " + operands[condition.second] + ", " + index)
+			qbe_output_line(output, "\t" + enough + " =w csgel " + remaining + ", 4")
+			qbe_output_line(output, "\tjnz " + enough + ", " + body_label + ", @mir_" + integer_string(plan.header))
+			qbe_output_line(output, body_label)
+			offset := emit_temporary(context)
+			source := emit_temporary(context)
+			destination := emit_temporary(context)
+			qbe_output_line(output, "\t" + offset + " =l shl " + index + ", 3")
+			qbe_output_line(output, "\t" + source + " =l add " + qbe_copy_data(plans, plan.copy_load) + ", " + offset)
+			qbe_output_line(output, "\t" + destination + " =l add " + qbe_copy_data(plans, plan.copy_load + 1) + ", " + offset)
+			# Preserve each load followed by its store, including aliasing Arrays.
+			mut byte_offset := 0
+			while byte_offset < 32
+				from_address := emit_temporary(context)
+				to_address := emit_temporary(context)
+				value := emit_temporary(context)
+				qbe_output_line(output, "\t" + from_address + " =l add " + source + ", " + integer_string(byte_offset))
+				qbe_output_line(output, "\t" + value + " =l loadl " + from_address)
+				qbe_output_line(output, "\t" + to_address + " =l add " + destination + ", " + integer_string(byte_offset))
+				qbe_output_line(output, "\tstorel " + value + ", " + to_address)
+				byte_offset += 8
+			end
+			qbe_output_line(output, "\t" + index + " =l add " + index + ", 4")
+			qbe_output_line(output, "\tjmp " + test_label)
+		end
+	end
+end
