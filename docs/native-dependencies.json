@@ -148,9 +148,10 @@
         "tools/qbe/README.md",
         "docs/native-dependency-policy.md",
         "tools/package-native-alpha.py",
-        ".github/workflows/release-native-alpha.yml"
+        ".github/workflows/release-native-alpha.yml",
+        "https://github.com/type-rb/type-rb/releases/download/v0.5.0-alpha.3/build-info.json"
       ],
-      "next": "For each Arm64 alpha archive, match its QBE binary and build identity to the exact Main validation artifact. Complete additional host qualification before expanding the supported platform list.",
+      "next": "Verify the Darwin and Linux Arm64 compiler and QBE hashes against the Main validation archives for each paired release. Additional hosts require separate qualification.",
       "pin": "qbe",
       "requiredBy": [
         "native.qualification"
