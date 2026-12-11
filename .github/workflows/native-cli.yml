@@ -334,6 +334,7 @@ jobs:
           python3 tools/native-url-test.py bin/trbn
           python3 tools/native-json-test.py bin/trbn
           python3 tools/native-utf8-test.py bin/trbn
+          python3 tools/native-unicode-test.py bin/trbn --go
           python3 tools/native-diagnostics-test.py bin/trbn
           python3 tools/native-interpolation-test.py bin/trbn
       - name: Verify Process results and owned child cleanup
