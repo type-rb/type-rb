@@ -1,0 +1,53 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "users": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "posts": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "user_id": {
+          "type": "Integer"
+        },
+        "published": {
+          "type": "Boolean"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "user_id->users.id": {
+          "column": "user_id",
+          "referencedTable": "users",
+          "referencedColumn": "id"
+        }
+      }
+    }
+  }
+}

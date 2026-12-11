@@ -419,6 +419,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["backend/qbe/runtime/split_spans", "%selected =w culel %relative, %span", "%selected =w cultl %relative, %span"],
 		["mir/analysis/hash_entry_copies", "> 8", "> 9"],
 		["frontend/checking/body/source_debug", "== 0", "== 1"],
+		["frontend/providers/orm_associations", "\"TRBN4003\"", "\"TRBN4003~\""],
 		["backend/qbe/emit/array_copy_groups", "\"_body\"", "\"_body~\""],
 		["mir/analysis/array_copy_groups", "!= 2", "!= 3"],
 	]

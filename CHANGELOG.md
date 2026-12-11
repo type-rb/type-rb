@@ -2,6 +2,15 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.4 - 2026-12-11
+
+- Native JSON decoding uses fewer allocations for strings, integers, booleans and
+  null inside containers. Numeric conversion errors retain their JSON pointer.
+- Native uses shorter instruction sequences for checked integer arithmetic with
+  small literal factors and positive literal divisors.
+- In the Go companion, TypeScript test assertions preserve the receiver when a
+  method reads an instance field and returns a structured value on Node or Bun.
+
 ## 0.5.0-alpha.3 - 2026-12-09
 
 - Native `trb` builds runnable Go, Ruby and TypeScript applications and

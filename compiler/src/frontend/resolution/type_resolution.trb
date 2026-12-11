@@ -617,11 +617,11 @@ def instantiate_object_type(mut state: CompilerState, definition: Integer, argum
 	mut fields: Array<ObjectField> := []
 	declaration.fields.each do |field|
 		name := generic_substitute(field.type_name, declaration.parameters, arguments)
-		type_name := resolve_type_name(state, declaration.source_id, name, false)
+		type_name := resolve_type_name(state, field.type_source, name, false)
 		if type_name == ""
 			diagnostic(state, "TRBN4003", field.line, "unknown field type " + name)
 		end
-		fields.push(ObjectField.new(name: field.name, type_name: type_name, line: field.line, origin: field.origin, readonly: field.readonly, default_start: field.default_start, default_finish: field.default_finish))
+		fields.push(ObjectField.new(type_source: field.type_source, name: field.name, type_name: type_name, line: field.line, origin: field.origin, readonly: field.readonly, default_start: field.default_start, default_finish: field.default_finish))
 	end
 	state.nominal.object_instances[owner] = ObjectInstance.new(definition: definition, arguments: arguments, superclass: superclass, interfaces: interfaces, fields: fields)
 	step = 0
