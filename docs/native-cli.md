@@ -589,6 +589,13 @@ dependency-management options remain unimplemented and fail explicitly. Configur
 escapes retain their current limitations; package manifests and locks decode
 JSON Unicode escapes separately.
 
+Import `trb/std/unicode` to use `Unicode`. An alias such as
+`import trb/std/unicode as Runes` provides the same class methods.
+Native executables and Go output use Unicode 17.0.0 for letter, decimal digit,
+case, whitespace and identifier predicates. `valid_scalar` rejects surrogates
+and values outside the Unicode range. `from_codepoint` returns a one-scalar
+String for valid input and raises a runtime error on invalid input.
+
 `trb/std/path` provides `Path` and validated `RelativePath` values. Validation,
 composition, parent lookup and private construction follow the portable source.
 `Path#join` preserves its parent text and appends the validated descendant using

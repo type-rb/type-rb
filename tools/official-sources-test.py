@@ -39,7 +39,9 @@ class OfficialSourceTests(unittest.TestCase):
         adapter.write_text("module URL\nend\n")
         for name in (name for name in bundle.STDLIB_SOURCES if name != "url"):
             source = self.reference / bundle.STDLIB_SOURCES[name]
-            if name == "test":
+            if name == "unicode":
+                source.write_text('package stdlib\n\nstdunicode.Version + `"\nclass Unicode\nend\n`)\n\treturn source.String()\n}\n')
+            elif name == "test":
                 source.write_text('package stdlib\n\n\t"trb/std/test": {\n\t\tSource: `class Expectation<T>\nend\n`,\n\t\tKind: Portable,\n\t},\n\t"trb/internal/test": {\n\t},\n')
             else:
                 source.write_text('package stdlib\n\nfunc ' + name + 'Source() string {\n\treturn `module ' + name.upper() + '\nend\n`\n}\n')
@@ -198,6 +200,8 @@ class OfficialSourceTests(unittest.TestCase):
         for name in (name for name in bundle.STDLIB_SOURCES if name != "url"):
             path = self.root / bundle.BUNDLE / ("stdlib/" + name + ".go")
             expected = "class Expectation<T>\nend\n" if name == "test" else "module " + name.upper() + "\nend\n"
+            if name == "unicode":
+                expected = "class Unicode\nend\n"
             self.assertEqual(bundle.pinned_standard_source(path.read_bytes(), name), expected)
             path.write_bytes(path.read_bytes().replace(b"end", b"changed"))
             with self.assertRaisesRegex(bundle.ValidationError, "differs"):

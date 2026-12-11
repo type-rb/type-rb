@@ -305,6 +305,12 @@
       "sha256": "dd52b86e3a83202cf5566655a122217791ce3dae4ad0276bec65628db3e8fdfb"
     },
     {
+      "path": "stdlib/unicode.go",
+      "source": "internal/stdlib/unicode.go",
+      "bytes": 4219,
+      "sha256": "b55a6474728784f0d010d1c9ac42b3e358acf8d8c9510b3f102d4b354076ebe7"
+    },
+    {
       "path": "stdlib/url.go",
       "source": "internal/stdlib/url.go",
       "bytes": 3002,
