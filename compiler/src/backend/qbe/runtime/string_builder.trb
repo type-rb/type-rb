@@ -1,18 +1,53 @@
-import { builder_kind } from mir/model/string_builder_contract
+import { string_from_bytes_qbe } from backend/qbe/emit/strings
+import { builder_kind, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
 import { mir_signature_standard } from mir/model/call_kinds
 import { MirModule } from mir/model/module
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 
-def emit_builder_range_check(mut output: QbeOutput)
+def emit_builder_range_check(mut output: QbeOutput, nonempty: Boolean)
 	qbe_output_line(output, " %lengthp =l add %bytes, 8\n")
 	qbe_output_line(output, " %length =l loadl %lengthp\n")
-	qbe_output_line(output, " %ordered =w culel %start, %finish\n")
+	if nonempty
+		qbe_output_line(output, " %ordered =w cultl %start, %finish\n")
+	else
+		qbe_output_line(output, " %ordered =w culel %start, %finish\n")
+	end
 	qbe_output_line(output, " %within =w culel %finish, %length\n")
 	qbe_output_line(output, " %valid =w and %ordered, %within\n")
 	qbe_output_line(output, " jnz %valid, @valid, @fail\n")
 	qbe_output_line(output, "@fail\n")
 	qbe_output_line(output, " call $trbn_fail(l $trbn_builder_range_error, l 49)\n")
 	qbe_output_line(output, " hlt\n")
+end
+
+# Keep the Bytes owner alive while allocating the independent String.
+def emit_builder_snapshot(counted: Boolean, mut output: QbeOutput)
+	if counted
+		qbe_output_line(output, "function l $trbn_builder_snapshot_utf8(l %bytes, l %start, l %finish, l %points) {\n")
+	else
+		qbe_output_line(output, "function l $trbn_builder_snapshot_bytes(l %bytes, l %start, l %finish) {\n")
+	end
+	qbe_output_line(output, "@start\n")
+	emit_builder_range_check(output, false)
+	qbe_output_line(output, "@valid\n")
+	qbe_output_line(output, " %data =l add %bytes, 24\n")
+	qbe_output_line(output, " %begin =l add %data, %start\n")
+	qbe_output_line(output, " %count =l sub %finish, %start\n")
+	if counted
+		qbe_output_line(output, " %valid_count =w culel %points, %count\n")
+		qbe_output_line(output, " jnz %valid_count, @copy, @fail\n")
+		qbe_output_line(output, "@copy\n")
+	end
+	qbe_output_line(output, " %roots =l loadl $trbn_gc_temp_count\n")
+	qbe_output_line(output, " call $trbn_gc_temp_push(l %bytes)\n")
+	if counted
+		qbe_output_line(output, " %result =l call $trbn_string_from_counted_bytes(l %begin, l %count, l %points)\n")
+	else
+		qbe_output_line(output, " %result =l call $trbn_string_from_bytes(l %begin, l %count)\n")
+	end
+	qbe_output_line(output, " storel %roots, $trbn_gc_temp_count\n")
+	qbe_output_line(output, " ret %result\n")
+	qbe_output_line(output, "}\n")
 end
 
 # A builder owns a traced backing allocation and an exact used-byte length.
@@ -22,9 +57,16 @@ end
 # all fragments, including a UTF-8 sequence split across appends.
 def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 	mut needed := false
+	mut utf8_spans := false
 	native_module.signatures.each do |signature|
-		if signature.kind == mir_signature_standard() && builder_kind(signature.adapter) >= 0
-			needed = true
+		if signature.kind == mir_signature_standard()
+			kind := builder_kind(signature.adapter)
+			if kind >= 0
+				needed = true
+			end
+			if kind == builder_snapshot_utf8() || kind == builder_utf8_width()
+				utf8_spans = true
+			end
 		end
 	end
 	if !needed
@@ -140,27 +182,28 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 	qbe_output_line(output, "data $trbn_builder_range_error = { b \"panic: StringBuilder byte range is out of bounds\", b 10 }\n")
 	qbe_output_line(output, "function $trbn_builder_append_bytes(l %builder, l %bytes, l %start, l %finish) {\n")
 	qbe_output_line(output, "@start\n")
-	emit_builder_range_check(output)
+	emit_builder_range_check(output, false)
 	qbe_output_line(output, "@valid\n")
 	qbe_output_line(output, " %count =l sub %finish, %start\n")
 	qbe_output_line(output, " call $trbn_builder_append_span(l %builder, l %bytes, l %start, l %count)\n")
 	qbe_output_line(output, " ret\n")
 	qbe_output_line(output, "}\n")
 
-	# Keep the Bytes owner alive while allocating the independent String.
-	qbe_output_line(output, "function l $trbn_builder_snapshot_bytes(l %bytes, l %start, l %finish) {\n")
-	qbe_output_line(output, "@start\n")
-	emit_builder_range_check(output)
-	qbe_output_line(output, "@valid\n")
-	qbe_output_line(output, " %roots =l loadl $trbn_gc_temp_count\n")
-	qbe_output_line(output, " call $trbn_gc_temp_push(l %bytes)\n")
-	qbe_output_line(output, " %data =l add %bytes, 24\n")
-	qbe_output_line(output, " %begin =l add %data, %start\n")
-	qbe_output_line(output, " %count =l sub %finish, %start\n")
-	qbe_output_line(output, " %result =l call $trbn_string_from_bytes(l %begin, l %count)\n")
-	qbe_output_line(output, " storel %roots, $trbn_gc_temp_count\n")
-	qbe_output_line(output, " ret %result\n")
-	qbe_output_line(output, "}\n")
+	emit_builder_snapshot(false, output)
+	if utf8_spans
+		qbe_output_line(output, string_from_bytes_qbe(true))
+		emit_builder_snapshot(true, output)
+		qbe_output_line(output, "function l $trbn_builder_utf8_width(l %bytes, l %start, l %finish) {\n")
+		qbe_output_line(output, "@start\n")
+		emit_builder_range_check(output, true)
+		qbe_output_line(output, "@valid\n")
+		qbe_output_line(output, " %data =l add %bytes, 24\n")
+		qbe_output_line(output, " %begin =l add %data, %start\n")
+		qbe_output_line(output, " %remaining =l sub %finish, %start\n")
+		qbe_output_line(output, " %width =l call $trbn_utf8_width(l %begin, l %remaining)\n")
+		qbe_output_line(output, " ret %width\n")
+		qbe_output_line(output, "}\n")
+	end
 	qbe_output_line(output, "\n")
 	qbe_output_line(output, "function l $trbn_builder_from_string(l %value) {\n")
 	qbe_output_line(output, "@start\n")

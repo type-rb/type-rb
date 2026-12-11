@@ -1,3 +1,4 @@
+import { repl_multibyte_width } from repl/bytes
 import { repl_builder_snapshot } from repl/string_builder
 import { find_object_type } from frontend/types/object_types
 import { literal_type_base, literal_integer_type, literal_string_type } from frontend/types/literal_types
@@ -168,45 +169,6 @@ def repl_scalar_string(value: ReplValue): String
 	return integer_string(value.integer)
 end
 
-def repl_quoted_utf8_width(text: String, offset: Integer, length: Integer, lead: Integer): Integer
-	mut width := 0
-	if lead >= 194 && lead <= 223
-		width = 2
-	elsif lead >= 224 && lead <= 239
-		width = 3
-	elsif lead >= 240 && lead <= 244
-		width = 4
-	end
-	if width == 0 || offset + width > length
-		return 0
-	end
-	second := native_cli_byte(text, offset + 1)
-	if second < 128 || second > 191
-		return 0
-	end
-	if lead == 224 && second < 160
-		return 0
-	end
-	if lead == 237 && second >= 160
-		return 0
-	end
-	if lead == 240 && second < 144
-		return 0
-	end
-	if lead == 244 && second >= 144
-		return 0
-	end
-	mut index := 2
-	while index < width
-		continuation := native_cli_byte(text, offset + index)
-		if continuation < 128 || continuation > 191
-			return 0
-		end
-		index += 1
-	end
-	return width
-end
-
 def repl_quote_string(text: String): String
 	mut result := "\""
 	mut byte_index := 0
@@ -216,7 +178,7 @@ def repl_quote_string(text: String): String
 	while byte_index < length
 		point := native_cli_byte(text, byte_index)
 		if point >= 128
-			width := repl_quoted_utf8_width(text, byte_index, length, point)
+			width := repl_multibyte_width(text, byte_index, length, point)
 			if width == 0
 				result += "\\x" + hex[point / 16] + hex[point % 16]
 				byte_index += 1

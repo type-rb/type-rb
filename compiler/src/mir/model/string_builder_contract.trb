@@ -6,6 +6,14 @@ def builder_snapshot_bytes(): Integer
 	return 9
 end
 
+def builder_utf8_width(): Integer
+	return 10
+end
+
+def builder_snapshot_utf8(): Integer
+	return 11
+end
+
 # Operation IDs belong to the checked StringBuilder contract, not source names.
 def builder_new(): Integer
 	return 0
@@ -45,8 +53,8 @@ end
 
 # The original adapter range ends before other standard-library adapters.
 def builder_adapter(kind: Integer): Integer
-	if kind == builder_snapshot_bytes()
-		return 90
+	if kind >= builder_snapshot_bytes() && kind <= builder_snapshot_utf8()
+		return 90 + kind - builder_snapshot_bytes()
 	end
 	return builder_adapter_start() + kind
 end
@@ -54,18 +62,20 @@ end
 def builder_kind(adapter: Integer): Integer
 	if adapter >= builder_adapter_start() && adapter <= builder_adapter_start() + builder_append_bytes()
 		return adapter - builder_adapter_start()
-	elsif adapter == builder_adapter(builder_snapshot_bytes())
-		return builder_snapshot_bytes()
+	elsif adapter >= builder_adapter(builder_snapshot_bytes()) && adapter <= builder_adapter(builder_snapshot_utf8())
+		return builder_snapshot_bytes() + adapter - builder_adapter(builder_snapshot_bytes())
 	end
 	return -1
 end
 
 def builder_names(): Array<String>
-	return ["new", "from_string", "append", "append_codepoint", "length", "empty", "to_string", "clear", "append_bytes", "snapshot_bytes"]
+	return ["new", "from_string", "append", "append_codepoint", "length", "empty", "to_string", "clear", "append_bytes", "snapshot_bytes", "utf8_width", "snapshot_utf8"]
 end
 
 def builder_parameters(kind: Integer): Array<String>
-	if kind == builder_snapshot_bytes()
+	if kind == builder_snapshot_utf8()
+		return ["Bytes", "Integer", "Integer", "Integer"]
+	elsif kind == builder_snapshot_bytes() || kind == builder_utf8_width()
 		return ["Bytes", "Integer", "Integer"]
 	end
 	if kind == builder_append_bytes()
@@ -86,11 +96,11 @@ end
 def builder_result(kind: Integer): String
 	if kind == builder_new() || kind == builder_from_string()
 		return "StringBuilder"
-	elsif kind == builder_length()
+	elsif kind == builder_length() || kind == builder_utf8_width()
 		return "Integer"
 	elsif kind == builder_empty()
 		return "Boolean"
-	elsif kind == builder_to_string() || kind == builder_snapshot_bytes()
+	elsif kind == builder_to_string() || kind == builder_snapshot_bytes() || kind == builder_snapshot_utf8()
 		return "String"
 	end
 	return "Void"
@@ -121,7 +131,7 @@ def builder_method(name: String): Integer
 end
 
 def builder_signature_name(kind: Integer): String
-	if kind == builder_append_bytes() || kind == builder_snapshot_bytes()
+	if kind >= builder_append_bytes() && kind <= builder_snapshot_utf8()
 		return "trb/internal/string_builder_storage." + builder_names()[kind]
 	end
 	if kind <= builder_from_string()
@@ -137,7 +147,9 @@ def builder_parameter_names(kind: Integer): Array<String>
 		return ["value"]
 	elsif kind == builder_append_bytes()
 		return ["builder", "bytes", "start", "finish"]
-	elsif kind == builder_snapshot_bytes()
+	elsif kind == builder_snapshot_utf8()
+		return ["bytes", "start", "finish", "points"]
+	elsif kind == builder_snapshot_bytes() || kind == builder_utf8_width()
 		return ["bytes", "start", "finish"]
 	end
 	return []
