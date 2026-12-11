@@ -1,0 +1,33 @@
+# Each range stores low, high and stride as three six-digit hex fields.
+def _range_field(ranges: Bytes, offset: Integer): Integer
+	mut field := 0
+	mut index := offset
+	while index < offset + 6
+		octet := ranges.at(index)
+		mut digit := octet - 48
+		if octet >= 97
+			digit = octet - 87
+		end
+		field = field * 16 + digit
+		index += 1
+	end
+	return field
+end
+
+def _in_ranges(value: Integer, ranges: Bytes): Boolean
+	mut low := 0
+	mut high := ranges.size() / 18 - 1
+	while low <= high
+		middle := (low + high) / 2
+		offset := middle * 18
+		first := _range_field(ranges, offset)
+		if value < first
+			high = middle - 1
+		elsif value > _range_field(ranges, offset + 6)
+			low = middle + 1
+		else
+			return (value - first) % _range_field(ranges, offset + 12) == 0
+		end
+	end
+	return false
+end
