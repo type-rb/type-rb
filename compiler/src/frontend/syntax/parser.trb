@@ -271,10 +271,28 @@ def parse_object_declaration(mut state: CompilerState, mut position: Array<Integ
 			if !finish_statement(state, position)
 				break
 			end
-			fields.push(ObjectField.new(name: name, type_name: type_name, line: line, origin: origin, readonly: readonly, default_start: default_start, default_finish: default_finish))
+			fields.push(ObjectField.new(type_source: header.source_id, name: name, type_name: type_name, line: line, origin: origin, readonly: readonly, default_start: default_start, default_finish: default_finish))
 		elsif load_integer(state.source_tokens.token_kinds, origin) == token_kind_identifier() && (token_is(state, origin + 1, "(") || token_is(state, origin + 1, "<") || token_is(state, origin + 1, ".") || token_is(state, origin + 1, "::"))
 			if !parse_expression_syntax(state, position, 1)
 				break
+			end
+			if token_is(state, position[0], "do")
+				advance(position)
+				if !expect(state, position, "|")
+					break
+				end
+				expect_identifier(state, position)
+				if !expect(state, position, "|")
+					break
+				end
+				skip_newlines(state, position)
+				if !parse_expression_syntax(state, position, 1)
+					break
+				end
+				skip_newlines(state, position)
+				if !expect(state, position, "end")
+					break
+				end
 			end
 			finish := position[0]
 			if !finish_statement(state, position)

@@ -1,0 +1,8 @@
+import { Model, has_many } from trb/orm
+
+class User < Model
+	has_many(Post)
+	has_many(Post, name: :published_posts, foreign_key: :user_id, references: :id) do |posts|
+		posts.where(published: true).order(id: :desc)
+	end
+end
