@@ -20,6 +20,7 @@ URL_ADAPTER = Path("compiler/packages/internal/url.trb")
 JSON_ADAPTER = Path("compiler/packages/internal/json.trb")
 STDLIB_SOURCES = {"url": URL_SOURCE, "json": "internal/stdlib/json.go", "jsonc": "internal/stdlib/jsonc.go", "time": "internal/stdlib/time.go", "hex": "internal/stdlib/hex.go", "base64": "internal/stdlib/base64.go", "path": "internal/stdlib/path.go", "hash": "internal/stdlib/hash.go", "hmac": "internal/stdlib/hmac.go", "file": "internal/stdlib/file.go", "dir": "internal/stdlib/dir.go", "errors": "internal/stdlib/errors.go"}
 NATIVE_ADAPTERS = ["time", "time_calendar", "time_parse", "time_zones", "time_host", "web_context", "hex", "base64", "encoding_bytes", "secure_random", "entropy", "web_dispatch", "web_timeout", "network_host", "web_server", "oidc", "oidc_json", "oidc_host", "oidc_http"]
+STDLIB_SOURCES["unicode"] = "internal/stdlib/unicode.go"
 STDLIB_SOURCES["test"] = "internal/stdlib/registry.go"
 STDLIB_SOURCES["process"] = "internal/stdlib/process.go"
 NATIVE_ADAPTERS.append("process")
@@ -27,6 +28,7 @@ NATIVE_ADAPTERS.append("sqlite")
 NATIVE_ADAPTERS.append("jobs_sql")
 NATIVE_ADAPTERS.append("jobs_worker")
 NATIVE_ADAPTERS.append("orm_sql")
+NATIVE_ADAPTERS.append("unicode_ranges")
 REPOSITORY = "https://github.com/type-rb/type-rb"
 
 
@@ -121,6 +123,21 @@ def typerb_string(value):
 
 
 def pinned_standard_source(data, name):
+    if name == "unicode":
+        # The reference writes the version and five tables before its TypeRB
+        # implementation. The generated header supplies those same Go tables.
+        start = b'stdunicode.Version + `"\n'
+        end = b'\n`)\n\treturn source.String()\n}'
+        if data.count(start) != 1 or data.count(end) != 1:
+            raise ValidationError("unrecognized pinned UNICODE source boundary")
+        body = data.split(start, 1)[1].split(end, 1)[0]
+        # Packed range storage supplies _in_ranges. Keep the pinned scalar
+        # predicates, public class and conversion implementation byte-for-byte.
+        boundary = b"def _valid_scalar(value: Integer): Boolean\n"
+        before, marker, operations = body.partition(boundary)
+        if not marker or before.count(b"def _in_ranges(") != 1 or boundary in operations:
+            raise ValidationError("unrecognized pinned Unicode range helper")
+        return (marker + operations).decode("utf-8") + "\n"
     if name == "test":
         # The wrapper is a single raw literal inside the registry, rather than
         # a source-returning function. Anchor both package entries so an added

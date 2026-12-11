@@ -74,12 +74,15 @@
       "name": "Unicode tables",
       "status": "current",
       "scope": "Embedded data",
-      "role": "Identifier classification and simple case mapping.",
-      "configuration": "Generated tables are compiled into Native; identifier and case mapping use Unicode 17.0.0. Assertion String rendering uses JSON control escaping and preserves other Unicode without a print-classification table. These language tables need no ICU runtime; the separate OIDC hostname adapter selects ICU only for Bearer applications.",
+      "role": "Identifier classification, simple case mapping and public Unicode scalar operations.",
+      "configuration": "Generated tables are compiled into Native; identifier and case mapping use Unicode 17.0.0. Assertion String rendering uses JSON control escaping and preserves other Unicode without a print-classification table. These language tables need no ICU runtime; the separate OIDC hostname adapter selects ICU only for Bearer applications. The portable Unicode package searches packed ranges from the pinned Go toolchain. It reuses the lexer tables for letters, digits, and case and adds White_Space. Generated applications need no external Unicode database for these predicates.",
       "evidence": [
         "tools/unicode-case-data.py",
         "tools/unicode-identifier-data.py",
-        "docs/native-dependency-policy.md"
+        "docs/native-dependency-policy.md",
+        "vendor/type-rb/official/stdlib/unicode.go",
+        "compiler/packages/internal/unicode_ranges.trb",
+        "tools/native-unicode-test.py"
       ],
       "next": "Move generation to fixed, hashed UCD 17.0 input files; retain Go as exhaustive comparison. Current generators still invoke Go; this decision does not claim that dependency is removed.",
       "requiredBy": [

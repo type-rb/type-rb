@@ -39,7 +39,9 @@ class OfficialSourceTests(unittest.TestCase):
         adapter.write_text("module URL\nend\n")
         for name in (name for name in bundle.STDLIB_SOURCES if name != "url"):
             source = self.reference / bundle.STDLIB_SOURCES[name]
-            if name == "test":
+            if name == "unicode":
+                source.write_text('package stdlib\n\nstdunicode.Version + `"\ndef _in_ranges(value: Integer, ranges: Array<Array<Integer>>): Boolean\nreturn false\nend\n\ndef _valid_scalar(value: Integer): Boolean\nreturn true\nend\nclass Unicode\nend\n`)\n\treturn source.String()\n}\n')
+            elif name == "test":
                 source.write_text('package stdlib\n\n\t"trb/std/test": {\n\t\tSource: `class Expectation<T>\nend\n`,\n\t\tKind: Portable,\n\t},\n\t"trb/internal/test": {\n\t},\n')
             else:
                 source.write_text('package stdlib\n\nfunc ' + name + 'Source() string {\n\treturn `module ' + name.upper() + '\nend\n`\n}\n')
@@ -198,6 +200,8 @@ class OfficialSourceTests(unittest.TestCase):
         for name in (name for name in bundle.STDLIB_SOURCES if name != "url"):
             path = self.root / bundle.BUNDLE / ("stdlib/" + name + ".go")
             expected = "class Expectation<T>\nend\n" if name == "test" else "module " + name.upper() + "\nend\n"
+            if name == "unicode":
+                expected = "def _valid_scalar(value: Integer): Boolean\nreturn true\nend\nclass Unicode\nend\n"
             self.assertEqual(bundle.pinned_standard_source(path.read_bytes(), name), expected)
             path.write_bytes(path.read_bytes().replace(b"end", b"changed"))
             with self.assertRaisesRegex(bundle.ValidationError, "differs"):
@@ -219,6 +223,10 @@ class OfficialSourceTests(unittest.TestCase):
                 operation(self.root, self.reference)
         self.assertEqual(self.source.read_bytes(), original)
 
+    @staticmethod
+    def admission_body(catalog):
+        return catalog.split("def official_source_supported(kind: Integer): Boolean\n", 1)[1].split("\nend\n", 1)[0]
+
     def test_catalog_preserves_strings_and_manifest_boundaries(self):
         raw = 'puts("#{value} \\\\ 😀")\r\n'
         files = {'packages/trb/sample/trbpackage.json': json.dumps({
@@ -230,14 +238,14 @@ class OfficialSourceTests(unittest.TestCase):
         self.assertIn('path == "trb/sample" || path == "trb/old/sample"', catalog)
         encoded = catalog.split('def official_source_text')[1].split('return ', 1)[1].splitlines()[0]
         self.assertEqual(json.loads(encoded.replace('\\#', '#')), raw)
-        self.assertIn('return true', catalog)
+        self.assertIn('return true', self.admission_body(catalog))
         for key, value in [('kind', 'platform'), ('targets', ['typescript']),
                            ('semanticProvider', 'provider'), ('typeProvider', 'provider'),
                            ('projectProvider', 'provider')]:
             manifest = json.loads(files['packages/trb/sample/trbpackage.json'])
             manifest[key] = value
             changed = dict(files, **{'packages/trb/sample/trbpackage.json': json.dumps(manifest).encode()})
-            self.assertNotIn('return true', bundle.catalog_source(changed).decode())
+            self.assertNotIn('return true', self.admission_body(bundle.catalog_source(changed).decode()))
 
     def test_web_value_source_admission_keeps_other_provider_boundaries(self):
         manifest = {'name': 'trb/web', 'module': 'trb/web/index', 'source': 'src/index.trb',
@@ -249,7 +257,7 @@ class OfficialSourceTests(unittest.TestCase):
                  **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
                     for name, source in bundle.STDLIB_SOURCES.items()}}
         catalog = bundle.catalog_source(files).decode()
-        self.assertIn('return true', catalog.split('def official_source_supported')[1])
+        self.assertIn('return true', self.admission_body(catalog))
         encoded = catalog.split('def official_source_text')[1].split('return ', 1)[1].splitlines()[0]
         self.assertEqual(json.loads(encoded), raw)
         for key, value in [('name', 'trb/other'), ('kind', 'platform'),
@@ -257,7 +265,7 @@ class OfficialSourceTests(unittest.TestCase):
                            ('typeProvider', 'unknown'), ('projectProvider', 'unknown')]:
             changed = dict(manifest, **{key: value})
             candidate = dict(files, **{'packages/trb/web/trbpackage.json': json.dumps(changed).encode()})
-            self.assertNotIn('return true', bundle.catalog_source(candidate).decode())
+            self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
 
 
     def test_web_testing_admission_preserves_bytes_and_provider_boundaries(self):
@@ -270,7 +278,7 @@ class OfficialSourceTests(unittest.TestCase):
                  **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
                     for name, source in bundle.STDLIB_SOURCES.items()}}
         catalog = bundle.catalog_source(files).decode()
-        self.assertIn('return true', catalog.split('def official_source_supported')[1])
+        self.assertIn('return true', self.admission_body(catalog))
         encoded = catalog.split('def official_source_text')[1].split('return ', 1)[1].splitlines()[0]
         self.assertEqual(json.loads(encoded), raw)
         for key, value in [('name', 'trb/other/testing'), ('kind', 'platform'),
@@ -278,7 +286,7 @@ class OfficialSourceTests(unittest.TestCase):
                            ('typeProvider', 'trb.web'), ('projectProvider', 'trb.web.routes')]:
             changed = dict(manifest, **{key: value})
             candidate = dict(files, **{path: json.dumps(changed).encode()})
-            self.assertNotIn('return true', bundle.catalog_source(candidate).decode())
+            self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
 
 
 if __name__ == "__main__":

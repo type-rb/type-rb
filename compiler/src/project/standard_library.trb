@@ -1,3 +1,6 @@
+import { unicode_package_header } from project/unicode_package_tables
+import { native_unicode_ranges_source, pinned_unicode_source } from project/official_catalog
+import { standard_source_unicode } from state/standard_source_kinds
 import { declare_orm_transaction } from frontend/providers/orm_lookup
 import { native_jobs_sql_source, native_orm_sql_source, native_sqlite_source } from project/official_catalog
 import { standard_source_internal_process, standard_source_jobs_sql, standard_source_jobs_worker, standard_source_orm_sql, standard_source_process, standard_source_sqlite } from state/standard_source_kinds
@@ -169,6 +172,9 @@ def standard_source_kind(path: String): Integer
 	end
 	if path == "trb/std/unit"
 		return standard_source_unit()
+	end
+	if path == "trb/std/unicode"
+		return standard_source_unicode()
 	end
 	if path == "trb/std/errors"
 		return standard_source_errors()
@@ -347,6 +353,9 @@ def standard_source_name(kind: Integer): String
 	if kind == standard_source_errors()
 		return "trb/std/errors/index"
 	end
+	if kind == standard_source_unicode()
+		return "trb/std/unicode/index"
+	end
 	return "trb/std/unit/index"
 end
 
@@ -501,6 +510,9 @@ def standard_source_text(kind: Integer): String
 	end
 	if kind == standard_source_errors()
 		return pinned_errors_source()
+	end
+	if kind == standard_source_unicode()
+		return unicode_package_header() + native_unicode_ranges_source() + pinned_unicode_source()
 	end
 	return "record Unit\nend\n"
 end
