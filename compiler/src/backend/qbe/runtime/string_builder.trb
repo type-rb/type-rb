@@ -1,4 +1,4 @@
-import { emit_string_from_bytes } from backend/qbe/emit/strings
+import { string_from_bytes_qbe } from backend/qbe/emit/strings
 import { builder_kind, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
 import { mir_signature_standard } from mir/model/call_kinds
 import { MirModule } from mir/model/module
@@ -191,7 +191,7 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 
 	emit_builder_snapshot(false, output)
 	if utf8_spans
-		emit_string_from_bytes(true, output)
+		qbe_output_line(output, string_from_bytes_qbe(true))
 		emit_builder_snapshot(true, output)
 		qbe_output_line(output, "function l $trbn_builder_utf8_width(l %bytes, l %start, l %finish) {\n")
 		qbe_output_line(output, "@start\n")

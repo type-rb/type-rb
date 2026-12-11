@@ -140,28 +140,19 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 end
 
 # A scanner that has already counted the scalars can reuse that count.
-def emit_string_from_bytes(counted: Boolean, mut output: QbeOutput)
+def string_from_bytes_qbe(counted: Boolean): String
+	mut signature := "function l $trbn_string_from_bytes(l %source, l %length) {"
+	mut count := "\t%points =l call $trbn_utf8_count(l %data, l %length)\n"
 	if counted
-		qbe_output_line(output, "function l $trbn_string_from_counted_bytes(l %source, l %length, l %points) {\n")
-	else
-		qbe_output_line(output, "function l $trbn_string_from_bytes(l %source, l %length) {\n")
+		signature = "function l $trbn_string_from_counted_bytes(l %source, l %length, l %points) {"
+		count = ""
 	end
-	qbe_output_line(output, "@start\n")
-	qbe_output_line(output, "\t%size =l add %length, 17\n")
-	qbe_output_line(output, "\t%string =l call $trbn_string_alloc(l %size)\n")
-	qbe_output_line(output, "\t%length_address =l add %string, 8\n")
-	qbe_output_line(output, "\tstorel %length, %length_address\n")
-	qbe_output_line(output, "\t%data =l add %string, 24\n")
-	qbe_output_line(output, "\tcall $memcpy(l %data, l %source, l %length)\n")
-	qbe_output_line(output, "\t%end =l add %data, %length\n")
-	qbe_output_line(output, "\tstoreb 0, %end\n")
-	if !counted
-		qbe_output_line(output, "\t%points =l call $trbn_utf8_count(l %data, l %length)\n")
-	end
-	qbe_output_line(output, "\t%points_address =l add %string, 16\n")
-	qbe_output_line(output, "\tstorel %points, %points_address\n")
-	qbe_output_line(output, "\tret %string\n")
-	qbe_output_line(output, "}\n")
+	allocate := "\n@start\n\t%size =l add %length, 17\n\t%string =l call $trbn_string_alloc(l %size)\n"
+	store_length := "\t%length_address =l add %string, 8\n\tstorel %length, %length_address\n"
+	copy_bytes := "\t%data =l add %string, 24\n\tcall $memcpy(l %data, l %source, l %length)\n"
+	terminate := "\t%end =l add %data, %length\n\tstoreb 0, %end\n"
+	finish := "\t%points_address =l add %string, 16\n\tstorel %points, %points_address\n\tret %string\n}\n"
+	return signature + allocate + store_length + copy_bytes + terminate + count + finish
 end
 
 # Share the bounded decoder between scalar access and the counting loop.
