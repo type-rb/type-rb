@@ -59,7 +59,7 @@ describe("Array guard owner header reuse") do
 		# A stable header does not establish a nonnegative requested index.
 		state.scalar_mir.array_loops[function_index][0].headers[selected] = MirArrayHeader.new(identity: header.identity, owner: header.owner, accesses: header.accesses, nonnegative_accesses: header.accesses, bounded_accesses: header.bounded_accesses)
 		expect(verify_mir(state.scalar_mir, true).empty?()).to_be_false()
-		state.scalar_mir.array_loops[function_index][0] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: [], reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty)
+		state.scalar_mir.array_loops[function_index][0] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: [], reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty, copy_load: plan.copy_load)
 		expect(verify_mir(state.scalar_mir, true).empty?()).to_be_false()
 	end
 

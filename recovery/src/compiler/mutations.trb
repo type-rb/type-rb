@@ -300,7 +300,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/analysis/array_values", "\treader: Integer\n\twriter: Integer", "\twriter: Integer\n\treader: Integer"],
 		["backend/qbe/emit/array_caches", "\" =l add \"", "\" =l add ~\""],
 		["mir/analysis/array_promotions", "!= 2", "!= 3"],
-		["backend/qbe/emit/loop_peels", ">= 0", ">= 1"],
+		["backend/qbe/emit/loop_peels", "> 0", "> 1"],
 		["mir/analysis/array_peeling", "!= 2", "!= 3"],
 		["mir/passes/local_callables", "> 96", "> 97"],
 		["mir/analysis/callable_allocations", "\t\tmut needed := false\n", "\t\tmut needed := true\n"],
@@ -421,5 +421,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/checking/body/source_debug", "== 0", "== 1"],
 		["project/unicode_package_tables", "\\\"17.0.0\\\"", "\\\"17.0.0~\\\""],
 		["frontend/providers/orm_associations", "\"TRBN4003\"", "\"TRBN4003~\""],
+		["backend/qbe/emit/array_copy_groups", "\"_body\"", "\"_body~\""],
+		["mir/analysis/array_copy_groups", "!= 2", "!= 3"],
 	]
 end

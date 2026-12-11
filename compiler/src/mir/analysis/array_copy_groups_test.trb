@@ -1,0 +1,72 @@
+import { emit_qbe } from compiler
+import { MirArrayLoop } from mir/model/module
+import { verify_mir } from mir/verify/module
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def copy_prefix_source(element: String, assignment: String, main: String): String
+	return "def copy_prefix(mut target: Array<" + element + ">, source: Array<" + element + ">, count: Integer): Integer\nmut index := 0\nwhile index < count\n" + assignment + "\nindex += 1\nend\nreturn index\nend\ndef main()\n" + main + "\nend"
+end
+
+def expect_copy_execution(output: String, expected: String, exit_code: Integer)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, output, exit_code)
+		when Result::Ok(actual)
+			expect(exit_code).to_equal(0)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			expect(exit_code).to_equal(2)
+			expect(error).to_equal(expected)
+		end
+	end
+end
+
+describe("MIR ordered Array copy") do
+	test("copies full groups and the scalar tail and returns the final index") do
+		main := "mut target := [0, 0, 0, 0, 0, 0, 0, 0, 0]\nsource := [1, 2, 3, 4, 5, 6, 7, 8, 9]\n[-1, 0, 3, 4, 5, 8, 9].each do |count|\nputs(copy_prefix(target, source, count))\nputs(target[3])\nputs(target[8])\nend\nputs(copy_prefix(target, target, 9))\nputs(target[7])"
+		state := array_loop_mir_check(copy_prefix_source("Integer", "target[index] = source[index]", main))
+		output := control_test_output(emit_qbe(state))
+		expect(output.include?("@mir_copy_group_")).to_be_true()
+		expect_copy_execution(output, "0\n0\n0\n0\n0\n0\n3\n0\n0\n4\n4\n0\n5\n4\n0\n8\n4\n0\n9\n4\n9\n9\n8\n", 0)
+	end
+
+	test("preserves Float bits and the bounds failure on a short source") do
+		main := "mut target := [1.0, 2.0, 3.0, 4.0, 5.0]\nputs(copy_prefix(target, [4.0, 3.0, 2.0, -0.0, 0.0], 4))\nputs(1.0 / target[3] < 0.0)\nputs(target[4])"
+		floats := array_loop_mir_check(copy_prefix_source("Float", "target[index] = source[index]", main))
+		output := control_test_output(emit_qbe(floats))
+		expect(output.include?("@mir_copy_group_")).to_be_true()
+		expect_copy_execution(output, "4\ntrue\n5.0\n", 0)
+		short_source := array_loop_mir_check(copy_prefix_source("Integer", "target[index] = source[index]", "mut target := [0, 0, 0, 0, 0]\ncopy_prefix(target, [1, 2, 3, 4], 5)"))
+		expect_copy_execution(control_test_output(emit_qbe(short_source)), "panic: index is out of bounds\n", 2)
+	end
+
+	test("requires the same index, primitive elements and an effect-free body") do
+		["target[index] = source[index + 1]", "target[index] = source[index]\nputs(index)"].each do |assignment|
+			state := array_loop_mir_check(copy_prefix_source("Integer", assignment, ""))
+			expect(control_test_output(emit_qbe(state)).include?("@mir_copy_group_")).to_be_false()
+		end
+		managed := array_loop_mir_check(copy_prefix_source("String", "target[index] = source[index]", ""))
+		expect(control_test_output(emit_qbe(managed)).include?("@mir_copy_group_")).to_be_false()
+	end
+
+	test("verifies the copy schedule against the original loop") do
+		mut state := array_loop_mir_check(copy_prefix_source("Integer", "target[index] = source[index]", ""))
+		mut changed := false
+		mut slot := 0
+		while slot < state.scalar_mir.array_loops[0].size()
+			plan := state.scalar_mir.array_loops[0][slot]
+			if plan.copy_load >= 0
+				state.scalar_mir.array_loops[0][slot] = MirArrayLoop.new(header: plan.header, preheader: plan.preheader, owner: plan.owner, length: plan.length, accesses: plan.accesses, headers: plan.headers, reserved_pushes: plan.reserved_pushes, cached_values: plan.cached_values, peel_body: plan.peel_body, peel_nonempty: plan.peel_nonempty, copy_load: -1)
+				changed = true
+			end
+			slot += 1
+		end
+		expect(changed).to_be_true()
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR Array-loop plan differs")
+	end
+end
