@@ -1,5 +1,5 @@
 import { GoSourceSupport, go_require } from go_strings
-import { builder_append, builder_append_bytes, builder_append_codepoint, builder_clear, builder_empty, builder_from_string, builder_length, builder_new, builder_snapshot_bytes, builder_to_string } from mir/model/string_builder_contract
+import { builder_append, builder_append_bytes, builder_append_codepoint, builder_clear, builder_empty, builder_from_string, builder_length, builder_new, builder_snapshot_bytes, builder_snapshot_utf8, builder_utf8_width, builder_to_string } from mir/model/string_builder_contract
 
 def go_builder_call(kind: Integer, values: Array<String>, mut support: GoSourceSupport): String
 	if kind == builder_new()
@@ -37,6 +37,26 @@ def go_builder_call(kind: Integer, values: Array<String>, mut support: GoSourceS
 		].join("\n"))
 	if kind == builder_snapshot_bytes()
 		return "string(typeRBByteSpan(" + values.join(", ") + "))"
+	elsif kind == builder_utf8_width()
+		go_require(support.imports, "unicode/utf8")
+		go_require(support.helpers, [
+				"func typeRBByteWidth(data []byte, start, end typeRBInt) typeRBInt {",
+				"    span := typeRBByteSpan(data, start, end)",
+				"    if len(span) == 0 { panic(\"StringBuilder byte range is out of bounds\") }",
+				"    _, width := typeRBUtf8.DecodeRune(span)",
+				"    return typeRBInt(width)",
+				"}",
+			].join("\n"))
+		return "typeRBByteWidth(" + values.join(", ") + ")"
+	elsif kind == builder_snapshot_utf8()
+		go_require(support.helpers, [
+				"func typeRBCountedString(data []byte, start, end, points typeRBInt) string {",
+				"    span := typeRBByteSpan(data, start, end)",
+				"    if points < 0 || points > typeRBInt(len(span)) { panic(\"StringBuilder byte range is out of bounds\") }",
+				"    return string(span)",
+				"}",
+			].join("\n"))
+		return "typeRBCountedString(" + values.join(", ") + ")"
 	elsif kind == builder_append_bytes()
 		return receiver + ".Write(typeRBByteSpan(" + values[1] + ", " + values[2] + ", " + values[3] + "))"
 	end
