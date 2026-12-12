@@ -1,0 +1,31 @@
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { mir_adapter_web_log_observe, mir_signature_standard } from mir/model/call_kinds
+import { MirModule } from mir/model/module
+
+def web_log_runtime_needed(program: MirModule): Boolean
+	program.signatures.each do |signature|
+		if signature.kind == mir_signature_standard() && signature.adapter == mir_adapter_web_log_observe()
+			return true
+		end
+	end
+	return false
+end
+
+# The 48-byte cleanup frame holds the stream descriptor, rooted JSON prefix,
+# monotonic start and final status. The existing resource unwinder publishes
+# a 500 record if the downstream callback unwinds before returning a status.
+# Only the suffix uses bounded stack storage. writev streams the full prefix
+# and suffix together and advances across short writes without copying the path.
+def emit_web_log_runtime(mut output: QbeOutput)
+	qbe_output_line(output, "data $trbn_log_info = { b \"info\", b 0 }\ndata $trbn_log_error = { b \"error\", b 0 }\ndata $trbn_log_time_format = { b \"%Y-%m-%dT%H:%M:%S\", b 0 }\ndata $trbn_log_suffix_format = { b \",\", b 34, b \"level\", b 34, b \":\", b 34, b \"%s\", b 34, b \",\", b 34, b \"status\", b 34, b \":%ld,\", b 34, b \"timestamp\", b 34, b \":\", b 34, b \"%s.%09ldZ\", b 34, b \",\", b 34, b \"duration_ms\", b 34, b \":%ld.%06ld}\", b 10, b 0 }")
+	qbe_output_line(output, "function w $trbn_web_log_finish(l %scope) {\n@start\n %finished =l call $trbn_deadline_now()\n %real =l alloc8 16\n %clock =w call $clock_gettime(w 0, l %real)\n jnz %clock, @done, @date\n@date\n %calendar =l alloc8 128\n %utc =l call $gmtime_r(l %real, l %calendar)\n %has_utc =w cnel %utc, 0\n jnz %has_utc, @format, @done")
+	qbe_output_line(output, "@format\n %date =l alloc8 48\n %size =l call $strftime(l %date, l 48, l $trbn_log_time_format, l %calendar)\n %formatted =w cnel %size, 0\n jnz %formatted, @level, @done\n@level\n %statusp =l add %scope, 40\n %status =l loadl %statusp\n %error =w csgel %status, 500\n jnz %error, @error, @info")
+	qbe_output_line(output, "@error\n jmp @elapsed\n@info\n jmp @elapsed\n@elapsed\n %level =l phi @error $trbn_log_error, @info $trbn_log_info\n %startp =l add %scope, 32\n %started =l loadl %startp\n %delta =l sub %finished, %started\n %validstart =w csgel %started, 0\n %validend =w csgel %finished, %started\n %valid =w and %validstart, %validend\n jnz %valid, @timed, @untimed")
+	qbe_output_line(output, "@timed\n jmp @encode\n@untimed\n jmp @encode\n@encode\n %ns =l phi @timed %delta, @untimed 0\n %ms =l div %ns, 1000000\n %fraction =l rem %ns, 1000000\n %subp =l add %real, 8\n %sub =l loadl %subp\n %suffix =l alloc8 256\n %count =w call $snprintf(l %suffix, l 256, l $trbn_log_suffix_format, ..., l %level, l %status, l %date, l %sub, l %ms, l %fraction)\n %fits =w cultw %count, 256\n jnz %fits, @publish, @done")
+	qbe_output_line(output, "@publish\n %fdp =l add %scope, 8\n %fd =w loadw %fdp\n %pp =l add %scope, 24\n %prefix =l loadl %pp\n %data =l add %prefix, 24\n %lengthp =l add %prefix, 8\n %length =l loadl %lengthp\n %iov =l alloc8 32\n %len0 =l add %iov, 8\n %buf1 =l add %iov, 16\n %len1 =l add %iov, 24\n storel %data, %iov\n storel %length, %len0\n storel %suffix, %buf1\n %n =l extuw %count\n storel %n, %len1\n jmp @write")
+	qbe_output_line(output, "@write\n %current =l phi @publish %iov, @again %updated\n %buffers =w phi @publish 2, @again %remaining\n %written =l call $writev(w %fd, l %current, w %buffers)\n %positive =w csgtl %written, 0\n jnz %positive, @advance, @done\n@advance\n %sizep =l add %current, 8\n %first =l loadl %sizep\n %partial =w cultl %written, %first\n jnz %partial, @part, @whole")
+	qbe_output_line(output, "@part\n %old =l loadl %current\n %rest =l add %old, %written\n %left =l sub %first, %written\n storel %rest, %current\n storel %left, %sizep\n jmp @again\n@whole\n %extra =l sub %written, %first\n %another =w ceqw %buffers, 2\n jnz %another, @second, @done")
+	qbe_output_line(output, "@second\n %second =l loadl %buf1\n %second_size =l loadl %len1\n %left2 =l sub %second_size, %extra\n %more =w cnel %left2, 0\n jnz %more, @tail, @done\n@tail\n %tail =l add %second, %extra\n storel %tail, %buf1\n storel %left2, %len1\n jmp @again")
+	qbe_output_line(output, "@again\n %updated =l phi @part %current, @tail %buf1\n %remaining =w phi @part %buffers, @tail 1\n jmp @write\n@done\n ret 0\n}")
+	qbe_output_line(output, "function l $trbn_web_log_observe(l %action, l %prefix, l %stderr) {\n@start\n %scope =l alloc8 48\n %roots =l loadl $trbn_gc_temp_count\n call $trbn_gc_temp_push(l %action)\n call $trbn_gc_temp_push(l %prefix)\n %fd =w add %stderr, 1\n call $trbn_resource_push(l %scope, w %fd)\n %kind =l add %scope, 12\n storew 2, %kind\n %callback =l add %scope, 16\n storel $trbn_web_log_finish, %callback\n %prefixp =l add %scope, 24\n storel %prefix, %prefixp\n %statusp =l add %scope, 40\n storel 500, %statusp\n %startp =l add %scope, 32\n %started =l call $trbn_deadline_now()\n storel %started, %startp\n %codep =l add %action, 8\n %code =l loadl %codep\n %status =l call %code(l %action)\n storel %status, %statusp\n call $trbn_resource_close(l %scope)\n storel %roots, $trbn_gc_temp_count\n ret %status\n}")
+end

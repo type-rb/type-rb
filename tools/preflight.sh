@@ -91,6 +91,7 @@ step "reference formatter observations" python3 tools/native-format-test.py --re
 step "reference language server editing" python3 tools/native-lsp-test.py "$reference"
 step "bootstrap snapshot v4 closure" sh tools/check-bootstrap-snapshot.sh "$reference"
 step "browser client reference contracts" python3 tools/native-web-client-test.py "$reference" --reference --browser-check --browser-runtime "$(command -v node)"
+step "Web request logging reference" python3 tools/native-web-logger-test.py "$reference" --reference "$reference" --reference-only
 step "HTTP server reference contracts" python3 tools/native-web-network-test.py "$reference" --reference
 step "HTTP REPL reference contract" python3 tools/native-web-network-repl-test.py "$reference" --reference
 step "gzip response reference contracts" python3 tools/native-web-compression-test.py "$reference" --reference --receipt "$log.json"

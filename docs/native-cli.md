@@ -16,6 +16,15 @@ Compiled Web projects can call `Web.serve` using the pinned
 [HTTP network libraries](native-network.md). Install those libraries once and
 keep them in `network/` beside QBE, or set `TRBN_NETWORK_LIB_DIR` when building.
 The compiled server contains the HTTP libraries and needs no runtime override.
+
+The official `trb/web/middleware/logger` runs in Native executables and generated
+Go applications. Register `Logger.middleware()` or call `Logger.call(context,
+next_handler)` from file-route middleware. Each completed request writes one
+JSON line with its method, path, status, level, UTC timestamp and elapsed
+milliseconds. Failures write status 500 before propagating. Pass
+`LoggerOptions.new(stderr: true, exclude_paths: ["/health"])` to select
+standard error and skip that exact path. The default stream is standard output.
+
 The [gzip middleware](native-compression.md) additionally uses the pinned static
 libdeflate installation in `compression/` beside QBE, or the build-time
 `TRBN_COMPRESSION_LIB_DIR` override. The compiler itself needs no gzip library.

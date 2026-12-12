@@ -1,3 +1,7 @@
+def mir_adapter_web_log_observe(): Integer
+	return 91
+end
+
 def mir_adapter_set_sqlite_link(): Integer
 	return 86
 end

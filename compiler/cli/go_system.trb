@@ -1,7 +1,29 @@
+import { mir_adapter_web_log_observe } from mir/model/call_kinds
 import { mir_adapter_time_clock, mir_adapter_time_zone_environment, mir_adapter_time_zone_data, mir_adapter_entropy } from mir/model/call_kinds
 import { GoSourceSupport, go_require } from go_strings
 
 def go_system_call(adapter: Integer, values: Array<String>, mut support: GoSourceSupport): String
+	if adapter == mir_adapter_web_log_observe()
+		go_require(support.imports, "fmt")
+		go_require(support.imports, "os")
+		go_require(support.imports, "time")
+		go_require(support.helpers, [
+				"func typeRBWebLog(action func() typeRBInt, prefix string, stderr bool) (status typeRBInt) {",
+				"    status = 500",
+				"    start := time.Now()",
+				"    defer func() {",
+				"        level, out := \"info\", os.Stdout",
+				"        if status >= 500 { level = \"error\" }",
+				"        if stderr { out = os.Stderr }",
+				"        now := time.Now()",
+				"        fmt.Fprintf(out, \"%s,\\\"level\\\":%q,\\\"status\\\":%d,\\\"timestamp\\\":%q,\\\"duration_ms\\\":%v}\\n\", prefix, level, status, now.UTC().Format(time.RFC3339Nano), float64(now.Sub(start)) / float64(time.Millisecond))",
+				"    }()",
+				"    status = action()",
+				"    return status",
+				"}",
+			].join("\n"))
+		return "typeRBWebLog(" + values.join(", ") + ")"
+	end
 	if adapter == mir_adapter_time_clock()
 		go_require(support.imports, "time")
 		go_require(support.helpers, [

@@ -1,0 +1,29 @@
+import { callable_type } from frontend/types/callable_types
+import { standard_source_web_logger } from state/standard_source_kinds
+import { CompilerState } from state/state
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+def standard_web_log_observe(state: CompilerState, function: Integer): Boolean
+	if function < 0 || function >= state.declarations.function_count[0]
+		return false
+	end
+	owner := load_integer(state.declarations.function_modules, function)
+	if sparse_integer_at(state.standard_modules, owner) != standard_source_web_logger() || load_string(state.declarations.function_names, function) != "_observe"
+		return false
+	end
+	if load_string(state.declarations.function_result_types, function) != "Integer" || load_integer(state.declarations.function_parameter_counts, function) != 3 || load_integer(state.declarations.function_body_starts, function) != load_integer(state.declarations.function_body_ends, function) || sparse_integer_at(state.parsed.function_expression_bodies, function) != 0
+		return false
+	end
+	names := ["action", "prefix", "stderr"]
+	types := [callable_type([], "Integer"), "String", "Boolean"]
+	start := load_integer(state.declarations.function_parameter_starts, function)
+	mut index := 0
+	while index < names.size()
+		p := start + index
+		if load_string(state.declarations.parameter_names, p) != names[index] || load_string(state.declarations.parameter_types, p) != types[index] || load_integer(state.declarations.parameter_mutable, p) != 0 || load_integer(state.declarations.parameter_named_only, p) != 0 || sparse_integer_at(state.parsed.parameter_defaults, p) > 0
+			return false
+		end
+		index += 1
+	end
+	return true
+end
