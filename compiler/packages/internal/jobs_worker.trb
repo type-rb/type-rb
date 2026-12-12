@@ -18,6 +18,10 @@ WORKER_TERMINATE_CHILD: Integer := 7
 WORKER_EXIT: Integer := 8
 WORKER_SHUTDOWN_MILLISECONDS: Integer := 30000
 
+def worker_control(operation: Integer, value: Integer): Integer
+	return SQLite.worker_control(operation, value, "")
+end
+
 def worker_milliseconds(duration: Duration): Integer
 	return duration.whole_seconds() * 1000 + (duration.nanosecond() + 999999) / 1000000
 end
@@ -56,10 +60,10 @@ def worker_join(adapter: SQLAdapter, database: String, job: SQL::Claim, owner: S
 	if interval < 100
 		interval = 100
 	end
-	mut heartbeat_at := SQLite.worker_control(WORKER_MONOTONIC_MILLISECONDS, 0) + interval
+	mut heartbeat_at := worker_control(WORKER_MONOTONIC_MILLISECONDS, 0) + interval
 	mut stop_at := -1
 	while true
-		status := SQLite.worker_control(WORKER_POLL_CHILD, child)
+		status := worker_control(WORKER_POLL_CHILD, child)
 		if status == 0
 			return 0
 		elsif status > 0
@@ -68,10 +72,10 @@ def worker_join(adapter: SQLAdapter, database: String, job: SQL::Claim, owner: S
 			worker_report("cannot join job handler")
 			return 1
 		end
-		now := SQLite.worker_control(WORKER_MONOTONIC_MILLISECONDS, 0)
-		stops := SQLite.worker_control(WORKER_STOP_REQUESTS, 0)
+		now := worker_control(WORKER_MONOTONIC_MILLISECONDS, 0)
+		stops := worker_control(WORKER_STOP_REQUESTS, 0)
 		if stops > 1 || now < 0 || (stop_at >= 0 && now >= stop_at)
-			SQLite.worker_control(WORKER_TERMINATE_CHILD, child)
+			worker_control(WORKER_TERMINATE_CHILD, child)
 			if stops > 1
 				worker_report("child process forced to stop (repeated stop request)")
 			elsif now < 0
@@ -94,19 +98,19 @@ def worker_join(adapter: SQLAdapter, database: String, job: SQL::Claim, owner: S
 			end
 			heartbeat_at = now + interval
 		end
-		SQLite.worker_control(WORKER_PAUSE, 0)
+		worker_control(WORKER_PAUSE, 0)
 	end
 	return 1
 end
 
 def worker_run(adapter: SQLAdapter, database: String, once: Boolean, queue: String): Integer
-	owner := "worker-" + SQLite.worker_control(WORKER_PID, 0).to_s()
+	owner := "worker-" + worker_control(WORKER_PID, 0).to_s()
 	interval := worker_milliseconds(adapter.poll_interval)
 	if interval <= 0 || worker_milliseconds(adapter.lease_timeout) <= 0
 		worker_report("poll interval and lease timeout must be positive")
 		return 1
 	end
-	while SQLite.worker_control(WORKER_STOP_REQUESTS, 0) == 0
+	while worker_control(WORKER_STOP_REQUESTS, 0) == 0
 		_recovered := SQL.recover_stale(database, adapter.lease_timeout) catch |error|
 			worker_report("recover stale: " + error.message)
 			if once
@@ -114,7 +118,7 @@ def worker_run(adapter: SQLAdapter, database: String, once: Boolean, queue: Stri
 			end
 			0
 		end
-		if SQLite.worker_control(WORKER_STOP_REQUESTS, 0) != 0
+		if worker_control(WORKER_STOP_REQUESTS, 0) != 0
 			return 0
 		end
 		job := SQL.claim(database, owner, queue) catch |error|
@@ -125,12 +129,12 @@ def worker_run(adapter: SQLAdapter, database: String, once: Boolean, queue: Stri
 			nil
 		end
 		if job != nil
-			child := SQLite.worker_control(WORKER_FORK, 0)
+			child := SQLite.worker_control(WORKER_FORK, 0, job.id)
 			if child < 0
 				worker_report("cannot start job handler")
 				return 1
 			elsif child == 0
-				SQLite.worker_control(WORKER_EXIT, worker_handle(adapter, database, job, owner))
+				worker_control(WORKER_EXIT, worker_handle(adapter, database, job, owner))
 				return 1
 			end
 			if worker_join(adapter, database, job, owner, child) != 0
@@ -141,14 +145,14 @@ def worker_run(adapter: SQLAdapter, database: String, once: Boolean, queue: Stri
 			return 0
 		end
 		if job == nil
-			mut now := SQLite.worker_control(WORKER_MONOTONIC_MILLISECONDS, 0)
+			mut now := worker_control(WORKER_MONOTONIC_MILLISECONDS, 0)
 			if now < 0
 				return 1
 			end
 			wake := now + interval
-			while now < wake && SQLite.worker_control(WORKER_STOP_REQUESTS, 0) == 0
-				SQLite.worker_control(WORKER_PAUSE, 0)
-				now = SQLite.worker_control(WORKER_MONOTONIC_MILLISECONDS, 0)
+			while now < wake && worker_control(WORKER_STOP_REQUESTS, 0) == 0
+				worker_control(WORKER_PAUSE, 0)
+				now = worker_control(WORKER_MONOTONIC_MILLISECONDS, 0)
 				if now < 0
 					return 1
 				end
@@ -165,7 +169,7 @@ def worker_command(adapter: SQLAdapter): Integer
 		return 1
 	end
 	command := args[0]
-	if command == "start" && SQLite.worker_control(WORKER_INSTALL_SIGNALS, 0) != 0
+	if command == "start" && worker_control(WORKER_INSTALL_SIGNALS, 0) != 0
 		worker_report("cannot initialize worker")
 		return 1
 	end
@@ -173,7 +177,17 @@ def worker_command(adapter: SQLAdapter): Integer
 		worker_report(command + ": " + error.message)
 		return 1
 	end
-	if command == "start"
+	if command == "handle"
+		active := SQL.active_claim(database, args[1], args[2]) catch |error|
+			worker_report("load claim: " + error.message)
+			return 1
+		end
+		if active == nil
+			worker_report("job is no longer claimed by this worker")
+			return 1
+		end
+		return worker_handle(adapter, database, active, args[2])
+	elsif command == "start"
 		return worker_run(adapter, database, args[1] == "once", args[2])
 	elsif command == "list"
 		statuses := SQL.list_statuses(database) catch |error|
@@ -209,5 +223,5 @@ def worker_command(adapter: SQLAdapter): Integer
 end
 
 def main()
-	SQLite.worker_control(WORKER_EXIT, worker_command(JOBS_ADAPTER))
+	worker_control(WORKER_EXIT, worker_command(JOBS_ADAPTER))
 end

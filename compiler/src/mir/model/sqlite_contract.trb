@@ -19,7 +19,7 @@ def sqlite_parameter_names(kind: Integer): Array<String>
 	elsif kind == 2
 		return ["source", "statement", "kinds", "words", "reals", "buffers", "mode", "busy_milliseconds", "row_kinds", "row_words", "row_reals", "row_buffers", "scope"]
 	elsif kind == 3
-		return ["operation", "value"]
+		return ["operation", "value", "claim_id"]
 	elsif kind == 4
 		return ["message"]
 	elsif kind == 5
@@ -34,7 +34,7 @@ def sqlite_parameters(kind: Integer): Array<String>
 	elsif kind == 2
 		return ["String", "String", "Array<Integer>", "Array<Integer>", "Array<Float>", "Array<Bytes>", "Integer", "Integer", "Array<Integer>", "Array<Integer>", "Array<Float>", "Array<Bytes>", "Integer"]
 	elsif kind == 3
-		return ["Integer", "Integer"]
+		return ["Integer", "Integer", "String"]
 	elsif kind == 4
 		return ["String"]
 	elsif kind == 5

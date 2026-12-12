@@ -1,3 +1,5 @@
+import { go_module_text } from go_module
+import { emit_go_source } from go_source
 import { cli_absolute, cli_error, cli_find_config, cli_program_path } from main
 import { check, compiler_file_exists, compiler_read_source, emit_qbe, load_configured_project } from compiler
 import { cli_diagnostic } from diagnostics
@@ -70,7 +72,7 @@ def cli_jobs_command(arguments: Array<String>): Integer
 	if project.error != ""
 		return cli_error(project.error)
 	end
-	if project.mode != "trb"
+	if project.mode != "trb" && project.mode != "go"
 		return cli_error("jobs " + command + " is not available for mode " + project.mode + " in this compiler")
 	end
 	native_cli_package_signals()
@@ -88,7 +90,7 @@ def cli_jobs_command(arguments: Array<String>): Integer
 		cc = "/usr/bin/cc"
 	end
 	cc = cli_absolute(cc, cwd)
-	if !compiler_file_exists(qbe)
+	if project.mode == "trb" && !compiler_file_exists(qbe)
 		return cli_error("QBE is missing; place qbe beside trbn or set TRBN_QBE")
 	end
 	mut state := load_configured_project(config_source, config)
@@ -97,11 +99,6 @@ def cli_jobs_command(arguments: Array<String>): Integer
 			check(state)
 		end
 	end
-	if has_diagnostic(state)
-		native_cli_write(cli_diagnostic(state, config, 0) + "\n", 2)
-		return 1
-	end
-	output := emit_qbe(state)
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, config, 0) + "\n", 2)
 		return 1
@@ -119,13 +116,29 @@ def cli_jobs_command(arguments: Array<String>): Integer
 	end
 	ssa := path_join(temporary, "worker.ssa")
 	program := path_join(temporary, "worker")
-	mut position := [0]
-	mut status := native_cli_save(ssa, jobs_worker_runtime(string_starts_with(profile, "darwin-")) + "\n", 0)
-	while status == 0 && position[0] < output.lines.used[0]
-		status = native_cli_save(ssa, qbe_output_chunk(output, position) + "\n", 1)
-	end
-	if status == 0 && native_cli_interrupt(0) == 0
-		status = native_cli_link_qbe(ssa, program, qbe, cc)
+	mut status := 1
+	if project.mode == "go"
+		contents := emit_go_source(state, false, false)
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config, 0) + "\n", 2)
+		else
+			module_text := go_module_text(project.go_config.module_name, project.go_config.version, contents.sqlite)
+			status = cli_execute_go(contents, module_text, program, false, [])
+		end
+	else
+		output := emit_qbe(state)
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config, 0) + "\n", 2)
+		else
+			mut position := [0]
+			status = native_cli_save(ssa, jobs_worker_runtime(string_starts_with(profile, "darwin-")) + "\n", 0)
+			while status == 0 && position[0] < output.lines.used[0]
+				status = native_cli_save(ssa, qbe_output_chunk(output, position) + "\n", 1)
+			end
+			if status == 0 && native_cli_interrupt(0) == 0
+				status = native_cli_link_qbe(ssa, program, qbe, cc)
+			end
+		end
 	end
 	if status == 0
 		if native_cli_interrupt(0) == 0

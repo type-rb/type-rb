@@ -147,6 +147,19 @@ def _decode_claim(row: Array<SQLite::Parameter>): Result<SQL::Claim?, SQLite::Er
 	return Result<SQL::Claim?, SQLite::Error>::Ok(SQL::Claim.new(id: id, job_name: job_name, payload: payload, payload_version: payload_version, attempts: attempts, maximum_attempts: maximum_attempts))
 end
 
+# A newly executed handler may only load the exact row leased by its parent.
+def active_claim(source: String, id: String, worker: String): Result<SQL::Claim?, SQLite::Error>
+	statement := "SELECT id, job_name, payload, payload_version, attempts, maximum_attempts FROM trb_jobs WHERE id = ? AND state = 'running' AND claimed_by = ?"
+	parameters := [SQLite::Parameter::Text(id), SQLite::Parameter::Text(worker)]
+	row := SQLite.query_one(source, statement, parameters, [3, 3, 3, 1, 1, 1], SQLite::QueryMode::ReadOnly, 0) catch |error|
+		return Result<SQL::Claim?, SQLite::Error>::Err(error)
+	end
+	if row == nil
+		return Result<SQL::Claim?, SQLite::Error>::Ok(nil)
+	end
+	return _decode_claim(row)
+end
+
 def claim(source: String, worker: String, queue: String): Result<SQL::Claim?, SQLite::Error>
 	mut parameters := [SQLite::Parameter::Text(worker)]
 	mut selection := "SELECT id FROM trb_jobs WHERE state = 'ready' AND run_at <= strftime('%Y-%m-%d %H:%M:%f', 'now')"
