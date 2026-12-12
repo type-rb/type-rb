@@ -31,4 +31,9 @@ def main()
 	late := [-1.0, 0.0, nan, 2.0].sort()
 	puts(late[2] == 2.0)
 	puts(late[3].nan?())
+	# Mixed order with equal values across runs and a partial final run.
+	mixed := [9, 5, 2, 1, 8, 3, -1, 4, 5, 0, 2, 7, 6, -4, 3, 10, 11, -8, 2]
+	mixed.sort().each { |value| puts(value) }
+	mixed.sort_descending().each { |value| puts(value) }
+	puts(mixed[0])
 end
