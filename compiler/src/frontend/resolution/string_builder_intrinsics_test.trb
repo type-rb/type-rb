@@ -1,6 +1,6 @@
 import { standard_source_internal_json } from state/standard_source_kinds
-import { builder_append_bytes } from mir/model/string_builder_contract
-import { compiler_new } from state/state
+import { builder_append_bytes, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
+import { compiler_new, has_diagnostic } from state/state
 import { lex } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
 import { resolve } from frontend/checking/program/resolution
@@ -108,7 +108,7 @@ describe("StringBuilder ownership and MIR") do
 end
 
 def builder_span_test_state(): CompilerState
-	source := "import trb/std/string_builder\nimport trb/internal/string_builder_storage as Storage\ndef main()\nmut writer := StringBuilder.new()\nStorage.append_bytes(writer, \"abc\".to_bytes(), 1, 3)\nputs(writer.to_s())\nputs(Storage.snapshot_bytes(\"abcd\".to_bytes(), 1, 3))\nend\n"
+	source := "import trb/std/string_builder\nimport trb/internal/string_builder_storage as Storage\ndef main()\nmut writer := StringBuilder.new()\nStorage.append_bytes(writer, \"abc\".to_bytes(), 1, 3)\nputs(writer.to_s())\nputs(Storage.snapshot_bytes(\"abcd\".to_bytes(), 1, 3))\nbytes := \"abcd\".to_bytes()\nputs(Storage.utf8_width(bytes, 1, 3))\nputs(Storage.snapshot_utf8(bytes, 0, 4, 4))\nend\n"
 	mut state := compiler_new(1048576)
 	expect_compiler_phase(state, "lex", lex(state, source))
 	store_integer(state.standard_modules, 0, standard_source_internal_json())
@@ -131,10 +131,29 @@ describe("StringBuilder private byte spans") do
 		mut state := builder_span_test_state()
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
 		before := control_test_output(emit_qbe(state))
+		expect_compiler_phase(state, "emit", !has_diagnostic(state))
 		expect(before.include?("call $trbn_builder_append_bytes")).to_be_true()
 		expect(before.include?("call $trbn_builder_snapshot_bytes")).to_be_true()
+		expect(before.include?("call $trbn_builder_utf8_width")).to_be_true()
+		expect(before.include?("call $trbn_builder_snapshot_utf8")).to_be_true()
 		intrinsic_mir_erase(state)
 		expect(control_test_output(emit_qbe(state))).to_equal(before)
+	end
+
+	test("requires the checked bounds and scalar-count declarations") do
+		[builder_utf8_width(), builder_snapshot_utf8()].each do |kind|
+			mut state := builder_span_test_state()
+			mut changed := false
+			state.scalar_mir.signatures.each do |row|
+				if standard_string_builder(state, row.id) == kind
+					last := load_integer(state.declarations.function_parameter_starts, row.id) + row.parameter_types.size() - 1
+					store_string(state.declarations.parameter_names, last, "unchecked")
+					expect(standard_string_builder(state, row.id)).to_equal(-1)
+					changed = true
+				end
+			end
+			expect(changed).to_be_true()
+		end
 	end
 
 	test("rejects forged span bounds types and mutation contracts") do

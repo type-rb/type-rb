@@ -74,38 +74,6 @@ def _error(kind: PublicJSON::ErrorKind, message: String, path: String): PublicJS
 	return PublicJSON::Error.new(kind: kind, message: message, path: path, line: nil, column: nil)
 end
 
-def _byte_width(bytes: Bytes, position: Integer, finish: Integer): Integer
-	first := bytes.at(position)
-	mut width := 1
-	if first >= 194 && first < 224
-		width = 2
-	elsif first >= 224 && first < 240
-		width = 3
-	elsif first >= 240 && first < 245
-		width = 4
-	end
-	if position + width > finish
-		return 1
-	end
-	# Validate encoded bytes directly. Building a String here would allocate
-	# for every code point, including the common unescaped JSON string path.
-	mut index := 1
-	while index < width
-		continuation := bytes.at(position + index)
-		if continuation < 128 || continuation > 191
-			return 1
-		end
-		index += 1
-	end
-	if width >= 3
-		second := bytes.at(position + 1)
-		if (first == 224 && second < 160) || (first == 237 && second >= 160) || (first == 240 && second < 144) || (first == 244 && second >= 144)
-			return 1
-		end
-	end
-	return width
-end
-
 def _syntax(mut parser: JsonParser, message: String, location: Integer)
 	if parser.failure != nil
 		return
@@ -126,7 +94,7 @@ def _syntax(mut parser: JsonParser, message: String, location: Integer)
 		else
 			column += 1
 		end
-		index += _byte_width(parser.bytes, index, location)
+		index += BuilderStorage.utf8_width(parser.bytes, index, location)
 	end
 	parser.failure = PublicJSON::Error.new(kind: PublicJSON::ErrorKind::Syntax, message: message, path: "", line: line, column: column)
 end
@@ -223,7 +191,7 @@ def _bad(mut parser: JsonParser, context: String)
 	if _byte(parser) < 0
 		_syntax(parser, "unexpected EOF", -1)
 	else
-		width := _byte_width(parser.bytes, parser.position, parser.bytes.size())
+		width := BuilderStorage.utf8_width(parser.bytes, parser.position, parser.bytes.size())
 		character := BuilderStorage.snapshot_bytes(parser.bytes, parser.position, parser.position + width)
 		_syntax(parser, "invalid character " + _quoted(character) + " " + context, parser.position + width - 1)
 	end
@@ -268,7 +236,7 @@ def _escape_diagnostic(sequence: String): String
 	mut encoded := "\""
 	mut index := 0
 	while index < bytes.size()
-		width := _byte_width(bytes, index, bytes.size())
+		width := BuilderStorage.utf8_width(bytes, index, bytes.size())
 		if width == 1 && bytes.at(index) >= 128
 			needs_quotes = true
 			encoded += "\\x" + _diagnostic_hex(bytes.at(index), 2)
@@ -334,6 +302,7 @@ def _string(mut parser: JsonParser): String
 	start := parser.position
 	mut position := start
 	mut span_start := start
+	mut continuation_bytes := 0
 	if parser.failure != nil
 		return ""
 	end
@@ -343,7 +312,7 @@ def _string(mut parser: JsonParser): String
 			parser.position = position + 1
 			# A completed span without escapes or invalid bytes needs one copy.
 			if span_start == start
-				return BuilderStorage.snapshot_bytes(bytes, start, position)
+				return BuilderStorage.snapshot_utf8(bytes, start, position, position - start - continuation_bytes)
 			end
 			BuilderStorage.append_bytes(builder, bytes, span_start, position)
 			text := builder.to_s()
@@ -356,13 +325,14 @@ def _string(mut parser: JsonParser): String
 			return ""
 		end
 		if character >= 128
-			width := _byte_width(bytes, position, finish)
+			width := BuilderStorage.utf8_width(bytes, position, finish)
 			if width == 1
 				BuilderStorage.append_bytes(builder, bytes, span_start, position)
 				builder.append_codepoint(65533)
 				position += 1
 				span_start = position
 			else
+				continuation_bytes += width - 1
 				position += width
 			end
 			next
@@ -517,7 +487,8 @@ def _number(mut parser: JsonParser, first: Integer): JsonNode
 		end
 		return JsonNode::PortableInteger(integer)
 	end
-	return JsonNode::Number(BuilderStorage.snapshot_bytes(parser.bytes, start, parser.position))
+	# The number grammar accepts only ASCII bytes.
+	return JsonNode::Number(BuilderStorage.snapshot_utf8(parser.bytes, start, parser.position, parser.position - start))
 end
 
 def _literal(mut parser: JsonParser, literal: String)
@@ -979,7 +950,7 @@ def _needs_escape(bytes: Bytes): Boolean
 			index += 1
 			next
 		end
-		width := _byte_width(bytes, index, bytes.size())
+		width := BuilderStorage.utf8_width(bytes, index, bytes.size())
 		if width == 1
 			return true
 		end
@@ -1151,7 +1122,7 @@ def _escape_fragments(bytes: Bytes): String
 			index += 1
 			next
 		end
-		width := _byte_width(bytes, index, bytes.size())
+		width := BuilderStorage.utf8_width(bytes, index, bytes.size())
 		if width == 1
 			# Preserve String#chars normalization before JSON quoting.
 			fragments.push("\ufffd")

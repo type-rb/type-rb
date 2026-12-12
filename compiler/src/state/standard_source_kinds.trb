@@ -404,7 +404,7 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		return name == "::gzip"
 	end
 	if kind == standard_source_string_builder_storage()
-		if name == "::snapshot_bytes"
+		if name == "::snapshot_bytes" || name == "::utf8_width" || name == "::snapshot_utf8"
 			return true
 		end
 		return name == "::append_bytes"

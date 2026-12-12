@@ -47,6 +47,12 @@ end
 index += 1
 end
 display(held)
+case JSON.parse("{\"β😀\":1.25}")
+when Result::Ok(value)
+display(value)
+when Result::Err(error)
+puts(error.message)
+end
 puts(URL.encode_component("json + url"))
 end
 
@@ -54,7 +60,7 @@ def main()
 probe()
 end
 '''
-expected = '[null,true,{"text":"😀"}]\n{"held":["retained",7]}\njson%20%2B%20url\n'
+expected = '[null,true,{"text":"😀"}]\n{"held":["retained",7]}\n{"β😀":1.25}\njson%20%2B%20url\n'
 
 with tempfile.TemporaryDirectory(prefix='native-json-') as temporary:
     root = Path(temporary)
@@ -193,6 +199,11 @@ with tempfile.TemporaryDirectory(prefix='native-json-') as temporary:
         expression = f'{octets(delimiter)} + repeated({octets(unit)}, {count}) + {octets(tail + delimiter)}'
         statements.append(f'parse_and_display({expression})')
         outputs.append(quoted(decoded))
+    # Parsed strings expose their stored scalar count through String.size().
+    for document, size in [('"abβ😀"', 4), ('""', 0), ('"β\\n😀"', 3),
+                           ('"a\\ud83d\\ude00z"', 3)]:
+        statements.append(f'report_string_size({json.dumps(document, ensure_ascii=False)})')
+        outputs.append(str(size))
     for suffix in ('', '<>&', '\u2028\u2029', '"\\\n\t\x00'):
         value = 'aβ😀' * 256 + suffix
         statements.append(f'display(JSON::Value::String({json.dumps(value, ensure_ascii=False)}))')
@@ -317,6 +328,19 @@ with tempfile.TemporaryDirectory(prefix='native-json-') as temporary:
     outputs.extend(expected_text for _token, expected_text in float_output_pairs)
     declarations = source.split('def probe()')[0].replace('import trb/std/url\n', '')
     main.write_text(declarations + '''
+def report_string_size(text: String)
+case JSON.parse(text)
+when Result::Ok(value)
+case value
+when JSON::Value::String(string)
+puts(string.size())
+else
+puts("unexpected value")
+end
+when Result::Err(error)
+puts(error.message)
+end
+end
 def report_number_kind(text: String)
 case JSON.parse(text)
 when Result::Ok(value)
@@ -388,11 +412,12 @@ def main()
     forced = forced.replace(span[0], span[0].replace(
         root_hook, root_hook + ' call $trbn_gc_collect(w 0)\n'))
     # The single-copy close path keeps the original byte range alive.
-    snapshot = re.search(r'^function l \$trbn_builder_snapshot_bytes\([^\n]*\) \{.*?^\}', forced, re.M | re.S)
-    snapshot_hook = ' call $trbn_gc_temp_push(l %bytes)\n'
-    assert snapshot and snapshot[0].count(snapshot_hook) == 1
-    forced = forced.replace(snapshot[0], snapshot[0].replace(
-        snapshot_hook, snapshot_hook + ' call $trbn_gc_collect(w 0)\n'))
+    for name in ('snapshot_bytes', 'snapshot_utf8'):
+        snapshot = re.search(rf'^function l \$trbn_builder_{name}\([^\n]*\) \{{.*?^\}}', forced, re.M | re.S)
+        snapshot_hook = ' call $trbn_gc_temp_push(l %bytes)\n'
+        assert snapshot and snapshot[0].count(snapshot_hook) == 1
+        forced = forced.replace(snapshot[0], snapshot[0].replace(
+            snapshot_hook, snapshot_hook + ' call $trbn_gc_collect(w 0)\n'))
     ssa.write_text(forced)
     run([binary.with_name('qbe'), '-o', assembly, ssa])
     run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
