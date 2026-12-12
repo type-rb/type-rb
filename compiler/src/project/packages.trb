@@ -1,4 +1,4 @@
-import project/package_manifest
+import { PackageManifest, PackageNativeDependency } from project/package_manifest
 import { package_json_quote, package_sorted_indices } from project/package_json
 import { compiler_source_slice } from frontend/syntax/lexer
 import { compiler_string_bytes } from support/compiler_bytes
@@ -18,6 +18,7 @@ end
 record ProjectPackages
 	packages: Array<ResolvedLocalPackage>
 	loading: Array<Boolean>
+	native_dependencies: Array<PackageNativeDependency>
 	aliases: Array<String>
 	names: Array<String>
 	checksum: String
@@ -25,12 +26,36 @@ record ProjectPackages
 end
 
 def project_packages_new(checksum: String): ProjectPackages
-	return ProjectPackages.new(packages: [], loading: [], aliases: [], names: [], checksum: checksum, error: [""])
+	return ProjectPackages.new(native_dependencies: [], packages: [], loading: [], aliases: [], names: [], checksum: checksum, error: [""])
 end
 
 def project_packages_fail(mut packages: ProjectPackages, message: String)
 	if packages.error[0] == ""
 		packages.error[0] = message
+	end
+end
+
+def project_package_collect_dependencies(mut packages: ProjectPackages, manifest: PackageManifest, mode: String)
+	manifest.native_dependencies.each do |dependency|
+		if dependency.mode != mode
+			next
+		end
+		if mode != "typescript"
+			project_packages_fail(packages, "package native dependencies are not implemented for mode " + mode)
+			return
+		end
+		mut seen := false
+		packages.native_dependencies.each do |previous|
+			if previous.name == dependency.name
+				seen = true
+				if previous.version != dependency.version
+					project_packages_fail(packages, "TypeRB packages require conflicting versions of " + dependency.name + ": " + previous.version + " and " + dependency.version)
+				end
+			end
+		end
+		if !seen
+			packages.native_dependencies.push(dependency)
+		end
 	end
 end
 

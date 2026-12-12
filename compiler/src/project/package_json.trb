@@ -284,7 +284,7 @@ def package_sorted_indices(names: Array<String>): Array<Integer>
 	return order
 end
 
-# Canonical object ordering is used only for structural lock comparisons.
+# Canonical object order is shared by lock comparisons and package manifest checksums.
 def package_json_canonical(document: PackageJson, id: Integer): String
 	node := document.nodes[id]
 	if node.kind == json_string()

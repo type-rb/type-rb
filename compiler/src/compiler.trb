@@ -15,7 +15,7 @@ import { crypto_runtime_needed, emit_crypto_runtime } from backend/qbe/runtime/c
 import { compression_runtime_needed, emit_compression_runtime } from backend/qbe/runtime/compression
 import { emit_string_builder_runtime } from backend/qbe/runtime/string_builder
 import { LockedPackage, PackageLock, package_lock_parse } from project/package_lock
-import { PackageContent, package_relative_file_bytes } from project/packages
+import { PackageContent, package_relative_file_bytes, project_package_collect_dependencies } from project/packages
 import { compiler_string_bytes } from support/compiler_bytes
 import { emit_package_files_runtime } from backend/qbe/runtime/package_files
 import { discover_web_routes } from project/web_routes
@@ -31,7 +31,7 @@ import { mir_signature_compiler_runtime, mir_signature_standard } from mir/model
 import { validate_compilation_units } from frontend/resolution/module_components
 import { qbe_runtime_needs } from backend/qbe/runtime/requirements
 import { mir_program_error } from mir/verify/program
-import { package_checksum, package_checksum_bytes } from project/package_checksum
+import { package_checksum_bytes, package_json_checksum } from project/package_checksum
 import { emit_bytes_runtime } from backend/qbe/emit/bytes
 import { package_manifest_parse, package_requirements_json } from project/package_manifest
 import { package_name_less, package_sorted_indices } from project/package_json
@@ -945,12 +945,13 @@ def compiler_load_locked_package(mut packages: ProjectPackages, locked: LockedPa
 		project_packages_fail(packages, "package sourceDir must be a readable directory")
 		return
 	end
+	project_package_collect_dependencies(packages, manifest, mode)
 	packages.packages.push(ResolvedLocalPackage.new(root: root, path: locked.path, source: locked.source, revision: locked.revision, checksum: locked.checksum, manifest: manifest, aliases: locked.aliases, names: locked.names))
 	packages.loading.push(false)
 end
 
 def compiler_load_package_lock(config: ProjectConfig, config_path: String, lock: PackageLock): ProjectPackages
-	mut packages := project_packages_new(package_checksum(package_requirements_json(config.packages)))
+	mut packages := project_packages_new(package_json_checksum(package_requirements_json(config.packages)))
 	if lock.error != ""
 		project_packages_fail(packages, lock.error)
 		return packages
@@ -975,7 +976,7 @@ def compiler_load_package_lock(config: ProjectConfig, config_path: String, lock:
 end
 
 def load_project_packages(config: ProjectConfig, config_path: String): ProjectPackages
-	mut packages := project_packages_new(package_checksum(package_requirements_json(config.packages)))
+	mut packages := project_packages_new(package_json_checksum(package_requirements_json(config.packages)))
 	if config.packages.size() == 0
 		return packages
 	end
@@ -1056,6 +1057,10 @@ end
 
 def load_configured_sources_with_tests(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, require_entry: Boolean, interactive: Boolean, tests: Array<String>): CompilerState
 	packages := load_project_packages(config, config_path)
+	return load_configured_package_sources(config, config_path, source_root, out_root, bundle, require_entry, interactive, tests, packages)
+end
+
+def load_configured_package_sources(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, require_entry: Boolean, interactive: Boolean, tests: Array<String>, packages: ProjectPackages): CompilerState
 	if packages.error[0] != ""
 		return project_error_state(config_path, 1, packages.error[0])
 	end

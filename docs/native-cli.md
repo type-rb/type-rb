@@ -555,8 +555,27 @@ every declared mode. It writes reference-compatible `trb.lock` metadata and
 uses a content-addressed `.trb/packages` cache. Git must be installed and on
 `PATH`; TypeRB passes argument vectors to it without a shell. Git handles normal
 SSH/HTTPS credentials. Password-bearing URLs, URL queries/fragments and
-unsupported version ranges are rejected before acquisition. Host-language
-dependencies and executable package providers remain separate capabilities.
+unsupported version ranges are rejected before acquisition.
+
+For managed TypeScript projects, `trb install` merges the
+`nativeDependencies.typescript` requirements of direct and transitive TypeRB
+packages with the project's npm dependencies. Matching versions can be shared.
+A conflicting requirement reports the package name and both versions. Existing
+development dependencies stay in `devDependencies`, as do new `@types/`
+requirements. Other target groups are skipped. For example, a package with
+`"nativeDependencies": {"typescript": {"uuid": "11.1.0"}}` adds `uuid` to the
+application's generated `package.json`.
+
+If a lock produced by an older Native compiler contains a path or manifest
+value with `<`, `>` or `&`, run `trb install` once before using `--frozen`.
+This refreshes its checksum with the encoding used by the Go implementation.
+
+Install invokes the configured npm or Bun package manager at the project root.
+Its registry and offline settings apply to that invocation. Managed TypeScript
+builds also write the manifest beside the generated source in `outDir`.
+With `"packageManagement": "external"`, the host project manages its own npm
+manifest and installation. TypeScript declaration indexing and executable
+package adapters remain separate capabilities.
 
 Git requirements accept exact semantic-version tags, `latest` (the greatest
 semantic-version tag), or a commit revision. Exact refs retain short versions

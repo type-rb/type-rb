@@ -1,8 +1,16 @@
 import { json_array, json_null, json_number, json_object, json_string } from project/json_kinds
 import { ProjectPackageRequirement, project_config_declared_mode, project_config_trimmed, project_config_valid_package_name } from project/config
-import { PackageJson, package_json_digit, package_json_fail, package_json_member, package_json_parse, package_json_quote, package_json_string_field, package_sorted_indices } from project/package_json
-import { package_checksum } from project/package_checksum
+import { PackageJson, package_json_canonical, package_json_digit, package_json_fail, package_json_member, package_json_parse, package_json_quote, package_json_string_field, package_sorted_indices } from project/package_json
+import { package_json_checksum } from project/package_checksum
+import { unicode_whitespace_data } from project/unicode_package_tables
+import { unicode_identifier_contains, unicode_identifier_point } from support/unicode_identifiers
 import { path_normalize, string_starts_with } from support/path
+
+record PackageNativeDependency
+	mode: String
+	name: String
+	version: String
+end
 
 record PackageManifest
 	name: String
@@ -10,6 +18,7 @@ record PackageManifest
 	source_dir: String
 	modes: Array<String>
 	packages: Array<ProjectPackageRequirement>
+	native_dependencies: Array<PackageNativeDependency>
 	checksum: String
 	error: String
 end
@@ -192,6 +201,53 @@ def package_version_valid(raw: String): Boolean
 	return true
 end
 
+def package_dependency_blank(value: String): Boolean
+	mut position := 0
+	while position < value.size()
+		point := unicode_identifier_point(value[position])
+		if !unicode_identifier_contains(point, unicode_whitespace_data())
+			return false
+		end
+		position += 1
+	end
+	return true
+end
+
+def package_native_dependencies(mut document: PackageJson, id: Integer): Array<PackageNativeDependency>
+	mut dependencies: Array<PackageNativeDependency> := []
+	if id < 0 || document.nodes[id].kind == json_null()
+		return dependencies
+	end
+	groups := document.nodes[id]
+	if groups.kind != json_object()
+		package_json_fail(document, "nativeDependencies must be an object")
+		return dependencies
+	end
+	groups.keys.each.with_index do |mode, i|
+		if mode != "go" && mode != "ruby" && mode != "typescript"
+			package_json_fail(document, "nativeDependencies has unsupported mode " + package_json_quote(mode))
+		end
+		group := document.nodes[groups.children[i]]
+		if group.kind == json_null()
+			next
+		elsif group.kind != json_object()
+			package_json_fail(document, "nativeDependencies." + mode + " must be an object")
+			next
+		end
+		group.keys.each.with_index do |name, j|
+			value := document.nodes[group.children[j]]
+			if value.kind != json_string()
+				package_json_fail(document, "nativeDependencies." + mode + " versions must be strings")
+			elsif package_dependency_blank(name) || package_dependency_blank(value.text)
+				package_json_fail(document, "nativeDependencies." + mode + " contains an empty name or version")
+			else
+				dependencies.push(PackageNativeDependency.new(mode: mode, name: name, version: value.text))
+			end
+		end
+	end
+	return dependencies
+end
+
 def package_manifest_parse(source: String): PackageManifest
 	mut document := package_json_parse(source)
 	root := document.nodes[0]
@@ -199,9 +255,9 @@ def package_manifest_parse(source: String): PackageManifest
 		package_json_fail(document, "package manifest must be an object")
 	end
 	root.keys.each do |key|
-		if key != "formatVersion" && key != "name" && key != "version" && key != "sourceDir" && key != "modes" && key != "packages"
+		if key != "formatVersion" && key != "name" && key != "version" && key != "sourceDir" && key != "modes" && key != "packages" && key != "nativeDependencies"
 			mut known := false
-			if key == "nativeDependencies" || key == "declarationProviders" || key == "declarationAdapters" || key == "runtimeAdapters" || key == "adapterTests" || key == "nativeTypeProviders" || key == "compilerExtension"
+			if key == "declarationProviders" || key == "declarationAdapters" || key == "runtimeAdapters" || key == "adapterTests" || key == "nativeTypeProviders" || key == "compilerExtension"
 				known = true
 			end
 			if !known
@@ -273,9 +329,14 @@ def package_manifest_parse(source: String): PackageManifest
 	if packages.size() > 0
 		canonical += ",\"packages\":" + package_requirements_json(packages)
 	end
+	native_id := package_json_member(document, 0, "nativeDependencies")
+	native_dependencies := package_native_dependencies(document, native_id)
+	if native_id >= 0 && document.nodes[native_id].keys.size() > 0
+		canonical += ",\"nativeDependencies\":" + package_json_canonical(document, native_id)
+	end
 	if package_json_member(document, 0, "compilerExtension") >= 0
 		canonical += ",\"compilerExtension\":null"
 	end
 	canonical += "}"
-	return PackageManifest.new(name: name, version: version, source_dir: source_dir, modes: modes, packages: packages, checksum: package_checksum(canonical), error: document.error[0])
+	return PackageManifest.new(name: name, version: version, source_dir: source_dir, modes: modes, packages: packages, native_dependencies: native_dependencies, checksum: package_json_checksum(canonical), error: document.error[0])
 end

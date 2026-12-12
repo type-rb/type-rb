@@ -13,9 +13,11 @@ repository = Path(__file__).resolve().parent.parent
 
 
 def compact(value):
-    # The pinned Go JSON encoder leaves HTML characters intact and escapes the
-    # two JavaScript line separators even when other UTF-8 remains literal.
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    # encoding/json.Marshal uses HTML escaping for the reference lock digests.
+    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return (raw.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
+
 
 
 def checksum(value):

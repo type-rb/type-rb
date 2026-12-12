@@ -41,6 +41,17 @@ record ProjectLintSection
 	levels: Array<String>
 end
 
+record ProjectNpmConfig
+	manager: String
+	module_type: String
+	script_names: Array<String>
+	script_commands: Array<String>
+	dependency_names: Array<String>
+	dependency_versions: Array<String>
+	dev_names: Array<String>
+	dev_versions: Array<String>
+end
+
 record ProjectConfig
 	name: String
 	version: String
@@ -53,6 +64,7 @@ record ProjectConfig
 	package_management: String
 	go_config: ProjectGoConfig
 	typescript_runtime: String
+	npm: ProjectNpmConfig
 	packages: Array<ProjectPackageRequirement>
 	local_packages: Array<ProjectLocalPackage>
 	error: String
@@ -218,6 +230,8 @@ def parse_project_string_section(
 		context: String,
 		fields: Array<String>,
 		map_field: String,
+		mut names: Array<String>,
+		mut entries: Array<String>,
 	): Array<String>
 	mut values: Array<String> := []
 	mut initialized := 0
@@ -243,8 +257,6 @@ def parse_project_string_section(
 			end
 			if !matched
 				if key == map_field
-					mut names: Array<String> := []
-					mut entries: Array<String> := []
 					project_json_string_map(source, position, line, error, error_line, context + "." + map_field, names, entries)
 				else
 					project_json_set_error(error, error_line, "unsupported " + context + " configuration field " + key, key_line[0])
@@ -652,6 +664,10 @@ def parse_project_config(source: String): ProjectConfig
 	mut development_versions: Array<String> := []
 	mut ruby_loader := ""
 	mut typescript_runtime := ""
+	mut npm_manager := ""
+	mut module_type := ""
+	mut script_names: Array<String> := []
+	mut script_commands: Array<String> := []
 	mut database_present := false
 	mut orm_options := ""
 	mut database := ProjectDatabaseSection.new(adapter: "", schema: "", lock: "", source_present: false, value: "", environment: "")
@@ -714,19 +730,21 @@ def parse_project_config(source: String): ProjectConfig
 					end
 				end
 			elsif key == "ruby"
-				ruby := parse_project_string_section(source, position, line, error, error_line, "ruby", ["source", "version", "loader"], "")
+				ruby := parse_project_string_section(source, position, line, error, error_line, "ruby", ["source", "version", "loader"], "", [], [])
 				ruby_loader = ruby[2]
 			elsif key == "go"
 				go_config = parse_project_go_config(source, position, line, error, error_line)
 			elsif key == "typescript"
-				typescript := parse_project_string_section(source, position, line, error, error_line, "typescript", ["packageManager", "moduleType", "runtime"], "scripts")
+				typescript := parse_project_string_section(source, position, line, error, error_line, "typescript", ["packageManager", "moduleType", "runtime"], "scripts", script_names, script_commands)
+				npm_manager = typescript[0]
+				module_type = typescript[1]
 				typescript_runtime = typescript[2]
 			elsif key == "db"
 				database_present = true
 				database = parse_project_database(source, position, line, error, error_line, false)
 			elsif key == "jobs"
 				jobs_present = true
-				jobs := parse_project_string_section(source, position, line, error, error_line, "jobs", ["configuration"], "")
+				jobs := parse_project_string_section(source, position, line, error, error_line, "jobs", ["configuration"], "", [], [])
 				jobs_configuration = jobs[0]
 			elsif key == "lint"
 				lint = parse_project_lint(source, position, line, error, error_line)
@@ -874,6 +892,15 @@ def parse_project_config(source: String): ProjectConfig
 	if typescript_runtime == ""
 		typescript_runtime = "node"
 	end
+	if npm_manager == ""
+		npm_manager = "npm"
+		if typescript_runtime == "bun"
+			npm_manager = "bun"
+		end
+	end
+	if module_type == ""
+		module_type = "module"
+	end
 	return ProjectConfig.new(
 		name: name,
 		version: version,
@@ -886,6 +913,7 @@ def parse_project_config(source: String): ProjectConfig
 		package_management: package_management,
 		go_config: go_config,
 		typescript_runtime: typescript_runtime,
+		npm: ProjectNpmConfig.new(manager: npm_manager, module_type: module_type, script_names: script_names, script_commands: script_commands, dependency_names: dependency_names, dependency_versions: dependency_versions, dev_names: development_names, dev_versions: development_versions),
 		packages: packages,
 		local_packages: local_packages,
 		error: error[0],
