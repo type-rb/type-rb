@@ -1,3 +1,4 @@
+import { mir_callable_id } from mir/lowering/callables
 import { mir_object_id } from mir/model/objects
 import { callable_type } from frontend/types/callable_types
 import { MirModule } from mir/model/module
@@ -8,10 +9,12 @@ import { integer_string } from support/literals
 # TypeScript declarations describe the same values consumed by the Ruby
 # backend. Record slots follow the verified layout in declaration order.
 def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
-	if name == "Integer"
+	if name == "Integer" || name == "Float"
 		return "number"
 	elsif name == "Boolean"
 		return "boolean"
+	elsif name == "StringBuilder"
+		return "string[]"
 	elsif name == "String"
 		return "string"
 	elsif name == "Void"
@@ -29,8 +32,28 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
 	if id <= 0
 		return ""
 	end
+	callable := mir_callable_id(m, id)
+	if callable >= 0
+		sig := m.callables[callable]
+		mut parameters: Array<String> := []
+		sig.parameters.each.with_index do |parameter, i|
+			target := script_type(m, mir_storage_type_name(m, parameter), layouts)
+			if target == ""
+				return ""
+			end
+			parameters.push("p" + integer_string(i) + ": " + target)
+		end
+		mut result := "void"
+		if sig.result != 0
+			result = script_type(m, mir_storage_type_name(m, sig.result), layouts)
+			if result == ""
+				return ""
+			end
+		end
+		return "((" + parameters.join(", ") + ") => " + result + ")"
+	end
 	owner := mir_object_id(m, id)
-	if owner >= 0 && (m.objects[owner].interface_type || m.objects[owner].superclass >= 0 || m.objects[owner].resource_kind != 0)
+	if owner >= 0 && (m.objects[owner].superclass >= 0 || m.objects[owner].resource_kind != 0)
 		return ""
 	end
 	enum_owner := mir_enum_id(m, id)

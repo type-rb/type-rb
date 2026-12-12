@@ -1,0 +1,76 @@
+import { mir_op_array_copy, mir_op_array_join, mir_op_array_mutate, mir_op_guard } from mir/model/instructions
+import { MirInstruction } from mir/model/module
+import { mir_array_copy_duplicate, mir_array_mutate_pop, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_guard_array_not_empty } from mir/model/operation_modes
+import { builder_append, builder_new, builder_to_string, builder_from_string } from mir/model/string_builder_contract
+import { script_string_helper } from script_strings
+
+# Each builder owns an array of immutable pieces. Materializing a snapshot
+# must not alias later appends.
+def script_builder(kind: Integer, args: Array<String>): String
+	if kind == builder_new()
+		return "[]"
+	elsif kind == builder_from_string()
+		return "[" + args[0] + "]"
+	elsif kind == builder_append()
+		return args[0] + ".push(" + args[1] + ")"
+	elsif kind == builder_to_string()
+		return args[0] + ".join('')"
+	end
+	return ""
+end
+
+def script_array_operation(op: MirInstruction, a: String, b: String, ruby: Boolean, mut helpers: Array<String>): String
+	if op.kind == mir_op_guard() && op.payload == mir_guard_array_not_empty()
+		if ruby
+			return "raise 'Array is empty' unless " + a
+		end
+		return "if (!" + a + ") throw new Error('Array is empty')"
+	elsif op.kind == mir_op_array_copy() && op.payload == mir_array_copy_duplicate()
+		if ruby
+			return a + ".dup"
+		end
+		return a + ".slice()"
+	elsif op.kind == mir_op_array_join()
+		return a + ".join(" + b + ")"
+	elsif op.kind == mir_op_array_mutate()
+		if op.payload == mir_array_mutate_pop()
+			if ruby
+				script_string_helper(helpers, "def pop_item(items)\n  raise 'Array is empty' if items.empty?\n  items.pop\nend")
+			else
+				script_string_helper(helpers, "function pop_item<T>(items: T[]): T {\n  if (!items.length) throw new Error('Array is empty');\n  return items.pop()!;\n}")
+			end
+			return "pop_item(" + a + ")"
+		elsif op.payload == mir_array_mutate_sort_ascending() || op.payload == mir_array_mutate_sort_descending()
+			if ruby
+				script_string_helper(helpers, "def sort_strings(items, reverse)\n  items.sort!\n  items.reverse! if reverse\n  true\nend")
+			else
+				script_string_helper(helpers, script_lexical_compare())
+				script_string_helper(helpers, [
+						"function sort_strings(items: string[], reverse: boolean): boolean {",
+						"  items.sort(compare_strings);",
+						"  if (reverse) items.reverse();",
+						"  return true;",
+						"}",
+					].join("\n"))
+			end
+			return "sort_strings(" + a + ", " + (op.payload == mir_array_mutate_sort_descending()).to_s() + ")"
+		end
+	end
+	return ""
+end
+
+# JavaScript's default comparison sorts UTF-16 code units. Compare scalar
+# values instead so non-BMP keys follow the same ordering as UTF-8.
+def script_lexical_compare(): String
+	return [
+		"function compare_strings(a: string, b: string): number {",
+		"  let i = 0;",
+		"  while (i < a.length && i < b.length) {",
+		"    const x = a.codePointAt(i)!, y = b.codePointAt(i)!;",
+		"    if (x !== y) return x - y;",
+		"    i += x > 0xffff ? 2 : 1;",
+		"  }",
+		"  return a.length - b.length;",
+		"}",
+	].join("\n")
+end

@@ -1,0 +1,128 @@
+import { script_zone_env, script_zone_file, script_byte_width } from script_zone
+import { mir_adapter_time_zone_data, mir_adapter_time_zone_environment } from mir/model/call_kinds
+import { builder_utf8_width } from mir/model/string_builder_contract
+import { builder_kind } from mir/model/string_builder_contract
+import { script_builder } from script_collections
+import { mir_adapter_entropy, mir_adapter_runtime_fail, mir_adapter_time_clock, mir_signature_standard } from mir/model/call_kinds
+import { mir_op_direct_call, mir_op_string_to_bytes } from mir/model/instructions
+import { MirInstruction, MirModule } from mir/model/module
+import { process_kind } from mir/model/process_contract
+import { sqlite_kind } from mir/model/sqlite_contract
+import { script_sqlite_message, script_sqlite_write } from script_sqlite
+import { script_string_helper } from script_strings
+import { source_operand, source_operands } from source_operands
+
+def script_environment(ruby: Boolean): String
+	if ruby
+		return [
+			"def lookup_environment(key, out)",
+			"  return false unless out.length == 1 && ENV.key?(key)",
+			"  out[0] = ENV.fetch(key)",
+			"  true",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function lookup_environment(key: string, out: string[]): boolean {",
+		"  const env = (globalThis as typeof globalThis & { process?: { env: Record<string, string | undefined> } }).process?.env;",
+		"  if (out.length !== 1 || !env || !Object.hasOwn(env, key)) return false;",
+		"  const value = env[key];",
+		"  if (value === undefined) return false;",
+		"  out[0] = value;",
+		"  return true;",
+		"}",
+	].join("\n")
+end
+
+def script_clock(ruby: Boolean): String
+	if ruby
+		return [
+			"def read_clock(out)",
+			"  return false unless out.length == 2",
+			"  now = Time.now",
+			"  out[0] = now.to_i",
+			"  out[1] = now.nsec",
+			"  true",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function read_clock(out: number[]): boolean {",
+		"  if (out.length !== 2) return false;",
+		"  const ms = Date.now();",
+		"  out[0] = Math.floor(ms / 1000);",
+		"  out[1] = (ms - 1000 * out[0]) * 1000000;",
+		"  return true;",
+		"}",
+	].join("\n")
+end
+
+def script_entropy(ruby: Boolean): String
+	if ruby
+		return [
+			"def entropy(length)",
+			"  return [] unless length.between?(0, 65536)",
+			"  Random.urandom(length).bytes",
+			"rescue SystemCallError",
+			"  []",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function entropy(length: number): Uint8Array {",
+		"  if (length < 0 || length > 65536) return new Uint8Array();",
+		"  try { return globalThis.crypto.getRandomValues(new Uint8Array(length)); }",
+		"  catch { return new Uint8Array(); }",
+		"}",
+	].join("\n")
+end
+
+# The private entropy host returns raw bytes in a String. Fuse its immediate
+# conversion to Bytes to avoid a lossy UTF-8 round trip on JavaScript hosts.
+def script_entropy_pair(m: MirModule, op: MirInstruction, convert: MirInstruction, ruby: Boolean, mut helpers: Array<String>): String
+	if op.kind != mir_op_direct_call() || convert.kind != mir_op_string_to_bytes() || convert.first != op.result
+		return ""
+	end
+	call := m.calls[op.payload]
+	sig := m.signatures[call.callee]
+	if sig.kind != mir_signature_standard() || sig.adapter != mir_adapter_entropy()
+		return ""
+	end
+	script_string_helper(helpers, script_entropy(ruby))
+	return source_operand(convert.result) + " = entropy(" + source_operands(m, call.argument_start, 1)[0] + ")"
+end
+
+def script_system_call(adapter: Integer, args: Array<String>, ruby: Boolean, mut helpers: Array<String>): String
+	call := "(" + args.join(", ") + ")"
+	if process_kind(adapter) == 1
+		script_string_helper(helpers, script_environment(ruby))
+		return "lookup_environment" + call
+	elsif adapter == mir_adapter_time_clock()
+		script_string_helper(helpers, script_clock(ruby))
+		return "read_clock" + call
+	elsif adapter == mir_adapter_runtime_fail()
+		if ruby
+			return "raise" + call
+		end
+		script_string_helper(helpers, "function runtime_fail(message: string): never { throw new Error(message); }")
+		return "runtime_fail" + call
+	elsif adapter == mir_adapter_time_zone_environment()
+		script_string_helper(helpers, script_zone_env(ruby))
+		return "zone_env" + call
+	elsif adapter == mir_adapter_time_zone_data()
+		script_string_helper(helpers, script_zone_file(ruby))
+		return "zone_file" + call
+	elsif builder_kind(adapter) == builder_utf8_width()
+		script_string_helper(helpers, script_byte_width(ruby))
+		return "byte_width" + call
+	elsif builder_kind(adapter) >= 0
+		return script_builder(builder_kind(adapter), args)
+	elsif sqlite_kind(adapter) == 0
+		script_string_helper(helpers, script_sqlite_write(ruby))
+		return "sqlite_write" + call
+	elsif sqlite_kind(adapter) == 1
+		script_string_helper(helpers, script_sqlite_message(ruby))
+		return "sqlite_message" + call
+	end
+	return ""
+end

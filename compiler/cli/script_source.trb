@@ -1,5 +1,13 @@
+import { mir_op_string_case, mir_op_integer_to_float, mir_op_global_read, mir_op_global_write, mir_op_object_convert, mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call, mir_op_literal_widen, mir_op_object_new, mir_op_object_field, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
+import { mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
+import { script_array_operation, script_lexical_compare } from script_collections
+import { script_decimal } from script_decimal
+import { script_system_call, script_entropy_pair } from script_system
+import { script_active_globals, script_globals } from script_globals
+import { script_interface, script_witness } from script_dispatch
+import { mir_signature_interface, mir_adapter_argv, mir_signature_ordinary, mir_signature_standard, mir_signature_typescript } from mir/model/call_kinds
 import { sparse_string_at } from support/storage
-import { script_string_expression } from script_strings
+import { script_string_expression, script_string_helper } from script_strings
 import { script_structures_runtime } from script_test_structures
 import { script_test_shapes } from script_test_shapes
 import { script_enum_layout, script_value_instruction } from script_values
@@ -11,11 +19,8 @@ import { source_binary_operator, source_operand, source_operands, source_output_
 import { script_bind_exports } from script_exports
 import { script_runtime, script_type } from script_runtime
 import { mir_function_value_groups } from mir/analysis/flow
-import { mir_adapter_argv, mir_signature_ordinary, mir_signature_standard, mir_signature_typescript } from mir/model/call_kinds
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
-import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call, mir_op_literal_widen, mir_op_object_new, mir_op_object_field, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
-import { mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { mir_type_string } from mir/model/type_ids
 import { mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
@@ -26,6 +31,7 @@ import { integer_string } from support/literals
 # An application bundle owns the closure of its entry. Function values add
 # the same dependency as direct calls, including cases passed to the runner.
 record ScriptFunctions
+	witnesses: Array<Integer>
 	string_helpers: Array<String>
 	queue: Array<Integer>
 	seen: Hash<Integer, Boolean>
@@ -40,7 +46,7 @@ def script_schedule(mut functions: ScriptFunctions, callee: Integer)
 	end
 end
 
-def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions): String
+def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>): String
 	kind := op.kind
 	a := source_operand(op.first)
 	b := source_operand(op.second)
@@ -53,16 +59,39 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		end
 	elsif kind == mir_op_scalar_literal() || kind == mir_op_singleton_literal()
 		expression = source_scalar_literal(m.literal_texts[op.payload])
+		if expression.start_with?(".")
+			expression = "0" + expression
+		end
 		if !ruby && expression == "nil"
 			expression = "null"
 		end
 	elsif kind == mir_op_value_copy() || kind == mir_op_literal_widen()
 		expression = a
+	elsif kind == mir_op_global_read()
+		expression = "global" + integer_string(op.payload) + "()[0]"
+	elsif kind == mir_op_global_write()
+		return "global" + integer_string(op.payload) + "()[0] = " + a
+	elsif kind == mir_op_object_convert()
+		if !functions.witnesses.include?(op.payload)
+			functions.witnesses.push(op.payload)
+			m.object_witnesses[op.payload].methods.each do |method|
+				script_schedule(functions, m.object_methods[method].function)
+			end
+		end
+		expression = "witness" + integer_string(op.payload) + "(" + a + ")"
 	elsif kind == mir_op_string_concat()
 		expression = a + " + " + b
+	elsif kind == mir_op_integer_to_float()
+		expression = a
+		if ruby
+			expression += ".to_f"
+		end
 	elsif kind == mir_op_scalar_conversion()
 		if op.payload == mir_convert_integer_to_string() || op.payload == mir_convert_boolean_to_string()
 			expression = "String(" + a + ")"
+		elsif op.payload == mir_convert_float_to_string()
+			script_string_helper(functions.string_helpers, script_decimal(ruby))
+			expression = "decimal(" + a + ")"
 		end
 	elsif kind == mir_op_puts()
 		if ruby
@@ -75,6 +104,14 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		if m.signatures[call.callee].kind == mir_signature_ordinary() || (!ruby && m.signatures[call.callee].kind == mir_signature_typescript())
 			script_schedule(functions, call.callee)
 			expression = "function" + integer_string(call.callee) + "(" + args.join(", ") + ")"
+		elsif m.signatures[call.callee].kind == mir_signature_interface()
+			method := "method" + integer_string(call.callee)
+			arguments := source_operands(m, call.argument_start + 1, call.argument_count - 1)
+			expression = args[0] + "." + method
+			if ruby
+				expression = args[0] + ".fetch(:" + method + ").call"
+			end
+			expression += "(" + arguments.join(", ") + ")"
 		elsif m.signatures[call.callee].kind == mir_signature_standard()
 			if m.signatures[call.callee].adapter == mir_adapter_argv()
 				expression = "((globalThis as typeof globalThis & {process?: {argv: string[]}}).process?.argv ?? []).slice(2)"
@@ -82,6 +119,9 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 					expression = "ARGV.dup"
 				end
 			else
+				expression = script_system_call(m.signatures[call.callee].adapter, args, ruby, functions.string_helpers)
+			end
+			if expression == ""
 				expression = script_test_call(m, m.signatures[call.callee], args, ruby, functions.test_types)
 				if expression != ""
 					functions.test_runtime[0] = true
@@ -94,7 +134,9 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			return ""
 		end
 		expression = a + " " + operator + " " + b
-		if operator == "+" || operator == "-" || operator == "*"
+		if floats.key?(op.first) || floats.key?(op.second)
+			return source_operand(op.result) + " = " + expression
+		elsif operator == "+" || operator == "-" || operator == "*"
 			expression = "integer(" + expression + ")"
 		elsif operator == "/"
 			expression = "divide(" + a + ", " + b + ")"
@@ -104,6 +146,8 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	elsif kind == mir_op_scalar_unary()
 		if op.payload == unary_not()
 			expression = "!" + a
+		elsif op.payload == unary_negate() && floats.key?(op.first)
+			expression = "-" + a
 		elsif op.payload == unary_negate()
 			expression = "integer(-" + a + ")"
 		elsif op.payload == unary_positive()
@@ -126,10 +170,18 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	elsif kind == mir_op_record_field()
 		field := m.fields[op.payload]
 		expression = a + "[" + integer_string(op.payload - m.records[field.owner].field_start) + "]"
-	elsif kind == mir_op_callable_new() && op.second == 0
+	elsif kind == mir_op_callable_new()
 		script_schedule(functions, op.payload)
 		expression = "function" + integer_string(op.payload)
-		if ruby
+		if op.second > 0
+			# Bind the current values once, even if a loop reuses their SSA slots.
+			bound := source_operands(m, op.first, op.second).join(", ")
+			if ruby
+				expression = "->(*bound) { ->(*args) { " + expression + "(*bound, *args) } }.call(" + bound + ")"
+			else
+				expression += ".bind(undefined, " + bound + ")"
+			end
+		elsif ruby
 			expression = "method(:" + expression + ")"
 		end
 	elsif kind == mir_op_indirect_call()
@@ -143,9 +195,27 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	elsif kind == mir_op_array_size() || kind == mir_op_bytes_size()
 		expression = a + ".length"
 	elsif kind == mir_op_string_to_bytes()
-		expression = "new TextEncoder().encode(" + a + ")"
 		if ruby
 			expression = a + ".bytes"
+		else
+			script_string_helper(functions.string_helpers, [
+					"function string_bytes(value: string): Uint8Array {",
+					"  if (value.charCodeAt(0) === 0xdc00) return Uint8Array.from(value.slice(1), c => c.charCodeAt(0));",
+					"  return new TextEncoder().encode(value);",
+					"}",
+				].join("\n"))
+			expression = "string_bytes(" + a + ")"
+		end
+	elsif kind == mir_op_string_case()
+		expression = a + ".toLowerCase()"
+		if ruby
+			expression = a + ".downcase"
+		end
+		if op.payload == mir_string_case_upper()
+			expression = a + ".toUpperCase()"
+			if ruby
+				expression = a + ".upcase"
+			end
 		end
 	elsif kind == mir_op_string_size() || kind == mir_op_string_index()
 		mut chars := a
@@ -173,12 +243,20 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			expression = a + " == " + b
 		elsif op.payload == mir_string_compare_not_equal()
 			expression = a + " != " + b
-		elsif op.payload == mir_string_compare_before() && ruby
-			expression = a + " < " + b
+		elsif op.payload == mir_string_compare_before()
+			if ruby
+				expression = a + " < " + b
+			else
+				script_string_helper(functions.string_helpers, script_lexical_compare())
+				expression = "compare_strings(" + a + ", " + b + ") < 0"
+			end
 		end
 	end
 	if expression == ""
 		expression = script_string_expression(op, a, b, ruby, functions.string_helpers)
+	end
+	if expression == ""
+		expression = script_array_operation(op, a, b, ruby, functions.string_helpers)
 	end
 	if expression == ""
 		return script_value_instruction(m, op, ruby)
@@ -259,7 +337,11 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	if ruby
 		lines[0] = "def " + name
 	end
+	mut floats: Hash<Integer, Boolean> := {}
 	values.each do |v|
+		if mir_storage_type_name(m, v.type_id) == "Float"
+			floats[v.id] = true
+		end
 		if !inputs.include?(v.id)
 			target_type := script_type(m, mir_storage_type_name(m, v.type_id), layouts)
 			if target_type == ""
@@ -290,7 +372,15 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		mut position := block.instruction_start
 		while position < block.instruction_start + block.instruction_count
 			op := m.instructions[position]
-			line := script_instruction(m, op, ruby, functions)
+			mut line := ""
+			if position + 1 < block.instruction_start + block.instruction_count && op.kind == mir_op_direct_call()
+				line = script_entropy_pair(m, op, m.instructions[position + 1], ruby, functions.string_helpers)
+			end
+			if line != ""
+				position += 1
+			else
+				line = script_instruction(m, op, ruby, functions, floats)
+			end
 			if line == ""
 				source_output_error(state, op.source_id, op.line, "source output does not support operation " + integer_string(op.kind))
 				return ""
@@ -335,22 +425,30 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		diagnostic(state, "TRBN4004", 1, "source output requires a main function")
 		return ""
 	end
-	if m.globals.size() > 0
-		global := m.globals[0]
-		source_output_error(state, global.source_id, global.line, "source output does not support global declaration " + global.name)
-		return ""
-	end
 	mut layouts: Array<Integer> := []
 	mut lines := [script_runtime(ruby, library)]
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
-	mut functions := ScriptFunctions.new(string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
+	mut functions := ScriptFunctions.new(witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
 	if library
 		roots.each do |root|
 			script_schedule(functions, root)
 		end
 	else
 		script_schedule(functions, entry)
+	end
+	active := script_active_globals(state, roots)
+	mut globals := ""
+	if m.globals.size() > 0 && !has_diagnostic(state)
+		globals = script_globals(state, ruby, layouts, active)
+	end
+	if has_diagnostic(state)
+		return ""
+	end
+	m.globals.each do |global|
+		if active.key?(global.id)
+			script_schedule(functions, global.initializer)
+		end
 	end
 	mut indices: Hash<Integer, Integer> := {}
 	m.functions.each.with_index do |function, position|
@@ -381,6 +479,9 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	if imports.size() > 0
 		lines[0] = imports.join("\n") + "\n" + lines[0]
 	end
+	functions.witnesses.each do |witness|
+		lines.push(script_witness(m, witness, ruby))
+	end
 	index = 0
 	while index < layouts.size() && !has_diagnostic(state)
 		id := layouts[index]
@@ -396,6 +497,14 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		owner := mir_object_id(m, id)
 		if owner >= 0
 			object := m.objects[owner]
+			if object.interface_type
+				layout := script_interface(state, owner, layouts)
+				if !ruby
+					lines.push(layout)
+				end
+				index += 1
+				next
+			end
 			mut members: Array<String> := []
 			object.fields.each.with_index do |field, slot|
 				member := script_type(m, mir_storage_type_name(m, field.type_id), layouts)
@@ -439,12 +548,18 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 			lines.push(script_structures_runtime(ruby))
 		end
 	end
+	if globals != ""
+		lines.push(globals)
+	end
 	if library
 		lines.push(script_bind_exports(m, ruby, roots, names))
 		return lines.join("\n") + "\n"
 	end
-	call := "function" + integer_string(entry) + "()"
+	mut call := "function" + integer_string(entry) + "()"
 	if ruby
+		if globals != ""
+			call = "initialize_globals()\n" + call
+		end
 		lines.push("end\n" + call + "\nend")
 	else
 		lines.push(call + ";\n})();")

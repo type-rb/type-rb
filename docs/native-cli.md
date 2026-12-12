@@ -236,6 +236,13 @@ offsets from `String#index` and `rindex`. Integer ranges support iteration and
 inclusive or exclusive Unicode code-point slices. Both outputs also support strict
 decimal `to_i` and `try_to_i` within the portable Integer range.
 
+The generated entry initializes globals in dependency order. It skips
+modules outside the entry's imports. A module loaded directly by a Ruby
+or TypeScript caller has its own state and runs its own initializers.
+A global can hold an interface such as a queue adapter. Calls use the
+checked implementation and preserve named argument order. A callback
+created inside a loop retains the values captured on that iteration.
+
 A Ruby or TypeScript project can also contain only library functions. For
 example, `src/prices/unit.trb` with `def quote(count: Integer): Integer`
 produces `<outDir>/prices/unit.rb` or `.ts`. Ruby callers can use
@@ -274,8 +281,10 @@ persisted report and returns 200, 404 for a missing row, or 400 for an
 invalid ID. A Go or Native worker changes the report to `ready` and removes
 the job from the queue. The same routes can receive real HTTP requests
 through `Web.serve` in a compiled Go application.
-Ruby and TypeScript output
-stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
+The report passes project checking for Ruby and TypeScript with Bun.
+These targets can submit SQLite jobs. Building the full report server
+and running its in-process request tests still require additional Web
+and ORM support. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
@@ -523,6 +532,39 @@ inner failure lets the outer transaction continue with its earlier changes.
 Unscoped model calls use their own connection.
 
 ### SQLite Jobs
+
+Ruby and TypeScript applications can submit SQLite jobs from generated
+source. For TypeScript, select `typescript.runtime` of `"bun"`. Node and
+browser builds reject Jobs and ORM imports during project checking. Ruby
+execution requires the `sqlite3` gem (tested with 2.9.5). Bun supplies
+`bun:sqlite`. Generating the source does not open a database.
+
+Set `jobs.configuration` to `"config/jobs"` in the project configuration.
+Use the following in `src/config/jobs.trb`.
+
+```trb
+import { JobAdapter } from trb/jobs
+import { SQLAdapter, SQLDialect } from trb/jobs/sql
+
+JOBS_ADAPTER: JobAdapter := SQLAdapter.new(
+    dialect: SQLDialect::SQLite,
+    source_environment: "JOBS_DATABASE_URL",
+)
+```
+
+Set `JOBS_DATABASE_URL` to a writable database file path for both the
+producer and worker. The producer can use `perform_later` or schedule
+a job with `perform_in` or `perform_at`. Handle the returned result before
+using the job reference. An unset environment variable or a rejected
+insert returns an enqueue error. The generated application and its test
+runner use the real queue, so give tests their own temporary database.
+
+For example, [the submission test](../tools/native-script-jobs-test.py)
+enqueues an immediate job and two scheduled jobs. A Native worker using
+the same job class and queue processes the first and leaves both future
+jobs in the queue. Worker commands still require Native or
+Go mode. The full report server and its in-process Web and ORM tests
+remain outside Ruby and Bun output coverage.
 
 Use `trbn jobs start` from a Native or Go project with `jobs.configuration` and a
 SQLite `JOBS_ADAPTER`. `--config PATH` selects the project explicitly,

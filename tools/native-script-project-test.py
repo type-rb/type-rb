@@ -38,11 +38,113 @@ def events(compiler, project, args, status):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+def adapters(root, compiler, runtime):
+    root.mkdir()
+    src = root / "src"
+    src.mkdir()
+    mode = "ruby" if runtime == "ruby" else "typescript"
+    config = {"name": "notices", "sourceDir": "src", "outDir": "dist", "mode": mode}
+    if mode == "ruby":
+        config["ruby"] = {"loader": "require_relative", "version": (Path(__file__).resolve().parents[1] / ".ruby-version").read_text().strip()}
+    else:
+        config["typescript"] = {"runtime": runtime, "moduleType": "module"}
+    (root / "trbconfig.jsonc").write_text(json.dumps(config))
+    (src / "unused.trb").write_text('def ping(): Integer\n puts("inactive")\n return 0\nend\nNOISE := ping()\n'
+                                    'def current(): Integer\n return NOISE\nend\n')
+    (src / "limits.trb").write_text('''mut count := 0
+def allocate(): Integer
+ count += 1
+ return count + 2
+end
+INITIAL := allocate()
+''')
+    (src / "notices.trb").write_text('''import { INITIAL, allocate } from limits
+interface Sender
+ submit(*, priority: Integer, copies: Integer): Integer
+ clear()
+end
+class Outbox implements Sender
+ @sent: Integer
+ def initialize(sent: Integer)
+  @sent = sent
+ end
+ def submit(*, copies: Integer, priority: Integer): Integer
+  @sent = @sent + copies
+  return @sent * 10 + priority
+ end
+ def clear()
+  @sent = 0
+ end
+end
+class Disabled implements Sender
+ def submit(*, priority: Integer, copies: Integer): Integer
+  return -1
+ end
+ def clear()
+ end
+end
+mut sender: Sender := Outbox.new(INITIAL)
+mut latest: Integer? := nil
+alias Send = (Integer) -> Integer
+
+def deliveries(): Array<Send>
+ mut callbacks: Array<Send> := []
+ [1, 2].each do |copies|
+  callbacks.push(fn(priority: Integer): Integer
+   return sender.submit(priority: priority, copies: copies)
+  end)
+ end
+ return callbacks
+end
+
+def process(): Integer
+ if latest != nil
+  return -2
+ end
+ batch := deliveries()
+ first := batch[0](2)
+ sender.clear()
+ second := batch[1](7)
+ sender = Disabled.new()
+ latest = second
+ return first + second + batch[0](9) + allocate()
+end
+''')
+    (src / "main.trb").write_text("import { process } from notices\ndef main()\n puts(process())\n puts(process())\nend\n")
+    (src / "notices_test.trb").write_text('''import { process } from notices
+import { describe, expect, test } from trb/std/test
+describe("Delivery") do
+ test("initializes the adapter and binds each callback separately") do
+  expect(process()).to_equal(72)
+  expect(process()).to_equal(-2)
+ end
+end
+''')
+    run([compiler, "check"], root)
+    run([compiler, "build"], root)
+    suffix = "rb" if runtime == "ruby" else "ts"
+    entry = root / "dist/trb/entry/application" / ("main." + suffix)
+    if runtime != "ruby":
+        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], root)
+    else:
+        run(["ruby", "-c", entry], root)
+    if runtime != "browser":
+        for cmd in ([runtime, entry], [compiler, "run"]):
+            assert run(cmd, root).stdout == "72\n-2\n"
+        load = ('require_relative "dist/unused"; puts current()' if runtime == "ruby" else
+                'import { current } from "./dist/unused.ts"; console.log(current())')
+        assert run([runtime, "-e", load], root).stdout == "inactive\n0\n"
+        result = run([compiler, "test", "src/notices_test.trb"], root)
+        assert "1 test(s), 0 failure(s)" in result.stdout
+
+
+
 with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
     root = Path(temporary).resolve()
     for flags in (["--mode", "ruby"], ["--mode", "typescript", "--runtime=node"]):
         assert "run requires FILE.trb" in run([native, "run", *flags], root, 1).stderr
     for runtime in ("ruby", "node", "bun", "browser"):
+        adapters(root / ("adapters-" + runtime), native, runtime)
         project = root / runtime
         shutil.copytree(fixtures, project)
         src = project / "src"
