@@ -1,0 +1,261 @@
+import { json_array, json_boolean, json_number, json_object, json_string } from project/json_kinds
+import { PackageJson, package_json_digit, package_json_fail, package_json_member, package_json_parse, package_json_quote, package_json_string_field } from project/package_json
+import { package_dependency_blank } from project/package_manifest
+import { integer_literal_in_range, integer_string } from support/literals
+import { compiler_source_slice } from frontend/syntax/lexer
+
+# Protocol v2 is data. Decode nested declarations even if no consumer imports
+# them, retaining the first failure and never invoking an adapter test command.
+def declaration_fields(mut doc: PackageJson, id: Integer, allowed: Array<String>): Boolean
+	if id < 0 || doc.nodes[id].kind != json_object()
+		package_json_fail(doc, "expected a declaration object")
+		return false
+	end
+	doc.nodes[id].keys.each do |key|
+		if !allowed.include?(key)
+			package_json_fail(doc, "unknown declaration field " + key)
+		end
+	end
+	return doc.error[0] == ""
+end
+
+def declaration_items(mut doc: PackageJson, id: Integer, key: String, kind: Integer): Array<Integer>
+	child := package_json_member(doc, id, key)
+	if child < 0
+		return []
+	end
+	if doc.nodes[child].kind != kind
+		package_json_fail(doc, "invalid declaration field " + key)
+		return []
+	end
+	return doc.nodes[child].children
+end
+
+def declaration_flag(mut doc: PackageJson, id: Integer, key: String): Boolean
+	child := package_json_member(doc, id, key)
+	if child < 0
+		return false
+	end
+	if doc.nodes[child].kind != json_boolean()
+		package_json_fail(doc, key + " must be a Boolean")
+	end
+	return doc.nodes[child].text == "true"
+end
+
+def declaration_integer_literal(name: String): Boolean
+	mut digits := name
+	if name[0] == "-"
+		digits = compiler_source_slice(name, 1, name.size())
+		if digits == "0"
+			return false
+		end
+	end
+	if digits == "" || (digits.size() > 1 && digits[0] == "0")
+		return false
+	end
+	mut i := 0
+	while i < digits.size()
+		if !package_json_digit(digits[i])
+			return false
+		end
+		i += 1
+	end
+	return integer_literal_in_range(digits)
+end
+
+def declaration_bridge(mut doc: PackageJson, id: Integer, result: Integer, callback: Boolean)
+	bridge := package_json_member(doc, id, "resultBridge")
+	if bridge < 0 || !declaration_fields(doc, bridge, ["kind", "error"])
+		return
+	end
+	kind := package_json_string_field(doc, bridge, "kind")
+	error := package_json_member(doc, bridge, "error")
+	declaration_type(doc, error)
+	if callback
+		if kind != "result_to_promise_rejection" || package_json_string_field(doc, id, "kind") != "function"
+			package_json_fail(doc, "unsupported callback resultBridge")
+		end
+		return
+	end
+	if kind != "promise_rejection_to_result" || package_json_string_field(doc, id, "kind") != "function"
+		package_json_fail(doc, "unsupported TypeScript call resultBridge kind " + kind)
+		return
+	end
+	args := declaration_items(doc, result, "arguments", json_array())
+	if package_json_string_field(doc, result, "kind") != "named" || package_json_string_field(doc, result, "name") != "Result" || declaration_flag(doc, result, "nullable") || args.size() != 2
+		package_json_fail(doc, "promise_rejection_to_result requires Result<T, String>")
+		return
+	end
+	if package_json_string_field(doc, args[0], "kind") == "void"
+		package_json_fail(doc, "represent Promise<void> with Unit")
+	end
+	[error, args[1]].each do |item|
+		if package_json_string_field(doc, item, "kind") != "string" || declaration_flag(doc, item, "nullable")
+			package_json_fail(doc, "promise_rejection_to_result requires a matching String error")
+		end
+	end
+end
+
+def declaration_type(mut doc: PackageJson, id: Integer)
+	if !declaration_fields(doc, id, ["kind", "name", "arguments", "nullable", "readonly", "resultBridge"])
+		return
+	end
+	kind := package_json_string_field(doc, id, "kind")
+	name := package_json_string_field(doc, id, "name")
+	args := declaration_items(doc, id, "arguments", json_array())
+	nullable := declaration_flag(doc, id, "nullable")
+	declaration_flag(doc, id, "readonly")
+	if package_dependency_blank(name)
+		package_json_fail(doc, "declaration type requires a name")
+		return
+	end
+	kinds := ["array", "bool", "bytes", "float", "function", "hash", "int", "never", "nil", "range", "string", "union", "void"]
+	names := ["Array", "Boolean", "Bytes", "Float", "Function", "Hash", "Integer", "Never", "Nil", "Range", "String", "Union", "Void"]
+	if kind == "int_literal"
+		if !declaration_integer_literal(name)
+			package_json_fail(doc, "invalid Integer literal type")
+		end
+	elsif kind == "string_literal"
+		value := package_json_parse(name)
+		if value.error[0] != "" || value.nodes[0].kind != json_string() || package_json_quote(value.nodes[0].text) != name
+			package_json_fail(doc, "invalid String literal type")
+		end
+	elsif kind != "named"
+		if !kinds.include?(kind)
+			package_json_fail(doc, "unsupported type kind " + kind)
+		end
+		kinds.each.with_index do |expected, i|
+			if kind == expected && name != names[i]
+				package_json_fail(doc, "type kind " + kind + " requires name " + names[i])
+			end
+		end
+	end
+	if nullable &&["never", "nil", "void", "int_literal", "string_literal"].include?(kind)
+		package_json_fail(doc, "invalid nullable type " + kind)
+	end
+	mut count := 0
+	if kind == "hash"
+		count = 2
+	elsif kind == "array" || kind == "range"
+		count = 1
+	elsif kind == "named" || (kind == "function" && args.size() > 0) || (kind == "union" && args.size() >= 2)
+		count = args.size()
+	elsif kind == "function" || kind == "union"
+		package_json_fail(doc, "missing type arguments for " + kind)
+	end
+	if count != args.size()
+		package_json_fail(doc, "invalid type argument count for " + kind)
+	end
+	args.each do |argument|
+		declaration_type(doc, argument)
+	end
+	declaration_bridge(doc, id, id, true)
+end
+
+def declaration_required(mut doc: PackageJson, id: Integer, count: Integer): Integer
+	child := package_json_member(doc, id, "required")
+	if child < 0
+		return 0
+	end
+	if doc.nodes[child].kind == json_number()
+		mut i := 0
+		while i <= count
+			if integer_string(i) == doc.nodes[child].text
+				return i
+			end
+			i += 1
+		end
+	end
+	package_json_fail(doc, "invalid required parameter count")
+	return 0
+end
+
+def declaration_export(mut doc: PackageJson, id: Integer, name: String, category: String)
+	if !declaration_fields(doc, id, ["kind", "type", "aliasTarget", "parameters", "required", "variadic", "typeParameters", "fields", "members", "instanceMembers", "classMembers", "resultBridge", "unsupportedFields"])
+		return
+	end
+	kind := package_json_string_field(doc, id, "kind")
+	if package_dependency_blank(name) || !["component", "function", "class", "interface", "record", "type_alias"].include?(kind)
+		package_json_fail(doc, "invalid declaration name or kind " + name)
+	end
+	if (category == "records" && kind != "record") || (category == "member" && kind != "function" && kind != "component")
+		package_json_fail(doc, "invalid " + category + " kind " + kind)
+	end
+	result := package_json_member(doc, id, "type")
+	declaration_type(doc, result)
+	if kind != "function" && kind != "component"
+		if package_json_string_field(doc, result, "kind") != "named" || package_json_string_field(doc, result, "name") != name
+			package_json_fail(doc, "expected a named self type for " + name)
+		end
+	end
+	declaration_bridge(doc, id, result, false)
+	target := package_json_member(doc, id, "aliasTarget")
+	if kind == "type_alias"
+		declaration_type(doc, target)
+	elsif target >= 0
+		package_json_fail(doc, "aliasTarget requires a type alias")
+	end
+	generics := declaration_items(doc, id, "typeParameters", json_array())
+	mut parameters: Hash<String, Boolean> := {}
+	generics.each do |child|
+		key := doc.nodes[child].text
+		if doc.nodes[child].kind != json_string() || package_dependency_blank(key) || parameters.key?(key)
+			package_json_fail(doc, "invalid or duplicate type parameter")
+		end
+		parameters[key] = true
+	end
+	args := declaration_items(doc, id, "parameters", json_array())
+	args.each do |argument|
+		declaration_type(doc, argument)
+	end
+	required := declaration_required(doc, id, args.size())
+	variadic := declaration_flag(doc, id, "variadic")
+	if variadic && required >= args.size()
+		package_json_fail(doc, "variadic parameter cannot be required")
+	end
+	if kind == "component" && (args.size() > 1 || variadic || generics.size() > 0)
+		package_json_fail(doc, "invalid component signature")
+	end
+	if args.size() > 0 && kind != "component" && kind != "function" && kind != "class"
+		package_json_fail(doc, "non-callable declaration has parameters")
+	end
+	mut seen: Hash<String, Boolean> := {}
+	fields := declaration_items(doc, id, "fields", json_array())
+	if fields.size() > 0 && kind != "class" && kind != "interface" && kind != "record"
+		package_json_fail(doc, "invalid fields for " + kind)
+	end
+	fields.each do |field|
+		if declaration_fields(doc, field, ["name", "type", "optional"])
+			key := package_json_string_field(doc, field, "name")
+			if package_dependency_blank(key) || seen.key?(key)
+				package_json_fail(doc, "invalid or duplicate field " + key)
+			end
+			seen[key] = true
+			declaration_flag(doc, field, "optional")
+			declaration_type(doc, package_json_member(doc, field, "type"))
+		end
+	end
+	unsupported := package_json_member(doc, id, "unsupportedFields")
+	declaration_items(doc, id, "unsupportedFields", json_object()).each.with_index do |value, i|
+		if package_dependency_blank(doc.nodes[unsupported].keys[i]) || doc.nodes[value].kind != json_string() || package_dependency_blank(doc.nodes[value].text)
+			package_json_fail(doc, "invalid unsupported field or reason")
+		end
+	end
+	["members", "classMembers", "instanceMembers"].each do |group|
+		members := package_json_member(doc, id, group)
+		children := declaration_items(doc, id, group, json_object())
+		if children.size() > 0
+			if category != "exports" || (group == "members" && kind != "component" && kind != "function") || (group == "classMembers" && kind != "class") || (group == "instanceMembers" && kind != "class" && kind != "interface")
+				package_json_fail(doc, "invalid " + group + " for " + name)
+			end
+		end
+		children.each.with_index do |member, i|
+			key := doc.nodes[members].keys[i]
+			if seen.key?(key)
+				package_json_fail(doc, "duplicate declaration member " + key)
+			end
+			seen[key] = true
+			declaration_export(doc, member, key, "member")
+		end
+	end
+end

@@ -1,3 +1,4 @@
+import { sparse_string_at } from support/storage
 import { script_string_expression } from script_strings
 import { script_structures_runtime } from script_test_structures
 import { script_test_shapes } from script_test_shapes
@@ -10,7 +11,7 @@ import { source_binary_operator, source_operand, source_operands, source_output_
 import { script_bind_exports } from script_exports
 import { script_runtime, script_type } from script_runtime
 import { mir_function_value_groups } from mir/analysis/flow
-import { mir_adapter_argv, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
+import { mir_adapter_argv, mir_signature_ordinary, mir_signature_standard, mir_signature_typescript } from mir/model/call_kinds
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call, mir_op_literal_widen, mir_op_object_new, mir_op_object_field, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
@@ -71,7 +72,7 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	elsif kind == mir_op_direct_call()
 		call := m.calls[op.payload]
 		args := source_operands(m, call.argument_start, call.argument_count)
-		if m.signatures[call.callee].kind == mir_signature_ordinary()
+		if m.signatures[call.callee].kind == mir_signature_ordinary() || (!ruby && m.signatures[call.callee].kind == mir_signature_typescript())
 			script_schedule(functions, call.callee)
 			expression = "function" + integer_string(call.callee) + "(" + args.join(", ") + ")"
 		elsif m.signatures[call.callee].kind == mir_signature_standard()
@@ -341,6 +342,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	end
 	mut layouts: Array<Integer> := []
 	mut lines := [script_runtime(ruby, library)]
+	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
 	mut functions := ScriptFunctions.new(string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
 	if library
@@ -357,6 +359,17 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	mut index := 0
 	while index < functions.queue.size() && !has_diagnostic(state)
 		id := functions.queue[index]
+		sig := m.signatures[id]
+		if sig.kind == mir_signature_typescript() && !ruby
+			specifier := sparse_string_at(state.module_graph.typescript_modules, sig.source_id)
+			if specifier == ""
+				source_output_error(state, sig.source_id, sig.line, "missing TypeScript declaration module")
+				return ""
+			end
+			imports.push("import { " + sig.name + " as function" + integer_string(id) + " } from " + package_json_quote(specifier) + ";")
+			index += 1
+			next
+		end
 		if !indices.key?(id)
 			diagnostic(state, "TRBN4004", 1, "source output requires an ordinary function body")
 			return ""
@@ -364,6 +377,9 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		position := indices[id]
 		lines.push(script_function(state, m.functions[position], grouped[position], ruby, layouts, functions))
 		index += 1
+	end
+	if imports.size() > 0
+		lines[0] = imports.join("\n") + "\n" + lines[0]
 	end
 	index = 0
 	while index < layouts.size() && !has_diagnostic(state)

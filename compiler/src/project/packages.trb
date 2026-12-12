@@ -15,7 +15,16 @@ record ResolvedLocalPackage
 	names: Array<String>
 end
 
+# Only validated, fixed-signature imports enter the ordinary declaration graph.
+# Other catalog entries remain visible for precise unsupported-import errors.
+record TypeScriptExport
+	specifier: String
+	name: String
+	signature: String
+end
+
 record ProjectPackages
+	typescript_exports: Array<TypeScriptExport>
 	packages: Array<ResolvedLocalPackage>
 	loading: Array<Boolean>
 	native_dependencies: Array<PackageNativeDependency>
@@ -26,7 +35,7 @@ record ProjectPackages
 end
 
 def project_packages_new(checksum: String): ProjectPackages
-	return ProjectPackages.new(native_dependencies: [], packages: [], loading: [], aliases: [], names: [], checksum: checksum, error: [""])
+	return ProjectPackages.new(typescript_exports: [], native_dependencies: [], packages: [], loading: [], aliases: [], names: [], checksum: checksum, error: [""])
 end
 
 def project_packages_fail(mut packages: ProjectPackages, message: String)

@@ -132,6 +132,161 @@ def exercise(root, compiler, compare_reference):
     return json.loads(saved), manifest, generated
 
 
+
+def declarations(root, compiler):
+    """An installed package supplies types without a declaration-file export."""
+    app, package = root / "app", root / "package"
+    module = app / "node_modules" / "sample-text"
+    for directory in (app / "src", package / "src", module):
+        directory.mkdir(parents=True)
+    marker = root / "unexpected-command"
+    config = {"name": "consumer", "mode": "typescript", "sourceDir": "src",
+              "outDir": "build", "packageManagement": "external",
+              "typescript": {"runtime": "node", "moduleType": "module"},
+              "packages": {"example/text": {"path": "../package"}}}
+    manifest = {"formatVersion": 1, "name": "example/text", "version": "1.0.0",
+                "modes": ["typescript"], "nativeDependencies": {"typescript": {"sample-text": "1"}},
+                "declarationAdapters": {"typescript": "catalog.json"},
+                "adapterTests": {"typescript": {"config": "test.json", "command": [
+                    "node", "-e", "require('fs').writeFileSync(" + json.dumps(str(marker)) + ", 'bad')"]}}}
+    save(package / "test.json", config)
+    save(package / "trbpackage.json", manifest)
+    save(app / "trbconfig.jsonc", config)
+    save(app / "package.json", {"type": "module", "dependencies": {"sample-text": "1"}})
+    save(module / "package.json", {"name": "sample-text", "version": "1.0.0", "type": "module",
+                                   "main": "index.js", "types": "index.d.ts"})
+    (package / "src/index.trb").write_text("# Package declarations\n")
+    (module / "index.js").write_text("export function render(value) { return value.toUpperCase() }\n")
+    (module / "index.d.ts").write_text("export {};\n")
+    string = {"kind": "string", "name": "String"}
+    function = {"kind": "function", "type": string, "parameters": [string], "required": 1}
+    catalog = package / "catalog.json"
+
+    def data(exports, name="sample-text"):
+        return {"protocolVersion": 2, "modules": {name: {"exports": exports}}}
+
+    original = data({"render": function})
+    save(catalog, original)
+    source = app / "src/main.trb"
+    program = ('import { render as show } from "sample-text"\n\n'
+               'def main()\n  puts(show("greeting"))\nend\n')
+    source.write_text(program)
+
+    def run(*args, error=False):
+        p = subprocess.run([compiler, *args], cwd=app, capture_output=True, text=True, timeout=60)
+        assert not marker.exists(), args
+        assert p.returncode == (1 if error else 0), (args, p)
+        if error:
+            assert p.stderr, p
+        return p.stderr
+
+    install = ("install", "--offline")
+    frozen = (*install, "--frozen")
+    run("adapter", "check", package)
+    assert not (app / "trb.lock").exists()
+    run(*install)
+    lock = (app / "trb.lock").read_bytes()
+    run(*frozen)
+    run("check")
+    run("build")
+    entry = app / "build/main.ts"
+    assert 'from "sample-text"' in entry.read_text()
+    (module / "index.d.ts").write_text("export declare function render(value: string): string;\n")
+    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--strict", "--module", "nodenext",
+                    "--target", "es2023", entry], cwd=app, check=True, timeout=60)
+    output = subprocess.check_output(["node", "--input-type=module", "--eval",
+                                     "import('./build/main.ts').then(m => m.__trb_start())"],
+                                     cwd=app, text=True, timeout=30)
+    assert output == "GREETING\n", output
+    assert subprocess.check_output(["node", app / "build/trb/entry/application/main.ts"],
+                                   cwd=app, text=True, timeout=30) == output
+    for arguments in ('42', '', '"one", "two"'):
+        source.write_text(program.replace('"greeting"', arguments))
+        assert "main.trb" in run("check", error=True)
+    source.write_text(program)
+    # Exercise a multi-argument Void declaration and a local quoted import
+    # alongside the catalog, then drop all exports and try a local shadow.
+    number = {"kind": "int", "name": "Integer"}
+    boolean = {"kind": "bool", "name": "Boolean"}
+    record = {"kind": "function", "type": {"kind": "void", "name": "Void"},
+              "parameters": [number, boolean], "required": 2}
+    save(catalog, data({"recordValue": record, "render": function}))
+    run(*frozen)
+    helper = app / "src/helper.trb"
+    helper.write_text("def enabled(): Boolean\n  return true\nend\n")
+    source.write_text('import { enabled } from "helper"\n'
+                      'import { recordValue } from "sample-text"\n\n'
+                      'def main()\n  recordValue(42, enabled())\nend\n')
+    run("check")
+    run("build")
+    assert "recordValue as " in entry.read_text() and "render as " not in entry.read_text()
+    (module / "index.js").write_text("export function recordValue(n, b) { console.log(n, b) }\n")
+    (module / "index.d.ts").write_text("export declare function recordValue(n: number, b: boolean): void;\n")
+    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--strict", "--module", "nodenext",
+                    "--target", "es2023", entry], cwd=app, check=True, timeout=60)
+    assert subprocess.check_output(["node", app / "build/trb/entry/application/main.ts"],
+                                   cwd=app, text=True, timeout=30) == "42 true\n"
+    helper.unlink()
+    source.write_text(program)
+    shadow = app / "src/sample-text.trb"
+    shadow.write_text("def render(value: String): String\n  return value\nend\n")
+    save(catalog, data({}))
+    run(*frozen)
+    assert "does not export render" in run("check", error=True)
+    shadow.unlink()
+    save(catalog, data({"other": function}))
+    assert "stale" in run("check", error=True)
+    run(*frozen)
+    assert "render" in run("build", error=True)
+    for invalid in (dict(original, protocolVersion=1), dict(original, unknown=True),
+                    data({"render": function}, "sample-text-extra"),
+                    data({"render": function}, "sample-text/../outside"),
+                    data({"render": dict(function, required=2)}),
+                    data({"render": dict(function, type={"kind": "any", "name": "Any"})}),
+                    data({"render": dict(function, parameters=[dict(string, unknown=True)])}),
+                    data({"render": dict(function, resultBridge={"kind": "unknown", "error": string})}),
+                    data({"render": dict(function, resultBridge={
+                        "kind": "promise_rejection_to_result", "error": string})})):
+        save(catalog, invalid)
+        run("adapter", "check", package, error=True)
+        run(*frozen, error=True)
+    catalog.write_text(json.dumps(original) + "{}")
+    run(*frozen, error=True)
+    catalog.unlink()
+    run(*frozen, error=True)
+    outside = root / "outside.json"
+    save(outside, original)
+    catalog.symlink_to(outside)
+    run(*frozen, error=True)
+    catalog.unlink()
+    (package / "linked").symlink_to(root, target_is_directory=True)
+    save(catalog, original)
+    for path in ("../outside.json", str(outside), "src", "linked/outside.json", "absent.json", ""):
+        save(package / "trbpackage.json", dict(manifest, declarationAdapters={"typescript": path}))
+        run(*install, error=True)
+        assert (app / "trb.lock").read_bytes() == lock
+    save(package / "trbpackage.json", manifest)
+    run(*frozen)
+    assert (app / "trb.lock").read_bytes() == lock
+    other = root / "other"
+    (other / "src").mkdir(parents=True)
+    (other / "src/index.trb").write_text("# Another contribution\n")
+    save(other / "test.json", config)
+    save(other / "trbpackage.json", dict(manifest, name="example/other"))
+    config["packages"]["example/other"] = {"path": "../other"}
+    save(app / "trbconfig.jsonc", config)
+    save(other / "catalog.json", original)
+    assert "both declare" in run(*install, error=True)
+    save(other / "catalog.json", data({"second": function}))
+    run(*install)
+    source.write_text(program.replace("render as show", "second as show"))
+    run("check")
+    save(other / "catalog.json", data({"render": function}, "sample-text/sub"))
+    run(*frozen)
+    source.write_text(program.replace("sample-text", "sample-text/sub"))
+    run("check")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -140,6 +295,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="npm package project ") as directory:
         root = Path(directory).resolve()
         observed = exercise(root / "native", args.binary.resolve(), bool(args.reference))
+        declarations(root / "catalog", args.binary.resolve())
         if args.reference:
             expected = exercise(root / "reference", args.reference.resolve(), True)
             assert observed == expected, (observed, expected)

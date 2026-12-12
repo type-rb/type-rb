@@ -1,3 +1,4 @@
+import { declaration_path_error } from declaration_adapters
 import { project_json_skip_ignored, project_json_string } from project/config_json
 import { compiler_file_exists, compiler_read_source, compiler_package_content, compiler_package_root, compiler_load_locked_package, compiler_load_package_lock } from compiler
 import { ProjectConfig, ProjectPackageRequirement, parse_project_config, project_config_trimmed } from project/config
@@ -321,6 +322,18 @@ def cli_package_selected(selected: Array<String>, name: String): Boolean
 end
 
 def cli_package_install(config: ProjectConfig, config_path: String, frozen: Boolean, offline: Boolean, update: Boolean, selected: Array<String>): CliPackageInstall
+	resolved := cli_package_resolve_graph(config, config_path, frozen, offline, update, selected)
+	mut packages := resolved.packages
+	# Reject missing or unsafe manifest paths before publishing a new lock.
+	packages.packages.each do |package|
+		if packages.error[0] == "" && package.manifest.declaration_catalog != ""
+			project_packages_fail(packages, declaration_path_error(package.root, package.manifest))
+		end
+	end
+	return CliPackageInstall.new(packages: packages, changed: resolved.changed && packages.error[0] == "")
+end
+
+def cli_package_resolve_graph(config: ProjectConfig, config_path: String, frozen: Boolean, offline: Boolean, update: Boolean, selected: Array<String>): CliPackageInstall
 	mut packages := project_packages_new(package_json_checksum(package_requirements_json(config.packages)))
 	if config.packages.size() == 0 && !update && selected.size() == 0
 		return CliPackageInstall.new(packages: packages, changed: false)

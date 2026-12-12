@@ -1,3 +1,4 @@
+import { cli_declaration_catalogs, cli_declaration_check } from declaration_adapters
 import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_changes } from script_publish
 import { go_module_text, go_sqlite_checksums } from go_module
 import { cli_script_command } from script_command
@@ -126,6 +127,7 @@ def cli_usage(): Integer
 	puts("  " + tool + " jobs discard ID                  Remove a job unless it is running")
 	puts("  " + tool + " lsp [--config PATH | FILE.trb] Serve the language server on standard I/O")
 	puts("  " + tool + " fmt [--check] [PATHS...] Format source files; use - for stdin")
+	puts("  " + tool + " adapter check [PACKAGE] Validate a TypeScript declaration catalog")
 	puts("  " + tool + " install [--frozen] [--offline] Resolve TypeRB path and Git packages")
 	puts("  " + tool + " add/remove/update       Manage TypeRB package requirements and locks")
 	puts("  " + tool + " repl                   Start a stateful REPL")
@@ -347,6 +349,9 @@ def native_cli_main(): Integer
 	if arguments.size() > 0 && arguments[0] == "lsp"
 		return cli_lsp_command(arguments)
 	end
+	if arguments.size() > 0 && arguments[0] == "adapter"
+		return cli_declaration_check(arguments)
+	end
 	if arguments.size() > 0 && arguments[0] == "jobs"
 		return cli_jobs_command(arguments)
 	end
@@ -503,7 +508,7 @@ def native_cli_main(): Integer
 		if native_cli_interrupt(0) != 0
 			return cli_error("package operation interrupted")
 		end
-		packages := resolved.packages
+		mut packages := resolved.packages
 		if packages.error[0] != ""
 			return cli_error(packages.error[0])
 		end
@@ -520,7 +525,14 @@ def native_cli_main(): Integer
 			puts("no TypeRB packages to install")
 		end
 		if mode == "typescript"
-			return cli_npm_install(path_directory(config), project, packages.native_dependencies)
+			status := cli_npm_install(path_directory(config), project, packages.native_dependencies)
+			if status != 0
+				return status
+			end
+			catalog_error := cli_declaration_catalogs(packages, path_directory(config), true)
+			if catalog_error != ""
+				return cli_error(catalog_error)
+			end
 		end
 		return 0
 	end

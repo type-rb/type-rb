@@ -1,0 +1,245 @@
+import { integer_string } from support/literals
+import { compiler_read_source } from compiler
+import { declaration_export, declaration_fields, declaration_flag, declaration_items, declaration_required } from declaration_protocol
+import { cli_absolute, cli_error } from main
+import { native_cli_cwd, native_cli_directory_mkdir, native_cli_directory_stat } from host
+import { cli_package_save } from packages
+import { json_array, json_number, json_object } from project/json_kinds
+import { package_checksum } from project/package_checksum
+import { PackageJson, package_json_fail, package_json_member, package_json_parse, package_json_quote, package_json_string_field, package_sorted_indices } from project/package_json
+import { PackageManifest, package_dependency_blank, package_manifest_parse } from project/package_manifest
+import { ProjectPackages, TypeScriptExport, project_packages_new, package_path_safe, package_path_segments } from project/packages
+import { mir_typescript_scalar } from mir/model/intrinsics
+import { script_public_name } from script_exports
+import { path_join, path_normalize, string_starts_with } from support/path
+
+# Refuse links in every component below the package, including the leaf.
+def declaration_file(root: String, relative: String): Boolean
+	if !package_path_safe(relative) || relative == "" || string_starts_with(relative, "/")
+		return false
+	end
+	parts := package_path_segments(relative)
+	mut path := root
+	mut i := 0
+	while i < parts.size()
+		if parts[i] == ".." || parts[i] == "."
+			return false
+		end
+		path = path_join(path, parts[i])
+		mut kind := [0]
+		mut expected := 1
+		if i + 1 == parts.size()
+			expected = 0
+		end
+		if native_cli_directory_stat(path, 0, kind) != 0 || kind[0] != expected
+			return false
+		end
+		i += 1
+	end
+	return parts.size() > 0
+end
+
+def declaration_owned(manifest: PackageManifest, specifier: String): Boolean
+	if package_dependency_blank(specifier) || !package_path_safe(specifier) || specifier.include?("\\") || specifier.include?(":") || string_starts_with(specifier, "/")
+		return false
+	end
+	specifier.split("/").each do |part|
+		if part == "" || part == "." || part == ".."
+			return false
+		end
+	end
+	manifest.native_dependencies.each do |dependency|
+		if dependency.mode == "typescript" && (specifier == dependency.name || string_starts_with(specifier, dependency.name + "/"))
+			return true
+		end
+	end
+	return false
+end
+
+# Construct headers only from validated identifiers and a closed scalar set.
+# Never interpolate catalog text as a body, expression or type annotation.
+def declaration_scalar(mut doc: PackageJson, id: Integer, result: Boolean): String
+	kind := package_json_string_field(doc, id, "kind")
+	name := package_json_string_field(doc, id, "name")
+	if declaration_flag(doc, id, "nullable") || kind == "named"
+		return ""
+	end
+	if mir_typescript_scalar(name) || (result && kind == "void")
+		return name
+	end
+	return ""
+end
+
+def declaration_signature(mut doc: PackageJson, id: Integer, name: String): String
+	if package_json_string_field(doc, id, "kind") != "function" || !script_public_name(name) || name.include?("?") || name.include?("!") || name == "main"
+		return ""
+	end
+	args := declaration_items(doc, id, "parameters", json_array())
+	if declaration_required(doc, id, args.size()) != args.size() || declaration_flag(doc, id, "variadic") || declaration_items(doc, id, "typeParameters", json_array()).size() != 0 || package_json_member(doc, id, "resultBridge") >= 0
+		return ""
+	end
+	result := declaration_scalar(doc, package_json_member(doc, id, "type"), true)
+	if result == ""
+		return ""
+	end
+	mut parameters: Array<String> := []
+	mut i := 0
+	while i < args.size()
+		value := declaration_scalar(doc, args[i], false)
+		if value == ""
+			return ""
+		end
+		parameters.push("_arg" + integer_string(i) + ": " + value)
+		i += 1
+	end
+	return "def " + name + "(" + parameters.join(", ") + "): " + result + "\nend\n"
+end
+
+def declaration_module(mut doc: PackageJson, id: Integer, specifier: String, manifest: PackageManifest, mut owners: Hash<String, String>, mut packages: ProjectPackages)
+	if !declaration_owned(manifest, specifier)
+		package_json_fail(doc, "no matching TypeScript native dependency for " + specifier)
+		return
+	end
+	if !declaration_fields(doc, id, ["exports", "records"])
+		return
+	end
+	["exports", "records"].each do |group|
+		parent := package_json_member(doc, id, group)
+		declaration_items(doc, id, group, json_object()).each.with_index do |child, i|
+			name := doc.nodes[parent].keys[i]
+			key := package_json_quote(specifier) + ":" + name
+			if owners.key?(key)
+				package_json_fail(doc, "declaration adapters " + owners[key] + " and " + manifest.name + " both declare " + name + " from " + specifier)
+			end
+			owners[key] = manifest.name
+			declaration_export(doc, child, name, group)
+			if group == "exports" && doc.error[0] == ""
+				header := declaration_signature(doc, child, name)
+				packages.typescript_exports.push(TypeScriptExport.new(specifier: specifier, name: name, signature: header))
+			end
+		end
+	end
+end
+
+def declaration_catalog(text: String, manifest: PackageManifest, mut owners: Hash<String, String>, mut packages: ProjectPackages): String
+	mut doc := package_json_parse(text)
+	if !declaration_fields(doc, 0, ["protocolVersion", "modules"])
+		return doc.error[0]
+	end
+	version := package_json_member(doc, 0, "protocolVersion")
+	if version < 0 || doc.nodes[version].kind != json_number() || doc.nodes[version].text != "2"
+		return "unsupported declaration adapter protocol version, expected 2"
+	end
+	modules := package_json_member(doc, 0, "modules")
+	if modules < 0 || doc.nodes[modules].kind != json_object()
+		return "declaration adapter modules are required"
+	end
+	node := doc.nodes[modules]
+	package_sorted_indices(node.keys).each do |i|
+		declaration_module(doc, node.children[i], node.keys[i], manifest, owners, packages)
+	end
+	return doc.error[0]
+end
+
+# The portable lock covers manifests. Index exact catalog bytes separately
+# and revalidate the declarations on every invocation, even with a frozen lock.
+def cli_declaration_catalogs(mut packages: ProjectPackages, root: String, install: Boolean): String
+	mut owners: Hash<String, String> := {}
+	mut names: Array<String> := []
+	packages.packages.each do |package|
+		names.push(package.manifest.name)
+	end
+	mut entries: Array<String> := []
+	mut error := ""
+	package_sorted_indices(names).each do |index|
+		package := packages.packages[index]
+		manifest := package.manifest
+		if manifest.declaration_catalog == ""
+			next
+		end
+		path_error := declaration_path_error(package.root, manifest)
+		if path_error != ""
+			return path_error
+		end
+		text := compiler_read_source(path_join(package.root, manifest.declaration_catalog))
+		entries.push(package_json_quote(manifest.name) + ":" + package_json_quote(package_checksum(text)))
+		if error == ""
+			failure := declaration_catalog(text, manifest, owners, packages)
+			if failure != ""
+				error = "declaration adapter " + manifest.name + ": " + failure
+			end
+		end
+	end
+	if entries.size() == 0
+		return ""
+	end
+	index_text := "{" + entries.join(",") + "}\n"
+	directory := path_join(root, ".trb")
+	relative := ".trb/typescript-declarations.json"
+	path := path_join(root, relative)
+	if !install
+		if !declaration_file(root, relative) || compiler_read_source(path) != index_text
+			return "native TypeScript package declaration adapters are stale, run trb install"
+		end
+		return error
+	end
+	if error != ""
+		return error
+	end
+	mut kind := [0]
+	status := native_cli_directory_stat(directory, 0, kind)
+	if status == 2
+		if native_cli_directory_mkdir(directory) != 0
+			return "cannot create declaration index directory"
+		end
+	elsif status != 0 || kind[0] != 1
+		return "invalid declaration index directory"
+	end
+	return cli_package_save(path, index_text)
+end
+
+def declaration_path_error(root: String, manifest: PackageManifest): String
+	if !declaration_file(root, manifest.declaration_catalog)
+		return "declarationAdapters.typescript requires a regular file below package " + manifest.name
+	end
+	if manifest.adapter_test_config != "" && !declaration_file(root, manifest.adapter_test_config)
+		return "adapterTests.typescript.config requires a regular file below package " + manifest.name
+	end
+	return ""
+end
+
+def cli_declaration_check(arguments: Array<String>): Integer
+	if arguments.size() < 2 || arguments[1] != "check" || arguments.size() > 3
+		return cli_error("expected adapter check [PACKAGE]")
+	end
+	mut root := native_cli_cwd()
+	if arguments.size() == 3
+		if string_starts_with(arguments[2], "-")
+			return cli_error("expected adapter check [PACKAGE]")
+		end
+		root = path_normalize(cli_absolute(arguments[2], root))
+	end
+	if !declaration_file(root, "trbpackage.json")
+		return cli_error("cannot read package manifest")
+	end
+	manifest := package_manifest_parse(compiler_read_source(path_join(root, "trbpackage.json")))
+	if manifest.error != ""
+		return cli_error(manifest.error)
+	end
+	if manifest.declaration_catalog == ""
+		return cli_error("package " + manifest.name + " declares no declaration adapters")
+	end
+	path_error := declaration_path_error(root, manifest)
+	if path_error != ""
+		return cli_error(path_error)
+	end
+	mut owners: Hash<String, String> := {}
+	mut packages := project_packages_new("")
+	text := compiler_read_source(path_join(root, manifest.declaration_catalog))
+	failure := declaration_catalog(text, manifest, owners, packages)
+	if failure != ""
+		return cli_error("declaration adapter " + manifest.name + ": " + failure)
+	end
+	puts("checked 1 declaration adapter(s) for package " + manifest.name)
+	return 0
+end

@@ -65,7 +65,7 @@ import { emit_integer_power_runtime } from backend/qbe/runtime/power
 import { import_path_value, normalize_import_path, standard_package_target } from frontend/resolution/import_resolution
 import { resolve } from frontend/checking/program/resolution
 import { CompilerState, add_module, compiler_new, compiler_new_with_mode, diagnostic, find_module, find_name_index, has_diagnostic } from state/state
-import { load_integer, load_string, sparse_integer_at, store_integer } from support/storage
+import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 
 record CompilerProjectSources
 	paths: Array<String>
@@ -789,6 +789,56 @@ def validate_new_module_root(mut state: CompilerState, name: String, line: Integ
 	return true
 end
 
+# Declared native packages retain ownership even with an empty catalog.
+# Quoted local imports still use the ordinary project resolver.
+def project_typescript_dependency(packages: ProjectPackages, path: String): Boolean
+	packages.native_dependencies.each do |dependency|
+		if path == dependency.name || string_starts_with(path, dependency.name + "/")
+			return true
+		end
+	end
+	return false
+end
+
+def project_typescript_import(mut state: CompilerState, packages: ProjectPackages, specifier: String, symbol: String, line: Integer): Integer
+	mut source := ""
+	mut found := false
+	packages.typescript_exports.each do |item|
+		if item.specifier == specifier
+			if item.name == symbol
+				if item.signature == ""
+					diagnostic(state, "TRBN4003", line, "unsupported TypeScript declaration " + symbol + " from " + specifier)
+					return -1
+				end
+				found = true
+			end
+			source += item.signature
+		end
+	end
+	if !found
+		diagnostic(state, "TRBN4003", line, "native package " + specifier + " does not export " + symbol)
+		return -1
+	end
+	mut index := 0
+	while index < state.module_graph.module_count[0]
+		if sparse_string_at(state.module_graph.typescript_modules, index) == specifier
+			return index
+		end
+		index += 1
+	end
+	previous := state.module_graph.active_module[0]
+	target := add_module(state, "typescript:" + specifier, specifier)
+	store_string(state.module_graph.typescript_modules, target, specifier)
+	state.module_graph.active_module[0] = target
+	start := state.source_tokens.token_count[0]
+	lex_module(state, source, target)
+	if !has_diagnostic(state)
+		parse_module(state, start, target)
+	end
+	state.module_graph.active_module[0] = previous
+	return target
+end
+
 def resolve_project_imports(mut state: CompilerState, owners: Array<Integer>, packages: ProjectPackages): Boolean
 	mut module_index := 0
 	while module_index < state.module_graph.module_count[0]
@@ -798,6 +848,15 @@ def resolve_project_imports(mut state: CompilerState, owners: Array<Integer>, pa
 			state.module_graph.active_module[0] = module_index
 			raw_path := load_string(state.module_graph.import_paths, import_index)
 			line := load_integer(state.module_graph.import_lines, import_index)
+			if sparse_integer_at(state.module_graph.quoted_imports, import_index) != 0 && project_typescript_dependency(packages, raw_path)
+				external := project_typescript_import(state, packages, raw_path, load_string(state.module_graph.import_declarations, import_index), line)
+				if has_diagnostic(state)
+					return false
+				end
+				store_integer(state.module_graph.import_targets, import_index, external)
+				import_index += 1
+				next
+			end
 			mut normalized := normalize_import_path(state, raw_path, line)
 			if module_index < owners.size()
 				owner := owners[module_index]

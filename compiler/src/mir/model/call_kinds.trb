@@ -34,6 +34,10 @@ def mir_signature_interface(): Integer
 	return 4
 end
 
+def mir_signature_typescript(): Integer
+	return 5
+end
+
 def mir_adapter_none(): Integer
 	return 0
 end

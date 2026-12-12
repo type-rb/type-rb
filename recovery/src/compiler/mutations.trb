@@ -256,7 +256,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/passes/literal_calls", "!= 2", "!= 3"],
 		["mir/model/instructions", "return 1\n", "return 2\n"],
 		["mir/model/control", "return 4\n", "return 5\n"],
-		["mir/model/call_kinds", "return 5\n", "return 6\n"],
+		["mir/model/call_kinds", "return 93\n", "return 94\n"],
 		["mir/model/type_kinds", "return 0\n", "return 1\n"],
 		["mir/model/type_ids", "return 0\n", "return 1\n"],
 		["state/token_kinds", "return 0\n", "return 1\n"],

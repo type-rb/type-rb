@@ -587,8 +587,46 @@ Install invokes the configured npm or Bun package manager at the project root.
 Its registry and offline settings apply to that invocation. Managed TypeScript
 builds also write the manifest beside the generated source in `outDir`.
 With `"packageManagement": "external"`, the host project manages its own npm
-manifest and installation. TypeScript declaration indexing and executable
-package adapters remain separate capabilities.
+manifest and installation.
+
+A TypeScript package can declare `"declarationAdapters": {"typescript":
+"declarations/typescript.json"}` beside its native dependencies. Install
+validates the Protocol v2 modules, exports, supporting records and bridge
+metadata. Each module must belong to a declared dependency or its subpath.
+Contributions from separate packages can add distinct names to one module.
+Catalogs and optional `adapterTests.typescript.config` must be regular files
+below the package root. Run `trb adapter check [PACKAGE]` to validate an adapter
+without installation. These commands never run the adapter test command.
+The JSON report and explicit adapter test runner remain separate work.
+
+For example, a catalog for a package depending on `sample-text` can contain
+
+```json
+{
+  "protocolVersion": 2,
+  "modules": {
+    "sample-text": {
+      "exports": {
+        "render": {
+          "kind": "function",
+          "type": {"kind": "string", "name": "String"},
+          "parameters": [{"kind": "string", "name": "String"}],
+          "required": 1
+        }
+      }
+    }
+  }
+}
+```
+
+Use `import { render } from "sample-text"` in a configured TypeScript project.
+Project check and build support direct functions with fixed, required
+`String`, `Integer` and `Boolean` parameters and scalar or `Void` results.
+The emitted module imports each reachable function from its declared package.
+Rerun install after editing a catalog. Even a frozen installation can refresh
+the local declaration checksums without changing the portable package lock.
+Automatic declaration-file indexing, imported object and generic signatures,
+JSX, Promise conversion and runtime adapters remain separate work.
 
 Git requirements accept exact semantic-version tags, `latest` (the greatest
 semantic-version tag), or a commit revision. Exact refs retain short versions
