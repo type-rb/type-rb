@@ -346,9 +346,11 @@ jobs:
         run: |
           python3 tools/build-sqlite-dependencies.py --output bin/sqlite
           python3 tools/native-worker-lifecycle-test.py --native bin/trbn --report "$RUNNER_TEMP/jobs-lifecycle.json"
+      - name: Verify generated Go Jobs execution and joined shutdown
+        run: python3 tools/native-worker-lifecycle-test.py --native bin/trbn --go --report "$RUNNER_TEMP/jobs-go-lifecycle.json"
       - name: Verify offline SQLite model builds and runtime CRUD
         run: python3 tools/native-orm-schema-test.py --native bin/trbn
-      - name: Verify Go report submission and Native worker consumption
+      - name: Verify Go report submission and both Go and Native workers
         run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Retain SQLite Jobs lifecycle and archive observations
         if: always()
@@ -357,6 +359,7 @@ jobs:
           name: jobs-lifecycle-${{ matrix.platform }}
           path: |
             ${{ runner.temp }}/jobs-lifecycle.json
+            ${{ runner.temp }}/jobs-go-lifecycle.json
             bin/sqlite/sqlite-build.json
           if-no-files-found: warn
           retention-days: 14

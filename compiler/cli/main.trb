@@ -696,6 +696,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 		end
 		output = cli_absolute(output, output_root)
 	end
+	native_cli_signals()
 	return cli_execute_go(contents, module_text, output, options.debug[0] == 1, options.arguments)
 end
 
@@ -706,7 +707,7 @@ def cli_execute_go(contents: GoSourceBundle, module_text: String, output: String
 	if go == ""
 		return cli_error("Go executable was not found on PATH")
 	end
-	native_cli_signals()
+	# The caller owns signal handling so Jobs can unwind its outer directory.
 	workspace := native_cli_temp()
 	if workspace == ""
 		return cli_error("cannot create a temporary Go module")

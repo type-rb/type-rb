@@ -1,3 +1,4 @@
+import { go_worker_call } from go_worker
 import { go_system_call } from go_system
 import { sqlite_kind } from mir/model/sqlite_contract
 import { process_kind } from mir/model/process_contract
@@ -145,6 +146,8 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			system := go_system_call(sig.adapter, values, support)
 			if system != ""
 				expression = system
+			elsif sqlite == 3 || sqlite == 4
+				expression = go_worker_call(sqlite, values, support)
 			elsif sqlite == 5
 				dest := source_operand(instruction.result)
 				return dest + " = " + go_sqlite_call(sqlite, values, support) + "\nif " + dest + " > 0 { defer typeRBSQLiteAbandon(" + dest + ") }"

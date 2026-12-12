@@ -45,7 +45,7 @@ end
 def error_message(status: Integer): String
 end
 
-def worker_control(operation: Integer, value: Integer): Integer
+def worker_control(operation: Integer, value: Integer, claim_id: String): Integer
 end
 
 def worker_log(message: String): Integer

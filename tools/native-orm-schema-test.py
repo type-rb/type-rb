@@ -389,6 +389,21 @@ end
         if go_submission:
             run([cli, "build"], root, environment)
             module = root / "build"
+            published = {file: file.read_bytes() for file in module.rglob("*") if file.is_file()}
+            # The same CLI can start a Go worker without touching application output.
+            other = root / "go-worker.sqlite"
+            another_queue = root / "go-worker-queue.sqlite"
+            go_env = dict(environment, QUEUE_DB=str(another_queue), DATABASE_URL=str(other), CGO_ENABLED="0",
+                          TRBN_QBE=str(root / "no-native-toolchain"))
+            with sqlite3.connect(other) as db:
+                db.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, status TEXT NOT NULL)")
+            key = run([str(binary)], root, go_env).strip()
+            assert run([cli, "jobs", "list"], root, go_env).startswith(key + "\tready\tPublishJob\t")
+            run([cli, "jobs", "start", "--once"], root, go_env)
+            assert run([cli, "jobs", "list"], root, go_env) == ""
+            with sqlite3.connect(other) as db:
+                assert db.execute("SELECT id, status FROM reports").fetchall() == [(1, "ready")]
+            assert {file: file.read_bytes() for file in module.rglob("*") if file.is_file()} == published
             probe = Path(__file__).resolve().parent / "fixtures/go-sqlite/transaction_test.go"
             shutil.copy(probe, module / "trb/application/transaction_test.go")
             run(["go", "test", "-mod=readonly", "./trb/application"], module,
@@ -456,7 +471,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
             check_model_worker(cli, None, Path(directory), go_submission=True)
             check_model_associations(cli, Path(directory) / "associations", "go")
-        print("Generated Go report transactions, SQLite job submission and Native worker consumption passed")
+        print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
         return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
         root = Path(directory)

@@ -78,6 +78,56 @@ class OtherJob < Job
     end
 end
 '''
+# The Go fixture uses an independent SQLite database to observe the
+# handler and release it. This also checks ORM reads in the child process.
+GO_JOBS = '''import { Job, priority, queue } from trb/jobs
+import models/notice
+
+def released(): Boolean
+    notice := Notice.find(2) catch |_error|
+        return false
+    end
+    return notice != nil
+end
+
+class SampleJob < Job
+    queue("mail")
+    priority(10)
+
+    def perform(path: String, order: Integer, cost: Float, enabled: Boolean)
+        _notice := Notice.create(id: 1, message: order.to_s() + ":" + cost.to_s() + ":" + enabled.to_s() + ":" + path) catch |error|
+            puts(error.message)
+            return
+        end
+        while !released()
+        end
+    end
+end
+
+class OtherJob < Job
+    def perform()
+        puts("other")
+    end
+end
+'''
+SCHEMA = "CREATE TABLE notices(id INTEGER PRIMARY KEY, message TEXT NOT NULL);"
+
+
+def go_fixture(root, config):
+    (root / "src/models").mkdir()
+    (root / "src/models/notice.trb").write_text("import { Model } from trb/orm\nclass Notice < Model\nend\n")
+    (root / "db").mkdir()
+    (root / "db/schema.sql").write_text(SCHEMA)
+    table = {"columns": {"id": {"type": "Integer", "primaryKey": True}, "message": {"type": "String"}},
+             "uniqueConstraints": {"primary:id": {"primary": True, "columns": ["id"]}}}
+    (root / "db/schema.lock.json").write_text(json.dumps({
+        "formatVersion": 1, "adapter": "sqlite", "tables": {"notices": table},
+    }))
+    db = {"adapter": "sqlite", "database": {"environment": "JOBS_PROBE_NOTICES"}}
+    config.update(mode="go", go={"module": "example.com/jobs"}, packageOptions={"trb/orm": db},
+                  db=dict(db, schema="db/schema.sql", lock="db/schema.lock.json"))
+
+
 CONFIG = '''import { JobAdapter } from trb/jobs
 import { SQLAdapter } from trb/jobs/sql
 import { Duration } from trb/std/time
@@ -140,18 +190,23 @@ def ensure_reaped(*pids):
 
 
 class Fixture:
-    def __init__(self, root, binary):
+    def __init__(self, root, binary, go=False):
+        self.go = go
+        self.jobs = GO_JOBS if go else JOBS
         self.root = root
         self.binary = binary
         (root / "src/config").mkdir(parents=True)
         (root / "src/jobs").mkdir()
         (root / "src/main.trb").write_text(MAIN)
-        (root / "src/jobs/sample.trb").write_text(JOBS)
+        (root / "src/jobs/sample.trb").write_text(self.jobs)
         (root / "src/config/jobs.trb").write_text(CONFIG)
-        (root / "trbconfig.jsonc").write_text(json.dumps({
+        config = {
             "name": "jobs-lifecycle", "mode": "trb", "sourceDir": "src",
             "jobs": {"configuration": "config/jobs"},
-        }))
+        }
+        if go:
+            go_fixture(root, config)
+        (root / "trbconfig.jsonc").write_text(json.dumps(config))
         self.program = root / "enqueue"
         env = dict(os.environ, TERM="dumb", NO_COLOR="1")
         env.pop("JOBS_PROBE_RELEASE", None)
@@ -168,11 +223,13 @@ class Fixture:
             "workers": [],
             "cases": [],
         }
-        assert b"TRBN-SQLITE-V1\0" in self.program.read_bytes()
+        driver = b"modernc.org/sqlite" if go else b"TRBN-SQLITE-V1\0"
+        assert driver in self.program.read_bytes()
         standalone_root = root / "control"
         (standalone_root / "src").mkdir(parents=True)
         (standalone_root / "trbconfig.jsonc").write_text(
-            '{"name":"control","mode":"trb","sourceDir":"src"}'
+            json.dumps({"name": "control", "mode": config["mode"], "sourceDir": "src",
+                        **({"go": config["go"]} if go else {})})
         )
         source = standalone_root / "src/main.trb"
         source.write_text('import trb/std/process\ndef main()\nvalue := Process.environment("JOBS_PROBE_RELEASE")\nif value != nil\nputs(value)\nend\nend\n')
@@ -186,7 +243,7 @@ class Fixture:
             "bytes": plain.stat().st_size, "buildSeconds": build_seconds,
             "startupSeconds": time.monotonic() - started_at,
         }
-        assert b"TRBN-SQLITE-V1\0" not in plain.read_bytes()
+        assert driver not in plain.read_bytes()
 
     def case(self, name, other=False):
         directory = self.root / name
@@ -198,6 +255,12 @@ class Fixture:
         self.scratch.mkdir()
         self.env = dict(os.environ, TMPDIR=str(self.scratch), NO_COLOR="1",
                         JOBS_PROBE_DB=str(self.database), JOBS_PROBE_RELEASE=str(self.release))
+        if self.go:
+            self.notices = directory / "notices.sqlite"
+            with sqlite3.connect(self.notices) as connection:
+                connection.execute(SCHEMA)
+            self.env["JOBS_PROBE_NOTICES"] = str(self.notices)
+            self.env["TRBN_QBE"] = str(directory / "absent")
         self.env.pop("JOBS_PROBE_OTHER", None)
         if other:
             self.env["JOBS_PROBE_OTHER"] = "1"
@@ -213,7 +276,20 @@ class Fixture:
         with sqlite3.connect(self.database) as connection:
             return connection.execute("SELECT state, claimed_by, claimed_at, attempts FROM trb_jobs WHERE id=?", (self.job,)).fetchone()
 
+    def marker_text(self):
+        if not self.go:
+            return self.marker.read_text() if self.marker.exists() else None
+        with sqlite3.connect(self.notices) as db:
+            row = db.execute("SELECT message FROM notices WHERE id=1").fetchone()
+        if row is None:
+            return None
+        assert row[0].endswith(":" + str(self.release)), row
+        return row[0].removesuffix(":" + str(self.release))
+
     def release_handler(self):
+        if self.go:
+            with sqlite3.connect(self.notices) as db:
+                db.execute("INSERT OR REPLACE INTO notices VALUES(2, 'release')")
         self.release.write_text("release")
 
     def admin(self, *args, error=None, env=None, root=None):
@@ -244,12 +320,12 @@ class Fixture:
                         log.seek(0)
                         raise AssertionError(("worker exited before handler start", cli.returncode, log.read().decode()))
                     row = self.row()
-                    if not row or row[0] != "running" or not self.marker.exists():
+                    if not row or row[0] != "running" or self.marker_text() is None:
                         return None
                     worker = int(row[1].split("-", 1)[1])
                     tree = process_table()
                     handler = next((pid for pid, parent in tree.items() if parent == worker), None)
-                    if tree.get(worker) == cli.pid and handler is not None and self.marker.read_text() == "42:2.75:true":
+                    if tree.get(worker) == cli.pid and handler is not None and self.marker_text() == "42:2.75:true":
                         return worker, handler, row
                     return None
 
@@ -329,16 +405,17 @@ def verify_administration(fixture):
         assert db.execute("SELECT state, attempts, claimed_by, claimed_at, last_error, "
                           "run_at <= CURRENT_TIMESTAMP, updated_at >= run_at FROM trb_jobs").fetchall() == [
                               ("ready", 0, None, None, None, 1, 1)]
-    assert not fixture.marker.exists()
+    assert fixture.marker_text() is None
     fixture.release_handler()
     fixture.once()
-    assert fixture.marker.read_text() == "42:2.75:true"
+    assert fixture.marker_text() == "42:2.75:true"
     assert fixture.admin("list") == ""
     fresh_db = fixture.database.with_name("empty.sqlite")
     assert fixture.admin("list", env=dict(fixture.env, JOBS_PROBE_DB=str(fresh_db),
                                           TRB_JOBS_WORKER="1", TRB_JOBS_COMMAND="discard")) == ""
     assert fresh_db.is_file()
     fixture.admin("list", env=dict(fixture.env, JOBS_PROBE_DB=str(fixture.scratch)), error="open")
+    fixture.admin("handle", "ready", "parent", error="unknown jobs command")
     fixture.admin("list", "--once", error="unknown jobs list option")
     fixture.admin("list", env=dict(fixture.env, JOBS_PROBE_DB=""), error="is not set or empty")
     for command in (("list",), ("retry", "id"), ("discard", "id")):
@@ -400,6 +477,15 @@ def verify(fixture, quick):
             current = fixture.row()
             return current and current[:2] == row[:2] and current[2] > row[2]
         poll(heartbeat, 5, "lease did not advance during the held handler")
+        if fixture.go:
+            # An old or mismatched handler must never dispatch the running row.
+            program, = fixture.scratch.glob("trbn-jobs-*/worker")
+            for key, owner in ((fixture.job, "worker-stale"), ("missing", row[1])):
+                result = subprocess.run([program, "handle", key, owner], cwd=fixture.root, env=fixture.env,
+                                        capture_output=True, text=True, timeout=6)
+                assert result.returncode != 0 and "no longer claimed" in result.stderr, result
+            args = subprocess.check_output(["ps", "-ww", "-p", str(handler), "-o", "args="], text=True)
+            assert fixture.job in args and row[1] in args and str(fixture.release) not in args
         listing = fixture.admin("list").rstrip("\n").split("\t")
         assert listing[:3] == [fixture.job, "running", "SampleJob"] and listing[3].startswith("1/") and listing[4:] == [""], listing
         fixture.admin("retry", fixture.job, error="failed job not found")
@@ -419,6 +505,9 @@ def verify(fixture, quick):
         fixture.finish(cli, worker, handler, log, "grace period expired; active claim retained", timeout=38)
         assert time.monotonic() - started >= 29.5 and fixture.row()[:2] == row[:2]
     with sqlite3.connect(fixture.database) as connection:
+        if fixture.go:
+            with sqlite3.connect(fixture.notices) as markers:
+                markers.execute("DELETE FROM notices WHERE id=1")
         connection.execute("UPDATE trb_jobs SET claimed_at='2000-01-01 00:00:00' WHERE id=?", (fixture.job,))
     fixture.release_handler()
     fixture.once()
@@ -436,22 +525,23 @@ def verify(fixture, quick):
         ).fetchone()
     assert failed == ("failed", 1, None, "fixture rejected 42:2.75"), failed
     assert fixture.admin("list") == f"{fixture.job}\tfailed\tSampleJob\t1/1\tfixture rejected 42:2.75\n"
-    (fixture.root / "src/jobs/sample.trb").write_text(JOBS)
+    (fixture.root / "src/jobs/sample.trb").write_text(fixture.jobs)
     assert fixture.admin("retry", fixture.job) == ""
     fixture.release_handler()
     fixture.once()
-    assert fixture.row() is None and fixture.marker.read_text() == "42:2.75:true"
+    assert fixture.row() is None and fixture.marker_text() == "42:2.75:true"
     fixture.passed("typed JobResult failure was listed, retried and acknowledged by the repaired handler")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", type=Path, required=True)
+    parser.add_argument("--go", action="store_true")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="native-jobs-lifecycle-") as directory:
-        fixture = Fixture(Path(directory), args.native.resolve())
+        fixture = Fixture(Path(directory), args.native.resolve(), args.go)
         try:
             verify(fixture, args.quick)
         finally:
