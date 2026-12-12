@@ -421,7 +421,7 @@
       "status": "current",
       "scope": "Application runtime and retained REPL",
       "role": "Static libcrypto for digest/HMAC/comparison and RS256; compatible static libssl for OIDC HTTPS.",
-      "configuration": "OpenSSL 3.5.9 LTS, Apache-2.0, pinned commit/archive. Static crypto/TLS with upstream assembly; no shared libraries, modules, DSO, engines, legacy provider or implicit configuration. Explicit NO_LOAD_CONFIG initialization. Full CLI links libcrypto for REPL; OIDC consumers link matching libssl/libcurl to that same archive. Core compiler and lockfile hashing remain independent. Shared DB profiles remain unimplemented. Builder isolates ambient search flags and audits the actual libcurl translation unit for exclusively qualified OpenSSL headers.",
+      "configuration": "OpenSSL 3.5.9 LTS, Apache-2.0, pinned commit/archive. Static crypto/TLS with upstream assembly; no shared libraries, modules, DSO, engines, legacy provider or implicit configuration. Explicit NO_LOAD_CONFIG initialization. Full CLI links libcrypto for REPL; OIDC consumers link matching libssl/libcurl to that same archive. Core compiler and lockfile hashing remain independent. The isolated MySQL evaluation builds a separate shared profile from this pin. Application delivery and multi-consumer linking remain open. Builder isolates ambient search flags and audits the actual libcurl translation unit for exclusively qualified OpenSSL headers.",
       "evidence": [
         "tools/crypto-dependencies.json",
         "tools/build-crypto-dependencies.py",
@@ -433,7 +433,9 @@
         "docs/native-oidc.md",
         "tools/build-oidc-dependencies.py",
         "tools/oidc_artifact_smoke.py",
-        "tools/oidc_builder_test.py"
+        "tools/oidc_builder_test.py",
+        "tools/mysql/build.py",
+        "docs/mysql-connector-evaluation.md"
       ],
       "next": "Qualify immutable four-host release artifacts and update ownership under #1257. Implement the single shared TLS stack for dynamic DB clients separately; never combine this static profile with a second dynamically loaded OpenSSL.",
       "requiredBy": [
@@ -505,12 +507,16 @@
       "status": "candidate",
       "scope": "Application runtime",
       "role": "Evaluate a maintained C client for MySQL and MariaDB.",
-      "configuration": "Provisional selected client, not introduced. Prefer LGPLv2.1 dynamic library delivery with the same bundled shared OpenSSL used by all TLS/crypto consumers in MySQL applications.",
+      "configuration": "Connector/C 3.4.12 at 660ebb9518d6aad20d2aa09386909880a3d6ae06, LGPL-2.1, isolated shared library with built-in caching_sha2_password, bundled zlib and one shared OpenSSL 3.5.9 profile. Evaluate on Darwin arm64 and Linux arm64/amd64. Excluded from application and compiler archives.",
       "evidence": [
         "https://mariadb.com/docs/connectors/mariadb-connector-c",
-        "docs/native-dependency-policy.md"
+        "docs/native-dependency-policy.md",
+        "docs/mysql-connector-evaluation.md",
+        "tools/mysql/build.py",
+        "tools/mysql-connector-spike.py",
+        ".github/workflows/mysql-connector.yml"
       ],
-      "next": "At M6 qualify normalized DSN/auth/TLS against Go, license/redistribution and loader behavior, then compare an owned wire client only with complete socket/TLS foundations and measured cost evidence.",
+      "next": "Review each 15-group report and the nonzero TCP cancellation return before adoption. Require normalized DSN and TLS parity, closed-handle behavior, shared consumer integration, redistribution review and the M5 suite on MySQL.",
       "requiredBy": [
         "package.orm",
         "0086 M6"
