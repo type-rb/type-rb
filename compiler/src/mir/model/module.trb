@@ -455,7 +455,7 @@ record MirModule
 	literal_texts: Array<String>
 	literal_data: Array<MirLiteralData>
 	string_concats: Array<Array<MirStringConcat>>
-	# Integer formatting sites whose String is consumed immediately by a copying concat.
+	# Single-use decimal Strings consumed by a copying concat or a Float parse.
 	decimal_fragments: Array<Array<Integer>>
 	# Sorted instruction indexes of sole-use duplicates of fresh Hash projections.
 	hash_entry_copies: Array<Array<Integer>>

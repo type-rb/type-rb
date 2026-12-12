@@ -312,6 +312,17 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 				value = emit_mir_array_instruction(state, value_types, instruction, index, array_loops, array_check_reuse, array_read_guards, operands, context, output)
 			elsif(instruction.kind >= mir_op_string_literal() && instruction.kind <= mir_op_puts()) || instruction.kind == mir_op_string_query() || instruction.kind == mir_op_string_sequence() || instruction.kind == mir_op_string_slice() || instruction.kind == mir_op_array_join() || instruction.kind == mir_op_string_trim() || (instruction.kind >= mir_op_string_split() && instruction.kind <= mir_op_string_case())
 				value = emit_mir_string_instruction(state, value_types, instruction, operands, symbols, mir_managed_contains(decimals, index), context, output)
+			elsif instruction.kind == mir_op_direct_call() && mir_managed_contains(decimals, index)
+				call := state.scalar_mir.calls[instruction.payload]
+				mut arguments := ""
+				mut argument := 0
+				while argument < call.argument_count
+					arguments += ", l " + operands[state.scalar_mir.arguments[call.argument_start + argument]]
+					argument += 1
+				end
+				fragment := emit_temporary(context)
+				qbe_output_line(output, "\t" + fragment + " =l call $trbn_builder_decimal(l %decimal_fragment" + arguments + ")")
+				value = emitted_value(fragment, "String")
 			elsif instruction.kind == mir_op_direct_call()
 				call_plan := mir_numeric_find(state.scalar_mir.numeric_plans[0], -1, function.id, index)
 				if guarded.size() > 0

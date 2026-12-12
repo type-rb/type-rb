@@ -284,7 +284,12 @@ with tempfile.TemporaryDirectory(prefix='native-json-') as temporary:
                       ('9007199254740990.5', '9007199254740990'),
                       ('{"n":1e309,"n":7}', '{"n":7}'),
                       ('{"n":7,"n":1e309}', 'JSON number is not finite')]
-    for token in ('9007199254740992', '-9007199254740992', '9' * 80):
+    # Exercise both sides of the decimal slot and finite-token bounds.
+    for length in (23, 24, 209, 210):
+        token = '0.1' + '0' * (length - 3)
+        numeric_pairs.append((f'[{token},1.25,{token}]', '[0.1,1.25,0.1]'))
+    numeric_pairs.extend([('1e-99', '1e-99'), ('1e-100', '1e-100')])
+    for token in ('9007199254740992', '-9007199254740992', '9' * 80, '9' * 206 + 'e99'):
         numeric_pairs.append((token, 'JSON integer is outside the portable range'))
     numeric_pairs.append(('9' * 400, 'JSON number is not finite'))
     for document, expected_document in numeric_pairs:
@@ -623,6 +628,7 @@ end
 
     for declarations in ('import trb/internal/json as Hidden\n',
                          'import { _next_token_byte } from trb/internal/json\n',
+                         'import { _number_text } from trb/internal/json\n',
                          'module JSON\nend\nimport trb/internal/json as Hidden\n'):
         main.write_text(declarations + 'def main()\nputs("unreachable")\nend\n')
         result = run([binary, 'check', main], success=False)
