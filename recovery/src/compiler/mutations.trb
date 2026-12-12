@@ -197,7 +197,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["backend/qbe/emit/functions", "checked function has no MIR body", "checked MIR body is missing"],
 		["backend/qbe/emit/numeric", "18014398509481982", "18014398509481981"],
 		["backend/qbe/emit/mir", "\"true\"", "\"true~\""],
-		["backend/qbe/emit/control", "\"String\"", "\"String~\""],
+		["backend/qbe/emit/control", "\" =w cnel \"", "\" =w cnel ~\""],
 		["backend/qbe/runtime/managed_storage", "return 256\n", "return 257\n"],
 		["backend/qbe/runtime/system", "data $trbn_gc_heap_target = align 8 { l 1048576 }", "data $trbn_gc_heap_target = align 8 { l 1048577 }"],
 		["backend/qbe/runtime/power", "negative Integer exponent", "invalid Integer exponent"],

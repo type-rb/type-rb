@@ -1,6 +1,7 @@
 import { string_from_bytes_qbe } from backend/qbe/emit/strings
 import { builder_kind, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
 import { mir_signature_standard } from mir/model/call_kinds
+import { mir_op_direct_call } from mir/model/instructions
 import { MirModule } from mir/model/module
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 
@@ -21,8 +22,10 @@ def emit_builder_range_check(mut output: QbeOutput, nonempty: Boolean)
 end
 
 # Keep the Bytes owner alive while allocating the independent String.
-def emit_builder_snapshot(counted: Boolean, mut output: QbeOutput)
-	if counted
+def emit_builder_snapshot(counted: Boolean, decimal: Boolean, mut output: QbeOutput)
+	if decimal
+		qbe_output_line(output, "function l $trbn_builder_decimal(l %storage, l %bytes, l %start, l %finish, l %points) {\n")
+	elsif counted
 		qbe_output_line(output, "function l $trbn_builder_snapshot_utf8(l %bytes, l %start, l %finish, l %points) {\n")
 	else
 		qbe_output_line(output, "function l $trbn_builder_snapshot_bytes(l %bytes, l %start, l %finish) {\n")
@@ -37,6 +40,15 @@ def emit_builder_snapshot(counted: Boolean, mut output: QbeOutput)
 		qbe_output_line(output, " %valid_count =w culel %points, %count\n")
 		qbe_output_line(output, " jnz %valid_count, @copy, @fail\n")
 		qbe_output_line(output, "@copy\n")
+	end
+	if decimal
+		# The caller's 48-byte decimal slot fits the header, up to 23 bytes
+		# of text and a terminator for the parser's strtod fallback.
+		qbe_output_line(output, " %fits =w cultl %count, 24\n jnz %fits, @local, @managed\n")
+		qbe_output_line(output, "@local\n storel 0, %storage\n %sizep =l add %storage, 8\n storel %count, %sizep\n")
+		qbe_output_line(output, " %pointsp =l add %storage, 16\n storel %points, %pointsp\n %text =l add %storage, 24\n")
+		qbe_output_line(output, " call $memcpy(l %text, l %begin, l %count)\n %end =l add %text, %count\n storeb 0, %end\n ret %storage\n")
+		qbe_output_line(output, "@managed\n")
 	end
 	qbe_output_line(output, " %roots =l loadl $trbn_gc_temp_count\n")
 	qbe_output_line(output, " call $trbn_gc_temp_push(l %bytes)\n")
@@ -189,10 +201,21 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 	qbe_output_line(output, " ret\n")
 	qbe_output_line(output, "}\n")
 
-	emit_builder_snapshot(false, output)
+	emit_builder_snapshot(false, false, output)
 	if utf8_spans
 		qbe_output_line(output, string_from_bytes_qbe(true))
-		emit_builder_snapshot(true, output)
+		emit_builder_snapshot(true, false, output)
+		mut decimal := false
+		native_module.decimal_fragments.each do |sites|
+			sites.each do |index|
+				if native_module.instructions[index].kind == mir_op_direct_call()
+					decimal = true
+				end
+			end
+		end
+		if decimal
+			emit_builder_snapshot(true, true, output)
+		end
 		qbe_output_line(output, "function l $trbn_builder_utf8_width(l %bytes, l %start, l %finish) {\n")
 		qbe_output_line(output, "@start\n")
 		emit_builder_range_check(output, true)

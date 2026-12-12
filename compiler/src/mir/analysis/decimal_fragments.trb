@@ -1,9 +1,11 @@
 import { mir_live_add, mir_managed_contains, mir_value_uses_confined } from mir/analysis/liveness
 import { mir_string_concat_index } from mir/analysis/string_concats
 import { mir_function_control } from mir/model/control
-import { mir_op_scalar_conversion, mir_op_string_concat, mir_op_string_literal } from mir/model/instructions
+import { mir_signature_standard } from mir/model/call_kinds
+import { builder_adapter, builder_snapshot_utf8 } from mir/model/string_builder_contract
+import { mir_op_direct_call, mir_op_scalar_conversion, mir_op_string_concat, mir_op_string_literal } from mir/model/instructions
 import { MirArrayJoin, MirFunction, MirModule, MirStringConcat } from mir/model/module
-import { mir_convert_integer_to_string } from mir/model/operation_modes
+import { mir_convert_integer_to_string, mir_convert_string_to_float } from mir/model/operation_modes
 
 # A nonempty literal and a decimal String force the binary concat to copy both
 # inputs. The Hash probe can also return an existing stored key or no key on a
@@ -49,6 +51,25 @@ def mir_adjacent_decimal_fragment(native_module: MirModule, index: Integer): Int
 	return -1
 end
 
+# A strict Float parse only reads its operand. A fallible parse may retain
+# the text in NumberParseError and must keep the managed snapshot.
+def mir_decimal_snapshot(native_module: MirModule, index: Integer): Boolean
+	parse := native_module.instructions[index]
+	if parse.payload != mir_convert_string_to_float()
+		return false
+	end
+	producer := native_module.instructions[index - 1]
+	if producer.kind != mir_op_direct_call() || producer.result != parse.first
+		return false
+	end
+	call := native_module.calls[producer.payload]
+	signature := native_module.signatures[call.callee]
+	if signature.kind != mir_signature_standard()
+		return false
+	end
+	return signature.adapter == builder_adapter(builder_snapshot_utf8())
+end
+
 def mir_function_decimal_fragments(native_module: MirModule, function: MirFunction, concats: Array<MirStringConcat>, joins: Array<MirArrayJoin>): Array<Integer>
 	mut sites: Array<Integer> := []
 	if function.kind != mir_function_control()
@@ -58,19 +79,25 @@ def mir_function_decimal_fragments(native_module: MirModule, function: MirFuncti
 	mut at := function.block_start
 	while at < function.block_start + function.block_count
 		block := native_module.blocks[at]
-		mut index := block.instruction_start + 2
+		mut index := block.instruction_start + 1
 		while index < block.instruction_start + block.instruction_count
-			if native_module.instructions[index].kind == mir_op_string_concat()
-				producer := mir_adjacent_decimal_fragment(native_module, index)
-				if producer >= 0 && mir_decimal_concat_copies(concats, joins, index)
-					# As for projected splits, bound the cost of whole-function use scans.
-					candidates += 1
-					if candidates > 8
-						return []
-					end
-					if mir_value_uses_confined(native_module, function, native_module.instructions[producer].result, [index])
-						mir_live_add(sites, producer)
-					end
+			mut producer := -1
+			if index >= block.instruction_start + 2 && native_module.instructions[index].kind == mir_op_string_concat()
+				producer = mir_adjacent_decimal_fragment(native_module, index)
+				if producer >= 0 && !mir_decimal_concat_copies(concats, joins, index)
+					producer = -1
+				end
+			elsif native_module.instructions[index].kind == mir_op_scalar_conversion() && mir_decimal_snapshot(native_module, index)
+				producer = index - 1
+			end
+			if producer >= 0
+				# As for projected splits, bound the cost of whole-function use scans.
+				candidates += 1
+				if candidates > 8
+					return []
+				end
+				if mir_value_uses_confined(native_module, function, native_module.instructions[producer].result, [index])
+					mir_live_add(sites, producer)
 				end
 			end
 			index += 1

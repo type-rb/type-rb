@@ -223,14 +223,14 @@ def verify_jwt(token: String, options: OidcBearerOptions, mut providers: Hash<St
 	end
 	time := Instant.now().epoch_seconds().to_f()
 	skew := options.clock_skew_seconds.to_f()
-	expiration := Codec.number(Codec.field(claims, "exp"))
+	expiration := Codec.number(claims, "exp")
 	if expiration == nil
 		return invalid("JWT is expired")
 	end
 	if Host.timestamp(expiration) <= time - skew
 		return invalid("JWT is expired")
 	end
-	not_before := Codec.number(Codec.field(claims, "nbf"))
+	not_before := Codec.number(claims, "nbf")
 	if not_before != nil && Host.timestamp(not_before) > time + skew
 		return invalid("JWT is not active")
 	end
