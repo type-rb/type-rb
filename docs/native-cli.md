@@ -220,8 +220,8 @@ own `go.mod` can add the pinned requirements with
 
 Generated Go can use `Database.transaction`, nested savepoints and
 `Model.using(tx)`. A callback failure rolls back its changes. A Go process
-can also enqueue a SQLite job with `perform_later`. Use a Native worker
-configured for the same queue database to process it.
+can also enqueue a SQLite job with `perform_later`. Process it with `trbn jobs start`
+in the same Go project or with a Native worker on the same queue.
 
 Unsupported operations report a source diagnostic before the Go tool is launched.
 
@@ -271,7 +271,7 @@ handles HEAD, unsupported methods and handler failures.
 The tutorial's Go tests dispatch requests in-process. POST creates a pending
 report in a transaction, queues its job and returns 202. GET reads the
 persisted report and returns 200, 404 for a missing row, or 400 for an
-invalid ID. One Native worker changes the report to `ready` and removes
+invalid ID. A Go or Native worker changes the report to `ready` and removes
 the job from the queue. The same routes can receive real HTTP requests
 through `Web.serve` in a compiled Go application.
 Ruby and TypeScript output
@@ -524,7 +524,7 @@ Unscoped model calls use their own connection.
 
 ### SQLite Jobs
 
-Use `trbn jobs start` from a Native project with `jobs.configuration` and a
+Use `trbn jobs start` from a Native or Go project with `jobs.configuration` and a
 SQLite `JOBS_ADAPTER`. `--config PATH` selects the project explicitly,
 `--queue NAME` limits acquisition to one queue, and `--once` processes up to
 one eligible job. The initial worker dispatches Integer, String, Float and
@@ -548,7 +548,14 @@ handler 30 seconds to finish. A repeated request or grace expiry terminates
 and reaps the active handler, preserving its lease for recovery. The CLI waits
 for the worker to exit before removing its temporary build directory.
 
-SQLite Jobs links the pinned static bundle beside QBE in `sqlite/` or from
+In Go mode, the CLI uses the configured module and Go toolchain to compile
+a temporary worker entry. The application entry and its published files are
+left alone. A separate handler process verifies the running job ID and its
+owner before loading the payload from SQLite. The CLI never passes payloads
+on the command line. The SQLite driver uses the same module versions and
+checksums as generated Go applications.
+
+In Native mode, SQLite Jobs links the pinned static bundle beside QBE in `sqlite/` or from
 `TRBN_SQLITE_LIB_DIR`. A development checkout can build the bundle with
 `python3 tools/build-sqlite-dependencies.py --output bin/sqlite`.
 

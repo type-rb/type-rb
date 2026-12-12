@@ -391,8 +391,8 @@ pending report:
 curl http://127.0.0.1:3000/reports/1
 ```
 
-For Native, process one report job with the following commands. For a
-source-mode project, run the same worker command with `trbg`.
+For Native and Go projects, process one report job with the following commands.
+For Ruby and TypeScript projects, run the worker command with `trbg`.
 
 ```sh
 trb jobs start --once --queue reports
@@ -463,7 +463,7 @@ TypeScript/Bun. It creates fresh databases, runs this request test, checks the
 pending row and queued Job, runs one worker, and checks the ready row and empty
 queue.
 
-### Submit from Native-generated Go
+### Run the server and worker in Go mode
 
 The Native compiler can run the example's request tests directly with its
 original Go-mode configuration and `src/main.trb`. Start with fresh
@@ -471,15 +471,21 @@ databases and run `trb test src/report_api_test.trb`. The test runner
 dispatches requests in-process. POST persists the pending report and
 queues `GenerateReportJob`. GET returns the stored record.
 
-Point a Native-mode worker project containing the same job at the same
-`DATABASE_URL` and `JOBS_DATABASE_URL`. Run
-`trb jobs start --once --queue reports` in that project. The worker
-changes the status to `ready` and removes the completed job. The worker runs
-in Native mode. To submit over HTTP from Go mode, keep the original
-`src/main.trb` and Go configuration in the server project and run
-`trb build --compile --outfile ./reports` followed by `./reports`. Use
-the same database settings in both processes. After the worker runs, GET
-the report again from the running Go server to observe `ready`.
+To use HTTP, keep the Go configuration and start the server with
+`trb build --compile --outfile ./reports` followed by `./reports`. After
+submitting a report, open another terminal in the same project. Set the
+same `DATABASE_URL` and `JOBS_DATABASE_URL` and run the following commands.
+
+```sh
+trb jobs list
+trb jobs start --once --queue reports
+trb jobs list
+curl http://127.0.0.1:3000/reports/1
+```
+
+With one report in a fresh database, the first listing includes a ready
+`GenerateReportJob`. The second is empty and GET returns the updated
+report with status `ready`.
 
 ## Switch source backends
 
