@@ -1,0 +1,115 @@
+def script_zone_env(ruby: Boolean): String
+	if ruby
+		return [
+			"def zone_env(out)",
+			"  return false unless out.length == 2",
+			"  out[0] = ENV.fetch('TZ', '')",
+			"  out[1] = ENV.fetch('ZONEINFO', '')",
+			"  ENV.key?('TZ')",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function zone_env(out: string[]): boolean {",
+		"  if (out.length !== 2) return false;",
+		"  const env = (globalThis as typeof globalThis & { process?: { env: Record<string, string | undefined> } }).process?.env;",
+		"  out[0] = env?.TZ ?? '';",
+		"  out[1] = env?.ZONEINFO ?? '';",
+		"  return !!env && Object.hasOwn(env, 'TZ');",
+		"}",
+	].join("\n")
+end
+
+def script_zone_file(ruby: Boolean): String
+	if ruby
+		return [
+			"def zone_file(path, start, count, out)",
+			"  return 22 unless out.length == 2",
+			"  out[0] = out[1] = ''",
+			"  File.open(path, 'rb') do |file|",
+			"    size = file.size",
+			"    if count == -1",
+			"      return -1 if size > 10 * 1024 * 1024",
+			"      return -2 unless start == 0",
+			"      count = size",
+			"    elsif start < 0",
+			"      start += size",
+			"    end",
+			"    return -2 if start < 0 || count < 0 || start + count > size",
+			"    file.seek(start)",
+			"    data = file.read(count)",
+			"    return -2 if !data || data.bytesize != count",
+			"    out[0] = data",
+			"  end",
+			"  0",
+			"rescue SystemCallError => error",
+			"  out[1] = SystemCallError.new(error.errno).message",
+			"  error.errno",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function zone_file(path: string, start: number, count: number, out: string[]): number {",
+		"  if (out.length !== 2) return 22;",
+		"  out[0] = out[1] = '';",
+		"  const fs = (globalThis as typeof globalThis & { process?: {",
+		"    getBuiltinModule(name: 'fs'): {",
+		"      openSync(path: string, mode: 'r'): number; fstatSync(fd: number): { size: number };",
+		"      readSync(fd: number, buf: Uint8Array, offset: number, length: number, pos: number): number;",
+		"      closeSync(fd: number): void;",
+		"    };",
+		"  } }).process?.getBuiltinModule('fs');",
+		"  if (!fs) { out[1] = 'no such file or directory'; return 2; }",
+		"  let fd: number | undefined;",
+		"  try {",
+		"    fd = fs.openSync(path, 'r');",
+		"    const size = fs.fstatSync(fd).size;",
+		"    if (count === -1) {",
+		"      if (size > 10 * 1024 * 1024) return -1;",
+		"      if (start !== 0) return -2;",
+		"      count = size;",
+		"    } else if (start < 0) start += size;",
+		"    if (start < 0 || count < 0 || start + count > size) return -2;",
+		"    const data = new Uint8Array(count);",
+		"    for (let i = 0; i < count;) {",
+		"      const n = fs.readSync(fd, data, i, count - i, start + i);",
+		"      if (!n) return -2;",
+		"      i += n;",
+		"    }",
+		"    // Tag the host's private byte string with a non-scalar prefix.",
+		"    let raw = '\\udc00';",
+		"    for (let i = 0; i < count; i += 4096) raw += String.fromCharCode(...data.subarray(i, i + 4096));",
+		"    out[0] = raw;",
+		"    return 0;",
+		"  } catch (error) {",
+		"    const code = error instanceof Error && 'errno' in error && typeof error.errno === 'number' ? Math.abs(error.errno) : 5;",
+		"    out[1] = code === 2 ? 'no such file or directory' : code === 13 ? 'permission denied' : 'input/output error';",
+		"    return code;",
+		"  } finally { if (fd !== undefined) fs.closeSync(fd); }",
+		"}",
+	].join("\n")
+end
+
+def script_byte_width(ruby: Boolean): String
+	if ruby
+		return [
+			"def byte_width(bytes, start, stop)",
+			"  raise 'StringBuilder byte range is out of bounds' unless start >= 0 && start < stop && stop <= bytes.length",
+			"  first = bytes[start]",
+			"  width = first < 194 || first > 244 ? 1 : first < 224 ? 2 : first < 240 ? 3 : 4",
+			"  return 1 if width == 1 || start + width > stop",
+			"  bytes[start, width].pack('C*').force_encoding('UTF-8').valid_encoding? ? width : 1",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function byte_width(bytes: Uint8Array, start: number, stop: number): number {",
+		"  if (start < 0 || start >= stop || stop > bytes.length) throw new Error('StringBuilder byte range is out of bounds');",
+		"  const first = bytes[start];",
+		"  const width = first < 194 || first > 244 ? 1 : first < 224 ? 2 : first < 240 ? 3 : 4;",
+		"  if (width === 1 || start + width > stop) return 1;",
+		"  try { new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(start, start + width)); return width; }",
+		"  catch { return 1; }",
+		"}",
+	].join("\n")
+end

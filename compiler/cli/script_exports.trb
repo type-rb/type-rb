@@ -233,7 +233,11 @@ def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, name
 		end
 	end
 	if ruby
-		wrappers.push("end\nend\n" + bindings.join("\n"))
+		wrappers.push("end")
+		if m.globals.size() > 0
+			wrappers.push("initialize_globals()")
+		end
+		wrappers.push("end\n" + bindings.join("\n"))
 	else
 		wrappers.push("return [" + values.join(", ") + "] as const;\n})();\n" + bindings.join("\n"))
 	end

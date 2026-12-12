@@ -1207,6 +1207,9 @@ def load_configured_package_sources(config: ProjectConfig, config_path: String, 
 	end
 	mut state := load_package_project_sources_with_tests(config_path, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), names, owners, packages, require_entry, interactive, tests)
 	if !has_diagnostic(state) && find_module(state, "trb/orm/index") >= 0
+		if config.mode == "typescript" && config.typescript_runtime != "bun"
+			return project_error_state(config_path, 1, "trb/orm in mode: typescript currently requires typescript.runtime: \"bun\"")
+		end
 		models := orm_model_indices(state)
 		if (models.size() > 0 || config.orm_options != "") && !has_diagnostic(state)
 			if config.orm_options == ""
@@ -1239,6 +1242,9 @@ def load_configured_package_sources(config: ProjectConfig, config_path: String, 
 		end
 	end
 	if !has_diagnostic(state) && find_module(state, "trb/jobs/index") >= 0
+		if config.mode == "typescript" && config.typescript_runtime != "bun"
+			return project_error_state(config_path, 1, "trb/jobs in mode: typescript currently requires typescript.runtime: \"bun\"")
+		end
 		prepare_native_jobs(state, config.jobs_configuration)
 	end
 	return state

@@ -1,0 +1,74 @@
+import { MirModule } from mir/model/module
+import { script_type } from script_runtime
+import { source_output_error } from source_operands
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+
+def script_interface(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>): String
+	m := state.scalar_mir
+	mut members: Array<String> := []
+	m.object_methods.each do |method|
+		if method.owner != owner
+			next
+		end
+		sig := m.signatures[method.function]
+		mut args: Array<String> := []
+		mut i := 1
+		while i < sig.parameter_types.size()
+			target := script_type(m, sig.parameter_types[i], layouts)
+			if target == ""
+				source_output_error(state, sig.source_id, sig.line, "unsupported interface parameter " + sig.parameter_types[i])
+				return ""
+			end
+			args.push("p" + integer_string(i) + ": " + target)
+			i += 1
+		end
+		result := script_type(m, sig.result_type, layouts)
+		if result == ""
+			source_output_error(state, sig.source_id, sig.line, "unsupported interface result " + sig.result_type)
+			return ""
+		end
+		members.push("method" + integer_string(sig.id) + "(" + args.join(", ") + "): " + result + ";")
+	end
+	return "interface Row" + integer_string(m.objects[owner].type_id) + " { " + members.join(" ") + " }"
+end
+
+# Capture the receiver when converting to an interface. Each checked witness
+# determines the implementation and the permutation of the method arguments.
+def script_witness(m: MirModule, id: Integer, ruby: Boolean): String
+	witness := m.object_witnesses[id]
+	mut slot := 0
+	mut methods: Array<String> := []
+	m.object_methods.each do |method|
+		if method.owner != witness.contract
+			next
+		end
+		sig := m.signatures[method.function]
+		mut parameters: Array<String> := []
+		mut i := 1
+		while i < sig.parameter_types.size()
+			parameters.push("p" + integer_string(i))
+			i += 1
+		end
+		mut args: Array<String> := []
+		witness.arguments[slot].each do |index|
+			args.push("p" + integer_string(index))
+		end
+		target := m.object_methods[witness.methods[slot]].function
+		call := "function" + integer_string(target) + "(" + args.join(", ") + ")"
+		label := "method" + integer_string(sig.id)
+		if ruby
+			methods.push(label + ": ->(" + parameters.join(", ") + ") { " + call + " }")
+		else
+			methods.push(label + ": (" + parameters.join(", ") + ") => " + call)
+		end
+		slot += 1
+	end
+	name := "witness" + integer_string(id)
+	if ruby
+		return "def " + name + "(p0)\n{ " + methods.join(", ") + " }\nend"
+	end
+	owner := "Row" + integer_string(m.objects[witness.owner].type_id)
+	contract := "Row" + integer_string(m.objects[witness.contract].type_id)
+	return "function " + name + "(p0: " + owner + "): " + contract + " { return { " + methods.join(", ") + " }; }"
+end

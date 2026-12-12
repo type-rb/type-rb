@@ -1,5 +1,5 @@
 import { binary_not_equal } from frontend/types/operators
-import { hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
+import { hash_action_keys, hash_action_fetch, hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
 import { mir_op_range_field, mir_op_range_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none } from mir/model/instructions
 import { MirInstruction, MirModule } from mir/model/module
 import { mir_nil_test_not_equal } from mir/model/operation_modes
@@ -91,7 +91,7 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 			return a + "[" + b + "] = " + source_operand(op.payload)
 		end
 		return a + ".set(" + b + ", " + source_operand(op.payload) + ")"
-	elsif kind == mir_op_hash_get()
+	elsif kind == mir_op_hash_get() || (kind == mir_op_hash_method() && op.payload == hash_action_fetch())
 		if ruby
 			expression = a + ".fetch(" + b + ") { raise 'Hash key is missing' }"
 		else
@@ -100,6 +100,11 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 	elsif kind == mir_op_hash_method()
 		if op.payload == hash_action_size()
 			expression = a + ".size"
+		elsif op.payload == hash_action_keys()
+			expression = "Array.from(" + a + ".keys())"
+			if ruby
+				expression = a + ".keys"
+			end
 		elsif op.payload == hash_action_empty()
 			expression = a + ".size == 0"
 		elsif op.payload == hash_action_has_key()

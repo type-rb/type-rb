@@ -1,0 +1,82 @@
+import { order_global_module } from frontend/syntax/global_declarations
+import { mir_global_index } from mir/lowering/globals
+import { mir_storage_type_name } from mir/model/types
+import { script_type } from script_runtime
+import { source_output_error } from source_operands
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+
+# A module loaded by an external host has its own entry roots. Follow
+# ordinary and generated imports in the same way as the application entry.
+def script_active_globals(state: CompilerState, roots: Array<Integer>): Hash<Integer, Boolean>
+	m := state.scalar_mir
+	mut active: Hash<Integer, Boolean> := {}
+	if roots.size() == 0
+		m.globals.each do |global|
+			if global.runtime
+				active[global.id] = true
+			end
+		end
+	elsif m.globals.size() > 0
+		mut visited: Array<Integer> := []
+		while visited.size() < state.module_graph.module_count[0]
+			visited.push(0)
+		end
+		mut order: Array<Integer> := []
+		roots.each do |root|
+			order_global_module(state, m.signatures[root].source_id, visited, order)
+		end
+		order.each do |identity|
+			active[identity] = true
+		end
+	end
+	return active
+end
+
+# A slot remains absent until its initializer returns. An initialized slot
+# containing nil must still be readable. Keep storage local to this bundle.
+def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<Integer>, active: Hash<Integer, Boolean>): String
+	m := state.scalar_mir
+	mut lines: Array<String> := []
+	mut initializers: Array<String> := []
+	m.globals.each do |global|
+		target := script_type(m, mir_storage_type_name(m, global.type_id), layouts)
+		if target == ""
+			source_output_error(state, global.source_id, global.line, "unsupported source global type for " + global.name)
+			return ""
+		end
+		slot := "slot" + integer_string(global.id)
+		get := "global" + integer_string(global.id)
+		if ruby
+			lines.push("def " + get + "()")
+			lines.push("  @" + slot + " || raise('constant is not initialized')")
+			lines.push("end")
+		else
+			lines.push("let " + slot + ": [" + target + "] | undefined;")
+			lines.push("function " + get + "(): [" + target + "] {")
+			lines.push("  if (" + slot + " === undefined) throw new Error('constant is not initialized');")
+			lines.push("  return " + slot + ";")
+			lines.push("}")
+		end
+	end
+	m.global_initialization.each do |identity|
+		global := m.globals[mir_global_index(m, identity)]
+		if active.key?(identity)
+			slot := "slot" + integer_string(identity)
+			call := "function" + integer_string(global.initializer) + "()"
+			if ruby
+				initializers.push("@" + slot + " = [" + call + "]")
+			else
+				initializers.push(slot + " = [" + call + "];")
+			end
+		end
+	end
+	if ruby
+		lines.push("def initialize_globals()")
+		lines.push(initializers.join("\n"))
+		lines.push("end")
+	else
+		lines.push(initializers.join("\n"))
+	end
+	return lines.join("\n")
+end
