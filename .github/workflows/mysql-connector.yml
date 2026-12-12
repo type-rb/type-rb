@@ -1,0 +1,59 @@
+name: MySQL connector evaluation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/mysql-connector.yml"
+      - "tools/mysql-connector-spike.py"
+      - "tools/mysql/**"
+      - "tools/crypto-dependencies.json"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/mysql-connector.yml"
+      - "tools/mysql-connector-spike.py"
+      - "tools/mysql/**"
+      - "tools/crypto-dependencies.json"
+
+permissions:
+  contents: read
+
+jobs:
+  connector:
+    name: Connector/C (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-amd64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the ELF relocation tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf
+      - name: Qualify the isolated dynamic client
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          python3 -B tools/mysql-connector-spike.py --prepare \
+            --target "$TARGET" --connector-build "$stage/build" --tls-prefix "$stage/tls" \
+            --server-image mysql@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378 \
+            --report "$RUNNER_TEMP/connector.json"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: connector-report-${{ matrix.target }}
+          path: ${{ runner.temp }}/connector.json
+          if-no-files-found: warn
+          retention-days: 14

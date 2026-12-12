@@ -1,0 +1,1 @@
+"""Isolated MySQL connector checks."""
