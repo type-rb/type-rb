@@ -150,6 +150,10 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 				return dest + " = " + go_sqlite_call(sqlite, values, support) + "\nif " + dest + " > 0 { defer typeRBSQLiteAbandon(" + dest + ") }"
 			elsif sqlite >= 0 && sqlite <= 2
 				expression = go_sqlite_call(sqlite, values, support)
+			elsif process_kind(sig.adapter) == 0
+				go_require(support.imports, "os")
+				go_require(support.helpers, "func typeRBArgv() *[]string { args := append([]string{}, os.Args[1:]...); return &args }")
+				expression = "typeRBArgv()"
 			elsif process_kind(sig.adapter) == 1
 				go_require(support.imports, "os")
 				go_require(support.helpers, [

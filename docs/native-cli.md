@@ -17,6 +17,12 @@ Compiled Web projects can call `Web.serve` using the pinned
 keep them in `network/` beside QBE, or set `TRBN_NETWORK_LIB_DIR` when building.
 The compiled server contains the HTTP libraries and needs no runtime override.
 
+Go projects using `Web.serve` use Go's `net/http` for connections and HTTP
+framing. The server loop processes one application request at a time while
+other connections can transfer data. It shares file routes and middleware with
+Native executables. No Native network libraries are needed for this output.
+Use `Process.argv()` to read the program arguments without the executable name.
+
 The official `trb/web/middleware/logger` runs in Native executables and generated
 Go applications. Register `Logger.middleware()` or call `Logger.call(context,
 next_handler)` from file-route middleware. Each completed request writes one

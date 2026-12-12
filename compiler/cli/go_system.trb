@@ -1,3 +1,4 @@
+import { go_network_call } from go_network
 import { mir_adapter_web_log_observe } from mir/model/call_kinds
 import { mir_adapter_time_clock, mir_adapter_time_zone_environment, mir_adapter_time_zone_data, mir_adapter_entropy } from mir/model/call_kinds
 import { GoSourceSupport, go_require } from go_strings
@@ -96,5 +97,5 @@ def go_system_call(adapter: Integer, values: Array<String>, mut support: GoSourc
 			].join("\n"))
 		return "typeRBEntropy(" + values.join(", ") + ")"
 	end
-	return ""
+	return go_network_call(adapter, values, support)
 end

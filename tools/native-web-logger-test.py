@@ -125,11 +125,11 @@ def check_private_import(root, compiler):
     assert result.returncode != 0 and "TRBN4003" in result.stderr and "reserved" in result.stderr, result
 
 
-def serve(root, compiler):
+def serve(root, compiler, mode):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    program = compile_project(root, compiler, "trb", f'''import trb/web
+    program = compile_project(root, compiler, mode, f'''import trb/web
 def main()
     Web.serve(Web::ServerConfig.new(host: "127.0.0.1", port: {port}))
 end
@@ -202,6 +202,6 @@ end
             for mode in ("trb", "go"):
                 dispatch(root, args.binary.resolve(), mode)
                 print(mode + " request logger passed", flush=True)
+                serve(root, args.binary.resolve(), mode)
+                print(mode + " HTTP server request logs passed", flush=True)
             check_private_import(root, args.binary.resolve())
-            serve(root, args.binary.resolve())
-            print("Native HTTP server request logs passed")
