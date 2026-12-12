@@ -33,6 +33,26 @@ describe("borrowed String split spans") do
 		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR String split plan differs")
 	end
 
+	test("counts empty fields and preserves byte boundaries with dynamic separators") do
+		mut source := "def read_field(line: String, separator: String, mut keys: Array<String>): Integer\nfields := line.split(separator)\nif fields.size() == 3\nkey := fields[0]\nvalue := fields[1].to_i()\nkeys.push(key)\nreturn value\nend\nreturn 0\nend\n"
+		source += "def main()\nmut keys: Array<String> := []\nputs(read_field(\"cat|42|\", \"|\", keys))\nputs(read_field(\"|-1|tail\", \"|\", keys))\nputs(read_field(\"||x|\", \"|\", keys))\nputs(read_field(\"\", \"|\", keys))\nputs(read_field(\"a::9::\", \"::\", keys))\nputs(read_field(\"summer-+-3-+-winter\", \"-+-\", keys))\nputs(keys.join(\",\"))\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		qbe := output_source(emit_qbe(state))
+		expect(qbe.include?("call $trbn_scan_split_spans(")).to_be_true()
+		binary := Process.environment("TYPE_RB_NATIVE_QBE")
+		if binary != nil
+			case logical_run_qbe(binary, qbe)
+			when Result::Ok(actual)
+				expect(actual).to_equal("42\n-1\n0\n0\n9\n3\ncat,,a,summer\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+
 	test("keeps ordinary fields across an escaping Array, a second String use or a distant read") do
 		cases := [
 			"def number(line: String): Integer\nfields := line.split(\",\")\ntext := fields[0]\nvalue := text.to_i()\nputs(text)\nreturn value\nend\n",
