@@ -12,7 +12,7 @@ import { MirInstruction, MirNumericPlan, mir_block_index, mir_function_index } f
 import { mir_adjacent_integer_literal } from mir/analysis/ranges
 import { mir_numeric_position } from mir/analysis/numeric
 import { QbeEmitContext, QbeValue, emit_address, emit_label, emit_temporary, emitted_value, qbe_type } from backend/qbe/context
-import { emit_checked_integer_operation, emit_constant_integer_remainder, emit_guarded_integer_multiply, emit_power_integer_division, emit_power_integer_remainder, lower_binary_operand } from backend/qbe/emit/numeric
+import { emit_checked_integer_operation, emit_constant_integer_remainder, emit_guarded_integer_multiply, emit_literal_integer_remainder, emit_power_integer_division, emit_power_integer_remainder, lower_binary_operand } from backend/qbe/emit/numeric
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
 
@@ -35,8 +35,7 @@ def emit_mir_scalar_instruction(
 			literal := mir_adjacent_integer_literal(state.scalar_mir, block_start, index, instruction.second)
 			if literal > 0
 				if operator_id == binary_remainder()
-					operand := emit_temporary(context)
-					qbe_output_line(output, "\t" + operand + " =l rem " + operands[instruction.first] + ", " + integer_string(literal))
+					operand := emit_literal_integer_remainder(context, output, operands[instruction.first], literal)
 					return emitted_value(operand, types[instruction.result])
 				end
 				if literal < 67108864
