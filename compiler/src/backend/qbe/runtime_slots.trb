@@ -33,3 +33,7 @@ end
 def qbe_runtime_hash_concat_slot(): Integer
 	return 8
 end
+
+def qbe_runtime_hash_string_write_slot(): Integer
+	return 9
+end

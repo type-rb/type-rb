@@ -9,7 +9,7 @@ import { integer_string } from support/literals
 import { MirHashConcatProbe, MirInstruction, MirModule } from mir/model/module
 import { mir_hash_value_type, mir_managed_type, mir_operand_type, mir_storage_type_name } from mir/model/types
 import { QbeEmitContext, QbeValue, emit_address, emit_temporary, emitted_value } from backend/qbe/context
-import { QbeOutput, qbe_output_line, qbe_require_hash, qbe_require_hash_concat } from backend/qbe/output
+import { QbeOutput, qbe_output_line, qbe_require_hash, qbe_require_hash_concat, qbe_require_hash_string_write } from backend/qbe/output
 import { CompilerState } from state/state
 
 # All types, operands, capacity hints and allocating root points are verified.
@@ -52,7 +52,12 @@ def emit_mir_hash_instruction(state: CompilerState, value_types: Array<Integer>,
 			address := emit_hash_slot_address(owner, "%hash_slot_" + integer_string(producer), context, output)
 			qbe_output_line(output, "\tstorel " + bits + ", " + address)
 		else
-			qbe_output_line(output, "\tcall $trbn_hash_set(l " + owner + ", l " + argument + ", l " + bits + ")")
+			mut setter := "$trbn_hash_set"
+			if mir_hash_string_key(native_module, mir_operand_type(value_types, instruction.first))
+				qbe_require_hash_string_write(output)
+				setter = "$trbn_hash_set_string"
+			end
+			qbe_output_line(output, "\tcall " + setter + "(l " + owner + ", l " + argument + ", l " + bits + ")")
 		end
 		return emitted_value("", "Void")
 	end

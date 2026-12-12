@@ -64,7 +64,7 @@ describe("Named argument binding") do
 						if line == "}"
 							ordinary = false
 						end
-						if ordinary && (line.include?("call $trbn_hash_new(") || line.include?("call $trbn_hash_set(") || line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_string_concat(") || line.include?("call $trbn_integer_to_string(") || line.include?("call $trbnf"))
+						if ordinary && (line.include?("call $trbn_hash_new(") || line.include?("call $trbn_hash_set") || line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_string_concat(") || line.include?("call $trbn_integer_to_string(") || line.include?("call $trbnf"))
 							forced += "\tcall $trbn_gc_collect(w 0)\n"
 							hooks += 1
 						end
