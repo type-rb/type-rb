@@ -88,6 +88,32 @@ def emit_guarded_integer_multiply(
 	return
 end
 
+# Without a numeric plan, keep one instruction for small divisors and when
+# the comparison bound would exceed the portable Integer range. Otherwise
+# x % d equals x for both signs when -d < x < d. Bias that interval to
+# [0, 2*d-1) for one unsigned test. The biased operand fits in signed i64.
+def emit_literal_integer_remainder(mut context: QbeEmitContext, mut output: QbeOutput, left: String, divisor: Integer): String
+	result := emit_temporary(context)
+	right := integer_string(divisor)
+	if divisor < 67108864 || divisor > 4503599627370496
+		qbe_output_line(output, "\t" + result + " =l rem " + left + ", " + right)
+		return result
+	end
+	bias := divisor - 1
+	biased := emit_temporary(context)
+	divide := emit_temporary(context)
+	slow := emit_label(context)
+	complete := emit_label(context)
+	qbe_output_line(output, "\t" + result + " =l copy " + left)
+	qbe_output_line(output, "\t" + biased + " =l add " + left + ", " + integer_string(bias))
+	qbe_output_line(output, "\t" + divide + " =w cugel " + biased + ", " + integer_string(divisor + bias))
+	qbe_output_branch(output, divide, slow, complete)
+	qbe_output_line(output, slow)
+	qbe_output_line(output, "\t" + result + " =l rem " + left + ", " + right)
+	qbe_output_line(output, complete)
+	return result
+end
+
 # MIR proves the quotient-zero/one range and the correction-free reciprocal.
 # Unsigned guards exclude negative inputs. Other values retain signed remainder;
 # the reciprocal product stays below 2^63 and is never a portable Integer value.

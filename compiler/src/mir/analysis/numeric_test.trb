@@ -267,6 +267,41 @@ def constant_remainder_count(source: String): Integer
 end
 
 describe("MIR constant remainders") do
+	test("skips signed remainder inside both bounds of a large literal divisor") do
+		# Spend the cold expansion budget before the literal remainders.
+		mut source := "def spend(mut value: Integer): Integer\n"
+		(0...6).each { |_index| source += "value += 1\n" }
+		source += "return value\nend\ndef reduce(value: Integer)\nputs(value % 67_108_863)\nputs(value % 67_108_864)\nend\n"
+		source += "def main()\nputs(spend(0))\nreduce(-67108865)\nreduce(-67108864)\nreduce(-67108863)\nreduce(67108863)\nreduce(67108864)\nreduce(67108865)\nend\n"
+		state := numeric_mir_check(source)
+		qbe := control_test_output(emit_qbe(state))
+		mut large_guard := false
+		mut small_remainder := false
+		mut large_remainder := false
+		qbe.split("\n").each do |line|
+			if line.include?(" =w cugel ")
+				expect(line.include?(", 67108863")).to_be_false()
+				large_guard = large_guard || line.include?(", 134217727")
+			elsif line.include?(" =l rem ")
+				small_remainder = small_remainder || line.include?(", 67108863")
+				large_remainder = large_remainder || line.include?(", 67108864")
+			end
+		end
+		expect(large_guard).to_be_true()
+		expect(small_remainder).to_be_true()
+		expect(large_remainder).to_be_true()
+		tool := Process.environment("TYPE_RB_NATIVE_QBE")
+		if tool != nil
+			case logical_run_qbe(tool, qbe)
+			when Result::Ok(actual)
+				expect(actual).to_equal("6\n-2\n-1\n-1\n0\n0\n-67108863\n0\n67108863\n1\n0\n2\n1\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+
 	test("selects general non-power divisors with explicit exact reciprocal facts") do
 		multipliers := [2863311531, 2454267027, 2432547850, 4294901761, 2147483650, 2147483649]
 		shifts := [33, 34, 38, 48, 62, 63]
