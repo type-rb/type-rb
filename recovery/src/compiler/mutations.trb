@@ -423,5 +423,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/providers/orm_associations", "\"TRBN4003\"", "\"TRBN4003~\""],
 		["backend/qbe/emit/array_copy_groups", "\"_body\"", "\"_body~\""],
 		["mir/analysis/array_copy_groups", "!= 2", "!= 3"],
+		["frontend/resolution/logger_intrinsics", "\"_observe\"", "\"_observe~\""],
+		["backend/qbe/runtime/web_logger", "\\\"info\\\"", "\\\"info~\\\""],
 	]
 end

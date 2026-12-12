@@ -433,6 +433,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('--libraries', type=Path)
+    parser.add_argument('--go', action='store_true', help='Run the server emitted by the Native Go backend')
     parser.add_argument('--reference', action='store_true')
     parser.add_argument('--dynamic', action='store_true', help='Exercise the retained dynamic baseline')
     parser.add_argument('--core', action='store_true')
@@ -441,9 +442,11 @@ def main():
     parser.add_argument('--gc-stress', action='store_true')
     parser.add_argument('--host', default='127.0.0.1')
     args = parser.parse_args()
+    if args.go and (args.reference or args.core or args.gc_stress or args.dynamic or args.libraries):
+        parser.error('--go runs the generated Go server without Native network libraries')
     if args.reference and (args.core or args.gc_stress):
         parser.error('--reference cannot be combined with --core or --gc-stress')
-    if not args.reference and not args.libraries:
+    if not args.reference and not args.go and not args.libraries:
         parser.error('Native execution requires --libraries')
     if args.core and (not args.qbe or not args.target):
         parser.error('--core requires --qbe and --target')
@@ -458,7 +461,7 @@ def main():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(source.replace('PORT', str(port)).replace('127.0.0.1', args.host))
         config = root / 'trbconfig.jsonc'
-        config.write_text(json.dumps({'name': 'network-acceptance', 'mode': 'go' if args.reference else 'trb',
+        config.write_text(json.dumps({'name': 'network-acceptance', 'mode': 'go' if args.reference or args.go else 'trb',
                                      'sourceDir': 'src', 'outDir': 'out',
                                      'go': {'module': 'example.com/network-acceptance'}}))
         program = root / 'server'
@@ -506,7 +509,7 @@ def main():
             environment['TYPE_RB_NATIVE_RUNTIME_STATS'] = '1'
             environment['TRBN_NETWORK_TEST_ALLOCATIONS'] = '1'
             print('forced managed GC hooks:', hooks)
-        if not args.reference and not args.dynamic:
+        if not args.reference and not args.go and not args.dynamic:
             from network_artifacts import inspect
             assert inspect(program)['linkage'] == 'static'
             # An application runs independently of its build-time installation.

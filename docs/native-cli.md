@@ -16,6 +16,21 @@ Compiled Web projects can call `Web.serve` using the pinned
 [HTTP network libraries](native-network.md). Install those libraries once and
 keep them in `network/` beside QBE, or set `TRBN_NETWORK_LIB_DIR` when building.
 The compiled server contains the HTTP libraries and needs no runtime override.
+
+Go projects using `Web.serve` use Go's `net/http` for connections and HTTP
+framing. The server loop processes one application request at a time while
+other connections can transfer data. It shares file routes and middleware with
+Native executables. No Native network libraries are needed for this output.
+Use `Process.argv()` to read the program arguments without the executable name.
+
+The official `trb/web/middleware/logger` runs in Native executables and generated
+Go applications. Register `Logger.middleware()` or call `Logger.call(context,
+next_handler)` from file-route middleware. Each completed request writes one
+JSON line with its method, path, status, level, UTC timestamp and elapsed
+milliseconds. Failures write status 500 before propagating. Pass
+`LoggerOptions.new(stderr: true, exclude_paths: ["/health"])` to select
+standard error and skip that exact path. The default stream is standard output.
+
 The [gzip middleware](native-compression.md) additionally uses the pinned static
 libdeflate installation in `compression/` beside QBE, or the build-time
 `TRBN_COMPRESSION_LIB_DIR` override. The compiler itself needs no gzip library.
@@ -257,8 +272,8 @@ The tutorial's Go tests dispatch requests in-process. POST creates a pending
 report in a transaction, queues its job and returns 202. GET reads the
 persisted report and returns 200, 404 for a missing row, or 400 for an
 invalid ID. One Native worker changes the report to `ready` and removes
-the job from the queue. Building the listening application still reaches
-the network host's `start` call in `trb/internal/web_server`.
+the job from the queue. The same routes can receive real HTTP requests
+through `Web.serve` in a compiled Go application.
 Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.

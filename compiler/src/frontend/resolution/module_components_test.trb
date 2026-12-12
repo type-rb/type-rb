@@ -1,3 +1,4 @@
+import { standard_source_web_logger } from state/standard_source_kinds
 import { official_source_kind } from project/official_catalog
 import { standard_source_file, standard_source_filesystem_host } from state/standard_source_kinds
 import { build_module_components, module_is_cyclic, validate_compilation_units } from frontend/resolution/module_components
@@ -85,6 +86,16 @@ describe("Module component ownership") do
 		mut mixed := component_graph([[1], [0]], 0)
 		store_integer(mixed.standard_modules, 0, 10)
 		expect(validate_compilation_units(mixed, [0, 99])).to_be_false()
+	end
+
+	test("groups the official logger with its adapter while preserving authored package boundaries") do
+		mut owned := component_graph([[1], [0]], 0)
+		store_integer(owned.standard_modules, 0, official_source_kind("trb/web/middleware/logger"))
+		store_integer(owned.standard_modules, 1, standard_source_web_logger())
+		expect(validate_compilation_units(owned, [])).to_be_true()
+		mut authored := component_graph([[1], [0]], 0)
+		store_integer(authored.standard_modules, 1, standard_source_web_logger())
+		expect(validate_compilation_units(authored, [0])).to_be_false()
 	end
 
 	test("keeps authored cross-unit dependency cycles rejected") do

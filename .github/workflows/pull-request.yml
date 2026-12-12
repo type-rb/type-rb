@@ -145,6 +145,7 @@ jobs:
         run: |
           python3 tools/native-web-network-test.py "$RUNNER_TEMP/trb" --reference
           python3 tools/native-web-network-repl-test.py "$RUNNER_TEMP/trb" --reference
+          python3 tools/native-web-logger-test.py "$RUNNER_TEMP/trb" --reference "$RUNNER_TEMP/trb" --reference-only
       - name: Verify OIDC reference contracts and trust overrides
         if: (needs.plan.outputs.code == 'true' || needs.plan.outputs.cli == 'true') && needs.plan.outputs.registry_only != 'true'
         run: |

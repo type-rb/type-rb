@@ -1,3 +1,4 @@
+import { standard_web_log_observe } from frontend/resolution/logger_intrinsics
 import { standard_runtime_deadline } from frontend/resolution/standard_intrinsics
 import { standard_oidc_host } from frontend/resolution/oidc_intrinsics
 import { compiler_host_intrinsic, compiler_runtime_intrinsic } from frontend/resolution/entry_resolution
@@ -20,7 +21,7 @@ import { load_integer, load_string } from support/storage
 # exact compiler-owned identity, never by provider flags or package prefixes.
 # The reference resource contract excludes these otherwise supported adapters.
 def resource_opaque_function(state: CompilerState, function: Integer): Boolean
-	if standard_oidc_host(state, function) >= 0 || object_abstract_function(state, function) || compiler_host_intrinsic(state, function) || compiler_runtime_intrinsic(state, function) || standard_crypto(state, function) >= 0 || standard_compression(state, function) || standard_network_host(state, function) >= 0 || standard_entropy(state, function) || standard_time_host(state, function) > 0 || standard_runtime_recover(state, function) || standard_runtime_deadline(state, function) || web_context_primitive(state, function) > 0
+	if standard_oidc_host(state, function) >= 0 || object_abstract_function(state, function) || compiler_host_intrinsic(state, function) || compiler_runtime_intrinsic(state, function) || standard_crypto(state, function) >= 0 || standard_compression(state, function) || standard_network_host(state, function) >= 0 || standard_entropy(state, function) || standard_web_log_observe(state, function) || standard_time_host(state, function) > 0 || standard_runtime_recover(state, function) || standard_runtime_deadline(state, function) || web_context_primitive(state, function) > 0
 		return true
 	end
 	return false

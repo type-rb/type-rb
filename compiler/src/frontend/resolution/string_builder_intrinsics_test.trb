@@ -1,5 +1,6 @@
+import { mir_adapter_web_log_observe } from mir/model/call_kinds
 import { standard_source_internal_json } from state/standard_source_kinds
-import { builder_append_bytes, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
+import { builder_append_bytes, builder_kind, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
 import { compiler_new, has_diagnostic } from state/state
 import { lex } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
@@ -25,6 +26,10 @@ def builder_test_state(): CompilerState
 end
 
 describe("StringBuilder ownership and MIR") do
+	test("keeps the Web request observer outside the builder adapter ranges") do
+		expect(builder_kind(mir_adapter_web_log_observe())).to_equal(-1)
+	end
+
 	test("keeps runtime selection independent of erased source") do
 		mut state := builder_test_state()
 		before := control_test_output(emit_qbe(state))
