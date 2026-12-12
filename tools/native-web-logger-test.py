@@ -30,8 +30,15 @@ end
 DISPATCH = '''import { Body, Headers, HttpMethod } from trb/http
 import { Context, Next, Request, Response } from trb/web
 import { dispatch } from trb/web/testing
+import { Middleware, compose } from trb/web/middleware
 import trb/web/middleware/logger
 import { LoggerOptions } from trb/web/middleware/logger
+
+class Accepted implements Middleware
+    def call(context: Context, next_handler: Next): Response
+        return next_handler.call(context).with_status(202)
+    end
+end
 
 class ObservedHandler implements Next
     def call(_context: Context): Response
@@ -58,6 +65,9 @@ def main()
     observed := Logger.middleware(LoggerOptions.new(stderr: true, exclude_paths: [])).call(context, handler)
     puts(observed.status)
     puts(observed.body.to_s())
+    ordered := Context.new(request: request(HttpMethod.get(), "/café"), path_parameters: {})
+    response := compose(ordered, handler, [Logger.middleware(), Accepted.new(), Logger.middleware()])
+    puts(response.status)
 end
 '''
 
@@ -73,7 +83,7 @@ def record(line):
     assert set(row) == {"event", "method", "path", "level", "status", "duration_ms", "timestamp"}, row
     assert row["event"] == "http_request", row
     assert row["level"] == ("error" if row["status"] >= 500 else "info"), row
-    assert isinstance(row["duration_ms"], (int, float)) and row["duration_ms"] >= 0, row
+    assert type(row["duration_ms"]) in (int, float) and row["duration_ms"] >= 0, row
     stamp = datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
     assert stamp.utcoffset() == datetime.timedelta(0), row
     return row["method"], row["path"], row["status"]
@@ -100,13 +110,13 @@ def dispatch(root, compiler, mode):
             logs.append(record(line))
         else:
             ordinary.append(line)
-    assert ordinary == ["false", "0", "204", "204", "404", "404", "500", "405", "called", "201", "retained"], result
+    assert ordinary == ["false", "0", "204", "204", "404", "404", "500", "405", "called", "201", "retained", "called", "202"], result
     assert logs == [("GET", "/logged", 204), ("GET", "/missing", 404),
                     ("GET", "/health/missing", 404), ("GET", "/failure", 500),
-                    ("POST", "/logged", 405)], logs
+                    ("POST", "/logged", 405),
+                    ("GET", "/café", 201), ("GET", "/café", 202)], logs
     assert [record(line) for line in result.stderr.splitlines()] == [
         ("GET", "/failure", 500), ("GET", '/direct"line\n', 201)], result
-    return ordinary, logs
 
 
 def check_private_import(root, compiler):
