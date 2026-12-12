@@ -1,3 +1,4 @@
+import { cli_declaration_catalogs } from declaration_adapters
 import { check, compiler_collect_project_sources, compiler_read_source, load_configured_package_sources, load_project_packages, project_select_entry } from compiler
 import { cli_diagnostic } from diagnostics
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
@@ -85,7 +86,13 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	bundle.paths.each do |file|
 		authored[file] = true
 	end
-	packages := load_project_packages(config, config_path)
+	mut packages := load_project_packages(config, config_path)
+	if !ruby && packages.error[0] == ""
+		error := cli_declaration_catalogs(packages, root, false)
+		if error != ""
+			return cli_error(error)
+		end
+	end
 	mut state := load_configured_package_sources(config, config_path, source_dir, output, bundle, false, false, [], packages)
 	mut application := false
 	if !has_diagnostic(state)

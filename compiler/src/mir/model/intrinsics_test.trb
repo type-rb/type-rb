@@ -1,7 +1,9 @@
 import { CompilerProjectSources, check, emit_qbe, load_project_sources } from compiler
 import { control_test_output } from testing/mir/control
 import { logical_run_qbe_arguments } from testing/qbe_runner
-import { MirCall, MirSignature, mir_function_index } from mir/model/module
+import { mir_signature_typescript } from mir/model/call_kinds
+import { mir_signatures_error } from mir/lowering/calls
+import { MirCall, MirSignature, mir_function_index, mir_module_new } from mir/model/module
 import { verify_mir } from mir/verify/module
 import { resolve } from frontend/checking/program/resolution
 import { find_function_in_module } from frontend/resolution/declaration_lookup
@@ -13,6 +15,33 @@ import trb/std/process
 import trb/std/result
 
 describe("MIR runtime and host calls") do
+	test("verifies immutable scalar TypeScript declarations separately from runtime adapters") do
+		mut mode := 0
+		while mode < 6
+			mut program := mir_module_new()
+			program.source_count[0] = 1
+			mut parameter := "Integer"
+			mut mutable := 0
+			mut adapter := 0
+			mut result := "Boolean"
+			mut name := "matches"
+			if mode == 1
+				parameter = "Address"
+			elsif mode == 2
+				mutable = 1
+			elsif mode == 3
+				adapter = 1
+			elsif mode == 4
+				result = "Any"
+			elsif mode == 5
+				name = ""
+			end
+			program.signatures.push(MirSignature.new(id: 0, kind: mir_signature_typescript(), name: name, adapter: adapter, source_id: 0, line: 1, parameter_types: [parameter], parameter_mutable: [mutable], result_type: result))
+			expect(mir_signatures_error(program).empty?()).to_equal(mode == 0)
+			mode += 1
+		end
+	end
+
 	test("admits every runtime operation with exact declaration types and live roots") do
 		state := intrinsic_mir_state()
 		expect(state.scalar_mir.functions.size()).to_equal(state.declarations.function_count[0])

@@ -24,6 +24,18 @@ describe("Local package metadata") do
 		end
 	end
 
+	test("hashes declaration paths and structured adapter tests in manifest order") do
+		manifest := package_manifest_parse("{\"adapterTests\":{\"typescript\":{\"command\":[\"node\",\"test.js\"],\"config\":\"tests/app.json\"}},\"declarationAdapters\":{\"typescript\":\"catalog.json\"},\"formatVersion\":1,\"modes\":[\"typescript\"],\"name\":\"example/format\",\"nativeDependencies\":{\"typescript\":{\"sample-format\":\"1\"}},\"version\":\"1.0.0\"}")
+		expect(manifest.error).to_equal("")
+		expect(manifest.declaration_catalog).to_equal("catalog.json")
+		expect(manifest.adapter_test_config).to_equal("tests/app.json")
+		expect(manifest.checksum).to_equal("sha256:f70089c37172a4d1fe324901c5341874e762e8b2a4cc26de78fe9a7dc3b76f30")
+		["\"declarationAdapters\":{\"typescript\":\"../unsafe.json\"}", "\"declarationAdapters\":{\"typescript\":false}", "\"adapterTests\":{\"typescript\":{\"command\":[\"never\"],\"config\":\"a.json\"}}", "\"declarationAdapters\":{\"typescript\":\"a.json\"},\"adapterTests\":{\"typescript\":{\"command\":[],\"config\":\"a.json\"}}", "\"declarationAdapters\":{\"typescript\":\"a.json\"},\"adapterTests\":{\"typescript\":{\"command\":[\"node\",\"x\\ny\"],\"config\":\"a.json\"}}"].each do |fields|
+			result := package_manifest_parse("{\"formatVersion\":1,\"name\":\"example/format\",\"version\":\"1.0.0\"," + fields + "}")
+			expect(result.error.empty?()).to_be_false()
+		end
+	end
+
 	test("validates semantic versions and manifest defaults and local dependency boundaries") do
 		["1", "v1.2", "1.2.3", "v1.2.3-alpha.1+001", "v0.0.0"].each do |version|
 			expect(package_version_valid(version)).to_be_true()

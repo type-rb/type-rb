@@ -111,6 +111,9 @@ def checked_function_locals(mut state: CompilerState, function_index: Integer): 
 end
 
 def check_function_body(mut state: CompilerState, function_index: Integer, mut locals: CheckedLocals): Boolean
+	if sparse_string_at(state.module_graph.typescript_modules, load_integer(state.declarations.function_modules, function_index)) != ""
+		return true
+	end
 	resource_checked_body(state, function_index)
 	if state.type_resolution.generic_template_mode[0] && (test_provider_function(state, function_index) > 0 || web_context_function(state, function_index) > 0 || web_binding_function(state, function_index) > 0 || json_provider_function(state, function_index) > 0)
 		# The trusted provider validates its schema during speculative checking.

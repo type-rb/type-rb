@@ -1,5 +1,5 @@
 import { import_kind_module, import_kind_named } from state/import_kinds
-import { token_kind_attribute, token_kind_identifier, token_kind_newline } from state/token_kinds
+import { token_kind_attribute, token_kind_identifier, token_kind_newline, token_kind_string } from state/token_kinds
 import { ObjectDefinition, ObjectDirective, ObjectField, ObjectMethod } from frontend/types/object_model
 import { object_default_constructor, parse_object_header } from frontend/syntax/object_syntax
 import { NewtypeDefinition } from frontend/types/newtype_model
@@ -83,6 +83,17 @@ def parse_named_import(mut state: CompilerState, mut position: Array<Integer>, l
 	skip_newlines(state, position)
 	if !expect(state, position, "from")
 		return false
+	end
+	if load_integer(state.source_tokens.token_kinds, position[0]) == token_kind_string()
+		specifier := load_string(state.source_tokens.token_texts, position[0])
+		mut quoted := import_start
+		while quoted < state.module_graph.import_count[0]
+			store_integer(state.module_graph.quoted_imports, quoted, 1)
+			store_string(state.module_graph.import_paths, quoted, specifier)
+			quoted += 1
+		end
+		advance(position)
+		return finish_statement(state, position)
 	end
 	mut path := ""
 	while load_integer(state.source_tokens.token_kinds, position[0]) != token_kind_newline()

@@ -1,4 +1,4 @@
-import { mir_adapter_web_log_observe } from mir/model/call_kinds
+import { mir_adapter_web_log_observe, mir_signature_typescript } from mir/model/call_kinds
 import { standard_web_log_observe } from frontend/resolution/logger_intrinsics
 import { standard_sqlite_host } from frontend/resolution/sqlite_intrinsics
 import { sqlite_adapter_start, sqlite_names } from mir/model/sqlite_contract
@@ -44,7 +44,7 @@ import { mir_call_effects } from mir/analysis/call_effects
 import { compiler_host_intrinsic, compiler_runtime_intrinsic } from frontend/resolution/entry_resolution
 import { CompilerState } from state/state
 import { CheckedLocals } from state/local_state
-import { load_integer, load_string } from support/storage
+import { load_integer, load_string, sparse_string_at } from support/storage
 import { ArgumentBindings } from frontend/resolution/argument_binding
 import { default_call_arguments } from frontend/resolution/default_arguments
 
@@ -200,6 +200,9 @@ def mir_declare_signatures(mut state: CompilerState)
 			adapter = mir_adapter_entropy()
 			name = "trb/internal/entropy.read"
 		end
+		if sparse_string_at(state.module_graph.typescript_modules, source) != ""
+			kind = mir_signature_typescript()
+		end
 		if compiler_runtime_intrinsic(state, index)
 			kind = mir_signature_compiler_runtime()
 			adapter = mir_runtime_adapter(name)
@@ -331,7 +334,7 @@ def mir_signatures_error(native_module: MirModule): String
 	mut index := 0
 	while index < native_module.signatures.size()
 		signature := native_module.signatures[index]
-		if signature.id != index || signature.kind < mir_signature_ordinary() || signature.kind > mir_signature_interface()
+		if signature.id != index || signature.kind < mir_signature_ordinary() || signature.kind > mir_signature_typescript()
 			return "MIR declaration identity is invalid"
 		end
 		if !mir_origin_valid(signature.source_id, signature.line, native_module.source_count[0])
@@ -368,7 +371,7 @@ def mir_function_signature_error(native_module: MirModule, function: MirFunction
 		return "MIR function declaration is missing"
 	end
 	signature := native_module.signatures[function.id]
-	if signature.kind == mir_signature_standard() || signature.kind == mir_signature_interface()
+	if signature.kind == mir_signature_standard() || signature.kind == mir_signature_interface() || signature.kind == mir_signature_typescript()
 		return "MIR abstract or standard call cannot have a function body"
 	end
 	if function.source_id != signature.source_id || function.line != signature.line || function.result_type != signature.result_type || function.parameter_count != signature.parameter_types.size()

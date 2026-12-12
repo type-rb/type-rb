@@ -1,4 +1,4 @@
-import { mir_adapter_set_sqlite_link, mir_adapter_web_log_observe } from mir/model/call_kinds
+import { mir_adapter_set_sqlite_link, mir_adapter_web_log_observe, mir_signature_typescript } from mir/model/call_kinds
 import { sqlite_kind, sqlite_mutable, sqlite_names, sqlite_parameters, sqlite_result } from mir/model/sqlite_contract
 import { process_kind, process_mutable, process_names, process_parameters, process_result } from mir/model/process_contract
 import { mir_adapter_runtime_deadline } from mir/model/call_kinds
@@ -211,7 +211,27 @@ def mir_project_sources_result(native_module: MirModule, name: String): Boolean
 	return false
 end
 
+def mir_typescript_scalar(name: String): Boolean
+	if name == "String" || name == "Integer" || name == "Boolean"
+		return true
+	end
+	return false
+end
+
 def mir_intrinsic_signature_error(native_module: MirModule, signature: MirSignature): String
+	if signature.kind == mir_signature_typescript()
+		if signature.adapter != mir_adapter_none() || signature.name == "" || (signature.result_type != "Void" && !mir_typescript_scalar(signature.result_type))
+			return "invalid TypeScript declaration signature"
+		end
+		mut index := 0
+		while index < signature.parameter_types.size()
+			if !mir_typescript_scalar(signature.parameter_types[index]) || signature.parameter_mutable[index] != 0
+				return "invalid TypeScript declaration parameter"
+			end
+			index += 1
+		end
+		return ""
+	end
 	if signature.kind == mir_signature_interface()
 		# The independent object verifier checks method ownership and ABI.
 		return ""

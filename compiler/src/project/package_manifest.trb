@@ -1,3 +1,4 @@
+import { compiler_string_bytes } from support/compiler_bytes
 import { json_array, json_null, json_number, json_object, json_string } from project/json_kinds
 import { ProjectPackageRequirement, project_config_declared_mode, project_config_trimmed, project_config_valid_package_name } from project/config
 import { PackageJson, package_json_canonical, package_json_digit, package_json_fail, package_json_member, package_json_parse, package_json_quote, package_json_string_field, package_sorted_indices } from project/package_json
@@ -13,6 +14,8 @@ record PackageNativeDependency
 end
 
 record PackageManifest
+	declaration_catalog: String
+	adapter_test_config: String
 	name: String
 	version: String
 	source_dir: String
@@ -248,6 +251,62 @@ def package_native_dependencies(mut document: PackageJson, id: Integer): Array<P
 	return dependencies
 end
 
+def package_adapter_path(mut document: PackageJson, value: String): String
+	clean := path_normalize(value)
+	if package_dependency_blank(value) || string_starts_with(value, "/") || clean == "." || clean == ".." || string_starts_with(clean, "../")
+		package_json_fail(document, "declaration adapter path must stay below the package root")
+	end
+	return clean
+end
+
+def package_adapter_mode(mut document: PackageJson, field: String): Integer
+	id := package_json_member(document, 0, field)
+	if id < 0 || document.nodes[id].kind == json_null()
+		return -1
+	end
+	if document.nodes[id].kind != json_object()
+		package_json_fail(document, field + " must be an object")
+		return -1
+	end
+	document.nodes[id].keys.each do |key|
+		if key != "typescript"
+			package_json_fail(document, field + " is not implemented for " + key)
+		end
+	end
+	return package_json_member(document, id, "typescript")
+end
+
+def package_adapter_test(mut document: PackageJson, id: Integer): String
+	if document.nodes[id].kind != json_object()
+		package_json_fail(document, "adapterTests.typescript must be an object")
+		return ""
+	end
+	document.nodes[id].keys.each do |key|
+		if key != "config" && key != "command"
+			package_json_fail(document, "unknown adapterTests field " + key)
+		end
+	end
+	config := package_adapter_path(document, package_json_string_field(document, id, "config"))
+	command := package_json_member(document, id, "command")
+	if command < 0 || document.nodes[command].kind != json_array() || document.nodes[command].children.size() == 0
+		package_json_fail(document, "adapterTests command requires an executable")
+		return ""
+	end
+	executable := document.nodes[document.nodes[command].children[0]].text
+	package_adapter_path(document, executable)
+	document.nodes[command].children.each do |child|
+		if document.nodes[child].kind != json_string()
+			package_json_fail(document, "adapterTests arguments must be strings")
+		end
+		compiler_string_bytes(document.nodes[child].text).each do |byte|
+			if byte == 0 || byte == 10 || byte == 13
+				package_json_fail(document, "adapterTests arguments must not contain NUL or newlines")
+			end
+		end
+	end
+	return config
+end
+
 def package_manifest_parse(source: String): PackageManifest
 	mut document := package_json_parse(source)
 	root := document.nodes[0]
@@ -255,9 +314,9 @@ def package_manifest_parse(source: String): PackageManifest
 		package_json_fail(document, "package manifest must be an object")
 	end
 	root.keys.each do |key|
-		if key != "formatVersion" && key != "name" && key != "version" && key != "sourceDir" && key != "modes" && key != "packages" && key != "nativeDependencies"
+		if key != "formatVersion" && key != "name" && key != "version" && key != "sourceDir" && key != "modes" && key != "packages" && key != "nativeDependencies" && key != "declarationAdapters" && key != "adapterTests"
 			mut known := false
-			if key == "declarationProviders" || key == "declarationAdapters" || key == "runtimeAdapters" || key == "adapterTests" || key == "nativeTypeProviders" || key == "compilerExtension"
+			if key == "declarationProviders" || key == "runtimeAdapters" || key == "nativeTypeProviders" || key == "compilerExtension"
 				known = true
 			end
 			if !known
@@ -334,9 +393,32 @@ def package_manifest_parse(source: String): PackageManifest
 	if native_id >= 0 && document.nodes[native_id].keys.size() > 0
 		canonical += ",\"nativeDependencies\":" + package_json_canonical(document, native_id)
 	end
+	mut catalog := ""
+	adapter := package_adapter_mode(document, "declarationAdapters")
+	if adapter >= 0
+		if document.nodes[adapter].kind != json_string()
+			package_json_fail(document, "declarationAdapters.typescript must be a path")
+		end
+		catalog = package_adapter_path(document, document.nodes[adapter].text)
+		canonical += ",\"declarationAdapters\":{\"typescript\":" + package_json_quote(document.nodes[adapter].text) + "}"
+	end
+	mut test_config := ""
+	test := package_adapter_mode(document, "adapterTests")
+	if test >= 0
+		if adapter < 0
+			package_json_fail(document, "adapterTests.typescript requires declarationAdapters.typescript")
+		end
+		test_config = package_adapter_test(document, test)
+		canonical += ",\"adapterTests\":{\"typescript\":{\"config\":" + package_json_quote(package_json_string_field(document, test, "config"))
+		command := package_json_member(document, test, "command")
+		if command >= 0
+			canonical += ",\"command\":" + package_json_canonical(document, command)
+		end
+		canonical += "}}"
+	end
 	if package_json_member(document, 0, "compilerExtension") >= 0
 		canonical += ",\"compilerExtension\":null"
 	end
 	canonical += "}"
-	return PackageManifest.new(name: name, version: version, source_dir: source_dir, modes: modes, packages: packages, native_dependencies: native_dependencies, checksum: package_json_checksum(canonical), error: document.error[0])
+	return PackageManifest.new(declaration_catalog: catalog, adapter_test_config: test_config, name: name, version: version, source_dir: source_dir, modes: modes, packages: packages, native_dependencies: native_dependencies, checksum: package_json_checksum(canonical), error: document.error[0])
 end
