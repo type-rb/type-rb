@@ -272,8 +272,8 @@ The tutorial's Go tests dispatch requests in-process. POST creates a pending
 report in a transaction, queues its job and returns 202. GET reads the
 persisted report and returns 200, 404 for a missing row, or 400 for an
 invalid ID. One Native worker changes the report to `ready` and removes
-the job from the queue. Building the listening application still reaches
-the network host's `start` call in `trb/internal/web_server`.
+the job from the queue. The same routes can receive real HTTP requests
+through `Web.serve` in a compiled Go application.
 Ruby and TypeScript output
 stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
