@@ -1,3 +1,4 @@
+import { native_cli_byte } from host
 import { bytes_method_at, bytes_method_concat, bytes_method_from_string, bytes_method_size, bytes_method_to_string } from frontend/types/method_kinds
 import { ReplStore, repl_value, repl_get, repl_integer, repl_boolean, repl_string } from repl/model
 
@@ -25,4 +26,44 @@ def repl_bytes_method(mut store: ReplStore, kind: Integer, receiver: Integer, ar
 		return repl_string(store, bytes.to_s())
 	end
 	return repl_boolean(store, bytes.valid_utf8?())
+end
+
+# Return zero for ASCII and malformed or truncated multibyte sequences.
+def repl_multibyte_width(text: String, offset: Integer, length: Integer, lead: Integer): Integer
+	mut width := 0
+	if lead >= 194 && lead <= 223
+		width = 2
+	elsif lead >= 224 && lead <= 239
+		width = 3
+	elsif lead >= 240 && lead <= 244
+		width = 4
+	end
+	if width == 0 || offset + width > length
+		return 0
+	end
+	second := native_cli_byte(text, offset + 1)
+	if second < 128 || second > 191
+		return 0
+	end
+	if lead == 224 && second < 160
+		return 0
+	end
+	if lead == 237 && second >= 160
+		return 0
+	end
+	if lead == 240 && second < 144
+		return 0
+	end
+	if lead == 244 && second >= 144
+		return 0
+	end
+	mut index := 2
+	while index < width
+		continuation := native_cli_byte(text, offset + index)
+		if continuation < 128 || continuation > 191
+			return 0
+		end
+		index += 1
+	end
+	return width
 end

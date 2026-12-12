@@ -139,6 +139,22 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 	return emitted_value(result, result_type)
 end
 
+# A scanner that has already counted the scalars can reuse that count.
+def string_from_bytes_qbe(counted: Boolean): String
+	mut signature := "function l $trbn_string_from_bytes(l %source, l %length) {"
+	mut count := "\t%points =l call $trbn_utf8_count(l %data, l %length)\n"
+	if counted
+		signature = "function l $trbn_string_from_counted_bytes(l %source, l %length, l %points) {"
+		count = ""
+	end
+	allocate := "\n@start\n\t%size =l add %length, 17\n\t%string =l call $trbn_string_alloc(l %size)\n"
+	store_length := "\t%length_address =l add %string, 8\n\tstorel %length, %length_address\n"
+	copy_bytes := "\t%data =l add %string, 24\n\tcall $memcpy(l %data, l %source, l %length)\n"
+	terminate := "\t%end =l add %data, %length\n\tstoreb 0, %end\n"
+	finish := "\t%points_address =l add %string, 16\n\tstorel %points, %points_address\n\tret %string\n}\n"
+	return signature + allocate + store_length + copy_bytes + terminate + count + finish
+end
+
 # Share the bounded decoder between scalar access and the counting loop.
 # Inlining its control flow avoids a call for every non-ASCII code point; the
 # malformed, overlong, surrogate and truncated-byte rules still have one owner.

@@ -1,5 +1,6 @@
+import { repl_multibyte_width } from repl/bytes
 import { compiler_literal_byte } from frontend/syntax/string_escapes
-import { builder_append, builder_append_bytes, builder_snapshot_bytes, builder_append_codepoint, builder_clear, builder_empty, builder_from_string, builder_length, builder_new } from mir/model/string_builder_contract
+import { builder_append, builder_append_bytes, builder_snapshot_bytes, builder_snapshot_utf8, builder_utf8_width, builder_append_codepoint, builder_clear, builder_empty, builder_from_string, builder_length, builder_new } from mir/model/string_builder_contract
 import { ReplStore, repl_boolean, repl_integer, repl_string, repl_value } from repl/model
 import { native_cli_byte_length, native_cli_byte, native_cli_character } from host
 
@@ -19,10 +20,16 @@ def repl_builder_append(mut store: ReplStore, receiver: Integer, text: Integer)
 	end
 end
 
-def repl_builder_byte_span(mut store: ReplStore, bytes: String, start: Integer, finish: Integer): Integer
+def repl_builder_byte_span(mut store: ReplStore, bytes: String, start: Integer, finish: Integer, points: Integer?): Integer
 	if start < 0 || finish < start || finish > native_cli_byte_length(bytes)
 		store.error[0] = "StringBuilder byte range is out of bounds"
 		return 0
+	end
+	if points != nil
+		if points < 0 || points > finish - start
+			store.error[0] = "StringBuilder byte range is out of bounds"
+			return 0
+		end
 	end
 	# Preserve raw octets until joining, including split UTF-8 fragments.
 	mut index := start
@@ -43,10 +50,28 @@ def repl_builder_call(mut store: ReplStore, kind: Integer, arguments: Array<Inte
 		return created
 	end
 	receiver := arguments[0]
-	if kind == builder_snapshot_bytes()
-		return repl_builder_byte_span(store, store.texts[arguments[0]], store.integers[arguments[1]], store.integers[arguments[2]])
+	if kind == builder_utf8_width()
+		bytes := store.texts[receiver]
+		start := store.integers[arguments[1]]
+		finish := store.integers[arguments[2]]
+		if start < 0 || start >= finish || finish > native_cli_byte_length(bytes)
+			store.error[0] = "StringBuilder byte range is out of bounds"
+			return 0
+		end
+		width := repl_multibyte_width(bytes, start, finish, native_cli_byte(bytes, start))
+		if width == 0
+			return repl_integer(store, 1)
+		end
+		return repl_integer(store, width)
+	elsif kind == builder_snapshot_bytes() || kind == builder_snapshot_utf8()
+		start := store.integers[arguments[1]]
+		finish := store.integers[arguments[2]]
+		if kind == builder_snapshot_utf8()
+			return repl_builder_byte_span(store, store.texts[receiver], start, finish, store.integers[arguments[3]])
+		end
+		return repl_builder_byte_span(store, store.texts[receiver], start, finish, nil)
 	elsif kind == builder_append_bytes()
-		text := repl_builder_byte_span(store, store.texts[arguments[1]], store.integers[arguments[2]], store.integers[arguments[3]])
+		text := repl_builder_byte_span(store, store.texts[arguments[1]], store.integers[arguments[2]], store.integers[arguments[3]], nil)
 		if store.error[0] == ""
 			repl_builder_append(store, receiver, text)
 		end
