@@ -1,6 +1,6 @@
 import { go_module_text } from go_module
 import { emit_go_source } from go_source
-import { cli_absolute, cli_error, cli_find_config, cli_program_path } from main
+import { cli_absolute, cli_error, cli_execute_go, cli_find_config, cli_program_path } from main
 import { check, compiler_file_exists, compiler_read_source, emit_qbe, load_configured_project } from compiler
 import { cli_diagnostic } from diagnostics
 import { resolve } from frontend/checking/program/resolution
