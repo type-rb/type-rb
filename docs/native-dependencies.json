@@ -159,7 +159,7 @@
         "docs/native-dependency-policy.md",
         "tools/package-native-alpha.py",
         ".github/workflows/release-native-alpha.yml",
-        "https://github.com/type-rb/type-rb/releases/download/v0.5.0-alpha.3/build-info.json"
+        "https://github.com/type-rb/type-rb/releases/download/v0.5.0-alpha.4/build-info.json"
       ],
       "next": "Verify the Darwin and Linux Arm64 compiler and QBE hashes against the Main validation archives for each paired release. Additional hosts require separate qualification.",
       "pin": "qbe",
