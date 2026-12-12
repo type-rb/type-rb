@@ -281,8 +281,10 @@ persisted report and returns 200, 404 for a missing row, or 400 for an
 invalid ID. A Go or Native worker changes the report to `ready` and removes
 the job from the queue. The same routes can receive real HTTP requests
 through `Web.serve` in a compiled Go application.
-Ruby and TypeScript output
-stop at the `JOBS_ADAPTER` declaration in `src/config/jobs.trb`. See the
+The report passes project checking for Ruby and TypeScript with Bun.
+These targets can submit SQLite jobs. Building the full report server
+and running its in-process request tests still require additional Web
+and ORM support. See the
 [report API tutorial](tutorials/web-orm-jobs.md) for the runnable paths.
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
