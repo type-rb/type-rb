@@ -1,0 +1,36 @@
+import { Context, Next, Response } from trb/web
+import { LoggerOptions } from trb/web/middleware/logger
+import trb/std/json
+import trb/std/result
+
+module Logger
+end
+
+def _quoted(value: String): String
+	case JSON.stringify(JSON::Value::String(value))
+	when Result::Ok(encoded)
+		return encoded
+	when Result::Err(_error)
+		return "\"\""
+	end
+end
+
+# The host records completion on normal return and during failure unwinding.
+def _observe(action: () -> Integer, prefix: String, stderr: Boolean): Integer
+end
+
+def call(context: Context, next_handler: Next, options: LoggerOptions): Response
+	request := context.request
+	if options.exclude_paths.include?(request.path)
+		return next_handler.call(context)
+	end
+	prefix := "{\"event\":\"http_request\",\"method\":" + _quoted(request.method.to_s()) + ",\"path\":" + _quoted(request.path)
+	mut responses: Array<Response> := []
+	action := fn(): Integer
+		response := next_handler.call(context)
+		responses.push(response)
+		return response.status
+	end
+	_observe(action, prefix, options.stderr)
+	return responses[0]
+end

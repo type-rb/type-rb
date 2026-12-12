@@ -1,3 +1,7 @@
+def standard_source_web_logger(): Integer
+	return 54
+end
+
 def standard_source_unicode(): Integer
 	return 53
 end
@@ -221,6 +225,9 @@ end
 # Root-only exports and file-level service functions are owned loader contracts.
 # These policies never apply to authored declarations with the same spelling.
 def standard_source_root(kind: Integer): String
+	if kind == standard_source_web_logger()
+		return "Logger"
+	end
 	if kind == standard_source_unicode()
 		return "Unicode"
 	end
@@ -314,6 +321,9 @@ def standard_source_root(kind: Integer): String
 end
 
 def standard_source_function(kind: Integer, name: String): Boolean
+	if kind == standard_source_web_logger()
+		return name == "::call"
+	end
 	if kind == standard_source_orm_sql()
 		if name == "::filter_range" || name == "::filter_subquery" || name == "::aggregate_value" || name == "::average_value"
 			return true

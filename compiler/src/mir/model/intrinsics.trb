@@ -1,4 +1,4 @@
-import { mir_adapter_set_sqlite_link } from mir/model/call_kinds
+import { mir_adapter_set_sqlite_link, mir_adapter_web_log_observe } from mir/model/call_kinds
 import { sqlite_kind, sqlite_mutable, sqlite_names, sqlite_parameters, sqlite_result } from mir/model/sqlite_contract
 import { process_kind, process_mutable, process_names, process_parameters, process_result } from mir/model/process_contract
 import { mir_adapter_runtime_deadline } from mir/model/call_kinds
@@ -127,6 +127,9 @@ def mir_call_symbol(signature: MirSignature): String
 		end
 		if signature.adapter == mir_adapter_runtime_recover()
 			return "trbn_runtime_recover_l"
+		end
+		if signature.adapter == mir_adapter_web_log_observe()
+			return "trbn_web_log_observe"
 		end
 		if signature.adapter == mir_adapter_time_clock()
 			return "trbn_time_clock"
@@ -300,6 +303,10 @@ def mir_intrinsic_signature_error(native_module: MirModule, signature: MirSignat
 			if !valid || result == "Void" || result == "Address" || result == "Invalid"
 				return "MIR runtime failure result type is invalid"
 			end
+		elsif signature.adapter == mir_adapter_web_log_observe()
+			name = "trb/internal/web/logger._observe"
+			parameters = [callable_type([], "Integer"), "String", "Boolean"]
+			result = "Integer"
 		elsif signature.adapter == mir_adapter_time_clock()
 			name = "trb/internal/time_host.clock"
 			parameters = ["Array<Integer>"]

@@ -1,3 +1,4 @@
+import { emit_web_log_runtime, web_log_runtime_needed } from backend/qbe/runtime/web_logger
 import { emit_sqlite_transaction_runtime } from backend/qbe/runtime/sqlite_transactions
 import { emit_sqlite_error_runtime, emit_sqlite_write_runtime, sqlite_runtime_needed } from backend/qbe/runtime/sqlite_write
 import { emit_sqlite_query_runtime } from backend/qbe/runtime/sqlite_query
@@ -302,8 +303,14 @@ def emit_qbe(mut state: CompilerState): QbeOutput
 	compiler_runtime := program.compiler_function >= 0
 	runtime_needs := qbe_runtime_needs(state.scalar_mir, compiler_runtime)
 	emit_qbe_runtime_selected(output, compiler_runtime, runtime_needs, mir_deadlines_enabled(state.scalar_mir))
-	if mir_deadlines_enabled(state.scalar_mir)
+	logger := web_log_runtime_needed(state.scalar_mir)
+	if logger || mir_deadlines_enabled(state.scalar_mir)
 		emit_deadline_clock_runtime(output)
+	end
+	if logger
+		emit_web_log_runtime(output)
+	end
+	if mir_deadlines_enabled(state.scalar_mir)
 		emit_deadline_runtime(output)
 	end
 	if compiler_runtime

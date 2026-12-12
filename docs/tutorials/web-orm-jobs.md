@@ -474,8 +474,12 @@ queues `GenerateReportJob`. GET returns the stored record.
 Point a Native-mode worker project containing the same job at the same
 `DATABASE_URL` and `JOBS_DATABASE_URL`. Run
 `trb jobs start --once --queue reports` in that project. The worker
-changes the status to `ready` and removes the completed job. The
-listening server and worker command in this configuration run in Native mode.
+changes the status to `ready` and removes the completed job. The worker runs
+in Native mode. To submit over HTTP from Go mode, keep the original
+`src/main.trb` and Go configuration in the server project and run
+`trb build --compile --outfile ./reports` followed by `./reports`. Use
+the same database settings in both processes. After the worker runs, GET
+the report again from the running Go server to observe `ready`.
 
 ## Switch source backends
 
