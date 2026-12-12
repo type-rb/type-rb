@@ -370,7 +370,7 @@ end
     run('check', hello)
     run('check', hello, '--mode=trb')
     run('check', hello, '--mode', 'go')
-    assert 'Go source output does not support' in run('run', hello, '--mode', 'go', success=False)
+    assert run('run', hello, '--mode', 'go', '--', '--flag with spaces; $literal') == '--flag with spaces; $literal\n'
     assert 'mode must be go, ruby, typescript, or trb' in run('check', hello, '--mode', 'python', success=False)
     run('build', hello)
     assert (root / 'build/hello world.ssa').read_text().lstrip().startswith('data ')
