@@ -105,7 +105,7 @@ end
                         'call $trbn_gc_alloc(', 'call $trbn_string_concat',
                         'call $trbn_integer_to_string(', 'call $trbn_puts_integer(',
                         'call $trbn_hash_new(',
-                        'call $trbn_hash_set(', 'call $trbn_hash_delete(',
+                        'call $trbn_hash_set', 'call $trbn_hash_delete(',
                         'call $trbn_hash_update(', 'call $trbnf')):
                     forced.append('\tcall $trbn_gc_collect(w 0)')
                     hooks += 1
