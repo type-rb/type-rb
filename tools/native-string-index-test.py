@@ -139,6 +139,20 @@ static int64_t reference_count(const unsigned char *data, size_t length) {
     }
     return count;
 }
+/* ASCII cannot be part of a multibyte sequence. Count only the prefix of
+   each byte match with the independent decoder, including malformed input. */
+static void expect_ascii_positions(struct string *value, const unsigned char *part, size_t size) {
+    struct string *pattern = make(part, size);
+    int64_t first = -1, last = -1;
+    for (size_t i = 0; i + size <= (size_t)value->length; ++i) {
+        if (memcmp(value->bytes + i, part, size)) continue;
+        last = reference_count(value->bytes, i);
+        if (first < 0) first = last;
+    }
+    assert(trbn_string_query(value, pattern, 0) == first);
+    assert(trbn_string_query(value, pattern, 1) == last);
+    free(pattern);
+}
 int main(int argc, char **argv) {
     unsigned char ascii[128];
     for (unsigned i = 0; i < 128; ++i) ascii[i] = (unsigned char)i;
@@ -219,6 +233,14 @@ int main(int argc, char **argv) {
     source = make((const unsigned char *)"\xc2\xa2", 2);
     expect_query(source, (const unsigned char *)"\xa2", 1, -1, -1, -1, 0, 0);
     free(source);
+    /* A decoded match can be wider than the complete receiver in bytes.
+       A non-ASCII byte after an ASCII prefix also requires the decoder. */
+    source = make((const unsigned char *)"\xff", 1);
+    expect_query(source, (const unsigned char *)"\xef\xbf\xbd", 3, 0, 0, -1, -1, -1);
+    free(source);
+    source = make((const unsigned char *)"a\xff" "a\xef\xbf\xbd", 6);
+    expect_query(source, (const unsigned char *)"a\xef\xbf\xbd", 4, 0, 2, -1, 0, 0);
+    free(source);
     /* These Strings have no terminator: the first byte beyond the stored length
        is inaccessible, for both the receiver and the pattern. */
     struct guarded value = guard((const unsigned char *)"ab\xf0\x9f\x98\x80" "cd", 8);
@@ -247,9 +269,11 @@ int main(int argc, char **argv) {
     for (unsigned first = 0; first < 256; ++first) {
         needle[0] = first;
         expect_literal_queries(edge.value, needle, 1);
+        if (first < 128) expect_ascii_positions(edge.value, needle, 1);
         for (unsigned second = 0; second < 256; ++second) {
             needle[1] = second;
             expect_literal_queries(edge.value, needle, 2);
+            if (first < 128 && second < 128) expect_ascii_positions(edge.value, needle, 2);
             int64_t expected = first >= 0xc2 && first <= 0xdf &&
                                second >= 0x80 && second <= 0xbf ? 1 : 2;
             assert(trbn_utf8_count(needle, 2) == expected);
@@ -258,6 +282,14 @@ int main(int argc, char **argv) {
     for (size_t start = 0; start < sizeof edge_bytes; ++start)
         expect_literal_queries(edge.value, edge_bytes + start, sizeof edge_bytes - start);
     assert(munmap(edge.region, edge.size) == 0);
+    /* Overlaps, repeated false candidates, and a final partial match at
+       the guard page exercise both search directions. */
+    struct guarded dense = guard((const unsigned char *)"aaaaaaaabaaaabaa", 16);
+    expect_ascii_positions(dense.value, (const unsigned char *)"aaa", 3);
+    expect_ascii_positions(dense.value, (const unsigned char *)"aab", 3);
+    expect_ascii_positions(dense.value, (const unsigned char *)"aba", 3);
+    expect_ascii_positions(dense.value, (const unsigned char *)"ac", 2);
+    assert(munmap(dense.region, dense.size) == 0);
     /* A deterministic byte corpus checks the ASCII path against the decoder,
        including unaligned suffixes, truncated tails and a zero-length span at
        the protected page itself. */
@@ -311,7 +343,8 @@ with tempfile.TemporaryDirectory(prefix='native String index ') as directory:
     assert good.stdout == b'String indexing, Unicode lifetime, allocation-free queries and guarded bounds passed\n', good
     observations.append({'case': 'ascii-cache', 'reads': 256, 'allocations': 0})
     observations.append({'case': 'string-queries', 'modes': 5, 'allocations': 0,
-                         'controls': ['overlap', 'nul', 'invalid-utf8', 'guarded-spans', 'empty', 'oversized']})
+                         'controls': ['overlap', 'nul', 'invalid-utf8', 'guarded-spans', 'empty', 'oversized',
+                                      'ascii-positions', 'dense-candidates', 'replacement-width']})
     observations.append({'case': 'short-byte-search', 'singleByteNeedles': 256,
                          'twoByteNeedles': 65536, 'guardedReceiverBytes': 8, 'startPositions': 9})
     observations.append({'case': 'utf8-count-oracle', 'twoByteInputs': 65536,
