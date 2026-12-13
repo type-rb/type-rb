@@ -3126,7 +3126,9 @@
         "web-middleware-cors-denied-origin",
         "web-middleware-secure-custom",
         "web-middleware-ordered-chain",
-        "web-middleware-short-circuit"
+        "web-middleware-short-circuit",
+        "math-trigonometry-special-values",
+        "math-trigonometry-alias"
       ],
       "pending": [
         "Bare/named aliases, graph conflicts, missing/unused imports and file/project/REPL identity"
@@ -138509,6 +138511,108 @@
         "repl": {
           "code": 0,
           "stdout": "4\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "math-trigonometry-special-values",
+      "title": "Portable sine, cosine and Float power special values",
+      "declarations": "import trb/std/math\n\ndef classify(value: Float): String\n\tif value.nan?()\n\t\treturn \"nan\"\n\tend\n\tif value == 0.0\n\t\tif 1.0 / value < 0.0\n\t\t\treturn \"negative-zero\"\n\t\tend\n\t\treturn \"positive-zero\"\n\tend\n\tif value.infinite?()\n\t\tif value < 0.0\n\t\t\treturn \"negative-infinity\"\n\t\tend\n\t\treturn \"positive-infinity\"\n\tend\n\tif value == 1.0\n\t\treturn \"one\"\n\tend\n\tif value == -8.0\n\t\treturn \"negative-eight\"\n\tend\n\tif value == 0.25\n\t\treturn \"quarter\"\n\tend\n\treturn \"unexpected-finite\"\nend\n\ndef observed(label: String, value: Float): Float\n\tputs(label)\n\treturn value\nend\n\ndef math_controls()\n\tzero := 0.0\n\tnegative_zero := -zero\n\tinfinity := 1.0 / zero\n\tnan := zero / zero\n\tvalues := [zero, negative_zero, infinity, -infinity, nan]\n\tvalues.each do |value|\n\t\tputs(classify(Math.sin(value)))\n\t\tputs(classify(Math.cos(value)))\n\tend\n\tputs((Math.sin(1) - 0.8414709848078965).abs() < 0.00000000000001)\n\tputs((Math.cos(1) - 0.5403023058681398).abs() < 0.00000000000001)\n\tputs((Math.sin(-1) + Math.sin(1)).abs() < 0.00000000000001)\n\tputs((Math.cos(-1) - Math.cos(1)).abs() < 0.00000000000001)\n\tpowers := [\n\t\t[nan, 0.0], [nan, negative_zero], [1.0, nan], [-1.0, infinity], [-1.0, -infinity],\n\t\t[nan, 2.0], [2.0, nan], [-1.0, nan], [-2.0, 0.5],\n\t\t[zero, -3.0], [negative_zero, -3.0], [negative_zero, -2.0],\n\t\t[negative_zero, 3.0], [negative_zero, 2.0], [negative_zero, -infinity], [negative_zero, infinity],\n\t\t[infinity, 2.0], [infinity, -2.0], [-infinity, 3.0], [-infinity, -3.0],\n\t\t[-infinity, 2.0], [-infinity, -2.0], [-infinity, 0.5],\n\t\t[2.0, infinity], [2.0, -infinity], [0.5, infinity], [0.5, -infinity],\n\t\t[-2.0, 3.0], [2.0, -2.0], [10.0, 400.0], [10.0, -400.0],\n\t]\n\tpowers.each do |pair|\n\t\tputs(classify(Math.pow(pair[0], pair[1])))\n\tend\n\tputs(Math.pow(2, 3) == 8.0)\n\tsine := fn(value: Float): Float\n\t\treturn Math.sin(value)\n\tend\n\tcosine := fn(value: Float): Float\n\t\treturn Math.cos(value)\n\tend\n\tpower := fn(base: Float, exponent: Float): Float\n\t\treturn Math.pow(base, exponent)\n\tend\n\tputs(sine(0) == 0.0)\n\tputs(cosine(0) == 1.0)\n\tputs(power(2, 3) == 8.0)\n\tputs(Math.pow(observed(\"base\", 1), observed(\"exponent\", nan)) == 1.0)\n\tputs(Math.sin(observed(\"angle\", 0)) == 0.0)\n\tputs(classify(Math.pow(-infinity, -0.5)))\n\tputs(classify(Math.pow(-infinity, nan)))\n\tputs((Math.pow(2.0, 0.5) - 1.4142135623730951).abs() < 0.00000000000001)\nend\n",
+      "body": "math_controls()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "positive-zero\none\nnegative-zero\none\nnan\nnan\nnan\nnan\nnan\nnan\ntrue\ntrue\ntrue\ntrue\none\none\none\none\none\nnan\nnan\nnan\nnan\npositive-infinity\nnegative-infinity\npositive-infinity\nnegative-zero\npositive-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-zero\nnegative-infinity\nnegative-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-infinity\npositive-zero\npositive-zero\npositive-infinity\nnegative-eight\nquarter\npositive-infinity\npositive-zero\ntrue\ntrue\ntrue\ntrue\nbase\nexponent\ntrue\nangle\ntrue\npositive-zero\nnan\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "positive-zero\none\nnegative-zero\none\nnan\nnan\nnan\nnan\nnan\nnan\ntrue\ntrue\ntrue\ntrue\none\none\none\none\none\nnan\nnan\nnan\nnan\npositive-infinity\nnegative-infinity\npositive-infinity\nnegative-zero\npositive-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-zero\nnegative-infinity\nnegative-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-infinity\npositive-zero\npositive-zero\npositive-infinity\nnegative-eight\nquarter\npositive-infinity\npositive-zero\ntrue\ntrue\ntrue\ntrue\nbase\nexponent\ntrue\nangle\ntrue\npositive-zero\nnan\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "positive-zero\none\nnegative-zero\none\nnan\nnan\nnan\nnan\nnan\nnan\ntrue\ntrue\ntrue\ntrue\none\none\none\none\none\nnan\nnan\nnan\nnan\npositive-infinity\nnegative-infinity\npositive-infinity\nnegative-zero\npositive-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-zero\nnegative-infinity\nnegative-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-infinity\npositive-zero\npositive-zero\npositive-infinity\nnegative-eight\nquarter\npositive-infinity\npositive-zero\ntrue\ntrue\ntrue\ntrue\nbase\nexponent\ntrue\nangle\ntrue\npositive-zero\nnan\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "positive-zero\none\nnegative-zero\none\nnan\nnan\nnan\nnan\nnan\nnan\ntrue\ntrue\ntrue\ntrue\none\none\none\none\none\nnan\nnan\nnan\nnan\npositive-infinity\nnegative-infinity\npositive-infinity\nnegative-zero\npositive-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-zero\nnegative-infinity\nnegative-zero\npositive-infinity\npositive-zero\npositive-infinity\npositive-infinity\npositive-zero\npositive-zero\npositive-infinity\nnegative-eight\nquarter\npositive-infinity\npositive-zero\ntrue\ntrue\ntrue\ntrue\nbase\nexponent\ntrue\nangle\ntrue\npositive-zero\nnan\ntrue\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "math-trigonometry-alias",
+      "title": "Math aliases preserve argument evaluation order",
+      "declarations": "import trb/std/math as Numeric\ndef observed(label: String, value: Float): Float\nputs(label)\nreturn value\nend\n\ndef portable_edges()\n    zero := 0.0\n    infinity := 1.0 / zero\n    nan := zero / zero\n    puts(Numeric.sin(0) == zero)\n    puts(Numeric.pow(1, nan) == 1.0)\n    puts(Numeric.pow(nan, 0) == 1.0)\n    puts(Numeric.pow(-1, infinity) == 1.0)\n    puts(Numeric.pow(-infinity, 0.5) == infinity)\n    puts(1.0 / Numeric.pow(-zero, 3) < zero)\n    invalid := Numeric.pow(-2, 0.5)\n    puts(invalid != invalid)\n    sine := Numeric.sin(infinity)\n    puts(sine != sine)\n    root := Numeric.sqrt(-1.0)\n    puts(root != root)\nend\n",
+      "body": "puts(Numeric.pow(observed(\"base\", -2), observed(\"exponent\", 3)) == -8.0)\nputs(Numeric.cos(observed(\"value\", 0)) == 1.0)\nportable_edges()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "base\nexponent\ntrue\nvalue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "base\nexponent\ntrue\nvalue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "base\nexponent\ntrue\nvalue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "base\nexponent\ntrue\nvalue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
           "stderr": ""
         }
       }

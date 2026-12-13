@@ -492,6 +492,9 @@ def repl_complete(session: ReplSession): ReplCandidates
 	repl_candidate(candidates, "Math", "Math", "standard module", repl_style_plain())
 	repl_candidate(candidates, "Process", "Process", "standard module", repl_style_plain())
 	repl_candidate(candidates, "Math.sqrt", "Math.sqrt(", "Math.sqrt(value: Float): Float", repl_style_callable())
+	repl_candidate(candidates, "Math.sin", "Math.sin(", "Math.sin(value: Float): Float", repl_style_callable())
+	repl_candidate(candidates, "Math.cos", "Math.cos(", "Math.cos(value: Float): Float", repl_style_callable())
+	repl_candidate(candidates, "Math.pow", "Math.pow(", "Math.pow(base: Float, exponent: Float): Float", repl_style_callable())
 	repl_candidate(candidates, "Process.argv", "Process.argv()", "Process.argv(): Array<String>", repl_style_callable())
 	keywords := ["true", "false", "mut", "def", "record", "if", "else", "while", "return", "end", "import"]
 	mut keyword := 0

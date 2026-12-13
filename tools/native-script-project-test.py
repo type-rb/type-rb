@@ -16,12 +16,12 @@ reference = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 
 corpus = json.loads(Path(__file__).with_name("native-language-cases.json").read_text())
 by_id = {case["id"]: case for case in corpus["cases"]}
-string_cases = [by_id[name] for name in (
+corpus_cases = [by_id[name] for name in (
     "string-trimming-unicode-white-space", "string-trimming-non-white-space",
     "string-trimming-interior-and-nul", "string-trimming-invalid-bytes",
     "string-query-unicode", "string-query-boundaries", "string-transform-replace-literal",
     "string-slice-success", "string-slice-range-values", "string-slice-transfer",
-    "range-iteration", "range-max-endpoint", "builtin-number-i",
+    "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
 
 
@@ -281,7 +281,7 @@ end
             for compiler in [native] + ([reference] if reference else []):
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
         # Exercise the same inputs and expected output as the Native language corpus.
-        for case in string_cases:
+        for case in corpus_cases:
             main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
             run([native, "build"], project)
             expected = case["native"]["execute"]["stdout"]

@@ -705,9 +705,30 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 			if environment.flow[repl_flow_kind_slot()] != repl_flow_normal()
 				return repl_reference(environment.flow[repl_flow_value_slot()])
 			end
-			position[0] += 1
 			value := repl_coerce(store, argument.value, "Float")
-			return repl_reference(repl_float(store, Math.sqrt(store.floats[value])))
+			skip_newlines(state, position)
+			if member == "pow"
+				position[0] += 1
+				skip_newlines(state, position)
+				exponent := repl_expression(state, position, store, environment, 1, "Float")
+				if environment.flow[repl_flow_kind_slot()] != repl_flow_normal()
+					return repl_reference(environment.flow[repl_flow_value_slot()])
+				end
+				power := repl_coerce(store, exponent.value, "Float")
+				skip_newlines(state, position)
+				position[0] += 1
+				return repl_reference(repl_float(store, Math.pow(store.floats[value], store.floats[power])))
+			end
+			position[0] += 1
+			if member == "sin"
+				return repl_reference(repl_float(store, Math.sin(store.floats[value])))
+			elsif member == "cos"
+				return repl_reference(repl_float(store, Math.cos(store.floats[value])))
+			elsif member == "sqrt"
+				return repl_reference(repl_float(store, Math.sqrt(store.floats[value])))
+			end
+			store.error[0] = "unsupported checked Math member"
+			return repl_reference(0)
 		end
 		if standard_package_import(state, state.module_graph.active_module[0], text) == -2
 			position[0] += 1

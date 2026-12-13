@@ -1,3 +1,4 @@
+import { math_member, math_parameters } from mir/model/math_contract
 import { mir_adapter_set_sqlite_link, mir_adapter_web_log_observe, mir_signature_typescript } from mir/model/call_kinds
 import { sqlite_kind, sqlite_mutable, sqlite_names, sqlite_parameters, sqlite_result } from mir/model/sqlite_contract
 import { process_kind, process_mutable, process_names, process_parameters, process_result } from mir/model/process_contract
@@ -14,7 +15,7 @@ import { mir_adapter_gzip, mir_adapter_set_compression_link, mir_adapter_set_cry
 import { builder_kind, builder_mutates, builder_names, builder_parameters, builder_result, builder_signature_name } from mir/model/string_builder_contract
 import { network_adapter_start, network_names, network_parameters, network_result } from mir/model/network_contract
 import { callable_type } from frontend/types/callable_types
-import { mir_adapter_collect_package_files, mir_adapter_collect_project_sources, mir_adapter_collect_test_paths, mir_adapter_entropy, mir_adapter_eputs, mir_adapter_file_exists, mir_adapter_host, mir_adapter_literal_byte, mir_adapter_none, mir_adapter_reset_temporary_storage, mir_adapter_runtime_fail, mir_adapter_runtime_recover, mir_adapter_set_network_link, mir_adapter_source_is_utf8, mir_adapter_source_slice, mir_adapter_sqrt, mir_adapter_string_bytes, mir_adapter_time_clock, mir_adapter_time_zone_data, mir_adapter_time_zone_environment, mir_signature_compiler_runtime, mir_signature_host, mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
+import { mir_adapter_collect_package_files, mir_adapter_collect_project_sources, mir_adapter_collect_test_paths, mir_adapter_entropy, mir_adapter_eputs, mir_adapter_file_exists, mir_adapter_host, mir_adapter_literal_byte, mir_adapter_none, mir_adapter_reset_temporary_storage, mir_adapter_runtime_fail, mir_adapter_runtime_recover, mir_adapter_set_network_link, mir_adapter_source_is_utf8, mir_adapter_source_slice, mir_adapter_string_bytes, mir_adapter_time_clock, mir_adapter_time_zone_data, mir_adapter_time_zone_environment, mir_signature_compiler_runtime, mir_signature_host, mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
 import { ascii_code, integer_string } from support/literals
 import { MirModule, MirSignature, mir_type_id } from mir/model/module
 import { mir_semantic_type_name, mir_semantic_value_type } from mir/model/types
@@ -140,7 +141,7 @@ def mir_call_symbol(signature: MirSignature): String
 		if signature.adapter == mir_adapter_time_zone_environment()
 			return "trbn_time_zone_environment"
 		end
-		return "sqrt"
+		return math_member(signature.adapter)
 	end
 	if signature.kind == mir_signature_ordinary() || signature.kind == mir_signature_interface()
 		return "trbnf" + integer_string(signature.id)
@@ -250,9 +251,9 @@ def mir_intrinsic_signature_error(native_module: MirModule, signature: MirSignat
 			name = "trb/internal/sqlite." + sqlite_names()[sqlite]
 			parameters = sqlite_parameters(sqlite)
 			result = sqlite_result(sqlite)
-		elsif signature.adapter == mir_adapter_sqrt()
-			name = "trb/std/math.sqrt"
-			parameters = ["Float"]
+		elsif math_member(signature.adapter) != ""
+			name = "trb/std/math." + math_member(signature.adapter)
+			parameters = math_parameters(signature.adapter)
 			result = "Float"
 		elsif signature.adapter == test_adapter_finish()
 			name = "trb/internal/test.finish"

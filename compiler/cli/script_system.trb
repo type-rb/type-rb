@@ -1,3 +1,4 @@
+import { math_member } from mir/model/math_contract
 import { script_zone_env, script_zone_file, script_byte_width } from script_zone
 import { mir_adapter_time_zone_data, mir_adapter_time_zone_environment } from mir/model/call_kinds
 import { builder_utf8_width } from mir/model/string_builder_contract
@@ -92,9 +93,28 @@ def script_entropy_pair(m: MirModule, op: MirInstruction, convert: MirInstructio
 	return source_operand(convert.result) + " = entropy(" + source_operands(m, call.argument_start, 1)[0] + ")"
 end
 
+# Keep each argument in its evaluated slot. Ruby raises on some domain errors
+# and can return Complex. ECMAScript differs for unit bases and nonfinite powers.
+def script_math_call(member: String, call: String, ruby: Boolean): String
+	if !ruby
+		if member == "pow"
+			return "((x: number, y: number) => x === 1 || y === 0 || (x === -1 && Math.abs(y) === Infinity) ? 1 : Math.pow(x, y))" + call
+		end
+		return "Math." + member + call
+	end
+	if member == "pow"
+		return "->(x, y) { if y.zero? || x == 1.0 || (x == -1.0 && y.infinite?); 1.0; elsif x.nan? || y.nan?; Float::NAN; elsif x.infinite? == -1; (-0.0) ** (-y); elsif x < 0 && y.finite? && y % 1 != 0; Float::NAN; else; x ** y; end }.call" + call
+	elsif member == "sqrt"
+		return "->(x) { x < 0 ? Float::NAN : Math.sqrt(x) }.call" + call
+	end
+	return "->(x) { x.finite? ? Math." + member + "(x) : Float::NAN }.call" + call
+end
+
 def script_system_call(adapter: Integer, args: Array<String>, ruby: Boolean, mut helpers: Array<String>): String
 	call := "(" + args.join(", ") + ")"
-	if process_kind(adapter) == 1
+	if math_member(adapter) != ""
+		return script_math_call(math_member(adapter), call, ruby)
+	elsif process_kind(adapter) == 1
 		script_string_helper(helpers, script_environment(ruby))
 		return "lookup_environment" + call
 	elsif adapter == mir_adapter_time_clock()
