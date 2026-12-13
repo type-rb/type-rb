@@ -2,6 +2,20 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.5 - 2026-12-13
+
+- Native applications and generated Go now support scoped SQLite associations
+  and Web request logging. Generated Go can serve the report API over HTTP
+  and run its SQLite worker, including job inspection, retries and recovery.
+- Generated Ruby and Bun applications and tests can submit immediate and
+  scheduled SQLite jobs. Ruby needs the sqlite3 gem. TypeScript projects
+  that import Jobs or ORM need Bun.
+- TypeScript projects can install package-declared npm dependencies and
+  declaration catalogs. Native checks and emits typed imports for supported
+  scalar functions.
+- Native and Go output support the portable Unicode package. Native also
+  reduces copying in array and JSON operations and improves integer sorting.
+
 ## 0.5.0-alpha.4 - 2026-12-11
 
 - Native JSON decoding uses fewer allocations for strings, integers, booleans and

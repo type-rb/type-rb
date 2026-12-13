@@ -387,7 +387,7 @@ def native_cli_main(): Integer
 	if command == "help"
 		return cli_usage()
 	end
-	version := "0.5.0-alpha.4"
+	version := "0.5.0-alpha.5"
 	if command == "version"
 		puts(cli_name() + " " + version + " (development; default mode: trb)")
 		return 0
