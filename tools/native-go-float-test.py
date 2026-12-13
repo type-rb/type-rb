@@ -35,6 +35,10 @@ def application(root):
                  "float-contraction", "math-sqrt-edges", "array-mutation-mir"):
         main.write_bytes((fixtures / (name + ".trb")).read_bytes())
         assert run(root, native, "run") == (fixtures / (name + ".out")).read_text(), name
+    cases = json.loads(Path(__file__).with_name("native-language-cases.json").read_text())["cases"]
+    case = next(item for item in cases if item["id"] == "math-trigonometry-alias")
+    main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
+    assert run(root, native, "run") == case["native"]["execute"]["stdout"]
     main.write_text('''def show(value: Float?)
  puts(value)
 end

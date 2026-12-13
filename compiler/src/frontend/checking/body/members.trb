@@ -1,3 +1,5 @@
+import { math_adapter } from mir/model/math_contract
+import { mir_adapter_none } from mir/model/call_kinds
 import { mir_checked_call } from mir/lowering/calls
 import { check_orm_query, orm_literal_column_method } from frontend/checking/body/orm_queries
 import { concurrent_mutation, concurrent_value } from frontend/checking/body/concurrency
@@ -133,13 +135,15 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 	if token_is(state, position[0], "(")
 		# Checked dispatch owns receiver admission and diagnostics. Concrete
 		# bodies still require independently verified MIR before emission.
-		if value.category >= checked_category_math()
-			if member != "sqrt"
+		if value.category == checked_category_math()
+			if math_adapter(member) == mir_adapter_none()
 				value = type_diagnostic(
 					state,
 					load_integer(state.source_tokens.token_lines, position[0]),
 					"unsupported standard package member",
 				)
+			else
+				return check_call(state, position, locals, value.category, member, -1, -1, false)
 			end
 		else
 			if value.category == checked_category_record()

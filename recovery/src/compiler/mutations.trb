@@ -425,5 +425,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/analysis/array_copy_groups", "!= 2", "!= 3"],
 		["frontend/resolution/logger_intrinsics", "\"_observe\"", "\"_observe~\""],
 		["backend/qbe/runtime/web_logger", "\\\"info\\\"", "\\\"info~\\\""],
+		["mir/model/math_contract", "\"base\"", "\"base~\""],
 	]
 end
