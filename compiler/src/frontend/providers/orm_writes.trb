@@ -108,7 +108,7 @@ def orm_write_source(table: OrmTable, connection: String, projection: String, ke
 	table_argument := web_dispatch_quote("\"" + table.name + "\"")
 	returning := web_dispatch_quote(projection) + ", " + integer_string(table.columns.size())
 	declarations += "def orm_insert(scope: Integer, " + insert.parameters + "): " + result + "\n" + insert.setup
-	declarations += "raw := OrmSql.insert_row(" + connection + ", " + table_argument + ", columns, values, " + returning + ", scope) catch |error|\nreturn " + result + "::Err(error)\nend\n"
+	declarations += "raw := OrmSql.insert_row(" + connection + ", " + table_argument + ", columns, values, " + web_dispatch_quote("\"" + key + "\"") + ", " + returning + ", scope) catch |error|\nreturn " + result + "::Err(error)\nend\n"
 	declarations += orm_written_model("database insert failed", "scope")
 	create_method := "def self.create(" + insert.named + "): " + result + "\nreturn orm_insert(0, " + insert.forwarding + ")\nend\n"
 

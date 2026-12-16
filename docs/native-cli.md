@@ -415,6 +415,34 @@ A discovered configuration selects the project. `--config PATH` explicitly
 selects one. `--mode` may select a standalone mode; it cannot override a
 configured build. `repl --mode trb` can explicitly select a REPL mode.
 
+### MySQL models in generated Go
+
+The [reports project](../tools/fixtures/mysql-reports/trbconfig.jsonc) uses
+a committed MySQL schema lock. Set `mode` to `go`, select `mysql` in both
+`db.adapter` and `packageOptions["trb/orm"].adapter`, and specify
+`database` as `{ "environment": "DATABASE_URL" }`. Use `trbg db lock --from-db`
+to refresh the lock against the intended schema. The default path is
+`db/schema.lock.json`. Set the ORM `schemaLock` if the lock is elsewhere.
+
+`trb check` and `trb build` use the lock without a database or credentials.
+The generated module pins the Go MySQL driver and its checksums. Download
+those dependencies once before compiling offline. The compiled program,
+`trb run` and `trb test` read the environment variable when opening a session.
+Supply a `mysql://` URL or a Go MySQL driver DSN. Supported options are
+`timeout`, `readTimeout`, `writeTimeout`, `charset` (`utf8mb4` or `utf8`),
+`parseTime`, `tls` and `allowPublicKeyRetrieval`. The last two accept `true`
+or `false`. The portable public-key option is removed before connecting.
+The ORM decodes temporal fields itself. Unsupported options produce
+`DbErrorKind::Connection` without printing the source.
+
+The reports example covers a single generated integer key, bound text values,
+`find`, `count`, `create`, `update`, `delete` and transaction rollback.
+Writes reload the row on the same session. A connection failure during
+commit can leave the outcome unknown. Check the stored state before deciding
+whether to retry. The driver does not replay the operation. MySQL currently
+requires Go output. Native executable linking and the other output modes
+remain unsupported.
+
 ### SQLite models
 
 Native projects can declare a class derived from the official `Model` and

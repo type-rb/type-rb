@@ -1,0 +1,25 @@
+{
+  "name": "reports",
+  "mode": "go",
+  "sourceDir": "src",
+  "outDir": "out",
+  "go": {
+    "module": "example.com/reports"
+  },
+  "packageOptions": {
+    "trb/orm": {
+      "adapter": "mysql",
+      "database": {
+        "environment": "DATABASE_URL"
+      }
+    }
+  },
+  "db": {
+    "adapter": "mysql",
+    "database": {
+      "environment": "DATABASE_URL"
+    },
+    "schema": "db/schema.sql",
+    "lock": "db/schema.lock.json"
+  }
+}

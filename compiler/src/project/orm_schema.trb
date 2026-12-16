@@ -97,7 +97,18 @@ def orm_check_keys(mut document: PackageJson, tables: Integer, table: Integer, f
 	end
 end
 
-def orm_sqlite_schema(source: String): OrmSchema
+def orm_invalid_mysql_name(name: String): Boolean
+	mut i := 0
+	while i < name.size()
+		if name[i] == "\"" || name[i] == "`"
+			return true
+		end
+		i += 1
+	end
+	return false
+end
+
+def orm_schema(source: String, mysql: Boolean): OrmSchema
 	mut document := package_json_parse(source)
 	mut tables: Array<OrmTable> := []
 	package_lock_fields(document, 0, ["formatVersion", "adapter", "tables"])
@@ -105,7 +116,10 @@ def orm_sqlite_schema(source: String): OrmSchema
 	if version < 0 || document.nodes[version].kind != json_number() || document.nodes[version].text != "1"
 		package_json_fail(document, "unsupported schema lock formatVersion")
 	end
-	if package_json_string_field(document, 0, "adapter") != "sqlite"
+	adapter := package_json_string_field(document, 0, "adapter")
+	if mysql && adapter != "mysql"
+		package_json_fail(document, "expected MySQL schema lock")
+	elsif !mysql && adapter != "sqlite"
 		package_json_fail(document, "expected SQLite schema lock")
 	end
 	root := package_json_member(document, 0, "tables")
@@ -119,11 +133,15 @@ def orm_sqlite_schema(source: String): OrmSchema
 			package_lock_fields(document, entry, ["columns", "foreignKeys", "uniqueConstraints"])
 			fields := package_json_member(document, entry, "columns")
 			mut columns: Array<OrmColumn> := []
-			if project_config_blank(name) || fields < 0 || document.nodes[fields].kind != json_object() || document.nodes[fields].keys.size() == 0
+			if (mysql && orm_invalid_mysql_name(name)) || project_config_blank(name) || fields < 0 || document.nodes[fields].kind != json_object() || document.nodes[fields].keys.size() == 0
 				package_json_fail(document, "schema lock table must have a name and columns")
 			else
 				package_sorted_indices(document.nodes[fields].keys).each do |position|
-					columns.push(orm_column(document, document.nodes[fields].keys[position], document.nodes[fields].children[position]))
+					column := document.nodes[fields].keys[position]
+					if mysql && orm_invalid_mysql_name(column)
+						package_json_fail(document, "invalid MySQL column identifier")
+					end
+					columns.push(orm_column(document, column, document.nodes[fields].children[position]))
 				end
 				orm_check_keys(document, root, entry, "foreignKeys")
 				orm_check_keys(document, root, entry, "uniqueConstraints")

@@ -355,6 +355,9 @@ jobs:
         run: python3 tools/native-worker-lifecycle-test.py --native bin/trbn --go --report "$RUNNER_TEMP/jobs-go-lifecycle.json"
       - name: Verify offline SQLite model builds and runtime CRUD
         run: python3 tools/native-orm-schema-test.py --native bin/trbn
+      - name: Verify offline MySQL models in generated Go
+        if: matrix.platform == 'linux-arm64'
+        run: python3 tools/native-mysql-orm-test.py --native bin/trbn
       - name: Verify Go report submission and both Go and Native workers
         run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Retain SQLite Jobs lifecycle and archive observations

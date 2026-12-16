@@ -1,6 +1,6 @@
 import { cli_declaration_catalogs, cli_declaration_check } from declaration_adapters
 import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_changes } from script_publish
-import { go_module_text, go_sqlite_checksums } from go_module
+import { go_checksums, go_module_text } from go_module
 import { cli_script_command } from script_command
 import { cli_go_project, go_stage_checksums } from go_project
 import { emit_go_source, GoSourceBundle } from go_source
@@ -662,8 +662,8 @@ def cli_publish_go_sources(directory: String, module_text: String, contents: GoS
 	end
 	mut artifacts := [ScriptArtifact.new(path: "trb/go.mod", text: module_text), ScriptArtifact.new(path: "trb/main.go", text: contents.source)]
 	mut error := ""
-	if contents.sqlite
-		error = go_stage_checksums(directory, "trb/go.sum", artifacts)
+	if contents.sqlite || contents.mysql
+		error = go_stage_checksums(directory, "trb/go.sum", go_checksums(contents.sqlite, contents.mysql), artifacts)
 	end
 	if error == ""
 		error = script_stage_changes(directory, artifacts, [])
@@ -685,7 +685,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 	if !has_diagnostic(state)
 		check(state)
 	end
-	mut contents := GoSourceBundle.new(source: "", sqlite: false)
+	mut contents := GoSourceBundle.new(source: "", sqlite: false, mysql: false)
 	if !has_diagnostic(state)
 		contents = emit_go_source(state, options.debug[0] == 1, false)
 	end
@@ -693,7 +693,7 @@ def cli_go_command(source: String, command: String, options: CliOptions, output_
 		native_cli_write(cli_diagnostic(state, source, 0) + "\n", 2)
 		return 1
 	end
-	module_text := go_module_text(go_module, go_version, contents.sqlite)
+	module_text := go_module_text(go_module, go_version, contents.sqlite, contents.mysql)
 	if command == "build" && options.compile[0] == 0
 		if options.output[0] != ""
 			return cli_error("--outfile requires --compile")
@@ -726,7 +726,7 @@ def cli_execute_go(contents: GoSourceBundle, module_text: String, output: String
 	end
 	module_path := path_join(workspace, "go.mod")
 	code_path := path_join(workspace, "main.go")
-	if native_cli_save(module_path, module_text, 0) != 0 || native_cli_save(code_path, contents.source, 0) != 0 || (contents.sqlite && native_cli_save(path_join(workspace, "go.sum"), go_sqlite_checksums(), 0) != 0)
+	if native_cli_save(module_path, module_text, 0) != 0 || native_cli_save(code_path, contents.source, 0) != 0 || ((contents.sqlite || contents.mysql) && native_cli_save(path_join(workspace, "go.sum"), go_checksums(contents.sqlite, contents.mysql), 0) != 0)
 		cli_package_remove_tree(workspace)
 		return cli_error("cannot write the temporary Go module")
 	end
@@ -743,7 +743,7 @@ def cli_execute_go(contents: GoSourceBundle, module_text: String, output: String
 		end
 	end
 	mut build := [go, "-C", workspace, "build"]
-	if contents.sqlite
+	if contents.sqlite || contents.mysql
 		build.push("-mod=readonly")
 	end
 	if debug

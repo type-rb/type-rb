@@ -2,7 +2,8 @@ import { go_public_identifier } from go_names
 import { math_member } from mir/model/math_contract
 import { go_worker_call } from go_worker
 import { go_system_call } from go_system
-import { sqlite_kind } from mir/model/sqlite_contract
+import { go_mysql_call } from go_mysql
+import { database_kind } from mir/model/sqlite_contract
 import { process_kind } from mir/model/process_contract
 import { go_sqlite_call } from go_sqlite
 import { go_builder_call } from go_builder
@@ -144,10 +145,15 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			arguments := source_operands(native_module, call.argument_start + 1, call.argument_count - 1)
 			expression = values[0] + ".method" + integer_string(sig.id) + "(" + arguments.join(", ") + ")"
 		elsif sig.kind == mir_signature_standard()
-			sqlite := sqlite_kind(sig.adapter)
+			sqlite := database_kind(sig.adapter)
 			system := go_system_call(sig.adapter, values, support)
 			if system != ""
 				expression = system
+			elsif sqlite == 7
+				dest := source_operand(instruction.result)
+				return dest + " = " + go_mysql_call(sqlite, values, support) + "\nif " + dest + " > 0 { defer typeRBMySQLAbandon(" + dest + ") }"
+			elsif sqlite == 6
+				expression = go_mysql_call(sqlite, values, support)
 			elsif sqlite == 3 || sqlite == 4
 				expression = go_worker_call(sqlite, values, support)
 			elsif sqlite == 5
@@ -392,6 +398,7 @@ end
 record GoSourceBundle
 	source: String
 	sqlite: Boolean
+	mysql: Boolean
 end
 
 def emit_go_source(mut state: CompilerState, debug: Boolean, compiled_tests: Boolean): GoSourceBundle
@@ -403,7 +410,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	error := mir_program_error(native_module)
 	if error != ""
 		diagnostic(state, "TRBN4004", 1, error)
-		return GoSourceBundle.new(source: "", sqlite: false)
+		return GoSourceBundle.new(source: "", sqlite: false, mysql: false)
 	end
 	mut entry := -1
 	if native_module.program.size() > 0
@@ -411,7 +418,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	end
 	if !library && (entry < 0 || mir_function_index(native_module, entry) < 0)
 		diagnostic(state, "TRBN4004", 1, "Go source output requires a main function")
-		return GoSourceBundle.new(source: "", sqlite: false)
+		return GoSourceBundle.new(source: "", sqlite: false, mysql: false)
 	end
 	mut support := GoSourceSupport.new(imports: ["fmt"], helpers: [], record_names: go_export_records(state, authored))
 	mut output: Array<String> := []
@@ -451,7 +458,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	if native_module.globals.size() > 0
 		output.push(go_source_globals(state, layouts, library && entry < 0))
 		if has_diagnostic(state)
-			return GoSourceBundle.new(source: "", sqlite: false)
+			return GoSourceBundle.new(source: "", sqlite: false, mysql: false)
 		end
 	end
 	output.push(go_data_runtime(native_module))
@@ -526,5 +533,5 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 		header.push("import " + import_name + "\"" + path + "\"")
 	end
 	source := header.join("\n") + "\n" + support.helpers.join("\n") + "\n" + output.join("\n") + "\n"
-	return GoSourceBundle.new(source: source, sqlite: support.imports.include?("modernc.org/sqlite/lib"))
+	return GoSourceBundle.new(source: source, sqlite: support.imports.include?("modernc.org/sqlite/lib"), mysql: support.imports.include?("github.com/go-sql-driver/mysql"))
 end
