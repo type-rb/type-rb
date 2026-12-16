@@ -15,6 +15,7 @@ import { load_integer, load_string, sparse_integer_at } from support/storage
 import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
 
 record OrmAssociationModel
+	base: String
 	object_id: Integer
 	table: OrmTable
 	lease: String
@@ -27,7 +28,7 @@ record OrmAssociationOptions
 end
 
 record OrmAssociation
-	lease: String
+	singular: Boolean
 	owner: Integer
 	target: Integer
 	origin: Integer
@@ -37,7 +38,7 @@ record OrmAssociation
 end
 
 def orm_association_error(mut state: CompilerState, token: Integer, message: String)
-	diagnostic_at(state, "TRBN4003", token, "trb/orm has_many: " + message)
+	diagnostic_at(state, "TRBN4003", token, "trb/orm association: " + message)
 end
 
 def orm_option_identifier(value: String): Boolean
@@ -191,14 +192,27 @@ def orm_association_scope(mut state: CompilerState, mut cursor: Array<Integer>, 
 	return query
 end
 
-def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, default_foreign: String, directive: ObjectDirective, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+def orm_referenced_table(singular: Boolean, source: OrmTable, target: OrmTable): OrmTable
+	if singular
+		return target
+	end
+	return source
+end
+
+def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, directive: ObjectDirective, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
 	owner := model.object_id
 	row := state.nominal.objects[owner]
 	origin := directive.origin
 	spelling := load_string(state.source_tokens.token_texts, origin)
 	function := find_visible_function(state, row.source_id, spelling)
-	if function < 0 || load_string(state.declarations.function_names, function) != "has_many" || sparse_integer_at(state.standard_modules, load_integer(state.declarations.function_modules, function)) != official_source_kind("trb/orm")
-		orm_association_error(state, origin, "expected an imported has_many declaration")
+	if function < 0 || sparse_integer_at(state.standard_modules, load_integer(state.declarations.function_modules, function)) != official_source_kind("trb/orm")
+		orm_association_error(state, origin, "expected an imported has_many or belongs_to declaration")
+		return
+	end
+	kind := load_string(state.declarations.function_names, function)
+	singular := kind == "belongs_to"
+	if !singular && kind != "has_many"
+		orm_association_error(state, origin, "unsupported association " + kind)
 		return
 	end
 	mut cursor := [origin + 1]
@@ -230,37 +244,63 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	end
 	source_table := model.table
 	target_table := models[slot].table
-	mut primary := ""
-	mut primary_count := 0
-	source_table.columns.each do |column|
-		if column.primary_key
-			primary = column.name
-			primary_count += 1
-		end
-	end
-	if primary_count != 1
-		orm_association_error(state, origin, row.name + " requires one primary key")
-		return
-	end
-	mut foreign := default_foreign
+	# The referenced key is on the owner for has_many and on the target for belongs_to.
+	parent := orm_referenced_table(singular, source_table, target_table)
+	child := orm_referenced_table(!singular, source_table, target_table)
 	mut name := target_table.name
+	if singular
+		name = models[slot].base
+	end
 	if options.name != ""
 		name = options.name
 	end
-	if options.references != ""
-		primary = options.references
+	mut foreign := model.base + "_id"
+	if singular
+		foreign = name + "_id"
 	end
 	if options.foreign_key != ""
 		foreign = options.foreign_key
 	end
-	key := foreign + "->" + source_table.name + "." + primary
-	if !web_route_has(target_table.foreign_keys, key)
-		orm_association_error(state, origin, "missing schema foreign key " + target_table.name + "." + key)
+	mut primary := options.references
+	if primary == ""
+		mut count := 0
+		parent.columns.each do |column|
+			if column.primary_key
+				primary = column.name
+				count += 1
+			end
+		end
+		if count != 1
+			orm_association_error(state, origin, parent.name + " requires one primary key")
+			return
+		end
+	end
+	key := foreign + "->" + parent.name + "." + primary
+	if !web_route_has(child.foreign_keys, key)
+		orm_association_error(state, origin, "missing schema foreign key " + child.name + "." + key)
+		return
+	end
+	mut nullable := false
+	mut key_type := ""
+	child.columns.each do |column|
+		if column.name == foreign
+			nullable = column.nullable
+			key_type = column.type_name
+		end
+	end
+	mut compatible := false
+	parent.columns.each do |column|
+		if column.name == primary && column.type_name == key_type
+			compatible = true
+		end
+	end
+	if !compatible
+		orm_association_error(state, origin, "incompatible key columns for " + key)
 		return
 	end
 	mut collision := false
 	row.fields.each do |field|
-		if field.name == "@" + name
+		if field.name == "@" + name || field.name == "@" + name + "_query"
 			collision = true
 		end
 	end
@@ -278,22 +318,31 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 		orm_association_error(state, origin, "duplicate association member " + name)
 		return
 	end
-	query := ".where(" + foreign + ": @" + primary + ")" + orm_association_scope(state, cursor, directive.finish, target_table)
+	mut setup := ""
+	mut condition := foreign + ": @" + primary
+	if singular
+		setup = "key := @" + foreign + "\n"
+		if nullable
+			setup += "if key == nil\nreturn OrmRelatedQuery.new(OrmSql.empty_selection(@" + model.lease + "))\nend\n"
+		end
+		condition = primary + ": key"
+	end
+	query := setup + "return OrmRelatedQuery.new(OrmSql.selection(@" + model.lease + ")).where(" + condition + ")" + orm_association_scope(state, cursor, directive.finish, target_table)
 	if has_diagnostic(state)
 		return
 	end
 	cache := orm_unused_field(state, owner, "_orm_cached_" + name)
 	state.nominal.objects[owner].fields.push(ObjectField.new(type_source: related.source_id, name: "@" + cache, type_name: "Array<" + related.name + ">?", line: row.line, origin: origin, readonly: false, default_start: -1, default_finish: -1))
 	caches.push(cache)
-	plans.push(OrmAssociation.new(lease: model.lease, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query))
+	plans.push(OrmAssociation.new(singular: singular, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query))
 end
 
-def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, foreign: String, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
+def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
 	owner := model.object_id
 	row := state.nominal.objects[owner]
 	state.nominal.object_directives.each do |directive|
 		if !has_diagnostic(state) && directive.source_id == row.source_id && directive.owner == row.name
-			orm_association_plan(state, models, model, foreign, directive, plans, caches)
+			orm_association_plan(state, models, model, directive, plans, caches)
 		end
 	end
 end
@@ -304,7 +353,7 @@ def orm_install_association(mut state: CompilerState, plan: OrmAssociation)
 	target := find_module(state, "$orm:" + integer_string(plan.target))
 	if target < 0 || find_module(state, "$orm:" + integer_string(plan.owner)) < 0
 		state.module_graph.active_module[0] = row.source_id
-		orm_association_error(state, plan.origin, "both models require generated SQLite row readers")
+		orm_association_error(state, plan.origin, "both models require generated row readers")
 		return
 	end
 	generated := add_module(state, "$orm-association:" + integer_string(plan.origin), "<SQLite association " + row.name + "." + plan.name + ">")
@@ -317,8 +366,18 @@ def orm_install_association(mut state: CompilerState, plan: OrmAssociation)
 	orm_bind(state, find_module(state, "trb/std/result/index"), "Result", "Result")
 	orm_bind(state, find_module(state, "trb/orm/index"), "DbError", "DbError")
 	method := plan.name + "_query"
-	query := "def " + method + "(): OrmRelatedQuery\nreturn OrmRelatedQuery.new(OrmSql.selection(@" + plan.lease + "))" + plan.query + "\nend\n"
+	query := "def " + method + "(): OrmRelatedQuery\n" + plan.query + "\nend\n"
 	orm_add_method(state, plan.owner, query, method, "OrmOwner")
+	if plan.singular
+		# A missing row is a successful, cacheable lookup. Only nil means unread.
+		result := "Result<OrmRelated?, DbError>"
+		mut read := "def orm_association_read(): " + result + "\ncached := @" + plan.cache + "\n"
+		read += "if cached != nil\nif cached.size() == 0\nreturn " + result + "::Ok(nil)\nend\nreturn " + result + "::Ok(cached[0])\nend\n"
+		read += "rows := try self." + method + "().limit(1).all()\n@" + plan.cache + " = rows\n"
+		read += "if rows.size() == 0\nreturn " + result + "::Ok(nil)\nend\nreturn " + result + "::Ok(rows[0])\nend\n"
+		orm_add_method(state, plan.owner, read, "$association:" + plan.name, "OrmOwner")
+		return
+	end
 	result := "Result<Array<OrmRelated>, DbError>"
 	read := "def orm_association_read(): " + result + "\ncached := @" + plan.cache + "\nif cached != nil\nreturn " + result + "::Ok(cached)\nend\nrows := try self." + method + "().all()\n@" + plan.cache + " = rows\nreturn " + result + "::Ok(rows)\nend\n"
 	orm_add_method(state, plan.owner, read, "$association:" + plan.name, "OrmOwner")

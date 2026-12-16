@@ -158,7 +158,7 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 					found = true
 					orm_model_fields(state, table, index)
 					lease := orm_unused_field(state, index, "_orm_scope")
-					catalog.push(OrmAssociationModel.new(object_id: index, table: table, lease: lease))
+					catalog.push(OrmAssociationModel.new(object_id: index, table: table, lease: lease, base: orm_base_name(state, row.name, row.line)))
 				end
 			end
 			if !found
@@ -174,7 +174,7 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 			state.module_graph.active_module[0] = row.source_id
 			table := model.table
 			mut caches: Array<String> := []
-			orm_association_plans(state, catalog, model, orm_base_name(state, row.name, row.line) + "_id", associations, caches)
+			orm_association_plans(state, catalog, model, associations, caches)
 			if !has_diagnostic(state)
 				orm_count_method(state, index, table.name, database, environment)
 				orm_lookup_methods(state, index, table, database, environment, model.lease, caches)

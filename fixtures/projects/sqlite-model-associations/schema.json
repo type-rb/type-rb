@@ -31,6 +31,10 @@
         },
         "published": {
           "type": "Boolean"
+        },
+        "reviewer_id": {
+          "type": "Integer",
+          "nullable": true
         }
       },
       "uniqueConstraints": {
@@ -44,6 +48,11 @@
       "foreignKeys": {
         "user_id->users.id": {
           "column": "user_id",
+          "referencedTable": "users",
+          "referencedColumn": "id"
+        },
+        "reviewer_id->users.id": {
+          "column": "reviewer_id",
           "referencedTable": "users",
           "referencedColumn": "id"
         }
