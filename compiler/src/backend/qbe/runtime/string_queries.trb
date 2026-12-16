@@ -6,13 +6,18 @@ import { QbeOutput, qbe_output_line } from backend/qbe/output
 # Indexed search returns decoded positions even for malformed external input.
 # Literal predicates preserve exact byte matching.
 def emit_string_query_runtime(mut output: QbeOutput)
-	# Start with memchr. After a failed match check its neighbor directly so
-	# that a run of adjacent candidates needs only the initial memchr call.
+	# Start with memchr. If the next candidate also starts with the right
+	# byte, use the other end to skip runs of false starts.
 	qbe_output_line(output, "function l $trbn_string_find_bytes(l %source, l %pattern, l %start) {\n@start\n %source_length_slot =l add %source, 8\n %pattern_length_slot =l add %pattern, 8\n %length =l loadl %source_length_slot\n %width =l loadl %pattern_length_slot\n %limit =l sub %length, %width\n %data =l add %source, 24\n %needle =l add %pattern, 24\n %first =w loadub %needle\n %one =w ceql %width, 1\n %two =w ceql %width, 2\n %past =w csgtl %start, %limit\n jnz %past, @missing, @scan")
 	qbe_output_line(output, "@scan\n %offset =l phi @start %start, @locate %next\n %from =l add %data, %offset\n %remaining =l sub %limit, %offset\n %available =l add %remaining, 1\n %located =l call $memchr(l %from, w %first, l %available)\n %absent =w ceql %located, 0\n jnz %absent, @missing, @candidate")
 	qbe_output_line(output, "@advance\n %next =l add %position, 1\n %end =w csgtl %next, %limit\n jnz %end, @missing, @locate")
-	qbe_output_line(output, "@locate\n %neighbor =l add %data, %next\n %head =w loadub %neighbor\n %here =w ceqw %head, %first\n jnz %here, @candidate, @scan")
-	qbe_output_line(output, "@candidate\n %candidate =l phi @locate %neighbor, @scan %located\n %position =l sub %candidate, %data\n jnz %one, @found, @compare\n@compare\n jnz %two, @pair, @span")
+	qbe_output_line(output, "@locate\n %neighbor =l add %data, %next\n %head =w loadub %neighbor\n %here =w ceqw %head, %first\n jnz %here, @neighbor_tail, @scan")
+	# Only multi-byte searches can fail after locating the first byte.
+	# The final bytes for starts next through limit are all in bounds.
+	# After a skip, compare the entire candidate, including its first byte.
+	qbe_output_line(output, "@neighbor_tail\n %tail =l sub %width, 1\n %last_address =l add %needle, %tail\n %last =w loadub %last_address\n %end_address =l add %neighbor, %tail\n %end_byte =w loadub %end_address\n %same =w ceqw %end_byte, %last\n jnz %same, @candidate, @tail_scan")
+	qbe_output_line(output, "@tail_scan\n %count =l sub %limit, %position\n %located_end =l call $memchr(l %end_address, w %last, l %count)\n %no_end =w ceql %located_end, 0\n jnz %no_end, @missing, @restart\n@restart\n %possible =l sub %located_end, %tail\n jmp @candidate")
+	qbe_output_line(output, "@candidate\n %candidate =l phi @neighbor_tail %neighbor, @scan %located, @restart %possible\n %position =l sub %candidate, %data\n jnz %one, @found, @compare\n@compare\n jnz %two, @pair, @span")
 	qbe_output_line(output, "@pair\n %actual_pair =w loaduh %candidate\n %needle_pair =w loaduh %needle\n %pair_equal =w ceqw %actual_pair, %needle_pair\n jnz %pair_equal, @found, @advance")
 	qbe_output_line(output, "@span\n %comparison =w call $memcmp(l %candidate, l %needle, l %width)\n jnz %comparison, @advance, @found")
 	qbe_output_line(output, "@found\n ret %position\n@missing\n ret -1\n}")
@@ -31,15 +36,16 @@ def emit_string_query_runtime(mut output: QbeOutput)
 	qbe_output_line(output, "@search\n %last =w ceql %mode, 1\n jnz %last, @reverse, @forward\n@forward\n %first_match =l call $trbn_string_find_bytes(l %value, l %part, l 0)\n jmp @result")
 	# The last possible start keeps both endpoints in bounds. Moving back
 	# one byte preserves overlapping matches without rescanning the prefix.
-	qbe_output_line(output, "@reverse\n %limit_back =l sub %length, %part_length\n %tail =l sub %part_length, 1\n %last_address =l add %part_data, %tail\n %last_byte =w loadub %last_address\n %first_byte =w loadub %part_data\n %short_part =w cslel %part_length, 2\n %tail_base =l add %data, %tail\n %last_long =l extuw %last_byte\n %repeated =l mul %last_long, 72340172838076673\n jmp @back")
+	qbe_output_line(output, "@reverse\n %limit_back =l sub %length, %part_length\n %tail =l sub %part_length, 1\n %last_address =l add %part_data, %tail\n %last_byte =w loadub %last_address\n %first_byte =w loadub %part_data\n %short_part =w cslel %part_length, 2\n %tail_base =l add %data, %tail\n %last_long =l extuw %last_byte\n %last_repeated =l mul %last_long, 72340172838076673\n %first_long =l extuw %first_byte\n %first_repeated =l mul %first_long, 72340172838076673\n jmp @back")
 	qbe_output_line(output, "@back\n %offset =l phi @reverse %limit_back, @single %previous, @resume %resume_offset\n %candidate =l add %data, %offset\n %end_address =l add %tail_base, %offset\n %end_byte =w loadub %end_address\n %end_equal =w ceqw %end_byte, %last_byte\n jnz %end_equal, @head, @retreat")
 	qbe_output_line(output, "@head\n %head_byte =w loadub %candidate\n %head_equal =w ceqw %head_byte, %first_byte\n jnz %head_equal, @middle, @retreat\n@middle\n jnz %short_part, @matched, @span\n@span\n %different =w call $memcmp(l %candidate, l %part_data, l %part_length)\n jnz %different, @retreat, @matched")
 	qbe_output_line(output, "@retreat\n %low =l and %offset, 7\n %boundary =w ceql %low, 0\n jnz %boundary, @blocks, @single\n@single\n %previous =l sub %offset, 1\n jmp @back")
-	# At a multiple of eight, all remaining final bytes form complete words.
-	# XOR with the repeated last byte, then test for any zero byte using
-	# (x - 0x0101...) & ~x & 0x8080... . Inspect possible hits in reverse.
+	# Eight complete candidates admit word loads at both ends. A lane in
+	# the OR of the XORs is zero only if both endpoints match at that start.
+	# Test for any zero byte with (x - 0x0101...) & ~x & 0x8080... and
+	# inspect possible hits in reverse order, including overlaps.
 	qbe_output_line(output, "@blocks\n %cursor =l phi @retreat %offset, @word %lower\n %done =w ceql %cursor, 0\n jnz %done, @missing, @word")
-	qbe_output_line(output, "@word\n %lower =l sub %cursor, 8\n %block_address =l add %tail_base, %lower\n %bytes =l loadl %block_address\n %different_bytes =l xor %bytes, %repeated\n %decremented =l sub %different_bytes, 72340172838076673\n %inverted =l xor %different_bytes, -1\n %zero_bits =l and %decremented, %inverted\n %high_bits =l and %zero_bits, -9187201950435737472\n %possible =w cnel %high_bits, 0\n jnz %possible, @resume, @blocks")
+	qbe_output_line(output, "@word\n %lower =l sub %cursor, 8\n %heads_address =l add %data, %lower\n %tails_address =l add %tail_base, %lower\n %heads =l loadl %heads_address\n %tails =l loadl %tails_address\n %heads_diff =l xor %heads, %first_repeated\n %tails_diff =l xor %tails, %last_repeated\n %different_bytes =l or %heads_diff, %tails_diff\n %decremented =l sub %different_bytes, 72340172838076673\n %inverted =l xor %different_bytes, -1\n %zero_bits =l and %decremented, %inverted\n %high_bits =l and %zero_bits, -9187201950435737472\n %possible =w cnel %high_bits, 0\n jnz %possible, @resume, @blocks")
 	qbe_output_line(output, "@resume\n %resume_offset =l sub %cursor, 1\n jmp @back\n@matched\n jmp @result")
 	# A byte match starts and ends on a scalar boundary. Count the shorter
 	# side and use the stored lengths to recover the starting position.
