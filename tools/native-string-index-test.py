@@ -241,6 +241,22 @@ int main(int argc, char **argv) {
     source = make((const unsigned char *)"a\xff" "a\xef\xbf\xbd", 6);
     expect_query(source, (const unsigned char *)"a\xef\xbf\xbd", 4, 0, 2, -1, 0, 0);
     free(source);
+    /* A valid non-ASCII match can have invalid bytes on either side.
+       The smaller suffix must count both a valid pair and a truncated lead. */
+    source = make((const unsigned char *)"\xff\xc2\xa2" "abc" "\xe6\x9d\xb1\xc2\xa2\xe3", 12);
+    expect_query(source, (const unsigned char *)"\xe6\x9d\xb1", 3, 5, 5, -1, -1, 0);
+    expect_query(source, (const unsigned char *)"\xc2\xa2", 2, 1, 6, -1, -1, 0);
+    free(source);
+    /* U+FFFD can occur after another multibyte character. An invalid
+       needle also matches a genuinely encoded replacement character. */
+    source = make((const unsigned char *)"\xc2\xa2\xff\xc2\xa2\xef\xbf\xbd", 8);
+    expect_query(source, (const unsigned char *)"\xc2\xa2\xef\xbf\xbd", 5, 0, 2, -1, 0, 0);
+    expect_query(source, (const unsigned char *)"\xc2\xa2\x80", 3, 0, 2, -1, -1, -1);
+    free(source);
+    source = make((const unsigned char *)"x\xef\xbc\x81\xef\xbf\xbd", 7);
+    expect_query(source, (const unsigned char *)"\xef\xbc\x81", 3, 1, 1, -1, -1, 0);
+    expect_query(source, (const unsigned char *)"\xef\xbf\xbd\xff", 4, -1, -1, -1, -1, -1);
+    free(source);
     /* These Strings have no terminator: the first byte beyond the stored length
        is inaccessible, for both the receiver and the pattern. */
     struct guarded value = guard((const unsigned char *)"ab\xf0\x9f\x98\x80" "cd", 8);
@@ -290,6 +306,26 @@ int main(int argc, char **argv) {
     expect_ascii_positions(dense.value, (const unsigned char *)"aba", 3);
     expect_ascii_positions(dense.value, (const unsigned char *)"ac", 2);
     assert(munmap(dense.region, dense.size) == 0);
+    /* Put a single match in every lane, varying the last-byte alignment.
+       The byte before the guard page is always a legal candidate. */
+    unsigned char block[40], key[10];
+    for (size_t width = 1; width <= sizeof key; ++width) {
+        memset(key, 'x', width);
+        key[width - 1] = width % 2 ? 0 : 'z';
+        for (size_t i = 0; i + width <= sizeof block; ++i) {
+            memset(block, 'x', sizeof block);
+            memcpy(block + i, key, width);
+            struct guarded window = guard(block, sizeof block);
+            expect_ascii_positions(window.value, key, width);
+            assert(munmap(window.region, window.size) == 0);
+        }
+    }
+    memset(block, 0x80, sizeof block);
+    memcpy(block + 6, "\xf0\x9f\x98\x80", 4);
+    memcpy(block + 22, "\xf0\x9f\x98\x80", 4);
+    struct guarded continuations = guard(block, sizeof block);
+    expect_query(continuations.value, (const unsigned char *)"\xf0\x9f\x98\x80", 4, 6, 19, -1, -1, 0);
+    assert(munmap(continuations.region, continuations.size) == 0);
     /* A deterministic byte corpus checks the ASCII path against the decoder,
        including unaligned suffixes, truncated tails and a zero-length span at
        the protected page itself. */
@@ -344,7 +380,8 @@ with tempfile.TemporaryDirectory(prefix='native String index ') as directory:
     observations.append({'case': 'ascii-cache', 'reads': 256, 'allocations': 0})
     observations.append({'case': 'string-queries', 'modes': 5, 'allocations': 0,
                          'controls': ['overlap', 'nul', 'invalid-utf8', 'guarded-spans', 'empty', 'oversized',
-                                      'ascii-positions', 'dense-candidates', 'replacement-width']})
+                                      'ascii-positions', 'dense-candidates', 'replacement-width',
+                                      'reverse-word-lanes', 'malformed-suffix']})
     observations.append({'case': 'short-byte-search', 'singleByteNeedles': 256,
                          'twoByteNeedles': 65536, 'guardedReceiverBytes': 8, 'startPositions': 9})
     observations.append({'case': 'utf8-count-oracle', 'twoByteInputs': 65536,
