@@ -1,6 +1,6 @@
 import { order_global_module } from frontend/syntax/global_declarations
 import { mir_global_index } from mir/lowering/globals
-import { mir_storage_type_name } from mir/model/types
+import { mir_storage_type_name, mir_union_id } from mir/model/types
 import { script_type } from script_runtime
 import { source_output_error } from source_operands
 import { CompilerState } from state/state
@@ -41,7 +41,9 @@ def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<I
 	mut initializers: Array<String> := []
 	m.globals.each do |global|
 		target := script_type(m, mir_storage_type_name(m, global.type_id), layouts)
-		if target == ""
+		# Tagged unions are internal to functions and model values. Keep
+		# the existing source diagnostic at the global declaration.
+		if target == "" || mir_union_id(m, global.type_id) >= 0
 			source_output_error(state, global.source_id, global.line, "unsupported source global type for " + global.name)
 			return ""
 		end

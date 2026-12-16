@@ -21,6 +21,7 @@ corpus_cases = [by_id[name] for name in (
     "string-trimming-interior-and-nul", "string-trimming-invalid-bytes",
     "string-query-unicode", "string-query-boundaries", "string-transform-replace-literal",
     "string-slice-success", "string-slice-range-values", "string-slice-transfer",
+    "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
     "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
 
