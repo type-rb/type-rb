@@ -317,8 +317,32 @@ int main(int argc, char **argv) {
             memcpy(block + i, key, width);
             struct guarded window = guard(block, sizeof block);
             expect_ascii_positions(window.value, key, width);
+            expect_literal_queries(window.value, key, width);
             assert(munmap(window.region, window.size) == 0);
         }
+    }
+    /* Skipping a run of false starts can land on a candidate with a
+       different first byte or interior. Check every starting offset. */
+    const unsigned char mixed[] = "aaaaxbaaaaxzzbaaybaabaaxaaaabaaa";
+    struct guarded runs = guard(mixed, sizeof mixed - 1);
+    const char *patterns[] = {"ab", "aab", "aaab", "aba", "ayb", "aaaaaab", "aaaz"};
+    for (size_t i = 0; i < sizeof patterns / sizeof *patterns; ++i) {
+        const unsigned char *part = (const unsigned char *)patterns[i];
+        size_t width = strlen(patterns[i]);
+        expect_ascii_positions(runs.value, part, width);
+        expect_literal_queries(runs.value, part, width);
+    }
+    assert(munmap(runs.region, runs.size) == 0);
+    /* Misaligned endpoint matches occupy different lanes. A true match
+       surrounded by false endings must still be found in every lane. */
+    for (size_t i = 0; i + 3 <= sizeof block; ++i) {
+        memset(block, 'b', sizeof block);
+        memcpy(block + i, "axb", 3);
+        struct guarded window = guard(block, sizeof block);
+        expect_ascii_positions(window.value, (const unsigned char *)"axb", 3);
+        expect_ascii_positions(window.value, (const unsigned char *)"azb", 3);
+        expect_ascii_positions(window.value, (const unsigned char *)"ab", 2);
+        assert(munmap(window.region, window.size) == 0);
     }
     memset(block, 0x80, sizeof block);
     memcpy(block + 6, "\xf0\x9f\x98\x80", 4);
