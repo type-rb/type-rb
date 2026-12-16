@@ -473,8 +473,31 @@ model. A successful read is cached on that owner, including an empty result.
 `user.published_posts_query()` builds a fresh query with the same owner and
 scope. It uses the owner's transaction when the row came from a transaction.
 The supported scope is a chain of named literal equality filters and column
-orders. Use `name`, `foreign_key` and `references` for explicit names. Further
-association kinds, preloading and dependent writes remain open.
+orders. Use `name`, `foreign_key` and `references` for explicit names.
+
+To read an owner from a post in the same model directory, declare
+`belongs_to` on the model holding the foreign key.
+
+```trb
+import { Model, belongs_to } from trb/orm
+
+class Post < Model
+    belongs_to(User)
+    belongs_to(User, name: :editor, foreign_key: :reviewer_id, references: :id)
+end
+```
+
+The first declaration reads `posts.user_id`. The second uses
+`posts.reviewer_id`. Each key must reference the corresponding column on
+`users` in the lock. A named association defaults to the association name
+with `_id` appended if you omit `foreign_key`.
+
+`try post.editor` returns an optional user and caches a successful read on
+that post. A null key or a missing owner yields `nil`.
+`post.editor_query()` builds a fresh query in the post's transaction.
+With a null key, the query stays empty even after changing the limit.
+See the [SQLite association example](../fixtures/projects/sqlite-model-associations).
+Further association kinds, preloading and dependent writes remain open.
 
 Build a read query from the model or its transaction scope. Equality filters
 accept scalar values (including `nil` for nullable columns), integer ranges

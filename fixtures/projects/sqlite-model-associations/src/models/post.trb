@@ -1,4 +1,6 @@
-import { Model } from trb/orm
+import { Model, belongs_to } from trb/orm
 
 class Post < Model
+	belongs_to(User)
+	belongs_to(User, name: :editor, foreign_key: :reviewer_id, references: :id)
 end

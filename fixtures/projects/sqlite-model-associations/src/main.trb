@@ -1,5 +1,6 @@
 import models/user
-import { DbResult } from trb/orm
+import models/post
+import { Database, DbResult } from trb/orm
 
 def list_posts(id: Integer): DbResult<Integer>
 	user := try User.find(id)
@@ -23,6 +24,37 @@ def list_posts(id: Integer): DbResult<Integer>
 	return DbResult<Integer>::Ok(published.size())
 end
 
+def read_owners(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		post := try Post.using(tx).find(1)
+		other := try Post.using(tx).find(2)
+		orphan := try Post.using(tx).find(5)
+		if post == nil || other == nil || orphan == nil
+			-1
+		else
+			owner := try post.user
+			if owner != nil
+				puts(owner.id)
+			end
+			editor := try post.editor
+			if editor != nil
+				puts(editor.id)
+				puts(try editor.delete())
+			end
+			cached := try post.editor
+			if cached != nil
+				puts(cached.id)
+			end
+			puts(try post.editor_query().count())
+			puts(try other.editor == nil)
+			puts(try other.editor_query().limit(5).count())
+			puts(try orphan.user == nil)
+			puts(try orphan.user_query().count())
+			try post.user_query().count()
+		end
+	end
+end
+
 def main()
 	[1, 2, 3].each do |id|
 		count := list_posts(id) catch |error|
@@ -31,4 +63,9 @@ def main()
 		end
 		puts(count)
 	end
+	count := read_owners() catch |error|
+		puts(error.message)
+		return
+	end
+	puts(count)
 end

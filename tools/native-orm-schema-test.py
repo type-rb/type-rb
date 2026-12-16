@@ -439,11 +439,32 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
         run(check, root, environment, "error[")
         user.write_text(source)
         post = root / "src/models/post.trb"
+        original = post.read_text()
+        for old, new, expected in [
+                ("belongs_to(User)", "belongs_to(Unknown)", "unknown model"),
+                (":reviewer_id", ":missing_id", "missing schema foreign key"),
+                ("name: :editor", "name: :user", "duplicate association member"),
+                ("name: :editor", "name: :published", "duplicate association member")]:
+            post.write_text(original.replace(old, new))
+            line = next(i for i, text in enumerate(original.splitlines(), 1) if old in text)
+            result = subprocess.run(check, cwd=root, env=environment, text=True, capture_output=True, timeout=60)
+            assert result.returncode != 0 and f"{post}:{line}:" in result.stderr and expected in result.stderr, result.stderr
+        post.write_text(original)
+        lock = root / "schema.json"
+        schema = json.loads(lock.read_text())
+        schema["tables"]["posts"]["columns"]["reviewer_id"]["type"] = "String"
+        lock.write_text(json.dumps(schema))
+        run(check, root, environment, "incompatible key columns")
+        shutil.copyfile(fixture / "schema.json", lock)
         other = root / "src/other/post.trb"
         other.parent.mkdir()
+        main = root / "src/main.trb"
+        entry = main.read_text()
         post.rename(other)
+        main.write_text(entry.replace("import models/post", "import other/post"))
         run(check, root, environment, "same model directory")
         other.rename(post)
+        main.write_text(entry)
     binary = root / "read-posts"
     run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
     assert not database.exists(), "compilation must use the schema lock offline"
@@ -451,11 +472,14 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
         db.executescript("""
             CREATE TABLE users(id INTEGER PRIMARY KEY);
             CREATE TABLE posts(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-                               published BOOLEAN NOT NULL);
-            INSERT INTO users VALUES (1), (2), (3);
-            INSERT INTO posts VALUES (1,1,1), (2,1,0), (3,1,1), (4,2,1);
+                               published BOOLEAN NOT NULL, reviewer_id INTEGER REFERENCES users(id));
+            INSERT INTO users VALUES (1), (2), (3), (4);
+            INSERT INTO posts VALUES (1,1,1,4), (2,1,0,NULL), (3,1,1,NULL), (4,2,1,NULL), (5,99,1,NULL);
         """)
-    expect_output(binary, root, environment, "3\n3\n1\ntrue\n2\n1\n2\n1\n4\n1\n0\n0\n")
+    expect_output(binary, root, environment, "3\n3\n1\ntrue\n2\n1\n2\n1\n4\n1\n0\n0\n"
+                  "1\n4\ntrue\n4\n0\ntrue\n0\ntrue\n0\n1\n")
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT id FROM users ORDER BY id").fetchall() == [(1,), (2,), (3,)]
 
 
 def main():

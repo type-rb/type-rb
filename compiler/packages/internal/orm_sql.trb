@@ -178,6 +178,11 @@ def _filter_clause(query: OrmSql::Selection, clause: String, parameters: Array<S
 	return OrmSql::Selection.new(scope: query.scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset)
 end
 
+# A missing foreign key stays unsatisfiable when the caller replaces a limit.
+def empty_selection(scope: Integer): OrmSql::Selection
+	return _filter_clause(selection(scope), "1 = 0", [])
+end
+
 def filter(query: OrmSql::Selection, column: String, operator: String, value: SQLite::Parameter): OrmSql::Selection
 	case value
 	when SQLite::Parameter::Null
