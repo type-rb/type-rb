@@ -346,6 +346,9 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		return false
 	end
 	if kind == standard_source_sqlite()
+		if name == "::append_parameters" || name == "::decode_rows"
+			return true
+		end
 		if name == "::execute_writes" || name == "::query_one" || name == "::query_rows" || name == "::transaction" || name == "::worker_control" || name == "::worker_log"
 			return true
 		end

@@ -1,6 +1,6 @@
 import { sqlite_mutable, sqlite_names, sqlite_parameter_names, sqlite_parameters, sqlite_result } from mir/model/sqlite_contract
 import { CompilerState } from state/state
-import { standard_source_sqlite } from state/standard_source_kinds
+import { standard_source_orm_sql, standard_source_sqlite } from state/standard_source_kinds
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
 def standard_sqlite_host(state: CompilerState, function: Integer): Integer
@@ -8,17 +8,31 @@ def standard_sqlite_host(state: CompilerState, function: Integer): Integer
 		return -1
 	end
 	owner := load_integer(state.declarations.function_modules, function)
-	if sparse_integer_at(state.standard_modules, owner) != standard_source_sqlite()
+	module_kind := sparse_integer_at(state.standard_modules, owner)
+	if module_kind != standard_source_sqlite() && module_kind != standard_source_orm_sql()
 		return -1
 	end
-	names := sqlite_names()
 	name := load_string(state.declarations.function_names, function)
 	mut kind := 0
-	while kind < names.size() && names[kind] != name
-		kind += 1
-	end
-	if kind == names.size()
-		return -1
+	if module_kind == standard_source_orm_sql()
+		if name == "transaction"
+			kind = 5
+			if state.module_graph.orm_mysql[0]
+				kind = 7
+			end
+		elsif name == "mysql_query" && state.module_graph.orm_mysql[0]
+			kind = 6
+		else
+			return -1
+		end
+	else
+		names := sqlite_names()
+		while kind < names.size() && names[kind] != name
+			kind += 1
+		end
+		if kind == names.size()
+			return -1
+		end
 	end
 	parameters := sqlite_parameters(kind)
 	parameter_names := sqlite_parameter_names(kind)

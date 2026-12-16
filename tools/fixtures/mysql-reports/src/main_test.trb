@@ -1,0 +1,15 @@
+import models/report
+import { describe, expect, test } from trb/std/test
+
+describe("Reports") do
+	test("keeps the original and the changed row after rollback") do
+		size := Report.count() catch |_err|
+			-1
+		end
+		expect(size).to_equal(2)
+		rolled := Report.where(title: "rolled back").count() catch |_err|
+			-1
+		end
+		expect(rolled).to_equal(0)
+	end
+end

@@ -13,6 +13,30 @@ def sqlite_kind(adapter: Integer): Integer
 	return -1
 end
 
+# Adapters 90-93 are already allocated to other standard packages.
+def database_adapter(kind: Integer): Integer
+	if kind >= 6
+		return 94 + kind - 6
+	end
+	return sqlite_adapter_start() + kind
+end
+
+def database_kind(adapter: Integer): Integer
+	if adapter == 94 || adapter == 95
+		return 6 + adapter - 94
+	end
+	return sqlite_kind(adapter)
+end
+
+def database_signature(kind: Integer): String
+	if kind == 6
+		return "trb/internal/orm/sql.mysql_query"
+	elsif kind == 7
+		return "trb/internal/orm/sql.transaction"
+	end
+	return "trb/internal/sqlite." + sqlite_names()[kind]
+end
+
 def sqlite_parameter_names(kind: Integer): Array<String>
 	if kind == 0
 		return ["source", "statements", "offsets", "kinds", "words", "reals", "buffers", "transactional", "busy_milliseconds", "changes"]
@@ -22,7 +46,9 @@ def sqlite_parameter_names(kind: Integer): Array<String>
 		return ["operation", "value", "claim_id"]
 	elsif kind == 4
 		return ["message"]
-	elsif kind == 5
+	elsif kind == 6
+		return ["source", "statement", "reload", "operation", "key_index", "kinds", "words", "reals", "buffers", "width", "row_kinds", "row_words", "row_reals", "row_buffers", "scope"]
+	elsif kind == 5 || kind == 7
 		return ["operation", "source", "scope"]
 	end
 	return ["status"]
@@ -37,14 +63,16 @@ def sqlite_parameters(kind: Integer): Array<String>
 		return ["Integer", "Integer", "String"]
 	elsif kind == 4
 		return ["String"]
-	elsif kind == 5
+	elsif kind == 6
+		return ["String", "String", "String", "Integer", "Integer", "Array<Integer>", "Array<Integer>", "Array<Float>", "Array<Bytes>", "Integer", "Array<Integer>", "Array<Integer>", "Array<Float>", "Array<Bytes>", "Integer"]
+	elsif kind == 5 || kind == 7
 		return ["Integer", "String", "Integer"]
 	end
 	return ["Integer"]
 end
 
 def sqlite_mutable(kind: Integer, index: Integer): Integer
-	if (kind == 0 && index == 9) || (kind == 2 && index >= 8 && index < 12)
+	if (kind == 0 && index == 9) || (kind == 2 && index >= 8 && index < 12) || (kind == 6 && index >= 10 && index < 14)
 		return 1
 	end
 	return 0

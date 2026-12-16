@@ -1,12 +1,15 @@
 import { check, emit_qbe } from compiler
 import { resolve } from frontend/checking/program/resolution
+import { standard_sqlite_host } from frontend/resolution/sqlite_intrinsics
 import { lex } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
 import { MirSignature } from mir/model/module
-import { sqlite_adapter_start } from mir/model/sqlite_contract
+import { mir_call_effects } from mir/analysis/call_effects
+import { mir_effect_conservative } from mir/model/effects
+import { database_adapter, sqlite_adapter_start } from mir/model/sqlite_contract
 import { verify_mir } from mir/verify/module
 import { CompilerState, compiler_new } from state/state
-import { standard_source_jobs_sql } from state/standard_source_kinds
+import { standard_source_jobs_sql, standard_source_orm_sql } from state/standard_source_kinds
 import { load_string, store_integer } from support/storage
 import { control_test_output } from testing/mir/control
 import { describe, expect, test } from trb/std/test
@@ -43,6 +46,35 @@ describe("SQLite host ownership") do
 			if signature.adapter == sqlite_adapter_start()
 				expect(signature.name).to_equal("trb/internal/sqlite.write")
 				state.scalar_mir.signatures[signature.id] = MirSignature.new(id: signature.id, kind: signature.kind, name: signature.name, adapter: signature.adapter, source_id: signature.source_id, line: signature.line, parameter_types: signature.parameter_types, parameter_mutable: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], result_type: signature.result_type)
+				mutated = true
+			end
+		end
+		expect(mutated).to_be_true()
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR standard package parameter differs")
+	end
+end
+
+describe("MySQL host ownership") do
+	test("requires the selected ORM dialect and verifies mutable rows and call effects") do
+		source := "def mysql_query(\n\t\tsource: String,\n\t\tstatement: String,\n\t\treload: String,\n\t\toperation: Integer,\n\t\tkey_index: Integer,\n\t\tkinds: Array<Integer>,\n\t\twords: Array<Integer>,\n\t\treals: Array<Float>,\n\t\tbuffers: Array<Bytes>,\n\t\twidth: Integer,\n\t\tmut row_kinds: Array<Integer>,\n\t\tmut row_words: Array<Integer>,\n\t\tmut row_reals: Array<Float>,\n\t\tmut row_buffers: Array<Bytes>,\n\t\tscope: Integer,\n\t): Integer\nend\n\ndef main()\nmut k: Array<Integer> := []\nmut w: Array<Integer> := []\nmut f: Array<Float> := []\nmut b: Array<Bytes> := []\nputs(mysql_query(\"\", \"\", \"\", 0, -1, [], [], [], [], 1, k, w, f, b, 0))\nend\n"
+		mut state := compiler_new(source.size() + 1)
+		entry := state.module_graph.entry_module[0]
+		expect(lex(state, source)).to_be_true()
+		expect(parse_module(state, 0, entry)).to_be_true()
+		expect(standard_sqlite_host(state, 0)).to_equal(-1)
+		store_integer(state.standard_modules, entry, standard_source_orm_sql())
+		expect(standard_sqlite_host(state, 0)).to_equal(-1)
+		state.module_graph.orm_mysql[0] = true
+		expect(standard_sqlite_host(state, 0)).to_equal(6)
+		expect(resolve(state)).to_be_true()
+		expect(check(state)).to_be_true()
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		mut mutated := false
+		state.scalar_mir.signatures.each do |signature|
+			if signature.adapter == database_adapter(6)
+				expect(signature.name).to_equal("trb/internal/orm/sql.mysql_query")
+				expect(mir_call_effects(signature)).to_equal(mir_effect_conservative())
+				state.scalar_mir.signatures[signature.id].parameter_mutable[10] = 0
 				mutated = true
 			end
 		end

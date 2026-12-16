@@ -510,6 +510,28 @@
       "decision": "evaluate"
     },
     {
+      "id": "go-mysql",
+      "name": "Go MySQL driver",
+      "status": "current",
+      "scope": "Generated Go applications",
+      "role": "Prepared queries, session transactions and row decoding for MySQL models in Go output.",
+      "configuration": "github.com/go-sql-driver/mysql v1.10.0 (MPL-2.0) and filippo.io/edwards25519 v1.2.0 (BSD-3-Clause). The emitted module pins both versions and Go checksums. Applications link Go code on the target with CGO_ENABLED=0. No driver archive, C client or MySQL server is bundled with the compiler. The integration harness uses a disposable MySQL 8.4.13 service.",
+      "evidence": [
+        "https://github.com/go-sql-driver/mysql/tree/v1.10.0",
+        "https://github.com/FiloSottile/edwards25519/tree/v1.2.0",
+        "compiler/cli/go_module.trb",
+        "compiler/cli/go_mysql.trb",
+        "tools/native-mysql-orm-test.py",
+        ".github/workflows/native-cli.yml"
+      ],
+      "next": "Qualify the remaining ORM scenarios and target matrix separately from the Native client selection.",
+      "requiredBy": [
+        "package.orm"
+      ],
+      "referenceBehavior": "Accept portable MySQL URLs and driver DSNs from an environment source, bind values and keep each transaction on a single connection.",
+      "decision": "retain"
+    },
+    {
       "id": "mariadb",
       "name": "MariaDB Connector/C",
       "status": "candidate",

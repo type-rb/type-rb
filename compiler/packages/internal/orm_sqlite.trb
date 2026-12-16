@@ -1,0 +1,28 @@
+# The reference SQLite driver binds UTC instants using Go's time.Time form.
+def time_parameter(text: String, kind: String): String
+	if kind == "DateTime"
+		return text.replace_all("T", " ")
+	elsif kind == "Instant"
+		return text.slice(0...text.size() - 1).replace_all("T", " ") + " +0000 UTC"
+	end
+	return text
+end
+
+def _default_values(): String
+	return " DEFAULT VALUES"
+end
+
+def _offset_limit(): String
+	return " LIMIT -1"
+end
+
+def _driver_one(source: String, statement: String, parameters: Array<SQLite::Parameter>, shape: Array<Integer>, scope: Integer, operation: Integer = 0, projection: String = "", _table: String = "", _predicate: String = "", _key_index: Integer = -1): Result<Array<SQLite::Parameter>?, SQLite::Error>
+	if operation == 0
+		return SQLite.query_one(source, statement, parameters, shape, SQLite::QueryMode::ReadOrCreate, 0, scope)
+	end
+	return SQLite.query_one(source, statement + " RETURNING " + projection, parameters, shape, SQLite::QueryMode::WriteReturning, 0, scope)
+end
+
+def _driver_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	return SQLite.query_rows(source, statement, parameters, width, scope)
+end

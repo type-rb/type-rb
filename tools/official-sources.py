@@ -27,7 +27,7 @@ NATIVE_ADAPTERS.append("process")
 NATIVE_ADAPTERS.append("sqlite")
 NATIVE_ADAPTERS.append("jobs_sql")
 NATIVE_ADAPTERS.append("jobs_worker")
-NATIVE_ADAPTERS.append("orm_sql")
+NATIVE_ADAPTERS.extend(["orm_sql", "orm_mysql", "orm_sqlite"])
 NATIVE_ADAPTERS.append("unicode_ranges")
 NATIVE_ADAPTERS.append("web_logger")
 REPOSITORY = "https://github.com/type-rb/type-rb"

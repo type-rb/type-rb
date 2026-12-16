@@ -1,0 +1,61 @@
+import models/report
+import { Database, DbErrorKind, DbResult } from trb/orm
+
+def change_reports(): DbResult<Integer>
+	first := try Report.find(1)
+	if first != nil
+		puts(first.title)
+	end
+	missing := Report.find(98765) catch |_err|
+		puts("unexpected lookup error")
+		nil
+	end
+	puts(missing == nil)
+	puts(try Report.count())
+	saved := try Report.create(title: "O'Brien ? 予定")
+	puts(saved.title)
+	changed := try saved.update(title: "確定 ✓")
+	puts(changed.title)
+	existing := try Report.find(changed.id)
+	if existing != nil
+		puts(existing.title)
+	end
+	removed := try Report.create(title: "temporary")
+	puts(try removed.delete())
+	observed := Database.transaction() do |tx|
+		_created := try Report.using(tx).create(title: "rolled back")
+		_invalid := try Report.using(tx).create(title: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+		44
+	end catch |error|
+		if error.kind == DbErrorKind::Connection
+			puts("Connection")
+		end
+		if error.kind == DbErrorKind::Constraint
+			puts("Constraint")
+		end
+		if error.kind == DbErrorKind::InvalidData
+			puts("InvalidData")
+		end
+		if error.kind == DbErrorKind::Query
+			puts("Query")
+		end
+		if error.kind == DbErrorKind::Timeout
+			puts("Timeout")
+		end
+		if error.kind == DbErrorKind::Unknown
+			puts("Unknown")
+		end
+		try Report.where(title: "rolled back").count()
+	end
+	puts(observed)
+	return Report.count()
+end
+
+def main()
+	case change_reports()
+	when DbResult::Ok(value)
+		puts(value)
+	when DbResult::Err(error)
+		puts(error.kind == DbErrorKind::Connection)
+	end
+end

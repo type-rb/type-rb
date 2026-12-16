@@ -4,7 +4,7 @@ import { unicode_package_header } from project/unicode_package_tables
 import { native_unicode_ranges_source, pinned_unicode_source } from project/official_catalog
 import { standard_source_unicode } from state/standard_source_kinds
 import { declare_orm_transaction } from frontend/providers/orm_lookup
-import { native_jobs_sql_source, native_orm_sql_source, native_sqlite_source } from project/official_catalog
+import { native_jobs_sql_source, native_orm_mysql_source, native_orm_sql_source, native_orm_sqlite_source, native_sqlite_source } from project/official_catalog
 import { standard_source_internal_process, standard_source_jobs_sql, standard_source_jobs_worker, standard_source_orm_sql, standard_source_process, standard_source_sqlite } from state/standard_source_kinds
 import { native_process_source, native_web_timeout_source, pinned_process_source } from project/official_catalog
 import { standard_source_web_timeout } from state/standard_source_kinds
@@ -655,6 +655,13 @@ def load_standard_source(mut state: CompilerState, kind: Integer, line: Integer)
 		index += 1
 	end
 	mut source := standard_source_text(kind)
+	if kind == standard_source_orm_sql()
+		if state.module_graph.orm_mysql[0]
+			source += "\n" + native_orm_mysql_source()
+		else
+			source += "\n" + native_orm_sqlite_source()
+		end
+	end
 	compiler_reserve_source(state, source.size())
 	previous := state.module_graph.active_module[0]
 	name := standard_source_name(kind)

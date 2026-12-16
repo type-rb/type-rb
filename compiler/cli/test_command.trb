@@ -165,7 +165,7 @@ def cli_test_command(arguments: Array<String>): Integer
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
 		end
-		module_text := go_module_text(config.go_config.module_name, config.go_config.version, contents.sqlite)
+		module_text := go_module_text(config.go_config.module_name, config.go_config.version, contents.sqlite, contents.mysql)
 		status := cli_execute_go(contents, module_text, destination, options.debug, [])
 		if status == 0 && options.compile
 			puts("test executable -> " + destination)

@@ -1,0 +1,75 @@
+def time_parameter(text: String, kind: String): String
+	if kind == "Instant"
+		return text.slice(0...text.size() - 1).replace_all("T", " ")
+	elsif kind == "DateTime"
+		return text.replace_all("T", " ")
+	end
+	return text
+end
+
+def _default_values(): String
+	return " () VALUES ()"
+end
+
+def _offset_limit(): String
+	return " LIMIT 18446744073709551615"
+end
+
+# Only compiler-generated SQL passes through here. Values stay in bound slots.
+def _mysql_identifiers(statement: String): String
+	return statement.replace_all("\"", "`")
+end
+
+# Operations are read, insert, update and delete. A negative key index requests
+# the generated insert id from the same session that executed the statement.
+def mysql_query(
+		source: String,
+		statement: String,
+		reload: String,
+		operation: Integer,
+		key_index: Integer,
+		kinds: Array<Integer>,
+		words: Array<Integer>,
+		reals: Array<Float>,
+		buffers: Array<Bytes>,
+		width: Integer,
+		mut row_kinds: Array<Integer>,
+		mut row_words: Array<Integer>,
+		mut row_reals: Array<Float>,
+		mut row_buffers: Array<Bytes>,
+		scope: Integer,
+	): Integer
+end
+
+def _mysql_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer, scope: Integer, operation: Integer, reload: String, key_index: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	mut kinds: Array<Integer> := []
+	mut words: Array<Integer> := []
+	mut reals: Array<Float> := []
+	mut buffers: Array<Bytes> := []
+	SQLite.append_parameters(parameters, kinds, words, reals, buffers)
+	mut row_kinds: Array<Integer> := []
+	mut row_words: Array<Integer> := []
+	mut row_reals: Array<Float> := []
+	mut row_buffers: Array<Bytes> := []
+	status := mysql_query(source, _mysql_identifiers(statement), _mysql_identifiers(reload), operation, key_index, kinds, words, reals, buffers, width, row_kinds, row_words, row_reals, row_buffers, scope)
+	if status != 0
+		return Result<Array<Array<SQLite::Parameter>>, SQLite::Error>::Err(SQLite::Error.new(code: status, message: "MySQL operation failed"))
+	end
+	return SQLite.decode_rows(width, 0, row_kinds, row_words, row_reals, row_buffers)
+end
+
+def _driver_one(source: String, statement: String, parameters: Array<SQLite::Parameter>, shape: Array<Integer>, scope: Integer, operation: Integer = 0, projection: String = "", table: String = "", predicate: String = "", key_index: Integer = -1): Result<Array<SQLite::Parameter>?, SQLite::Error>
+	mut reload := ""
+	if operation == 1 || operation == 2
+		reload = "SELECT " + projection + " FROM " + table + " WHERE " + predicate + " = ?"
+	end
+	rows := try _mysql_rows(source, statement, parameters, shape.size(), scope, operation, reload, key_index)
+	if rows.empty?()
+		return Result<Array<SQLite::Parameter>?, SQLite::Error>::Ok(nil)
+	end
+	return Result<Array<SQLite::Parameter>?, SQLite::Error>::Ok(rows[0])
+end
+
+def _driver_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	return _mysql_rows(source, statement, parameters, width, scope, 0, "", -1)
+end

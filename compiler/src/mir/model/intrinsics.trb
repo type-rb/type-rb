@@ -1,6 +1,6 @@
 import { math_member, math_parameters } from mir/model/math_contract
 import { mir_adapter_set_sqlite_link, mir_adapter_web_log_observe, mir_signature_typescript } from mir/model/call_kinds
-import { sqlite_kind, sqlite_mutable, sqlite_names, sqlite_parameters, sqlite_result } from mir/model/sqlite_contract
+import { database_kind, database_signature, sqlite_mutable, sqlite_names, sqlite_parameters, sqlite_result } from mir/model/sqlite_contract
 import { process_kind, process_mutable, process_names, process_parameters, process_result } from mir/model/process_contract
 import { mir_adapter_runtime_deadline } from mir/model/call_kinds
 import { mir_test_inspection_plan } from mir/analysis/test_inspection
@@ -116,8 +116,12 @@ def mir_call_symbol(signature: MirSignature): String
 		if process >= 0
 			return "trbn_process_" + process_names()[process]
 		end
-		sqlite := sqlite_kind(signature.adapter)
-		if sqlite >= 0
+		sqlite := database_kind(signature.adapter)
+		if sqlite == 6
+			return "trbn_mysql_query"
+		elsif sqlite == 7
+			return "trbn_mysql_transaction"
+		elsif sqlite >= 0
 			return "trbn_sqlite_" + sqlite_names()[sqlite]
 		end
 		if signature.adapter == mir_adapter_runtime_fail()
@@ -242,13 +246,13 @@ def mir_intrinsic_signature_error(native_module: MirModule, signature: MirSignat
 		mut parameters: Array<String> := []
 		mut result := ""
 		process := process_kind(signature.adapter)
-		sqlite := sqlite_kind(signature.adapter)
+		sqlite := database_kind(signature.adapter)
 		if process >= 0
 			name = "trb/internal/process." + process_names()[process]
 			parameters = process_parameters(process)
 			result = process_result(process)
 		elsif sqlite >= 0
-			name = "trb/internal/sqlite." + sqlite_names()[sqlite]
+			name = database_signature(sqlite)
 			parameters = sqlite_parameters(sqlite)
 			result = sqlite_result(sqlite)
 		elsif math_member(signature.adapter) != ""

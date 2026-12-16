@@ -13,7 +13,7 @@ import { ObjectField } from frontend/types/object_model
 import { official_source_kind } from project/official_catalog
 import { project_config_lower_ascii } from project/config
 import { project_json_has_key } from project/config_json
-import { OrmTable, orm_sqlite_schema } from project/orm_schema
+import { OrmTable, orm_schema } from project/orm_schema
 import { load_standard_source } from project/standard_library
 import { CompilerState, diagnostic, find_module, has_diagnostic } from state/state
 import { standard_source_time } from state/standard_source_kinds
@@ -124,7 +124,7 @@ def orm_count_method(mut state: CompilerState, index: Integer, table: String, da
 	source := "def self.count(): Result<Integer, DbError>\nreturn count_rows(" + web_dispatch_quote(database) + ", " + web_dispatch_quote(environment) + ", " + web_dispatch_quote(statement) + ", 0)\nend\n"
 	runtime := find_module(state, "trb/internal/orm/sql/index")
 	if runtime < 0
-		diagnostic(state, "TRBN4003", row.line, "missing owned SQLite ORM runtime")
+		diagnostic(state, "TRBN4003", row.line, "missing owned ORM runtime")
 		return
 	end
 	state.module_graph.active_module[0] = runtime
@@ -132,7 +132,7 @@ def orm_count_method(mut state: CompilerState, index: Integer, table: String, da
 end
 
 def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source: String, database: String, environment: String)
-	schema := orm_sqlite_schema(source)
+	schema := orm_schema(source, state.module_graph.orm_mysql[0])
 	if schema.error != ""
 		diagnostic(state, "TRBN4003", 1, "trb/orm schema lock: " + schema.error)
 		return
