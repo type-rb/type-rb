@@ -282,6 +282,10 @@ end
 
 def emit_qbe(mut state: CompilerState): QbeOutput
 	mut output := qbe_output_new(state.scalar_mir.instructions.size() * 24 + 4096, [0, 0, 0, 0, 0, 0, 0, 0])
+	if state.module_graph.orm_mysql[0] && find_module(state, "trb/orm/index") >= 0
+		diagnostic(state, "TRBN4003", 1, "trb/orm MySQL requires mode: go")
+		return output
+	end
 	if state.scalar_mir.program.size() != 1
 		diagnostic(state, "TRBN4004", 1, "MIR program metadata is missing")
 		return output
@@ -1205,7 +1209,15 @@ def load_configured_package_sources(config: ProjectConfig, config_path: String, 
 			file += 1
 		end
 	end
-	mut state := load_package_project_sources_with_tests(config_path, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), names, owners, packages, require_entry, interactive, tests)
+	mut option_error := [""]
+	mut orm_text := config.orm_options
+	if orm_text == ""
+		orm_text = "{}"
+	end
+	options := parse_project_database(orm_text, [0], [1], option_error, [0], true)
+	adapter := project_config_lower_ascii(project_config_trimmed(options.adapter))
+	mysql := adapter == "mysql"
+	mut state := load_package_project_sources_for_adapter(config_path, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), names, owners, packages, require_entry, interactive, tests, mysql)
 	if !has_diagnostic(state) && find_module(state, "trb/orm/index") >= 0
 		if config.mode == "typescript" && config.typescript_runtime != "bun"
 			return project_error_state(config_path, 1, "trb/orm in mode: typescript currently requires typescript.runtime: \"bun\"")
@@ -1215,13 +1227,15 @@ def load_configured_package_sources(config: ProjectConfig, config_path: String, 
 			if config.orm_options == ""
 				return project_error_state(config_path, 1, "trb/orm requires packageOptions.trb/orm")
 			end
-			mut option_error := [""]
-			options := parse_project_database(config.orm_options, [0], [1], option_error, [0], true)
 			if option_error[0] != ""
 				return project_error_state(config_path, 1, "packageOptions.trb/orm: " + option_error[0])
 			end
-			if project_config_lower_ascii(project_config_trimmed(options.adapter)) != "sqlite" || !options.source_present
-				return project_error_state(config_path, 1, "trb/orm requires the SQLite adapter and a database source")
+			if mysql && config.mode != "go"
+				return project_error_state(config_path, 1, "trb/orm MySQL requires mode: go")
+			elsif mysql && (project_config_trimmed(options.environment) == "" || options.value != "")
+				return project_error_state(config_path, 1, "trb/orm MySQL requires database.environment")
+			elsif !mysql && (adapter != "sqlite" || !options.source_present)
+				return project_error_state(config_path, 1, "trb/orm requires a SQLite or MySQL adapter and a database source")
 			end
 			mut lock_path := project_config_trimmed(options.lock)
 			if !project_config_below_root(lock_path)
@@ -1232,6 +1246,9 @@ def load_configured_package_sources(config: ProjectConfig, config_path: String, 
 			end
 			lock_path = project_join(path_directory(config_path), lock_path)
 			if !compiler_file_exists(lock_path)
+				if mysql
+					return project_error_state(lock_path, 1, "trb/orm requires a readable MySQL schema lock")
+				end
 				return project_error_state(lock_path, 1, "trb/orm requires a readable SQLite schema lock")
 			end
 			mut database := project_config_trimmed(options.value)
@@ -1293,6 +1310,10 @@ def load_package_project_sources_with_mode(config_path: String, bundle: Compiler
 end
 
 def load_package_project_sources_with_tests(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>): CompilerState
+	return load_package_project_sources_for_adapter(config_path, bundle, names, owners, packages, require_entry, interactive, tests, false)
+end
+
+def load_package_project_sources_for_adapter(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>, mysql: Boolean): CompilerState
 	if bundle.paths.size() == 0
 		return project_error_state(config_path, 1, "no production .trb files found")
 	end
@@ -1302,6 +1323,7 @@ def load_package_project_sources_with_tests(config_path: String, bundle: Compile
 	order := project_source_order(bundle, names, owners, packages)
 	mut ordered_owners: Array<Integer> := []
 	mut state := compiler_new_with_mode(4194304, interactive)
+	state.module_graph.orm_mysql[0] = mysql
 	mut module_index := 0
 	while module_index < order.size()
 		state.module_graph.active_module[0] = module_index

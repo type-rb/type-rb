@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "adapter": "mysql",
+  "tables": {
+    "reports": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primaryKey": true,
+          "hasDefault": true,
+          "generated": true
+        },
+        "title": {
+          "type": "String",
+          "nullable": false
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      }
+    }
+  }
+}

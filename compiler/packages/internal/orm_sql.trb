@@ -10,6 +10,11 @@ module OrmSql
 	end
 end
 
+# The compiler binds transaction to the selected driver in this frame.
+# The frame also owns abandonment if the callback unwinds.
+def transaction(operation: Integer, source: String, scope: Integer): Integer
+end
+
 def _orm_database(database: String, environment: String, scope: Integer = 0): Result<String, DbError>
 	if scope != 0
 		return Result<String, DbError>::Ok("")
@@ -28,7 +33,7 @@ def delete_row(database: String, environment: String, statement: String, key: SQ
 	source := _orm_database(database, environment, scope) catch |error|
 		return Result<Boolean, DbError>::Err(error)
 	end
-	case SQLite.query_one(source, statement + " RETURNING 1", [key], [1], SQLite::QueryMode::WriteReturning, 0, scope)
+	case _driver_one(source, statement, [key], [1], scope, 3, "1")
 	when Result::Ok(row)
 		return Result<Boolean, DbError>::Ok(row != nil)
 	when Result::Err(error)
@@ -45,13 +50,13 @@ def _closed_transaction(): DbError
 	return DbError.new(kind: DbErrorKind::InvalidData, message: "database transaction is closed")
 end
 
-def insert_row(database: String, environment: String, table: String, columns: Array<String>, values: Array<SQLite::Parameter>, projection: String, width: Integer, scope: Integer): Result<Array<SQLite::Parameter>, DbError>
+def insert_row(database: String, environment: String, table: String, columns: Array<String>, values: Array<SQLite::Parameter>, predicate: String, projection: String, width: Integer, scope: Integer): Result<Array<SQLite::Parameter>, DbError>
 	source := _orm_database(database, environment, scope) catch |error|
 		return Result<Array<SQLite::Parameter>, DbError>::Err(error)
 	end
 	mut statement := "INSERT INTO " + table
 	if columns.size() == 0
-		statement += " DEFAULT VALUES"
+		statement += _default_values()
 	else
 		mut parameters: Array<String> := []
 		columns.each do |_column|
@@ -59,8 +64,14 @@ def insert_row(database: String, environment: String, table: String, columns: Ar
 		end
 		statement += " (" + columns.join(", ") + ") VALUES (" + parameters.join(", ") + ")"
 	end
-	statement += " RETURNING " + projection
-	return _returning(source, statement, values, width, false, scope)
+	mut key_index := 0
+	while key_index < columns.size() && columns[key_index] != predicate
+		key_index += 1
+	end
+	if key_index == columns.size()
+		key_index = -1
+	end
+	return _returning(source, statement, values, width, false, scope, projection, table, predicate, key_index)
 end
 
 def update_row(database: String, environment: String, table: String, columns: Array<String>, values: Array<SQLite::Parameter>, predicate: String, key: SQLite::Parameter, projection: String, width: Integer, scope: Integer): Result<Array<SQLite::Parameter>, DbError>
@@ -77,12 +88,12 @@ def update_row(database: String, environment: String, table: String, columns: Ar
 	mut parameters: Array<SQLite::Parameter> := []
 	values.each { |value| parameters.push(value) }
 	parameters.push(key)
-	statement := "UPDATE " + table + " SET " + assignments.join(", ") + " WHERE " + predicate + " = ? RETURNING " + projection
-	return _returning(source, statement, parameters, width, true, scope)
+	statement := "UPDATE " + table + " SET " + assignments.join(", ") + " WHERE " + predicate + " = ?"
+	return _returning(source, statement, parameters, width, true, scope, projection, table, predicate, values.size())
 end
 
-def _returning(source: String, statement: String, values: Array<SQLite::Parameter>, width: Integer, updating: Boolean, scope: Integer): Result<Array<SQLite::Parameter>, DbError>
-	case SQLite.query_one(source, statement, values, _row_shape(width), SQLite::QueryMode::WriteReturning, 0, scope)
+def _returning(source: String, statement: String, values: Array<SQLite::Parameter>, width: Integer, updating: Boolean, scope: Integer, projection: String, table: String, predicate: String, key_index: Integer): Result<Array<SQLite::Parameter>, DbError>
+	case _driver_one(source, statement, values, _row_shape(width), scope, updating ? 2 : 1, projection, table, predicate, key_index)
 	when Result::Ok(row)
 		if row != nil
 			return Result<Array<SQLite::Parameter>, DbError>::Ok(row)
@@ -114,7 +125,7 @@ def lookup(database: String, environment: String, statement: String, key: SQLite
 	source := _orm_database(database, environment, scope) catch |error|
 		return Result<Array<SQLite::Parameter>?, DbError>::Err(error)
 	end
-	case SQLite.query_one(source, statement, [key], _row_shape(width), SQLite::QueryMode::ReadOrCreate, 0, scope)
+	case _driver_one(source, statement, [key], _row_shape(width), scope)
 	when Result::Ok(row)
 		return Result<Array<SQLite::Parameter>?, DbError>::Ok(row)
 	when Result::Err(error)
@@ -131,7 +142,7 @@ def count_rows(database: String, environment: String, statement: String, scope: 
 	source := _orm_database(database, environment, scope) catch |error|
 		return Result<Integer, DbError>::Err(error)
 	end
-	case SQLite.query_one(source, statement, values, [1], SQLite::QueryMode::ReadOrCreate, 0, scope)
+	case _driver_one(source, statement, values, [1], scope)
 	when Result::Ok(row)
 		if row != nil
 			case row[0]
@@ -229,7 +240,7 @@ def read_statement(query: OrmSql::Selection, project: String, first: Boolean): S
 	if cap != nil
 		sql += " LIMIT " + cap.to_s()
 	elsif offset != nil
-		sql += " LIMIT -1"
+		sql += _offset_limit()
 	end
 	if offset != nil
 		sql += " OFFSET " + offset.to_s()
@@ -265,7 +276,7 @@ end
 
 def _read_page_rows(database: String, environment: String, query: OrmSql::Selection, statement: String, width: Integer, failure: String): Result<Array<Array<SQLite::Parameter>>, DbError>
 	source := try _orm_database(database, environment, query.scope)
-	case SQLite.query_rows(source, statement, query.values, width, query.scope)
+	case _driver_rows(source, statement, query.values, width, query.scope)
 	when Result::Ok(rows)
 		return Result<Array<Array<SQLite::Parameter>>, DbError>::Ok(rows)
 	when Result::Err(error)
@@ -274,16 +285,6 @@ def _read_page_rows(database: String, environment: String, query: OrmSql::Select
 		end
 	end
 	return Result<Array<Array<SQLite::Parameter>>, DbError>::Err(DbError.new(kind: DbErrorKind::Query, message: failure))
-end
-
-# The reference SQLite driver binds UTC instants using Go's time.Time form.
-def time_parameter(text: String, kind: String): String
-	if kind == "DateTime"
-		return text.replace_all("T", " ")
-	elsif kind == "Instant"
-		return text.slice(0...text.size() - 1).replace_all("T", " ") + " +0000 UTC"
-	end
-	return text
 end
 
 def time_text(input: String, kind: String): String
@@ -350,10 +351,10 @@ def _transact<T>(parent: Transaction?, database: String, environment: String, ac
 		source := _orm_database(database, environment) catch |error|
 			return Result<T, DbError>::Err(error)
 		end
-		scope = SQLite.transaction(0, source, 0)
+		scope = transaction(0, source, 0)
 	else
 		name = "database savepoint"
-		scope = SQLite.transaction(1, "", scope_id(parent))
+		scope = transaction(1, "", scope_id(parent))
 	end
 	if scope <= 0
 		if scope == -21
@@ -367,11 +368,11 @@ def _transact<T>(parent: Transaction?, database: String, environment: String, ac
 	result := action(tx)
 	case result
 	when Result::Ok(_value)
-		if SQLite.transaction(2, "", scope) != 0
+		if transaction(2, "", scope) != 0
 			return Result<T, DbError>::Err(DbError.new(kind: DbErrorKind::Query, message: name + " failed to commit"))
 		end
 	when Result::Err(_error)
-		if SQLite.transaction(3, "", scope) != 0
+		if transaction(3, "", scope) != 0
 			return Result<T, DbError>::Err(DbError.new(kind: DbErrorKind::Query, message: name + " failed to roll back"))
 		end
 	end

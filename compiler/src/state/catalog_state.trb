@@ -26,6 +26,7 @@ end
 record CompilerModuleGraph
 	typescript_modules: StringStorage
 	quoted_imports: IntegerStorage
+	orm_mysql: Array<Boolean>
 	orm_model_modules: Array<Integer>
 	web_routes: Array<ProjectWebRoute>
 	web_middlewares: Array<ProjectWebRoute>
@@ -117,7 +118,7 @@ end
 def compiler_module_graph_new(capacity: Integer): CompilerModuleGraph
 	return CompilerModuleGraph.new(
 		typescript_modules: string_storage(capacity), quoted_imports: integer_storage(capacity),
-		orm_model_modules: [], web_routes: [], web_middlewares: [], web_endpoints: [],
+		orm_mysql: [false], orm_model_modules: [], web_routes: [], web_middlewares: [], web_endpoints: [],
 		module_names: string_storage(capacity),
 		module_files: string_storage(capacity),
 		module_count: [0],
@@ -142,7 +143,7 @@ end
 def compiler_module_graph_fork(graph: CompilerModuleGraph, active_module: Array<Integer>): CompilerModuleGraph
 	return CompilerModuleGraph.new(
 		typescript_modules: graph.typescript_modules, quoted_imports: graph.quoted_imports,
-		orm_model_modules: graph.orm_model_modules, web_routes: graph.web_routes, web_middlewares: graph.web_middlewares, web_endpoints: graph.web_endpoints,
+		orm_mysql: graph.orm_mysql, orm_model_modules: graph.orm_model_modules, web_routes: graph.web_routes, web_middlewares: graph.web_middlewares, web_endpoints: graph.web_endpoints,
 		module_names: graph.module_names,
 		module_files: graph.module_files,
 		module_count: graph.module_count,

@@ -122,7 +122,7 @@ def cli_jobs_command(arguments: Array<String>): Integer
 		if has_diagnostic(state)
 			native_cli_write(cli_diagnostic(state, config, 0) + "\n", 2)
 		else
-			module_text := go_module_text(project.go_config.module_name, project.go_config.version, contents.sqlite)
+			module_text := go_module_text(project.go_config.module_name, project.go_config.version, contents.sqlite, contents.mysql)
 			status = cli_execute_go(contents, module_text, program, false, [])
 		end
 	else

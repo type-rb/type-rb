@@ -1,0 +1,211 @@
+"""Compile a portable model offline, then verify its Go output against a disposable MySQL."""
+import argparse
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures/mysql-reports"
+IMAGE = "mysql@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378"
+EXPECTED = "見本\ntrue\n1\nO'Brien ? 予定\n確定 ✓\n確定 ✓\ntrue\nConstraint\n0\n2\n"
+SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
+
+
+def run(cmd, root, env, failure=None, sql=None):
+    result = subprocess.run(cmd, cwd=root, env=env, text=True, input=sql, capture_output=True, timeout=180)
+    for key in ("MYSQL_ROOT_PASSWORD", "DATABASE_URL"):
+        if env.get(key) and env[key] in result.stdout + result.stderr:
+            raise AssertionError("database source leaked to process output")
+    if failure is not None:
+        assert result.returncode and failure in result.stderr, result.stderr
+    elif result.returncode:
+        raise AssertionError(f"{cmd[0]} exited {result.returncode}: {result.stderr[-1600:]} {result.stdout[-900:]}")
+    return result.stdout
+
+
+def offline(cli, project, env):
+    config = project / "trbconfig.jsonc"
+    lock = project / "db/schema.lock.json"
+    original = lock.read_bytes()
+    assert hashlib.sha256(original).hexdigest() == "cb56be3f4b972f6206a9134aba626a445be7cd855efe0cfe943cb1dd07d64993"
+    run([cli, "check"], project, env)
+    run([cli, "build"], project, env)
+    module = project / "out"
+    manifest = (module / "go.mod").read_text()
+    package = FIXTURE.parents[2] / "vendor/type-rb/official/packages/trb/orm/trbpackage.json"
+    driver = json.loads(package.read_text())["nativeDependenciesByOption"]["go"]["adapter"]["mysql"]
+    assert "github.com/go-sql-driver/mysql " + driver["github.com/go-sql-driver/mysql"] in manifest
+    assert "modernc.org" not in manifest
+    sums = module / "go.sum"
+    pins = sums.read_text()
+    assert len(pins.splitlines()) == 4
+    sums.write_text(pins.replace("h1:", "h1:changed", 1))
+    run([cli, "build"], project, env, failure="checksum differs")
+    sums.write_text(pins)
+    run([cli, "build"], project, env)
+    assert sums.read_text() == pins
+    # Materialize just the generated module's verified dependencies before disconnecting Go.
+    run(["go", "mod", "download"], module, env)
+    env["GOPROXY"] = "off"
+    binary = project / "program"
+    run([cli, "build", "--compile", "--outfile", binary], project, env)
+    assert run([binary], project, env) == "true\n"
+    for field, value, failure in (("adapter", "sqlite", "expected MySQL schema lock"),
+                                  ("formatVersion", 42, "unsupported schema lock formatVersion"),
+                                  ("type", "Integer", "Integer")):
+        schema = json.loads(original)
+        if field == "type":
+            schema["tables"]["reports"]["columns"]["title"]["type"] = value
+        else:
+            schema[field] = value
+        lock.write_text(json.dumps(schema))
+        run([cli, "check"], project, env, failure=failure)
+    lock.unlink()
+    run([cli, "check"], project, env, failure="readable MySQL schema lock")
+    lock.write_bytes(original)
+    settings = json.loads(config.read_text())
+    literal = copy.deepcopy(settings)
+    literal["packageOptions"]["trb/orm"]["database"] = "mysql://example.invalid/reports"
+    config.write_text(json.dumps(literal))
+    run([cli, "check"], project, env, failure="requires database.environment")
+    native = dict(settings, mode="trb")
+    del native["go"]
+    config.write_text(json.dumps(native))
+    run([cli, "build"], project, env, failure="requires mode: go")
+    config.write_text(json.dumps(settings))
+    print("Offline lock, generated module, checksums and diagnostics passed", flush=True)
+    return binary
+
+
+def interrupted(binary, project, env, query, disconnect):
+    # A nontransactional counter records every insert attempt, including rolled back attempts.
+    query(SEED + """
+        CREATE TABLE attempts (n INT) ENGINE=MyISAM;
+        DELIMITER //
+        CREATE TRIGGER observe_attempt BEFORE INSERT ON reports FOR EACH ROW
+        BEGIN
+            INSERT INTO attempts VALUES (1);
+            DO SLEEP(40);
+        END//
+        DELIMITER ;
+    """)
+    with subprocess.Popen([binary], cwd=project, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as process:
+        try:
+            session = ""
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                session = query("SELECT ID FROM information_schema.PROCESSLIST WHERE DB='reports' "
+                                "AND ID != CONNECTION_ID() AND STATE='User sleep';")
+                if session.isdigit():
+                    break
+                assert process.poll() is None
+                time.sleep(0.15)
+            else:
+                raise AssertionError("did not observe the in-flight write")
+            if disconnect:
+                query("KILL CONNECTION " + session)
+            else:
+                process.send_signal(signal.SIGINT)
+            out, err = process.communicate(timeout=15)
+            assert env["MYSQL_ROOT_PASSWORD"] not in out + err
+            if disconnect:
+                assert process.returncode == 0 and out == "見本\ntrue\n1\ntrue\n"
+            else:
+                assert process.returncode != 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            # The server can continue a stored routine after the client has gone away.
+            if session.isdigit() and query("SELECT ID FROM information_schema.PROCESSLIST WHERE "
+                                           f"ID={session} AND DB='reports' AND STATE='User sleep';"):
+                query("KILL CONNECTION " + session)
+    query("DROP TRIGGER observe_attempt;")
+    assert query("SELECT COUNT(*) FROM attempts;") == "1"
+    assert query("SELECT title FROM reports;") == "見本"
+    query("DROP TABLE attempts;")
+
+
+def integration(cli, project, binary, offline_env):
+    password = secrets.token_hex(24)
+    env = dict(offline_env, MYSQL_ROOT_PASSWORD=password, MYSQL_PWD=password)
+    name = "trb-mysql-orm-" + secrets.token_hex(8)
+    container = run(["docker", "run", "--rm", "-d", "--name", name,
+                     "--label", "org.type-rb.fixture=" + name, "-p", "127.0.0.1::3306",
+                     "--tmpfs", "/var/lib/mysql:rw,size=768m", "-e", "MYSQL_ROOT_PASSWORD",
+                     "-e", "MYSQL_ROOT_HOST=%", "-e", "MYSQL_DATABASE=reports", IMAGE], project, env).strip()
+    try:
+        port = run(["docker", "port", container, "3306/tcp"], project, env).strip().removeprefix("127.0.0.1:")
+        assert port.isdigit()
+        client = ["docker", "exec", "-i", "-e", "MYSQL_PWD", container, "mysql",
+                  "-uroot", "-h127.0.0.1", "--default-character-set=utf8mb4", "-N", "-B", "reports"]
+
+        def query(sql):
+            return run(client, project, env, sql=sql).strip()
+
+        for _ in range(100):
+            ready = subprocess.run(client, input="SELECT VERSION();", text=True, env=env,
+                                   timeout=10, capture_output=True)
+            if ready.returncode == 0:
+                break
+            time.sleep(1)
+        assert ready.returncode == 0 and ready.stdout.startswith("8.4.13")
+        query((project / "db/schema.sql").read_text())
+        dsn = f"root:{password}@tcp(127.0.0.1:{port})/reports?parseTime=true"
+        url = f"mysql://root:{password}@127.0.0.1:{port}/reports?allowPublicKeyRetrieval=true&timeout=3s"
+        for source, command in [(dsn, [binary]), (url, [cli, "run"])]:
+            env["DATABASE_URL"] = source
+            query(SEED)
+            out = run(command, project, env)
+            assert out == EXPECTED, out
+            assert query("SELECT id,title FROM reports ORDER BY id;") == "1\t見本\n2\t確定 ✓"
+        assert "0 failure" in run([cli, "test"], project, env)
+        module = project / "out"
+        shutil.copy(FIXTURE.parent / "mysql-session_test.go", module / "trb/application/session_test.go")
+        run(["go", "test", "-mod=readonly", "-count=1", "./trb/application"], module, env)
+        for bad in (url.replace("=true", "=maybe"), dsn + "&unknownOption=true", "mysql:///reports"):
+            assert run([binary], project, dict(env, DATABASE_URL=bad)) == "true\n"
+        assert query("SELECT COUNT(*) FROM reports;") == "2"
+        run([cli, "build"], project, env)
+        for path in (project / "out").rglob("*"):
+            if path.is_file():
+                assert password.encode() not in path.read_bytes()
+        for disconnect in (True, False):
+            interrupted(binary, project, env, query, disconnect)
+        assert query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE "
+                     "DB='reports' AND ID != CONNECTION_ID();") == "0"
+        print("MySQL 8.4.13 DSN, URL, CRUD, rollback, disconnect and interrupted write passed")
+    finally:
+        owner = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.type-rb.fixture"}}',
+                     container], project, env).strip()
+        assert owner == name
+        run(["docker", "stop", "--time", "5", container], project, env)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native", type=Path, required=True)
+    parser.add_argument("--offline-only", action="store_true")
+    args = parser.parse_args()
+    cli = args.native.resolve()
+    env = dict(os.environ, GOWORK="off", CGO_ENABLED="0")
+    for key in ["DATABASE_URL", "MYSQL_ROOT_PASSWORD", "MYSQL_PWD", "TRB_TEST_MYSQL_DATABASE"]:
+        env.pop(key, None)
+    with tempfile.TemporaryDirectory(prefix="trb-mysql-orm-") as directory:
+        project = Path(directory) / "app"
+        shutil.copytree(FIXTURE, project)
+        binary = offline(cli, project, env)
+        if not args.offline_only:
+            integration(cli, project, binary, env)
+
+
+if __name__ == "__main__":
+    main()
