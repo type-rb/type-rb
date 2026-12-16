@@ -8,6 +8,7 @@ import { mir_adapter_entropy, mir_adapter_runtime_fail, mir_adapter_time_clock, 
 import { mir_op_direct_call, mir_op_string_to_bytes } from mir/model/instructions
 import { MirInstruction, MirModule } from mir/model/module
 import { process_kind } from mir/model/process_contract
+import { script_sqlite_models } from script_sqlite_models
 import { sqlite_kind } from mir/model/sqlite_contract
 import { script_sqlite_message, script_sqlite_write } from script_sqlite
 import { script_string_helper } from script_strings
@@ -137,6 +138,12 @@ def script_system_call(adapter: Integer, args: Array<String>, ruby: Boolean, mut
 		return "byte_width" + call
 	elsif builder_kind(adapter) >= 0
 		return script_builder(builder_kind(adapter), args)
+	elsif sqlite_kind(adapter) == 2
+		script_string_helper(helpers, script_sqlite_models(ruby))
+		return "sqlite_query" + call
+	elsif sqlite_kind(adapter) == 5
+		script_string_helper(helpers, script_sqlite_models(ruby))
+		return "sqlite_transaction(" + args.join(", ") + ", opened_scopes)"
 	elsif sqlite_kind(adapter) == 0
 		script_string_helper(helpers, script_sqlite_write(ruby))
 		return "sqlite_write" + call

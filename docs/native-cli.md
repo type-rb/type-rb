@@ -230,7 +230,9 @@ generate a bundled source entry at `<outDir>/trb/entry/application/main.rb`
 or `main.ts`. The entry includes checked functions from imported modules.
 It supports Integer arithmetic, Boolean control flow, String output, and
 arrays, String- or Integer-keyed hashes, records, plain classes, nullable
-values and enum payloads. Ruby and TypeScript output support Unicode whitespace
+values and enum payloads. Ruby and TypeScript keep union alternatives distinct
+in function arguments and local values. Union-typed globals and exported
+union signatures remain unsupported. Both outputs support Unicode whitespace
 trimming, literal replacement, prefix/suffix/substring tests, and code-point
 offsets from `String#index` and `rindex`. Integer ranges support iteration and
 inclusive or exclusive Unicode code-point slices. Both outputs also support strict
@@ -436,8 +438,24 @@ Use `report.update(title: "ready")` to write immediately, or prepare changes
 with `report.with(title: "ready")` and call `save()` later. Each update writes
 only the supplied columns and returns the refreshed model. Saving changes
 after the target row has been deleted returns an `InvalidData` error.
-Models can also use `count()`. These operations use the same pinned SQLite
+Models can also use `count()`. Native executables use the same pinned SQLite
 bundle as SQLite Jobs.
+
+For generated Ruby or Bun applications, use the same model and lock.
+Select `mode: "ruby"` with the `sqlite3` gem installed (tested with 2.9.5),
+or `mode: "typescript"` with `typescript.runtime` set to `"bun"` for
+`bun:sqlite`. The host supplies SQLite. Node and browser projects reject ORM
+imports. Set the configured database environment variable before running
+the application or its tests. Use a separate database for tests.
+
+The [model operations project](../fixtures/projects/sqlite-model-operations)
+exercises typed reads, projections, aggregates, writes and transactions in
+both hosts. A nested transaction uses a savepoint on its parent's connection.
+An exception that leaves the transaction rolls back outstanding changes
+before returning control to the host. Run
+`python3 tools/native-orm-schema-test.py --native bin/trbn --scripts`
+to compare application output and stored rows and exercise `trb run` and
+`trb test` with both hosts.
 
 Use `Model.using(tx)` inside a transaction to keep operations on its
 connection. A successful block commits its final value. A propagated database
@@ -563,8 +581,8 @@ For example, [the submission test](../tools/native-script-jobs-test.py)
 enqueues an immediate job and two scheduled jobs. A Native worker using
 the same job class and queue processes the first and leaves both future
 jobs in the queue. Worker commands still require Native or
-Go mode. The full report server and its in-process Web and ORM tests
-remain outside Ruby and Bun output coverage.
+Go mode. Running the full report server and its in-process Web tests
+remains outside Ruby and Bun output coverage.
 
 Use `trbn jobs start` from a Native or Go project with `jobs.configuration` and a
 SQLite `JOBS_ADAPTER`. `--config PATH` selects the project explicitly,

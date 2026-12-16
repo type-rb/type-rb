@@ -14,14 +14,14 @@ def run(command, root, environment, error=None):
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
     if error is None:
         if result.returncode:
-            raise AssertionError(f"{command}: {result.stderr}")
+            raise AssertionError(f"{command}: {result.stderr} {result.stdout[:1500]}")
     elif result.returncode == 0 or error not in result.stderr:
         raise AssertionError(f"expected {error!r} from {command}, got {result.returncode}: {result.stderr}")
     return result.stdout
 
 
 def expect_output(binary, root, environment, expected):
-    actual = run([str(binary)], root, environment)
+    actual = run(application_command(binary), root, environment)
     if actual != expected:
         raise AssertionError(f"{binary}: expected {expected!r}, got {actual!r}")
 
@@ -124,6 +124,111 @@ def check_model_rows(cli, reference, root, config, environment):
         app = root / ("lookup-" + mode)
         run([str(tool), "build", "--compile", "--outfile", str(app)], root, environment)
         binaries.append(app)
+    verify_model_rows(binaries, root, database, environment)
+
+
+def application_command(path):
+    if path.suffix == ".rb":
+        return ["ruby", str(path)]
+    if path.suffix == ".ts":
+        return ["bun", str(path)]
+    return [str(path)]
+
+
+def check_script_models(cli, root, runtime):
+    repository = Path(__file__).resolve().parents[1]
+    fixture = repository / "fixtures/projects/sqlite-model-operations"
+    shutil.copytree(fixture / "src", root / "src")
+    shutil.copyfile(fixture / "application.schema.json", root / "application.schema.json")
+    config = {"name": "reporting", "sourceDir": "src", "outDir": "dist",
+              "db": {"adapter": "sqlite"},
+              "packageOptions": {"trb/orm": {"adapter": "sqlite", "schemaLock": "application.schema.json",
+                                             "database": {"environment": "DATABASE_URL"}}}}
+    if runtime == "ruby":
+        config.update(mode="ruby", ruby={"loader": "require_relative",
+                                       "version": (repository / ".ruby-version").read_text().strip()})
+    else:
+        config.update(mode="typescript", typescript={"runtime": "bun", "moduleType": "module"})
+    (root / "trbconfig.jsonc").write_text(json.dumps(config))
+    environment = dict(os.environ, NO_COLOR="1")
+    environment.pop("DATABASE_URL", None)
+    environment.pop("ORM_TEST_OPERATION", None)
+    run([cli, "check"], root, environment)
+    run([cli, "build"], root, environment)
+    entry = root / "dist/trb/entry/application" / ("main.rb" if runtime == "ruby" else "main.ts")
+    if runtime == "ruby":
+        run(["ruby", "-c", entry], root, environment)
+    else:
+        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+             *sorted((root / "dist").rglob("*.ts"))], root, environment)
+    database = root / "reports.sqlite"
+    environment["DATABASE_URL"] = str(database)
+    verify_model_rows([entry], root, database, environment)
+    with sqlite3.connect(database) as db:
+        db.executescript("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT, note TEXT);"
+                         "INSERT INTO reports VALUES (1, 'alpha', NULL), (2, 'beta', '日本語')")
+    assert run([cli, "run"], root, environment) == "1\nalpha\n2\nbeta\n日本語\nmissing\n"
+    # A process exit can hide an abandoned transaction. Catch a failure inside
+    # a savepoint, then immediately acquire a new writer in the same process.
+    if runtime == "ruby":
+        caller = root / "resume.rb"
+        caller.write_text("""require_relative 'dist/main'
+begin
+  __trb_start
+  raise 'expected a transaction scope mismatch'
+rescue RuntimeError => error
+  raise unless error.message.include?('ORM subquery transaction scope must match')
+end
+ENV['ORM_TEST_OPERATION'] = 'blocked_commit'
+__trb_start
+""")
+    else:
+        caller = root / "resume.ts"
+        caller.write_text("""import { __trb_start } from './dist/main.ts';
+try {
+  __trb_start();
+  throw new Error('expected a transaction scope mismatch');
+} catch (error) {
+  if (!String(error).includes('ORM subquery transaction scope must match')) throw error;
+}
+process.env.ORM_TEST_OPERATION = 'blocked_commit';
+__trb_start();
+""")
+    assert run(application_command(caller), root, dict(environment, ORM_TEST_OPERATION="savepoint-mismatch")) == "3\n"
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT title FROM reports WHERE id = 3").fetchall() == [("blocked",)]
+    (root / "src/report_test.trb").write_text("""import { Report } from models
+import { Database, DbResult } from trb/orm
+import { describe, expect, test } from trb/std/test
+
+def count_inside_savepoint(): DbResult<Integer>
+    return Database.transaction() do |tx|
+        outer := Report.using(tx)
+        try tx.transaction() do |child|
+            _row := try Report.using(child).create(title: "nested")
+            try outer.count()
+        end
+    end
+end
+
+describe("Persisted reports") do
+    test("loads rows in a compiled test") do
+        size := Report.where(title: "beta").count() catch |_error|
+            -1
+        end
+        expect(size).to_equal(1)
+        total := count_inside_savepoint() catch |_error|
+            -1
+        end
+        expect(total).to_equal(4)
+    end
+end
+""")
+    assert "1 test(s), 0 failure(s)" in run([cli, "test"], root, environment)
+    print(runtime, "SQLite model operations, transaction cleanup, application and tests passed", flush=True)
+
+
+def verify_model_rows(binaries, root, database, environment):
     assert not database.exists()
     for app in binaries:
         check_aggregates(app, root, environment)
@@ -141,7 +246,7 @@ def check_model_rows(cli, reference, root, config, environment):
         predicate_env = dict(environment, DATABASE_URL=str(pages), ORM_TEST_OPERATION="predicates")
         expect_output(app, root, predicate_env, "3\n2\n0\n0\n5\n0\n1\n3\n2\n2\n0\n2\n1\n")
         for operation in ("scope-mismatch", "savepoint-mismatch"):
-            run([str(app)], root, dict(predicate_env, ORM_TEST_OPERATION=operation),
+            run(application_command(app), root, dict(predicate_env, ORM_TEST_OPERATION=operation),
                 "ORM subquery transaction scope must match the base query")
         expect_output(app, root, query_env,
                       "5\n4\n1\n1\ntrue\n4\n3\n4\n0\ntrue\n0\ntrue\n0\n2\n4\n5\n4\n"
@@ -462,11 +567,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--scripts", action="store_true", help="run the same model operations in Ruby and Bun")
     parser.add_argument("--go-submission", action="store_true",
                         help="submit from generated Go and consume with the Native worker")
     args = parser.parse_args()
     cli = str(args.native.resolve())
     reference = str(args.reference.resolve()) if args.reference else None
+    if args.scripts:
+        for runtime in ["ruby", "bun"]:
+            with tempfile.TemporaryDirectory(prefix="trbn-script-models-") as directory:
+                check_script_models(cli, Path(directory), runtime)
+        return
     if args.go_submission:
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
             check_model_worker(cli, None, Path(directory), go_submission=True)

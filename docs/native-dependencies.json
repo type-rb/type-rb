@@ -459,7 +459,7 @@
       "status": "current",
       "scope": "Application runtime",
       "role": "Storage engine for SQLite Jobs enqueue, claim, lease, acknowledgement and queue administration and for schema-derived ORM filtering, ordering, pagination, counts, aggregates, primary-key lookups, inserts, updates, deletes and scoped transactions.",
-      "configuration": "SQLite 3.53.2 public-domain amalgamation, selectively linked as libsqlite3.a with embedded identity. Archives are built for Darwin and Linux on arm64 and amd64. Worker execution is exercised on the two ordinary arm64 CLI hosts. Generated Go modules that use SQLite queries, scoped transactions or Jobs commands and submission also use SQLite 3.53.2 through modernc.org/sqlite/lib v1.53.0 and modernc.org/libc v1.73.4. Go links these modules into the application with CGO_ENABLED=0. The compiler emits their versions and Go checksums with the generated source. Generated Ruby queue producers load the external sqlite3 2.9.5 gem at runtime. Generated Bun producers use bun:sqlite from Bun 1.4.5. On Darwin arm64 the prebuilt Ruby extension reported SQLite 3.53.2 and Bun reported SQLite 3.54.0. The engine version follows the host package. The Native distribution bundles neither source host nor gem.",
+      "configuration": "SQLite 3.53.2 public-domain amalgamation, selectively linked as libsqlite3.a with embedded identity. Archives are built for Darwin and Linux on arm64 and amd64. Worker execution is exercised on the two ordinary arm64 CLI hosts. Generated Go modules that use SQLite queries, scoped transactions or Jobs commands and submission also use SQLite 3.53.2 through modernc.org/sqlite/lib v1.53.0 and modernc.org/libc v1.73.4. Go links these modules into the application with CGO_ENABLED=0. The compiler emits their versions and Go checksums with the generated source. Generated Ruby ORM applications and queue producers load the external sqlite3 2.9.5 gem at runtime. Generated Bun ORM applications and queue producers use bun:sqlite from Bun 1.4.5. On Darwin arm64 the prebuilt Ruby extension reported SQLite 3.53.2 and Bun reported SQLite 3.54.0. The engine version follows the host package. The Native distribution bundles neither source host nor gem.",
       "evidence": [
         "docs/decisions/0086-production-web-application-path.md",
         "https://www.sqlite.org/cintro.html",
@@ -476,10 +476,11 @@
         "compiler/cli/jobs_command.trb",
         "compiler/cli/go_worker.trb",
         "compiler/cli/script_sqlite.trb",
+        "compiler/cli/script_sqlite_models.trb",
         "tools/native-script-jobs-test.py",
         ".github/workflows/native-cli.yml"
       ],
-      "next": "Qualify immutable release artifacts and remaining ORM and Jobs behavior, including the worker lifecycle on all release targets. Check the host-provided engines on the release targets and extend Ruby and Bun beyond submission to ORM queries and worker commands.",
+      "next": "Qualify immutable release artifacts and remaining ORM and Jobs behavior, including the worker lifecycle on all release targets. Check the host-provided engines on the release targets and verify ORM use in Web handlers and extend worker commands to Ruby and Bun.",
       "requiredBy": [
         "package.jobs",
         "cli.jobs",

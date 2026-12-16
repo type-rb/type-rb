@@ -1,6 +1,6 @@
 import { binary_not_equal } from frontend/types/operators
 import { hash_action_keys, hash_action_fetch, hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
-import { mir_op_range_field, mir_op_range_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none } from mir/model/instructions
+import { mir_op_range_field, mir_op_range_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none, mir_op_union_inject, mir_op_union_test, mir_op_union_extract } from mir/model/instructions
 import { MirInstruction, MirModule } from mir/model/module
 import { mir_nil_test_not_equal } from mir/model/operation_modes
 import { mir_storage_type_name } from mir/model/types
@@ -44,6 +44,21 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 		else
 			expression = a + "[" + integer_string(op.payload) + "]"
 		end
+	elsif kind == mir_op_union_inject()
+		# Keep the MIR alternative even when both payloads have the same host representation.
+		mut payload := a
+		if mir_storage_type_name(m, op.payload) == "Nil"
+			payload = none
+		end
+		expression = "[" + integer_string(op.payload) + ", " + payload + "]"
+	elsif kind == mir_op_union_test()
+		expression = script_enum_tag(a, ruby) + " == " + integer_string(op.payload)
+	elsif kind == mir_op_union_extract()
+		tag := integer_string(op.payload)
+		if ruby
+			return "raise 'union payload is unavailable' if " + a + "[0] != " + tag + "\n" + dest + " = " + a + "[1]"
+		end
+		return "if (" + a + "[0] !== " + tag + ") throw new Error('union payload is unavailable');\n" + dest + " = " + a + "[1]"
 	elsif kind == mir_op_nullable_none()
 		expression = none
 	elsif kind == mir_op_nullable_inject()
