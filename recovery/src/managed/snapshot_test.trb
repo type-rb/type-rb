@@ -2,6 +2,7 @@ import { decode_bootstrap_snapshot, decode_recovery_managed_snapshot } from mana
 import { native_read_text } from support/file_system
 import trb/std/process
 import trb/std/result
+import trb/std/string_builder
 import { describe, expect, test } from trb/std/test
 
 def _recovery_managed_snapshot_fixture(): String
@@ -57,6 +58,24 @@ def _recovery_source_count_snapshot(count: Integer): String
 	)
 end
 
+# Reach an exact byte size with trailing whitespace, without rounding a very
+# large padding String up to the next power of two.
+def _recovery_padded_snapshot(base: String, size: Integer): String
+	mut chunk := " "
+	while chunk.size() < 1048576
+		chunk += chunk
+	end
+	mut output := StringBuilder.new()
+	output.append(base)
+	mut remaining := size - base.size()
+	while remaining >= chunk.size()
+		output.append(chunk)
+		remaining -= chunk.size()
+	end
+	output.append(chunk.slice(0...remaining))
+	return output.to_s()
+end
+
 describe("Managed recovery snapshot v4") do
 	test("bounds compiler recovery sources separately from ordinary snapshots") do
 		[256, 257, 512, 513].each do |count|
@@ -84,12 +103,8 @@ describe("Managed recovery snapshot v4") do
 
 	test("bounds compiler recovery bytes separately from ordinary snapshots") do
 		base := _recovery_function_count_snapshot(1)
-		mut padding := " "
-		while padding.size() < 239075329
-			padding += padding
-		end
-		[4194304, 4194305, 134217729, 167772161, 201326592, 201326593, 218103808, 218103809, 222298112, 222298113, 226492416, 226492417, 228589568, 228589569, 230686720, 230686721, 232783872, 232783873, 234881024, 234881025, 235929600, 235929601, 236978176, 236978177, 238026752, 238026753, 239075328, 239075329].each do |size|
-			source := base + padding.slice(0...(size - base.size()))
+		[4194304, 4194305, 402653184, 402653185].each do |size|
+			source := _recovery_padded_snapshot(base, size)
 			case decode_recovery_managed_snapshot(source)
 			when Result::Ok(_module)
 				expect(size).to_equal(4194304)
@@ -99,16 +114,16 @@ describe("Managed recovery snapshot v4") do
 			end
 			case decode_bootstrap_snapshot(source)
 			when Result::Ok(_module)
-				expect(size <= 239075328).to_be_true()
+				expect(size <= 402653184).to_be_true()
 			when Result::Err(diagnostic)
-				expect(size).to_equal(239075329)
-				expect(diagnostic.message).to_equal("snapshot exceeds the Native bootstrap 228 MiB input limit")
+				expect(size).to_equal(402653185)
+				expect(diagnostic.message).to_equal("snapshot exceeds the Native bootstrap 384 MiB input limit")
 			end
 		end
 	end
 
 	test("bounds compiler recovery functions separately from ordinary snapshots") do
-		[512, 513, 1024, 1025, 2048, 2049, 2304, 2305, 2560, 2561].each do |count|
+		[512, 513, 4096, 4097].each do |count|
 			source := _recovery_function_count_snapshot(count)
 			case decode_recovery_managed_snapshot(source)
 			when Result::Ok(native_module)
@@ -121,10 +136,10 @@ describe("Managed recovery snapshot v4") do
 			end
 			case decode_bootstrap_snapshot(source)
 			when Result::Ok(native_module)
-				expect(count <= 2560).to_be_true()
+				expect(count <= 4096).to_be_true()
 				expect(native_module.functions.size()).to_equal(count)
 			when Result::Err(diagnostic)
-				expect(count).to_equal(2561)
+				expect(count).to_equal(4097)
 				expect(diagnostic.code).to_equal("TRBN0005")
 				expect(diagnostic.path).to_equal("/functions")
 			end
