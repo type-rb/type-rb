@@ -1,5 +1,5 @@
 import { integer_string } from support/literals
-import { MirModule } from mir/model/module
+import { MirFunction, MirModule } from mir/model/module
 
 # Function-local value IDs may be sparse and reused by other functions.
 def mir_identity_key(function_id: Integer, value_id: Integer): String
@@ -18,20 +18,63 @@ def mir_count_definition(mut definitions: Hash<String, Integer>, function_id: In
 	definitions[key] = count + 1
 end
 
+# Compiler-generated value IDs are dense. Rows below the bound use an array, and
+# raw or sparse IDs use decimal keys. Absent IDs are -1 in the array.
 record MirFunctionDefinitions
+	dense_limit: Integer
+	dense_counts: Array<Integer>
 	counts: Hash<String, Integer>
 end
 
-def mir_count_local_definition(mut counts: Hash<String, Integer>, value_id: Integer)
+# Return -1 when no definition or later marker exists for the value.
+def mir_definition_count(definitions: MirFunctionDefinitions, value_id: Integer): Integer
+	if value_id >= 0 && value_id < definitions.dense_limit
+		if value_id < definitions.dense_counts.size()
+			return definitions.dense_counts[value_id]
+		end
+		return -1
+	end
+	key := integer_string(value_id)
+	if definitions.counts.key?(key)
+		return definitions.counts[key]
+	end
+	return -1
+end
+
+def mir_set_definition_count(mut definitions: MirFunctionDefinitions, value_id: Integer, count: Integer)
+	if value_id >= 0 && value_id < definitions.dense_limit
+		while definitions.dense_counts.size() <= value_id
+			definitions.dense_counts.push(-1)
+		end
+		definitions.dense_counts[value_id] = count
+		return
+	end
+	definitions.counts[integer_string(value_id)] = count
+end
+
+def mir_count_local_definition(mut definitions: MirFunctionDefinitions, value_id: Integer)
 	if value_id < 0
 		return
 	end
-	key := integer_string(value_id)
-	mut count := 0
-	if counts.key?(key)
-		count = counts[key]
+	count := mir_definition_count(definitions, value_id)
+	if count < 0
+		mir_set_definition_count(definitions, value_id, 1)
+	else
+		mir_set_definition_count(definitions, value_id, count + 1)
 	end
-	counts[key] = count + 1
+end
+
+# Twice the possible definitions covers ordinary gaps while keeping the array
+# proportional to the function, whatever IDs raw input supplies.
+def mir_function_definitions_new(native_module: MirModule, function: MirFunction): MirFunctionDefinitions
+	mut possible := function.parameter_count
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		possible += block.parameter_count + block.instruction_count
+		index += 1
+	end
+	return MirFunctionDefinitions.new(dense_limit: possible * 2, dense_counts: [], counts: {})
 end
 
 # Called after every function's identity and storage spans are checked. Rows
@@ -41,7 +84,7 @@ end
 def mir_definition_index(native_module: MirModule): Array<MirFunctionDefinitions>
 	mut functions: Array<MirFunctionDefinitions> := []
 	native_module.functions.each do |function|
-		mut definitions: Hash<String, Integer> := {}
+		mut definitions := mir_function_definitions_new(native_module, function)
 		mut index := function.parameter_start
 		while index < function.parameter_start + function.parameter_count
 			mir_count_local_definition(definitions, native_module.arguments[index])
@@ -62,7 +105,7 @@ def mir_definition_index(native_module: MirModule): Array<MirFunctionDefinitions
 			end
 			block_index += 1
 		end
-		functions.push(MirFunctionDefinitions.new(counts: definitions))
+		functions.push(definitions)
 	end
 	return functions
 end

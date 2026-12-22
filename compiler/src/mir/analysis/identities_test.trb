@@ -1,4 +1,4 @@
-import { mir_definition_index } from mir/analysis/identities
+import { mir_definition_count, mir_definition_index, mir_set_definition_count } from mir/analysis/identities
 import { MirFunction } from mir/model/module
 import { describe, expect, test } from trb/std/test
 import { mir_test_instruction_with_cell, mir_test_module } from testing/mir/model
@@ -11,20 +11,20 @@ describe("MIR definition index") do
 		native_module.instructions[0] = mir_test_instruction_with_cell(native_module.instructions[0], 1, 23)
 		index := mir_definition_index(native_module)
 		# Each function owns its table, even when decimal identities overlap.
-		expect(index[0].counts["23"]).to_equal(1)
-		expect(index[1].counts["3"]).to_equal(1)
-		expect(index[0].counts["0"]).to_equal(1)
-		expect(index[1].counts["0"]).to_equal(1)
-		expect(index[0].counts.key?("99")).to_be_false()
+		expect(mir_definition_count(index[0], 23)).to_equal(1)
+		expect(mir_definition_count(index[1], 3)).to_equal(1)
+		expect(mir_definition_count(index[0], 0)).to_equal(1)
+		expect(mir_definition_count(index[1], 0)).to_equal(1)
+		expect(mir_definition_count(index[0], 99)).to_equal(-1)
 		native_module.instructions[0] = mir_test_instruction_with_cell(native_module.instructions[0], 1, 0)
 		repeated := mir_definition_index(native_module)
-		expect(repeated[0].counts["0"]).to_equal(2)
-		expect(repeated[0].counts.key?("23")).to_be_false()
+		expect(mir_definition_count(repeated[0], 0)).to_equal(2)
+		expect(mir_definition_count(repeated[0], 23)).to_equal(-1)
 		native_module.instructions[0] = mir_test_instruction_with_cell(native_module.instructions[0], 1, 9007199254740991)
 		sparse := mir_definition_index(native_module)
-		expect(sparse[0].counts["9007199254740991"]).to_equal(1)
-		expect(sparse[1].counts["9007199254740991"]).to_equal(1)
-		expect(sparse[0].counts["0"]).to_equal(1)
+		expect(mir_definition_count(sparse[0], 9007199254740991)).to_equal(1)
+		expect(mir_definition_count(sparse[1], 9007199254740991)).to_equal(1)
+		expect(mir_definition_count(sparse[0], 0)).to_equal(1)
 		expect(sparse.size()).to_equal(index.size())
 	end
 
@@ -34,9 +34,26 @@ describe("MIR definition index") do
 		native_module.functions[0] = MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: function.integer_guard, id: 9007199254740991, entry_block: function.entry_block, source_id: function.source_id, line: function.line, parameter_start: 1, parameter_count: 1, block_start: function.block_start, block_count: function.block_count)
 		native_module.functions.push(function)
 		index := mir_definition_index(native_module)
-		expect(index[0].counts.key?("0")).to_be_false()
-		expect(index[0].counts["1"]).to_equal(2)
-		expect(index[1].counts["0"]).to_equal(1)
-		expect(index[1].counts["1"]).to_equal(1)
+		expect(mir_definition_count(index[0], 0)).to_equal(-1)
+		expect(mir_definition_count(index[0], 1)).to_equal(2)
+		expect(mir_definition_count(index[1], 0)).to_equal(1)
+		expect(mir_definition_count(index[1], 1)).to_equal(1)
+	end
+
+	test("bounds dense storage and keeps the same states on both sides of the limit") do
+		mut native_module := mir_test_module(false, false)
+		limit := mir_definition_index(native_module)[0].dense_limit
+		expect(limit > 0).to_be_true()
+		[limit - 1, limit, limit + 1, 9007199254740991].each do |id|
+			native_module.instructions[0] = mir_test_instruction_with_cell(native_module.instructions[0], 1, id)
+			mut definitions := mir_definition_index(native_module)[0]
+			expect(definitions.dense_counts.size() <= limit).to_be_true()
+			expect(mir_definition_count(definitions, id)).to_equal(1)
+			expect(mir_definition_count(definitions, id - 1)).to_equal(-1)
+			# Zero marks a validated row and differs from an absent definition.
+			mir_set_definition_count(definitions, id, 0)
+			expect(mir_definition_count(definitions, id)).to_equal(0)
+		end
+		expect(mir_definition_count(mir_definition_index(native_module)[0], -1)).to_equal(-1)
 	end
 end

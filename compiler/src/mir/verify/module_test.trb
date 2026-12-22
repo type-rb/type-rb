@@ -1,4 +1,4 @@
-import { mir_definition_index } from mir/analysis/identities
+import { mir_definition_count, mir_definition_index } from mir/analysis/identities
 import { MirFunction, MirValue } from mir/model/module
 import { verify_mir } from mir/verify/module
 import { describe, expect, test } from trb/std/test
@@ -108,8 +108,8 @@ describe("Native MIR model and verifier") do
 		expect(verify_mir(native_module, false)).to_equal("")
 		expect(verify_mir(native_module, false)).to_equal("")
 		expect(mir_definition_index(native_module)).to_equal(definitions)
-		expect(definitions[0].counts["9007199254740991"]).to_equal(1)
-		expect(definitions[1].counts["9007199254740991"]).to_equal(1)
+		expect(mir_definition_count(definitions[0], 9007199254740991)).to_equal(1)
+		expect(mir_definition_count(definitions[1], 9007199254740991)).to_equal(1)
 		expect(native_module.arguments).to_equal([9007199254740991, 1, 2, 2, 5, 8])
 		expect(native_module.values.size()).to_equal(18)
 		index = 0
