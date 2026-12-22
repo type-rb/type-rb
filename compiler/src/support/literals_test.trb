@@ -1,4 +1,4 @@
-import { float_literal_in_range, number_is_float, number_without_underscores } from support/literals
+import { decimal_digit, float_literal_in_range, integer_string, number_is_float, number_without_underscores } from support/literals
 import { describe, expect, test } from trb/std/test
 
 describe("Numeric literal helpers") do
@@ -22,5 +22,37 @@ describe("Numeric literal helpers") do
 				"9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999.0",
 			),
 		).to_be_false()
+	end
+
+	test("spells Integer values at every digit boundary") do
+		cases := {
+			"0" => 0, "9" => 9, "10" => 10, "99" => 99, "100" => 100, "909" => 909, "999" => 999, "1000" => 1000, "9009" => 9009, "9999" => 9999,
+			"10000" => 10000, "10001" => 10001, "99999" => 99999, "100000" => 100000, "99999999" => 99999999, "100000000" => 100000000, "100010001" => 100010001, "9007199254740991" => 9007199254740991
+		}
+		cases.each do |text, value|
+			expect(integer_string(value)).to_equal(text)
+			if value > 0
+				expect(integer_string(0 - value)).to_equal("-" + text)
+			end
+		end
+		mut value := 0
+		while value < 20000
+			if integer_string(value) != value.to_s()
+				expect(integer_string(value)).to_equal(value.to_s())
+			end
+			value += 7
+		end
+	end
+
+	test("decodes only single ASCII decimal digits") do
+		digits := "0123456789"
+		mut index := 0
+		while index < digits.size()
+			expect(decimal_digit(digits[index])).to_equal(index)
+			index += 1
+		end
+		["", "a", "/", ":", "-", "12", "١"].each do |character|
+			expect(decimal_digit(character)).to_equal(-1)
+		end
 	end
 end

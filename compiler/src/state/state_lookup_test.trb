@@ -38,6 +38,11 @@ describe("Native TypeRB frontend") do
 		store_integer(state.declarations.record_modules, 3, 0)
 		state.declarations.record_count[0] = 4
 		expect(find_record_type(state, "Record#2")).to_equal(2)
+		expect(find_record_type(state, "Record#0")).to_equal(0)
+		expect(find_record_type(state, "Record#3")).to_equal(3)
+		["", "Record", "Record#", "Record#4", "Record#-1", "Record#00", "Record#02", "Record#2x", "Record#x", "Record# 2", "Regard#2", "record#2", "Record#2>", "Array<Record#2>", "Record#99999999999999999999999999999999"].each do |name|
+			expect(find_record_type(state, name)).to_equal(-1)
+		end
 		expect(find_record_type(state, "Record#4")).to_equal(-1)
 
 		store_string(state.module_graph.import_symbols, 0, "load")
