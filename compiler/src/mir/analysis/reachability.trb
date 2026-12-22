@@ -1,0 +1,86 @@
+import { mir_op_callable_new, mir_op_direct_call } from mir/model/instructions
+import { MirFunction, MirModule } from mir/model/module
+
+def mir_reach_function(mut reached: Array<Integer>, mut pending: Array<Integer>, function: Integer)
+	if function >= 0 && function < reached.size()
+		if reached[function] == 0
+			reached[function] = 1
+			pending.push(function)
+		end
+	end
+end
+
+# Mark every declaration whose symbol emitted code can name, by signature index.
+# Roots cover each emitter outside ordinary bodies: program entries, global
+# initializers, witness tables, closure adapters, and file scope bodies with
+# their error constructors. Those emitters visit the whole module, so a closure
+# or a file scope in an unreached body is a root too. Checking and verification
+# still cover every body. A missing edge can only leave an undefined symbol,
+# which fails the link instead of changing behavior.
+def mir_reachable_functions(native_module: MirModule): Array<Integer>
+	mut reached: Array<Integer> := []
+	mut storage: Array<Integer> := []
+	native_module.signatures.each do |_signature|
+		reached.push(0)
+		storage.push(-1)
+	end
+	mut index := 0
+	while index < native_module.functions.size()
+		identity := native_module.functions[index].id
+		if identity >= 0 && identity < storage.size()
+			storage[identity] = index
+		end
+		index += 1
+	end
+	mut pending: Array<Integer> := []
+	native_module.program.each do |program|
+		mir_reach_function(reached, pending, program.main_function)
+		mir_reach_function(reached, pending, program.compiler_function)
+		mir_reach_function(reached, pending, program.compiler_file_function)
+		mir_reach_function(reached, pending, program.cli_function)
+	end
+	native_module.globals.each do |row|
+		mir_reach_function(reached, pending, row.initializer)
+	end
+	# A witness table names one implementation per contract method. Methods of
+	# other classes are ordinary functions that need a direct call.
+	native_module.object_witnesses.each do |witness|
+		witness.methods.each do |method|
+			mir_reach_function(reached, pending, native_module.object_methods[method].function)
+		end
+	end
+	native_module.file_scopes.each do |scope|
+		mir_reach_function(reached, pending, scope.body)
+		mir_reach_function(reached, pending, scope.error)
+	end
+	native_module.instructions.each do |instruction|
+		if instruction.kind == mir_op_callable_new()
+			mir_reach_function(reached, pending, instruction.payload)
+		end
+	end
+	mut next_index := 0
+	while next_index < pending.size()
+		position := storage[pending[next_index]]
+		if position >= 0
+			mir_reach_calls(native_module, native_module.functions[position], reached, pending)
+		end
+		next_index += 1
+	end
+	return reached
+end
+
+def mir_reach_calls(native_module: MirModule, function: MirFunction, mut reached: Array<Integer>, mut pending: Array<Integer>)
+	mut block_index := function.block_start
+	while block_index < function.block_start + function.block_count
+		block := native_module.blocks[block_index]
+		mut index := block.instruction_start
+		while index < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[index]
+			if instruction.kind == mir_op_direct_call()
+				mir_reach_function(reached, pending, native_module.calls[instruction.payload].callee)
+			end
+			index += 1
+		end
+		block_index += 1
+	end
+end

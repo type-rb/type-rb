@@ -428,5 +428,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/resolution/logger_intrinsics", "\"_observe\"", "\"_observe~\""],
 		["backend/qbe/runtime/web_logger", "\\\"info\\\"", "\\\"info~\\\""],
 		["mir/model/math_contract", "\"base\"", "\"base~\""],
+		["mir/analysis/reachability", "== 0", "== 1"],
 	]
 end
