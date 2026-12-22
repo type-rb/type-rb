@@ -21,7 +21,7 @@ def control_copy_edge(sources: Array<Integer>): String
 	end
 	state.scalar_mir.blocks.push(mir_block(0, 0, 1, 0, 4, 0, 0, mir_terminator_return(), -1, -1, -1, 0, 0, 0, 0, -1))
 	function := MirFunction.new(kind: mir_function_control(), result_type: "Void", integer_guard: 0, id: 0, entry_block: 0, source_id: 0, line: 1, parameter_start: 0, parameter_count: 0, block_start: 0, block_count: 1)
-	mut context := emit_context_new()
+	mut context := emit_context_new([])
 	mut output := qbe_output_new(32, [])
 	emit_control_mir_edge(state, function, 0, "@done", 4, 4, ["%a", "%b", "%c", "%d", "%external"], ["Integer", "Integer", "Integer", "Integer", "Integer"], context, output)
 	return control_test_output(output)

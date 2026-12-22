@@ -5,9 +5,9 @@ import { describe, expect, test } from trb/std/test
 
 describe("QBE emission context ownership") do
 	test("shares nested helper numbering and failure publication within one function") do
-		mut context := emit_context_new()
+		mut context := emit_context_new([])
 		mut shared := context
-		mut sibling := emit_context_new()
+		mut sibling := emit_context_new([])
 		mut output := qbe_output_new(16, [])
 		context.enum_stack_type[0] = 7
 
