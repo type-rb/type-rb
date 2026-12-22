@@ -1,5 +1,6 @@
-import { character_in, lex } from frontend/syntax/lexer
+import { character_in, digit_at, identifier_part_at, identifier_start_at, lex, lexer_character_classes, number_part_at } from frontend/syntax/lexer
 import { CompilerState, compiler_new, has_diagnostic } from state/state
+import { compiler_string_bytes } from support/compiler_bytes
 import { load_integer, load_string } from support/storage
 import { describe, expect, test } from trb/std/test
 
@@ -20,6 +21,41 @@ describe("Native TypeRB frontend") do
 		expect(character_in("0", "0123456789")).to_be_true()
 		expect(character_in("9", "0123456789")).to_be_true()
 		expect(character_in("a", "0123456789")).to_be_false()
+	end
+
+	test("classifies every ASCII character alike with and without the source table") do
+		source := "\t\n\r !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+		classes := lexer_character_classes(compiler_string_bytes(source), source.size())
+		expect(classes.size()).to_equal(98)
+		mut starts := ""
+		mut digits := ""
+		mut index := 0
+		while index < source.size()
+			expect(identifier_start_at(source, classes, index)).to_equal(identifier_start_at(source, [], index))
+			expect(identifier_part_at(source, classes, index)).to_equal(identifier_part_at(source, [], index))
+			expect(digit_at(source, classes, index)).to_equal(digit_at(source, [], index))
+			expect(number_part_at(source, classes, index)).to_equal(number_part_at(source, [], index))
+			if identifier_start_at(source, classes, index)
+				starts += source[index]
+			end
+			if digit_at(source, classes, index)
+				digits += source[index]
+			end
+			index += 1
+		end
+		expect(starts).to_equal("@ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz")
+		expect(digits).to_equal("0123456789")
+	end
+
+	test("keeps one class per scalar when a source mixes encoded lengths") do
+		# Bytes of "a京É1𐐀_ " have one, three, two, one, four, one and one unit.
+		bytes := [97, 228, 186, 172, 195, 137, 49, 240, 144, 144, 128, 95, 32]
+		classes := lexer_character_classes(bytes, 7)
+		expect(classes).to_equal([1, -1, -1, 2, -1, 1, 0])
+		# A table that does not match the scalar count must never be used.
+		expect(lexer_character_classes(bytes, 13)).to_equal([])
+		expect(lexer_character_classes([], 7)).to_equal([])
+		expect(lexer_character_classes([], 0)).to_equal([])
 	end
 
 	test("rejects an unsupported source character deterministically") do

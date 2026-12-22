@@ -34,11 +34,78 @@ def character_in(character: String, characters: String): Boolean
 	return false
 end
 
-def number_character(character: String): Boolean
-	if character_in(character, "0123456789")
+# Classify every scalar of validated UTF-8 bytes once. ASCII letters, "_" and
+# "@" are 1, digits are 2 and other ASCII characters are 0. Other scalars are -1
+# and need the Unicode categories. The recovery byte accessor reads ASCII
+# sources only, so a table that does not cover the source is empty and callers
+# then classify each character.
+def lexer_character_classes(bytes: Array<Integer>, source_length: Integer): Array<Integer>
+	mut classes: Array<Integer> := []
+	bytes.each do |byte|
+		if byte >= 97 && byte <= 122
+			classes.push(1)
+		elsif byte < 48
+			classes.push(0)
+		elsif byte <= 57
+			classes.push(2)
+		elsif byte >= 64 && byte <= 90 || byte == 95
+			classes.push(1)
+		elsif byte < 128
+			classes.push(0)
+		elsif byte >= 192
+			classes.push(-1)
+		end
+	end
+	if classes.size() != source_length
+		return []
+	end
+	return classes
+end
+
+def lexer_character_class(classes: Array<Integer>, position: Integer): Integer
+	if position < classes.size()
+		return classes[position]
+	end
+	return -1
+end
+
+def identifier_start_at(source: String, classes: Array<Integer>, position: Integer): Boolean
+	class_id := lexer_character_class(classes, position)
+	if class_id >= 0
+		return class_id == 1
+	end
+	character := source[position]
+	if character_in(character, "fretnmoidupglsavchbyxkwqzjABCDEFGHIJKLMNOPQRSTUVWXYZ_@")
 		return true
 	end
-	return character == "_"
+	return unicode_identifier_start(character)
+end
+
+def identifier_part_at(source: String, classes: Array<Integer>, position: Integer): Boolean
+	class_id := lexer_character_class(classes, position)
+	if class_id >= 0
+		return class_id != 0
+	end
+	character := source[position]
+	if character_in(character, "0123456789fretnmoidupglsavchbyxkwqzjABCDEFGHIJKLMNOPQRSTUVWXYZ_@")
+		return true
+	end
+	return unicode_identifier_part(character)
+end
+
+def digit_at(source: String, classes: Array<Integer>, position: Integer): Boolean
+	class_id := lexer_character_class(classes, position)
+	if class_id >= 0
+		return class_id == 2
+	end
+	return character_in(source[position], "0123456789")
+end
+
+def number_part_at(source: String, classes: Array<Integer>, position: Integer): Boolean
+	if digit_at(source, classes, position)
+		return true
+	end
+	return source[position] == "_"
 end
 
 def push_token(mut state: CompilerState, kind: Integer, text: String, line: Integer)
@@ -75,6 +142,7 @@ def scan_identifier(
 		mut state: CompilerState,
 		source: String,
 		source_length: Integer,
+		classes: Array<Integer>,
 		mut position: Array<Integer>,
 		line: Integer,
 	)
@@ -84,10 +152,7 @@ def scan_identifier(
 		if position[0] >= source_length
 			scanning = false
 		else
-			if character_in(
-					source[position[0]],
-					"0123456789fretnmoidupglsavchbyxkwqzjABCDEFGHIJKLMNOPQRSTUVWXYZ_@",
-				) || unicode_identifier_part(source[position[0]])
+			if identifier_part_at(source, classes, position[0])
 				position[0] += 1
 			else
 				scanning = false
@@ -95,8 +160,8 @@ def scan_identifier(
 		end
 	end
 	if position[0] < source_length
-		if !character_in(source[start], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && !unicode_identifier_upper(source[start])
-			if source[position[0]] == "?" || source[position[0]] == "!"
+		if source[position[0]] == "?" || source[position[0]] == "!"
+			if !character_in(source[start], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && !unicode_identifier_upper(source[start])
 				position[0] += 1
 			end
 		end
@@ -113,6 +178,7 @@ def scan_number(
 		mut state: CompilerState,
 		source: String,
 		source_length: Integer,
+		classes: Array<Integer>,
 		mut position: Array<Integer>,
 		line: Integer,
 	)
@@ -122,7 +188,7 @@ def scan_number(
 		if position[0] >= source_length
 			scanning = false
 		else
-			if number_character(source[position[0]])
+			if number_part_at(source, classes, position[0])
 				position[0] += 1
 			else
 				scanning = false
@@ -131,14 +197,14 @@ def scan_number(
 	end
 	if position[0] + 1 < source_length
 		if source[position[0]] == "."
-			if character_in(source[position[0] + 1], "0123456789")
+			if digit_at(source, classes, position[0] + 1)
 				position[0] += 1
 				scanning = true
 				while scanning
 					if position[0] >= source_length
 						scanning = false
 					else
-						if number_character(source[position[0]])
+						if number_part_at(source, classes, position[0])
 							position[0] += 1
 						else
 							scanning = false
@@ -487,6 +553,7 @@ def lex_source_offsets(mut state: CompilerState, source: String, terminal_kind: 
 		return false
 	end
 	source_length := source.size()
+	classes := lexer_character_classes(compiler_string_bytes(source), source_length)
 	mut position := [0]
 	mut line := 1
 	mut column := 1
@@ -515,14 +582,11 @@ def lex_source_offsets(mut state: CompilerState, source: String, terminal_kind: 
 						if character == "#"
 							position[0] = skip_comment(source, source_length, position[0])
 						else
-							if character_in(
-									character,
-									"fretnmoidupglsavchbyxkwqzjABCDEFGHIJKLMNOPQRSTUVWXYZ_@",
-								) || unicode_identifier_start(character)
-								scan_identifier(state, source, source_length, position, line)
+							if identifier_start_at(source, classes, position[0])
+								scan_identifier(state, source, source_length, classes, position, line)
 							else
-								if character_in(character, "0123456789")
-									scan_number(state, source, source_length, position, line)
+								if digit_at(source, classes, position[0])
+									scan_number(state, source, source_length, classes, position, line)
 								else
 									if character == "\"" || character == "'"
 										line += scan_quoted_token(state, source, source_length, position, line)
