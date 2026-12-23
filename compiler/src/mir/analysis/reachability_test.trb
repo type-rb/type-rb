@@ -1,0 +1,101 @@
+import { check, emit_program_qbe, emit_qbe } from compiler
+import { mir_reachable_functions } from mir/analysis/reachability
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_module_new } from mir/model/module
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { control_test_output } from testing/mir/control
+import { mir_test_module } from testing/mir/model
+import { expect_compiler_phase, logical_checked_source } from testing/pipeline
+import { logical_run_qbe_arguments } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def reachability_defines(text: String, symbol: String): Boolean
+	mut defined := false
+	text.split("\n").each do |line|
+		if line.start_with?("function ") && line.include?(symbol + "(")
+			defined = true
+		end
+	end
+	return defined
+end
+
+def reachability_names(text: String, symbol: String): Boolean
+	return text.include?(symbol + "(") || text.include?(symbol + ",") || text.include?(symbol + " ") || text.include?(symbol + "\n")
+end
+
+# A kept body stays defined, an omitted body is never named, and omitting it
+# does not change what the program does.
+def expect_reachability(source: String, kept: Array<String>, omitted: Array<String>, arguments: Array<String>, expected: String)
+	mut state := logical_checked_source(source)
+	expect_compiler_phase(state, "reachability source", check(state))
+	complete := control_test_output(emit_qbe(state))
+	program := control_test_output(emit_program_qbe(state))
+	reached := mir_reachable_functions(state.scalar_mir)
+	expect(reached.size()).to_equal(state.scalar_mir.signatures.size())
+	mut found := 0
+	state.scalar_mir.signatures.each.with_index do |signature, index|
+		if signature.kind == mir_signature_ordinary()
+			symbol := "$trbnf" + integer_string(index)
+			expect(reachability_defines(complete, symbol)).to_be_true()
+			expect(reachability_defines(program, symbol)).to_equal(reached[index] == 1)
+			if reached[index] == 0
+				expect(reachability_names(program, symbol)).to_be_false()
+			end
+			if kept.include?(signature.name)
+				expect(reached[index]).to_equal(1)
+				found += 1
+			end
+			if omitted.include?(signature.name)
+				expect(reached[index]).to_equal(0)
+				found += 1
+			end
+		end
+	end
+	expect(found).to_equal(kept.size() + omitted.size())
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		[complete, program].each do |text|
+			case logical_run_qbe_arguments(qbe, text, arguments)
+			when Result::Ok(actual)
+				expect(actual).to_equal(expected)
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+end
+
+describe("MIR function reachability") do
+	test("omits unreferenced chains and cycles but keeps transitive calls") do
+		expect_reachability("def leaf(): Integer\nreturn 2\nend\ndef used(): Integer\nreturn leaf() + 1\nend\ndef only_dead(): Integer\nputs(\"dead\")\nreturn 5\nend\ndef dead(value: Integer): Integer\nif value > 0\nreturn dead_peer(value - 1)\nend\nreturn only_dead()\nend\ndef dead_peer(value: Integer): Integer\nreturn dead(value)\nend\ndef main()\nputs(used())\nend\n", ["main"], ["only_dead", "dead", "dead_peer"], [], "3\n")
+	end
+
+	test("keeps global initializers and the functions they call") do
+		expect_reachability("def seed(text: String): String\nputs(\"seed\")\nreturn text + \"!\"\nend\ndef dead(): String\nreturn seed(\"dead\")\nend\nmut label := seed(\"kept\")\ndef main()\nputs(label)\nend\n", ["main", "seed"], ["dead"], [], "seed\nkept!\n")
+	end
+
+	test("keeps closure targets even when only an omitted body creates them") do
+		expect_reachability("def shout(text: String): String\nputs(\"shout\")\nreturn text + \"!\"\nend\ndef quiet(text: String): String\nputs(\"quiet\")\nreturn text + \".\"\nend\ndef apply(text: String, change: (String) -> String): String\nputs(\"apply\")\nreturn change(text)\nend\ndef dead(prefix: String): String\nreturn apply(\"dead\", fn(text: String): String; return quiet(prefix + text); end)\nend\ndef main()\nprefix := \"a\".upcase()\nputs(apply(\"b\", fn(text: String): String; return shout(prefix + text); end))\nend\n", ["main", "apply", "shout", "quiet"], ["dead"], [], "apply\nshout\nAb!\n")
+	end
+
+	test("keeps witness methods and omits uncalled methods of other classes") do
+		expect_reachability("def helper(text: String): String\nputs(\"helper\")\nreturn text + \"!\"\nend\ndef dead(): String\nputs(\"dead\")\nreturn \"dead\"\nend\nclass Loose\n@label: String\ndef initialize(label: String)\n@label = label + \"\"\nend\ndef used(): String\nreturn @label + \"#\"\nend\ndef unused(): String\nreturn dead() + @label\nend\nend\ninterface Reader\nread(depth: Integer): String\nend\nclass First implements Reader\n@label: String\ndef initialize(label: String)\n@label = label + \"\"\nend\ndef read(depth: Integer): String\nreturn helper(@label)\nend\nend\nclass Second implements Reader\n@label: String\ndef initialize(label: String)\n@label = label + \"\"\nend\ndef read(depth: Integer): String\nreturn @label + \"?\"\nend\nend\ndef main()\nputs(Loose.new(\"loose\").used())\nitems: Array<Reader> := [First.new(\"left\"), Second.new(\"right\")]\nitems.each do |item|\nputs(item.read(1))\nend\nend\n", ["main", "helper", "$generic1:Loose::used<>", "$generic5:First::read<>", "$generic7:Second::read<>"], ["dead", "$generic2:Loose::unused<>"], [], "loose#\nhelper\nleft!\nright?\n")
+	end
+
+	test("keeps a scoped File body and the functions it calls") do
+		expect_reachability("import { File, FileMode } from trb/std/file\nimport trb/std/path\nimport trb/std/result\nimport trb/std/process\nimport { FileSystemError } from trb/std/errors\ndef accept(_file: File): Integer\nputs(\"accept\")\nreturn 3\nend\ndef dead(): Integer\nputs(\"dead\")\nreturn 4\nend\ndef execute(path: String): Result<Integer, FileSystemError>\nreturn File.open(Path.new(path), mode: FileMode::Read) do |file|\naccept(file)\nend\nend\ndef main()\nargs := Process.argv()\ncase execute(args[0].strip())\nwhen Result::Ok(value)\nputs(value)\nwhen Result::Err(error)\nputs(error.message)\nend\nend\n", ["main", "execute", "accept", "$generic4:failure<Integer>"], ["dead"], ["/dev/null"], "opened handle is not a regular file\n")
+	end
+
+	test("ignores absent entries and has no roots without a program") do
+		expect(mir_reachable_functions(mir_module_new())).to_equal([])
+		mut reached := 0
+		mir_reachable_functions(mir_test_module(false, false)).each do |value|
+			reached += value
+		end
+		expect(reached).to_equal(0)
+	end
+end

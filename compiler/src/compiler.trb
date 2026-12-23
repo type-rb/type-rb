@@ -48,6 +48,7 @@ import { load_standard_source, standard_source_kind } from project/standard_libr
 import { check_generic_templates } from frontend/checking/program/generics
 import { emit_function } from backend/qbe/emit/functions
 import { mir_function_value_groups } from mir/analysis/flow
+import { mir_reachable_functions } from mir/analysis/reachability
 import { analyze_callable_bodies, check_function_body, checked_function_locals, finalize_checked_module } from frontend/checking/program/functions
 import { check_declaration_attributes } from frontend/checking/program/attributes
 import { mir_declare_types } from mir/model/types
@@ -280,7 +281,17 @@ def emit_entry(mut state: CompilerState, mut output: QbeOutput)
 	return
 end
 
+# Emit every checked body. Compiler tests inspect declarations nothing calls.
 def emit_qbe(mut state: CompilerState): QbeOutput
+	return emit_qbe_bodies(state, false)
+end
+
+# Emit an executable program without the bodies its symbols never name.
+def emit_program_qbe(mut state: CompilerState): QbeOutput
+	return emit_qbe_bodies(state, true)
+end
+
+def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutput
 	mut output := qbe_output_new(state.scalar_mir.instructions.size() * 24 + 4096, [0, 0, 0, 0, 0, 0, 0, 0])
 	if state.module_graph.orm_mysql[0] && find_module(state, "trb/orm/index") >= 0
 		diagnostic(state, "TRBN4003", 1, "trb/orm MySQL requires mode: go")
@@ -360,13 +371,23 @@ def emit_qbe(mut state: CompilerState): QbeOutput
 	if compiler_runtime && state.scalar_mir.source_count[0] > 1 && program.cli_function < 0
 		omit_intrinsics = true
 	end
+	mut reachable: Array<Integer> := []
+	if reachable_only
+		reachable = mir_reachable_functions(state.scalar_mir)
+	end
 	while function_index < function_count
-		mut intrinsic := false
+		# An omitted intrinsic and an unreferenced body are never named.
+		mut omitted := false
+		if reachable_only
+			omitted = reachable[function_index] == 0
+		end
 		if omit_intrinsics
 			signature := state.scalar_mir.signatures[function_index]
-			intrinsic = signature.kind == mir_signature_compiler_runtime()
+			if signature.kind == mir_signature_compiler_runtime()
+				omitted = true
+			end
 		end
-		if !intrinsic && state.scalar_mir.signatures[function_index].kind < mir_signature_standard()
+		if !omitted && state.scalar_mir.signatures[function_index].kind < mir_signature_standard()
 			emit_function(state, function_index, value_groups, output)
 			compiler_reset_temporary_storage()
 		end
@@ -434,7 +455,7 @@ def compile_state(mut state: CompilerState, mode: String, file_mode: Boolean): I
 		return 0
 	end
 	if mode == "emit-qbe"
-		output := emit_qbe(state)
+		output := emit_program_qbe(state)
 		if has_diagnostic(state)
 			print_diagnostic(state, file_mode)
 			return 1
