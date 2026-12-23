@@ -34,7 +34,7 @@ decoded += '\n' + source_slice[0]
 names = ['trbn_string_index', 'trbn_utf8_width', 'trbn_utf8_count', 'trbn_utf8_span',
          'trbn_string_offset', 'trbn_string_from_codepoint', 'trbn_utf8_scalar', 'trbn_source_slice',
          'trbn_string_is_utf8', 'trbn_string_query', 'trbn_string_codepoint_query',
-         'trbn_string_find_bytes', 'trbn_string_bounds_fail', 'trbn_failure_notice',
+         'trbn_string_search_probe', 'trbn_string_find_bytes', 'trbn_string_bounds_fail', 'trbn_failure_notice',
          'trbn_unwind', 'trbn_fail', 'trbn_fatal', 'trbn_resource_unwind', 'trbn_resource_close']
 bodies = []
 for name in names:
@@ -344,6 +344,34 @@ int main(int argc, char **argv) {
         expect_ascii_positions(window.value, (const unsigned char *)"ab", 2);
         assert(munmap(window.region, window.size) == 0);
     }
+    /* Move an interior byte through every position and word lane.
+       A probe hit by itself does not prove the remaining bytes match.
+       Embedded zeros, multiple matches and nonzero starts are significant. */
+    for (size_t width = 3; width <= sizeof key; ++width) {
+        for (size_t probe = 1; probe + 1 < width; ++probe) {
+            memset(key, 'a', width);
+            key[probe] = probe % 2 ? 0 : 'b';
+            for (size_t lane = 0; lane < 8; ++lane) {
+                memset(block, 'a', sizeof block);
+                block[probe] = key[probe];
+                block[0] = 'x';
+                memcpy(block + 10 + lane, key, width);
+                block[sizeof block - width + probe] = key[probe];
+                block[sizeof block - 1] = 'x';
+                struct guarded span = guard(block, sizeof block);
+                expect_literal_queries(span.value, key, width);
+                expect_ascii_positions(span.value, key, width);
+                assert(munmap(span.region, span.size) == 0);
+            }
+        }
+    }
+    memset(block, 'a', sizeof block);
+    struct guarded repeat = guard(block, sizeof block);
+    expect_literal_queries(repeat.value, block, 8);
+    expect_ascii_positions(repeat.value, block, 8);
+    expect_literal_queries(repeat.value, (const unsigned char *)"aaabaaa", 7);
+    expect_ascii_positions(repeat.value, (const unsigned char *)"aaabaaa", 7);
+    assert(munmap(repeat.region, repeat.size) == 0);
     memset(block, 0x80, sizeof block);
     memcpy(block + 6, "\xf0\x9f\x98\x80", 4);
     memcpy(block + 22, "\xf0\x9f\x98\x80", 4);
