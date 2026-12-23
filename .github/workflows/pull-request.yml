@@ -37,7 +37,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Test routing and fail-closed acceptance
-        run: node --test tools/ci-plan-test.mjs tools/ci-run-suites-test.mjs tools/recovery-workspace-test.mjs
+        run: node --test tools/ci-plan-test.mjs tools/ci-run-suites-test.mjs tools/recovery-workspace-test.mjs tools/ci-runner-acquisition-test.mjs
       - name: Classify every changed path
         id: plan
         env:
@@ -315,9 +315,20 @@ jobs:
     if: always()
     needs: [plan, quick, compiler_units, documentation, native, targets, memory, tooling, cli]
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+      contents: read
     steps:
       - uses: actions/checkout@v5
       - name: Require all applicable authorities, not skipped-job success
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node tools/ci-plan.mjs accept
+      - name: Name the jobs that never received a runner
+        id: runners
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ci-runner-acquisition.mjs report "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"

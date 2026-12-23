@@ -1,0 +1,37 @@
+name: Rerun unacquired jobs
+
+# Hosted macOS arm64 capacity can run out. GitHub then cancels a waiting job
+# before any step runs. Rerun such jobs on the same commit; a run containing any
+# other failure is left for review. This runs the default branch's controller
+# with a write token, so it must never check out or execute the validated ref.
+on:
+  workflow_run:
+    workflows: [Pull request validation, Main validation]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: rerun-unacquired-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Rerun only jobs that never received a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node tools/ci-runner-acquisition.mjs rerun "$RUN_ID" "$RUN_ATTEMPT"
