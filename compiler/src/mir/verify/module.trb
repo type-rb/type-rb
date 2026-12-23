@@ -26,7 +26,7 @@ import { mir_numeric_plans, mir_numeric_plans_equal } from mir/analysis/numeric
 import { mir_array_loops_equal, mir_function_array_loops } from mir/analysis/array_loops
 import { mir_array_read_guards_equal, mir_function_array_checks } from mir/analysis/array_read_guards
 import { integer_string } from support/literals
-import { mir_definition_index } from mir/analysis/identities
+import { mir_definition_count, mir_definition_index, mir_set_definition_count } from mir/analysis/identities
 import { mir_semantic_type_name, mir_semantic_value_type, mir_types_error } from mir/model/types
 import { mir_function_root_plan, mir_root_plan_equal } from mir/analysis/roots
 import { mir_live_equal } from mir/analysis/liveness
@@ -513,12 +513,20 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 		return "MIR entry function does not exist"
 	end
 	mut definitions := mir_definition_index(native_module)
+	# Value rows of one function are usually adjacent. Look up its position only
+	# when the owner changes. No function has a negative identity.
+	mut owner := -1
+	mut function_index := -1
 	index = 0
 	while index < native_module.values.size()
 		value := native_module.values[index]
-		function_key := integer_string(value.function_id)
-		if !functions.key?(function_key)
-			return "MIR value identity is invalid"
+		if value.function_id != owner || function_index < 0
+			function_key := integer_string(value.function_id)
+			if !functions.key?(function_key)
+				return "MIR value identity is invalid"
+			end
+			owner = value.function_id
+			function_index = functions[function_key]
 		end
 		if value.id < 0
 			return "MIR value identity is invalid"
@@ -532,19 +540,18 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 		if !mir_origin_valid(value.source_id, value.line, native_module.source_count[0])
 			return "MIR value origin is invalid"
 		end
-		function_index := functions[function_key]
-		mut counts := definitions[function_index].counts
-		key := integer_string(value.id)
+		mut local_definitions := definitions[function_index]
+		count := mir_definition_count(local_definitions, value.id)
 		# Positive counts are fresh definitions; zero marks a validated value row.
-		if counts.key?(key) && counts[key] == 0
+		if count == 0
 			return "MIR value is defined more than once"
 		end
 		mut owned := function_values[function_index]
 		owned.push(value)
-		if !counts.key?(key) || counts[key] != 1
+		if count != 1
 			return "MIR value definition count differs"
 		end
-		counts[key] = 0
+		mir_set_definition_count(local_definitions, value.id, 0)
 		index += 1
 	end
 	call_effects := mir_call_effect_summaries(native_module)

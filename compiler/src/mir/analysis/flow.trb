@@ -42,10 +42,22 @@ def mir_function_value_groups(native_module: MirModule): Array<Array<MirValue>>
 		end
 		groups.push([])
 	end
+	# Rows of one function are usually adjacent, so repeat the lookup only when
+	# the owner changes.
+	mut seen := false
+	mut owner := 0
+	mut index := -1
 	native_module.values.each do |value|
-		key := integer_string(value.function_id)
-		if positions.key?(key)
-			index := positions[key]
+		if !seen || value.function_id != owner
+			seen = true
+			key := integer_string(value.function_id)
+			owner = value.function_id
+			index = -1
+			if positions.key?(key)
+				index = positions[key]
+			end
+		end
+		if index >= 0
 			mut group := groups[index]
 			group.push(value)
 		end
