@@ -2,7 +2,7 @@ import { mir_type_composite_start } from mir/model/type_ids
 import { mir_function_control, mir_terminator_return } from mir/model/control
 import { mir_op_callable_new, mir_op_direct_call, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test } from mir/model/instructions
 import { mir_enum_id } from mir/model/types
-import { MirBlock, MirFunction, MirModule, mir_block_index, mir_function_index } from mir/model/module
+import { MirBlock, MirFunction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_managed_type } from mir/model/types
 import { mir_live_before, mir_managed_add, mir_managed_contains } from mir/analysis/liveness
 
@@ -71,9 +71,10 @@ def mir_enum_stack_scalar_payloads(native_module: MirModule, type_id: Integer): 
 	return true
 end
 
-def mir_enum_stack_value_type(native_module: MirModule, function_id: Integer, value_id: Integer): Integer
-	native_module.values.each do |value|
-		if value.function_id == function_id && value.id == value_id
+# Values are the rows owned by one function, in module order.
+def mir_enum_stack_value_type(values: Array<MirValue>, value_id: Integer): Integer
+	values.each do |value|
+		if value.id == value_id
 			return value.type_id
 		end
 	end
@@ -96,14 +97,14 @@ def mir_enum_stack_definition(native_module: MirModule, function: MirFunction, v
 	return -1
 end
 
-def mir_enum_stack_return_shape(native_module: MirModule, function: MirFunction, type_id: Integer, plans: Array<Integer>): Boolean
+def mir_enum_stack_return_shape(native_module: MirModule, function: MirFunction, values: Array<MirValue>, type_id: Integer, plans: Array<Integer>): Boolean
 	mut returns := 0
 	mut block_index := function.block_start
 	while block_index < function.block_start + function.block_count
 		block := native_module.blocks[block_index]
 		if block.terminator == mir_terminator_return()
 			returns += 1
-			if mir_enum_stack_value_type(native_module, function.id, block.return_value) != type_id
+			if mir_enum_stack_value_type(values, block.return_value) != type_id
 				return false
 			end
 			definition := mir_enum_stack_definition(native_module, function, block.return_value)
@@ -200,7 +201,7 @@ end
 
 # Collect every SSA block parameter that receives a borrowed enum on an edge.
 # The target's checked type and exact argument position are part of the proof.
-def mir_enum_stack_borrowed_edge(native_module: MirModule, function: MirFunction, target: Integer, start: Integer, count: Integer, type_id: Integer, mut aliases: Array<Integer>): Integer
+def mir_enum_stack_borrowed_edge(native_module: MirModule, function: MirFunction, values: Array<MirValue>, target: Integer, start: Integer, count: Integer, type_id: Integer, mut aliases: Array<Integer>): Integer
 	if target < 0
 		if count != 0
 			return -1
@@ -221,7 +222,7 @@ def mir_enum_stack_borrowed_edge(native_module: MirModule, function: MirFunction
 		value := native_module.arguments[start + index]
 		if mir_managed_contains(aliases, value)
 			parameter := native_module.arguments[target_block.parameter_start + index]
-			if mir_enum_stack_value_type(native_module, function.id, parameter) != type_id
+			if mir_enum_stack_value_type(values, parameter) != type_id
 				return -1
 			end
 			if !mir_managed_contains(aliases, parameter)
@@ -236,7 +237,7 @@ end
 
 # Follow the borrowed value through block arguments. Every alias may only be
 # tested or extracted. A zero-descriptor slot holding a scalar has no GC child.
-def mir_enum_stack_borrowed_value_safe(native_module: MirModule, function: MirFunction, value_id: Integer, type_id: Integer): Boolean
+def mir_enum_stack_borrowed_value_safe(native_module: MirModule, function: MirFunction, values: Array<MirValue>, value_id: Integer, type_id: Integer): Boolean
 	mut aliases: Array<Integer> := [value_id]
 	mut changed := true
 	while changed
@@ -244,11 +245,11 @@ def mir_enum_stack_borrowed_value_safe(native_module: MirModule, function: MirFu
 		mut block_index := function.block_start
 		while block_index < function.block_start + function.block_count
 			block := native_module.blocks[block_index]
-			first := mir_enum_stack_borrowed_edge(native_module, function, block.first_target, block.first_argument_start, block.first_argument_count, type_id, aliases)
+			first := mir_enum_stack_borrowed_edge(native_module, function, values, block.first_target, block.first_argument_start, block.first_argument_count, type_id, aliases)
 			if first < 0
 				return false
 			end
-			second := mir_enum_stack_borrowed_edge(native_module, function, block.second_target, block.second_argument_start, block.second_argument_count, type_id, aliases)
+			second := mir_enum_stack_borrowed_edge(native_module, function, values, block.second_target, block.second_argument_start, block.second_argument_count, type_id, aliases)
 			if second < 0
 				return false
 			end
@@ -284,7 +285,7 @@ end
 # A fixed local slot can represent a constructor evaluated once per invocation.
 # Accept the entry and its direct successors only when no edge can re-enter
 # the entry or reach the constructor from another block.
-def mir_enum_stack_local_safe(native_module: MirModule, function: MirFunction, block: MirBlock, value_id: Integer, type_id: Integer): Boolean
+def mir_enum_stack_local_safe(native_module: MirModule, function: MirFunction, values: Array<MirValue>, block: MirBlock, value_id: Integer, type_id: Integer): Boolean
 	entry := native_module.blocks[mir_block_index(native_module, function, function.entry_block)]
 	if block.id != entry.id && block.id != entry.first_target && block.id != entry.second_target
 		return false
@@ -300,13 +301,13 @@ def mir_enum_stack_local_safe(native_module: MirModule, function: MirFunction, b
 		end
 		index += 1
 	end
-	return mir_enum_stack_borrowed_value_safe(native_module, function, value_id, type_id)
+	return mir_enum_stack_borrowed_value_safe(native_module, function, values, value_id, type_id)
 end
 
 # A borrowed scalar-payload enum may cross one direct-call argument boundary.
 # The callee must only test/extract that parameter; any forwarding, storage,
 # return, indirect call or managed child keeps the ordinary heap ABI.
-def mir_enum_stack_argument_uses_safe(native_module: MirModule, function: MirFunction, value_id: Integer, type_id: Integer): Boolean
+def mir_enum_stack_argument_uses_safe(native_module: MirModule, function: MirFunction, value_groups: Array<Array<MirValue>>, value_id: Integer, type_id: Integer): Boolean
 	mut block_index := function.block_start
 	while block_index < function.block_start + function.block_count
 		block := native_module.blocks[block_index]
@@ -327,10 +328,10 @@ def mir_enum_stack_argument_uses_safe(native_module: MirModule, function: MirFun
 							return false
 						end
 						parameter := native_module.arguments[callee.parameter_start + argument]
-						if mir_enum_stack_value_type(native_module, callee.id, parameter) != type_id
+						if mir_enum_stack_value_type(value_groups[callee_index], parameter) != type_id
 							return false
 						end
-						if !mir_enum_stack_borrowed_value_safe(native_module, callee, parameter, type_id)
+						if !mir_enum_stack_borrowed_value_safe(native_module, callee, value_groups[callee_index], parameter, type_id)
 							return false
 						end
 					end
@@ -344,8 +345,8 @@ def mir_enum_stack_argument_uses_safe(native_module: MirModule, function: MirFun
 	return true
 end
 
-def mir_enum_stack_function_safe(native_module: MirModule, function: MirFunction, type_id: Integer, plans: Array<Integer>): Boolean
-	if !mir_enum_stack_return_shape(native_module, function, type_id, plans)
+def mir_enum_stack_function_safe(native_module: MirModule, function: MirFunction, values: Array<MirValue>, type_id: Integer, plans: Array<Integer>): Boolean
+	if !mir_enum_stack_return_shape(native_module, function, values, type_id, plans)
 		return false
 	end
 	mut block_index := function.block_start
@@ -354,7 +355,7 @@ def mir_enum_stack_function_safe(native_module: MirModule, function: MirFunction
 		mut index := block.instruction_start
 		while index < block.instruction_start + block.instruction_count
 			instruction := native_module.instructions[index]
-			if instruction.kind == mir_op_enum_new() && mir_enum_stack_value_type(native_module, function.id, instruction.result) == type_id
+			if instruction.kind == mir_op_enum_new() && mir_enum_stack_value_type(values, instruction.result) == type_id
 				if !mir_enum_stack_value_safe(native_module, function, instruction.result, true, false, false)
 					return false
 				end
@@ -366,30 +367,40 @@ def mir_enum_stack_function_safe(native_module: MirModule, function: MirFunction
 	return true
 end
 
-def mir_enum_stack_callers_safe(native_module: MirModule, callee: Integer, plans: Array<Integer>): Boolean
-	# Structured runtime thunks use the ordinary managed return convention.
+# Uses of each callee, by signature ID. One pass over the module replaces a
+# complete rescan for every candidate and every round of the selection.
+record MirEnumStackUses
+	# Structured runtime thunks, witness tables and closures take addresses and
+	# use the ordinary managed return convention. Those indirect callers cannot
+	# supply a caller-owned Enum slot.
+	addressed: Array<Integer>
+	# Parallel rows locate the function and instruction of every direct call.
+	callers: Array<Array<Integer>>
+	calls: Array<Array<Integer>>
+end
+
+def mir_enum_stack_address(mut uses: MirEnumStackUses, callee: Integer)
+	if callee >= 0 && callee < uses.addressed.size()
+		uses.addressed[callee] = 1
+	end
+end
+
+def mir_enum_stack_uses(native_module: MirModule): MirEnumStackUses
+	mut uses := MirEnumStackUses.new(addressed: [], callers: [], calls: [])
+	native_module.signatures.each do |_signature|
+		uses.addressed.push(0)
+		uses.callers.push([])
+		uses.calls.push([])
+	end
 	native_module.file_scopes.each do |scope|
-		if scope.body == callee || scope.error == callee
-			return false
+		mir_enum_stack_address(uses, scope.body)
+		mir_enum_stack_address(uses, scope.error)
+	end
+	native_module.object_witnesses.each do |witness|
+		witness.methods.each do |method|
+			mir_enum_stack_address(uses, native_module.object_methods[method].function)
 		end
 	end
-	# Witness tables take implementation addresses using the ordinary return
-	# convention. Those indirect callers cannot supply a caller-owned Enum slot.
-	mut witness_index := 0
-	while witness_index < native_module.object_witnesses.size()
-		witness := native_module.object_witnesses[witness_index]
-		mut slot := 0
-		while slot < witness.methods.size()
-			method := native_module.object_methods[witness.methods[slot]]
-			if method.function == callee
-				return false
-			end
-			slot += 1
-		end
-		witness_index += 1
-	end
-	type_id := mir_enum_stack_result_type(native_module, callee)
-	scalar_payloads := mir_enum_stack_scalar_payloads(native_module, type_id)
 	mut function_index := 0
 	while function_index < native_module.functions.size()
 		function := native_module.functions[function_index]
@@ -399,18 +410,15 @@ def mir_enum_stack_callers_safe(native_module: MirModule, callee: Integer, plans
 			mut index := block.instruction_start
 			while index < block.instruction_start + block.instruction_count
 				instruction := native_module.instructions[index]
-				if instruction.kind == mir_op_callable_new() && instruction.payload == callee
-					return false
-				end
-				if instruction.kind == mir_op_direct_call() && native_module.calls[instruction.payload].callee == callee
-					if function.kind != mir_function_control()
-						return false
-					end
-					if !mir_enum_stack_value_safe(native_module, function, instruction.result, mir_enum_stack_selected(plans, function.id), scalar_payloads, scalar_payloads)
-						return false
-					end
-					if scalar_payloads && !mir_enum_stack_argument_uses_safe(native_module, function, instruction.result, type_id)
-						return false
+				if instruction.kind == mir_op_callable_new()
+					mir_enum_stack_address(uses, instruction.payload)
+				elsif instruction.kind == mir_op_direct_call()
+					callee := native_module.calls[instruction.payload].callee
+					if callee >= 0 && callee < uses.callers.size()
+						mut callers := uses.callers[callee]
+						callers.push(function_index)
+						mut calls := uses.calls[callee]
+						calls.push(index)
 					end
 				end
 				index += 1
@@ -419,31 +427,64 @@ def mir_enum_stack_callers_safe(native_module: MirModule, callee: Integer, plans
 		end
 		function_index += 1
 	end
+	return uses
+end
+
+def mir_enum_stack_callers_safe(native_module: MirModule, callee: Integer, value_groups: Array<Array<MirValue>>, uses: MirEnumStackUses, plans: Array<Integer>): Boolean
+	if uses.addressed[callee] != 0
+		return false
+	end
+	type_id := mir_enum_stack_result_type(native_module, callee)
+	scalar_payloads := mir_enum_stack_scalar_payloads(native_module, type_id)
+	callers := uses.callers[callee]
+	calls := uses.calls[callee]
+	mut index := 0
+	while index < callers.size()
+		function := native_module.functions[callers[index]]
+		if function.kind != mir_function_control()
+			return false
+		end
+		result := native_module.instructions[calls[index]].result
+		if !mir_enum_stack_value_safe(native_module, function, result, mir_enum_stack_selected(plans, function.id), scalar_payloads, scalar_payloads)
+			return false
+		end
+		if scalar_payloads && !mir_enum_stack_argument_uses_safe(native_module, function, value_groups, result, type_id)
+			return false
+		end
+		index += 1
+	end
 	return true
 end
 
-def mir_enum_stack_plans(native_module: MirModule): Array<Integer>
+# Value groups follow function storage order and must describe this module.
+def mir_enum_stack_plans(native_module: MirModule, value_groups: Array<Array<MirValue>>): Array<Integer>
 	mut plans: Array<Integer> := []
 	native_module.signatures.each do |_signature|
 		plans.push(0)
 	end
 	# Declaration-order direct-call chains are bounded and acyclic. Unsupported
 	# forward/recursive and callable paths keep the ordinary heap ABI.
-	native_module.functions.each do |function|
+	mut selected := 0
+	native_module.functions.each.with_index do |function, function_index|
 		type_id := mir_enum_stack_result_type(native_module, function.id)
 		if function.kind == mir_function_control() && function.id >= 0 && function.id < plans.size() && mir_enum_stack_shape(native_module, type_id)
-			if mir_enum_stack_return_shape(native_module, function, type_id, plans)
+			if mir_enum_stack_return_shape(native_module, function, value_groups[function_index], type_id, plans)
 				plans[function.id] = 1
+				selected += 1
 			end
 		end
 	end
+	if selected == 0
+		return plans
+	end
+	uses := mir_enum_stack_uses(native_module)
 	mut changed := true
 	while changed
 		changed = false
-		native_module.functions.each do |function|
+		native_module.functions.each.with_index do |function, function_index|
 			if mir_enum_stack_selected(plans, function.id)
 				type_id := mir_enum_stack_result_type(native_module, function.id)
-				if !mir_enum_stack_function_safe(native_module, function, type_id, plans) || !mir_enum_stack_callers_safe(native_module, function.id, plans)
+				if !mir_enum_stack_function_safe(native_module, function, value_groups[function_index], type_id, plans) || !mir_enum_stack_callers_safe(native_module, function.id, value_groups, uses, plans)
 					plans[function.id] = 0
 					changed = true
 				end

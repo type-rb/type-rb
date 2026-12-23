@@ -1,10 +1,10 @@
 import { hash_action_has_key } from mir/model/hash_actions
 import { mir_terminator_branch } from mir/model/control
 import { mir_op_hash_method, mir_op_scalar_literal, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal } from mir/model/instructions
-import { MirFlow, mir_build_flow, mir_flow_blocks, mir_flow_definition_block, mir_instruction_occurrences } from mir/analysis/flow
+import { MirFlow, mir_build_flow_with_values, mir_flow_blocks, mir_flow_definition_block, mir_instruction_occurrences } from mir/analysis/flow
 import { mir_live_edge, mir_live_incoming_with_concats, mir_managed_add, mir_managed_contains } from mir/analysis/liveness
 import { mir_function_string_concats, mir_string_concat_index } from mir/analysis/string_concats
-import { MirFunction, MirHashConcatProbe, MirModule, mir_type_id, mir_value_type } from mir/model/module
+import { MirFunction, MirHashConcatProbe, MirModule, MirValue, mir_type_id, mir_value_type } from mir/model/module
 import { mir_hash_key_type, mir_managed_type } from mir/model/types
 
 # A false edge may forward the key through arbitrary block parameters.
@@ -28,10 +28,11 @@ end
 # concatenation. Only literal materialization may separate these operations:
 # it cannot observe the String, mutate the Hash, fail, or define its receiver.
 # Thus the receiver already dominates the original allocating safe point.
-def mir_hash_concat_plans(native_module: MirModule): Array<MirHashConcatProbe>
+# Value groups follow function storage order and must describe this module.
+def mir_hash_concat_plans(native_module: MirModule, value_groups: Array<Array<MirValue>>): Array<MirHashConcatProbe>
 	mut plans: Array<MirHashConcatProbe> := []
 	occurrences := mir_instruction_occurrences(native_module)
-	native_module.functions.each do |function|
+	native_module.functions.each.with_index do |function, function_index|
 		mut candidates: Array<MirHashConcatProbe> := []
 		mut block_index := function.block_start
 		while block_index < function.block_start + function.block_count
@@ -64,10 +65,10 @@ def mir_hash_concat_plans(native_module: MirModule): Array<MirHashConcatProbe>
 			# Keep this proof limited to an ordinary two-fragment allocation.
 			chains := mir_function_string_concats(native_module, function)
 			blocks := mir_flow_blocks(native_module, function)
-			flow := mir_build_flow(native_module, function, blocks)
+			flow := mir_build_flow_with_values(native_module, function, blocks, value_groups[function_index])
 			mut managed: Array<Integer> := []
-			native_module.values.each do |value|
-				if value.function_id == function.id && mir_managed_type(native_module, value.type_id)
+			value_groups[function_index].each do |value|
+				if mir_managed_type(native_module, value.type_id)
 					mir_managed_add(managed, value.id)
 				end
 			end

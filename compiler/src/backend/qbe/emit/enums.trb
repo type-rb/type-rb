@@ -3,7 +3,7 @@ import { mir_op_enum_compare, mir_op_enum_new, mir_op_enum_test } from mir/model
 import { integer_string } from support/literals
 import { mir_enum_stack_local_safe } from mir/analysis/enum_stack
 import { mir_managed_add } from mir/analysis/liveness
-import { MirBlock, MirFunction, MirInstruction } from mir/model/module
+import { MirBlock, MirFunction, MirInstruction, mir_function_index } from mir/model/module
 import { mir_managed_type, mir_operand_type, mir_storage_type_name } from mir/model/types
 import { QbeEmitContext, QbeValue, emit_address, emit_label, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
@@ -47,7 +47,7 @@ def emit_mir_enum_instruction(state: CompilerState, function: MirFunction, block
 		type_id := mir_operand_type(types, instruction.result)
 		mut stack_slot := context.enum_stack_type[0] == type_id
 		if !stack_slot && row.field_count == 1 && !mir_managed_type(native_module, native_module.enum_fields[row.field_start].type_id)
-			if mir_enum_stack_local_safe(native_module, function, block, instruction.result, type_id)
+			if mir_enum_stack_local_safe(native_module, function, context.value_groups[mir_function_index(native_module, function.id)], block, instruction.result, type_id)
 				mir_managed_add(context.local_enum_slots, instruction.result)
 				stack_slot = true
 			end

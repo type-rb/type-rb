@@ -7,14 +7,16 @@ import { mir_effect_conservative, mir_effect_none } from mir/model/effects
 import { mir_unused_callable_allocations } from mir/analysis/callable_allocations
 import { mir_call_effect_summaries, mir_instruction_effects } from mir/analysis/call_effects
 import { integer_string } from support/literals
-import { mir_identity_key } from mir/analysis/identities
+import { MirFunctionDefinitions, mir_definition_count, mir_function_definitions_new, mir_set_definition_count } from mir/analysis/identities
 import { MirCallablePlan, MirInstruction, MirModule, mir_block_index } from mir/model/module
 
 # Only callable SSA values need vertices. Edges represent ordinary argument
 # forwarding; -1 is unresolved and -2 is unknown. A vertex increases at most
 # twice, so cycles terminate without a depth or workload-size heuristic.
 record MirCallableFlow
-	values: Hash<String, Integer>
+	# Function IDs select a table of vertices by value ID.
+	functions: MirFunctionDefinitions
+	values: Array<MirFunctionDefinitions>
 	edges: Array<Array<Integer>>
 	callees: Array<Integer>
 	captures: Array<Integer>
@@ -39,11 +41,14 @@ def mir_callable_join(mut flow: MirCallableFlow, target: Integer, callee: Intege
 end
 
 def mir_callable_vertex(flow: MirCallableFlow, function: Integer, value: Integer): Integer
-	key := mir_identity_key(function, value)
-	if flow.values.key?(key)
-		return flow.values[key]
+	if value < 0
+		return -1
 	end
-	return -1
+	table := mir_definition_count(flow.functions, function)
+	if table < 0
+		return -1
+	end
+	return mir_definition_count(flow.values[table], value)
 end
 
 def mir_callable_edge(mut flow: MirCallableFlow, source: Integer, target: Integer)
@@ -100,19 +105,28 @@ def mir_callable_plans(native_module: MirModule): Array<MirCallablePlan>
 	if !needed
 		return result
 	end
-	mut flow := MirCallableFlow.new(values: {}, edges: [], callees: [], captures: [], pending: [])
+	mut bodies := MirFunctionDefinitions.new(dense_limit: native_module.signatures.size(), dense_counts: [], counts: {})
+	native_module.functions.each.with_index do |function, index|
+		mir_set_definition_count(bodies, function.id, index)
+	end
+	mut flow := MirCallableFlow.new(functions: MirFunctionDefinitions.new(dense_limit: native_module.signatures.size(), dense_counts: [], counts: {}), values: [], edges: [], callees: [], captures: [], pending: [])
 	native_module.values.each do |value|
 		if value.type_id >= mir_type_composite_start() && native_module.types[value.type_id - mir_type_composite_start()].kind == mir_type_kind_callable()
-			key := mir_identity_key(value.function_id, value.id)
-			flow.values[key] = flow.callees.size()
+			body := mir_definition_count(bodies, value.function_id)
+			if body >= 0
+				mut table := mir_definition_count(flow.functions, value.function_id)
+				if table < 0
+					table = flow.values.size()
+					mir_set_definition_count(flow.functions, value.function_id, table)
+					flow.values.push(mir_function_definitions_new(native_module, native_module.functions[body]))
+				end
+				mut vertices := flow.values[table]
+				mir_set_definition_count(vertices, value.id, flow.callees.size())
+			end
 			flow.callees.push(-1)
 			flow.captures.push(0)
 			flow.edges.push([])
 		end
-	end
-	mut bodies: Hash<String, Integer> := {}
-	native_module.functions.each.with_index do |function, index|
-		bodies[integer_string(function.id)] = index
 	end
 	mut indirect: Hash<String, Integer> := {}
 	native_module.instructions.each do |instruction|
@@ -147,8 +161,9 @@ def mir_callable_plans(native_module: MirModule): Array<MirCallablePlan>
 				if instruction.kind == mir_op_direct_call()
 					call := native_module.calls[instruction.payload]
 					signature := native_module.signatures[call.callee]
-					if signature.kind == mir_signature_ordinary() && bodies.key?(integer_string(signature.id))
-						callee := native_module.functions[bodies[integer_string(signature.id)]]
+					body := mir_definition_count(bodies, signature.id)
+					if signature.kind == mir_signature_ordinary() && body >= 0
+						callee := native_module.functions[body]
 						mut argument := 0
 						while argument < call.argument_count
 							source := mir_callable_vertex(flow, function.id, native_module.arguments[call.argument_start + argument])
@@ -181,7 +196,11 @@ def mir_callable_plans(native_module: MirModule): Array<MirCallablePlan>
 	end
 	mir_callable_propagate(flow, consumed)
 	# Instruction-order output is deterministic regardless of function storage.
-	mut plans: Hash<String, Integer> := {}
+	mut plans: Array<Integer> := []
+	mut planned := false
+	native_module.instructions.each do |_instruction|
+		plans.push(-1)
+	end
 	native_module.functions.each do |function|
 		mut block_index := function.block_start
 		while block_index < function.block_start + function.block_count
@@ -192,7 +211,8 @@ def mir_callable_plans(native_module: MirModule): Array<MirCallablePlan>
 				if instruction.kind == mir_op_indirect_call()
 					vertex := mir_callable_vertex(flow, function.id, instruction.first)
 					if vertex >= 0 && flow.callees[vertex] >= 0
-						plans[integer_string(index)] = vertex
+						plans[index] = vertex
+						planned = true
 					end
 				end
 				index += 1
@@ -202,20 +222,25 @@ def mir_callable_plans(native_module: MirModule): Array<MirCallablePlan>
 	end
 	mut effects: Array<Integer> := []
 	allocations := mir_unused_callable_allocations(native_module)
-	mut unused: Hash<String, Integer> := {}
+	mut unused: Array<Integer> := []
+	if planned || allocations.size() > 0
+		native_module.instructions.each do |_instruction|
+			unused.push(-1)
+		end
+	end
 	allocations.each.with_index do |plan, index|
-		unused[integer_string(plan.instruction)] = index
+		unused[plan.instruction] = index
 	end
 	index = 0
-	while index < native_module.instructions.size()
-		key := integer_string(index)
-		if unused.key?(key)
-			result.push(allocations[unused[key]])
-		elsif plans.key?(key)
+	# Without a direct target or an unused allocation there is nothing to emit.
+	while index < unused.size()
+		if unused[index] >= 0
+			result.push(allocations[unused[index]])
+		elsif plans[index] >= 0
 			if effects.size() == 0
 				effects = mir_call_effect_summaries(native_module)
 			end
-			vertex := plans[key]
+			vertex := plans[index]
 			result.push(MirCallablePlan.new(instruction: index, callee: flow.callees[vertex], captures: flow.captures[vertex], effects: effects[flow.callees[vertex]]))
 		end
 		index += 1

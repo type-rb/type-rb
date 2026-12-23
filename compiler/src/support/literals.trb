@@ -225,6 +225,30 @@ def decimal_digit(character: String): Integer
 	return -1
 end
 
+# Read the canonical declaration index after a type name's fixed prefix. Return
+# -1 for another character or an index outside the declared range. Callers
+# compare the canonical spelling to reject other prefixes and leading zeros.
+def declaration_index(type_name: String, start: Integer, count: Integer): Integer
+	if type_name.size() <= start
+		return -1
+	end
+	mut value := 0
+	mut index := start
+	while index < type_name.size()
+		digit := decimal_digit(type_name[index])
+		# Stop before a long suffix can leave the declared index range.
+		if digit < 0 || value >= count
+			return -1
+		end
+		value = value * 10 + digit
+		index += 1
+	end
+	if value >= count
+		return -1
+	end
+	return value
+end
+
 # Identifiers are usually short. Join up to four digits in one expression, so
 # one allocation holds the result, within the syntax that recovery accepts.
 def integer_string(value: Integer): String

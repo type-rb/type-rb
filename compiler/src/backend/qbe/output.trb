@@ -36,16 +36,33 @@ end
 # Preserve complete lines, including embedded newlines, while bounding copying
 # between stdout writes. A single oversized line is emitted without splitting.
 # Balance concatenation so each line is copied at most once per tree level.
-def qbe_output_join(lines: StringStorage, start: Integer, finish: Integer, first: Integer): String
-	if finish - start == 1
-		line := load_string(lines, start)
-		if start == first
-			return line
-		end
-		return "\n" + line
+# One expression joins eight ranges in one allocation, which keeps the tree
+# shallow and leaves few intermediate strings.
+def qbe_output_join(lines: StringStorage, start: Integer, finish: Integer): String
+	count := finish - start
+	if count == 1
+		return load_string(lines, start)
 	end
-	middle := start + (finish - start) / 2
-	return qbe_output_join(lines, start, middle, first) + qbe_output_join(lines, middle, finish, first)
+	if count < 8
+		middle := start + count / 2
+		return qbe_output_join(lines, start, middle) + "\n" + qbe_output_join(lines, middle, finish)
+	end
+	second := start + count / 8
+	third := start + count * 2 / 8
+	fourth := start + count * 3 / 8
+	fifth := start + count * 4 / 8
+	sixth := start + count * 5 / 8
+	seventh := start + count * 6 / 8
+	eighth := start + count * 7 / 8
+	a := qbe_output_join(lines, start, second)
+	b := qbe_output_join(lines, second, third)
+	c := qbe_output_join(lines, third, fourth)
+	d := qbe_output_join(lines, fourth, fifth)
+	e := qbe_output_join(lines, fifth, sixth)
+	f := qbe_output_join(lines, sixth, seventh)
+	g := qbe_output_join(lines, seventh, eighth)
+	h := qbe_output_join(lines, eighth, finish)
+	return a + "\n" + b + "\n" + c + "\n" + d + "\n" + e + "\n" + f + "\n" + g + "\n" + h
 end
 
 def qbe_output_chunk(output: QbeOutput, mut position: Array<Integer>): String
@@ -57,12 +74,12 @@ def qbe_output_chunk(output: QbeOutput, mut position: Array<Integer>): String
 	while position[0] < output.lines.used[0]
 		following := load_string(output.lines, position[0])
 		if length + following.size() + 1 > 4096
-			return qbe_output_join(output.lines, start, position[0], start)
+			return qbe_output_join(output.lines, start, position[0])
 		end
 		length += following.size() + 1
 		position[0] = position[0] + 1
 	end
-	return qbe_output_join(output.lines, start, position[0], start)
+	return qbe_output_join(output.lines, start, position[0])
 end
 
 def qbe_output_append(mut output: QbeOutput, appended: QbeOutput)

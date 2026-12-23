@@ -659,22 +659,22 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	if optimized && !mir_numeric_plans_equal(native_module.numeric_plans[0], mir_numeric_plans(native_module))
 		return "MIR numeric plan differs"
 	end
-	if optimized && !mir_call_return_equal(native_module.call_return_guards[0], mir_call_return_plans(native_module))
+	if optimized && !mir_call_return_equal(native_module.call_return_guards[0], mir_call_return_plans(native_module, function_values))
 		return "MIR call return guard differs"
 	end
 	if optimized && !mir_live_equal(native_module.hash_entry_copies[0], mir_hash_entry_copies(native_module))
 		return "MIR Hash entry copy plan differs"
 	end
-	if optimized && !mir_hash_concats_equal(native_module.hash_concat_probes[0], mir_hash_concat_plans(native_module))
+	if optimized && !mir_hash_concats_equal(native_module.hash_concat_probes[0], mir_hash_concat_plans(native_module, function_values))
 		return "MIR Hash concat plan differs"
 	end
-	if optimized && !mir_hash_membership_equal(native_module.hash_membership_reuse[0], mir_hash_membership_plans(native_module))
+	if optimized && !mir_hash_membership_equal(native_module.hash_membership_reuse[0], mir_hash_membership_plans(native_module, function_values))
 		return "MIR Hash membership plan differs"
 	end
 	if optimized && !mir_hash_lookup_equal(native_module.hash_lookup_reuse[0], mir_hash_lookup_plans(native_module))
 		return "MIR Hash lookup plan differs"
 	end
-	if optimized && !mir_live_equal(native_module.enum_stack_functions, mir_enum_stack_plans(native_module))
+	if optimized && !mir_live_equal(native_module.enum_stack_functions, mir_enum_stack_plans(native_module, function_values))
 		return "MIR enum stack plan differs"
 	end
 	return mir_literal_data_error(native_module, optimized)

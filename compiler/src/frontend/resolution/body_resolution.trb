@@ -161,6 +161,7 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 		end
 	end
 	mut type_patterns: Hash<String, Integer> := {}
+	mut has_type_patterns := false
 	state.parsed.controls.each do |control|
 		if control.kind == control_syntax_case() && control.origin >= body_start && control.finish <= body_finish && !lambda_contains_origin(state, body_start, body_finish, control.origin)
 			control.branches.each do |branch|
@@ -170,6 +171,7 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 				end
 				if branch.condition >= 0 && (pattern_name == "Integer" || pattern_name == "Float" || pattern_name == "Boolean" || pattern_name == "String" || orm_provider_pattern(state, pattern_name)) && token_is(state, branch.condition + 1, "(")
 					type_patterns[integer_string(branch.condition)] = branch.condition_finish
+					has_type_patterns = true
 					mut binding := branch.condition + 2
 					while binding < branch.condition_finish
 						if load_integer(state.source_tokens.token_kinds, binding) == token_kind_identifier()
@@ -205,7 +207,7 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 	finish := body_finish
 	mut skipping_type := false
 	while index < finish
-		if type_patterns.key?(integer_string(index))
+		if has_type_patterns && type_patterns.key?(integer_string(index))
 			index = type_patterns[integer_string(index)]
 			next
 		end
