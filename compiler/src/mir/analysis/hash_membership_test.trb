@@ -1,5 +1,6 @@
 import { check, emit_qbe } from compiler
 import { mir_hash_membership_equal, mir_hash_membership_find, mir_hash_membership_plans } from mir/analysis/hash_membership
+import { mir_function_value_groups } from mir/analysis/flow
 import { MirHashMembershipReuse } from mir/model/module
 import { optimize_verified_mir } from mir/passes/optimize
 import { verify_mir } from mir/verify/module
@@ -143,7 +144,7 @@ describe("MIR Hash membership reuse") do
 		mut state := hash_membership_checked(hash_membership_source("if table.key?(key)\nreturn table[key]\nend"))
 		expect(state.scalar_mir.hash_membership_reuse[0].size()).to_equal(1)
 		state.scalar_mir.functions.push(state.scalar_mir.functions[0])
-		expect(mir_hash_membership_plans(state.scalar_mir).empty?()).to_be_true()
+		expect(mir_hash_membership_plans(state.scalar_mir, mir_function_value_groups(state.scalar_mir)).empty?()).to_be_true()
 		expect(verify_mir(state.scalar_mir, true).empty?()).to_be_false()
 	end
 end

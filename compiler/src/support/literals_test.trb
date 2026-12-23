@@ -1,5 +1,17 @@
-import { decimal_digit, float_literal_in_range, integer_string, number_is_float, number_without_underscores } from support/literals
+import { decimal_digit, declaration_index, float_literal_in_range, integer_string, number_is_float, number_without_underscores } from support/literals
 import { describe, expect, test } from trb/std/test
+
+describe("Declaration identities") do
+	test("reads only a bounded decimal index after the prefix") do
+		expect(declaration_index("Enum#0", 5, 1)).to_equal(0)
+		expect(declaration_index("Enum#42", 5, 43)).to_equal(42)
+		expect(declaration_index("Enum#42", 5, 42)).to_equal(-1)
+		expect(declaration_index("Enum#0", 5, 0)).to_equal(-1)
+		["", "Enum", "Enum#", "Enum#x", "Enum#1?", "Enum#1x", "Enum#-1", "Enum#99999999999999999999999999"].each do |name|
+			expect(declaration_index(name, 5, 100)).to_equal(-1)
+		end
+	end
+end
 
 describe("Numeric literal helpers") do
 	test("classifies decimal literals and enforces the finite binary64 boundary") do

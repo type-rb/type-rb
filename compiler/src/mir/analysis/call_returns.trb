@@ -1,13 +1,13 @@
 import { binary_greater_equal, binary_less } from frontend/types/operators
 import { mir_function_control, mir_terminator_branch, mir_terminator_return } from mir/model/control
 import { mir_op_direct_call, mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
-import { MirCallReturnGuard, MirFunction, MirModule, mir_block_index, mir_type_id, mir_value_type } from mir/model/module
-import { mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks } from mir/analysis/flow
+import { MirCallReturnGuard, MirFunction, MirModule, MirValue, mir_block_index, mir_type_id, mir_value_type } from mir/model/module
+import { mir_build_flow_with_values, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks } from mir/analysis/flow
 import { mir_scalar_literal } from mir/analysis/ranges
 
 # Bound expansion to the identity base case of an actually recursive scalar
 # function. Every other path still executes the original call, with its effects.
-def mir_call_return_guard(native_module: MirModule, function: MirFunction): MirCallReturnGuard
+def mir_call_return_guard(native_module: MirModule, function: MirFunction, values: Array<MirValue>): MirCallReturnGuard
 	none := MirCallReturnGuard.new(function_id: -1, comparison: 0, bound: 0)
 	if function.kind != mir_function_control() || function.parameter_count != 1 || function.result_type != "Integer"
 		return none
@@ -39,7 +39,7 @@ def mir_call_return_guard(native_module: MirModule, function: MirFunction): MirC
 	if comparison.first != parameter || comparison.second != literal.result || entry.condition != comparison.result
 		return none
 	end
-	flow := mir_build_flow(native_module, function, mir_flow_blocks(native_module, function))
+	flow := mir_build_flow_with_values(native_module, function, mir_flow_blocks(native_module, function), values)
 	successor := mir_flow_block_index(flow, entry.first_target)
 	if successor == flow.entry || flow.predecessors[successor].size() != 1 || flow.predecessors[successor][0] != flow.entry
 		return none
@@ -72,10 +72,11 @@ def mir_call_return_guard(native_module: MirModule, function: MirFunction): MirC
 	return MirCallReturnGuard.new(function_id: function.id, comparison: comparison.payload, bound: bound)
 end
 
-def mir_call_return_plans(native_module: MirModule): Array<MirCallReturnGuard>
+# Value groups follow function storage order and must describe this module.
+def mir_call_return_plans(native_module: MirModule, value_groups: Array<Array<MirValue>>): Array<MirCallReturnGuard>
 	mut plans: Array<MirCallReturnGuard> := []
-	native_module.functions.each do |function|
-		plan := mir_call_return_guard(native_module, function)
+	native_module.functions.each.with_index do |function, function_index|
+		plan := mir_call_return_guard(native_module, function, value_groups[function_index])
 		if plan.function_id >= 0
 			plans.push(plan)
 			mut position := plans.size() - 1

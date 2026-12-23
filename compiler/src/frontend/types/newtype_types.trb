@@ -1,6 +1,6 @@
 import { literal_type_base } from frontend/types/literal_types
 import { enum_payloadless, find_enum_type } from frontend/types/enum_types
-import { integer_string } from support/literals
+import { declaration_index, integer_string } from support/literals
 import { CompilerState } from state/state
 
 # These internal names are semantic identities, never source-level aliases.
@@ -9,12 +9,12 @@ def newtype_type(owner: Integer): String
 end
 
 def find_newtype_type(state: CompilerState, type_name: String): Integer
-	mut owner := 0
-	while owner < state.nominal.newtypes.size()
-		if newtype_type(owner) == type_name
-			return owner
-		end
-		owner += 1
+	if type_name.size() < 9 || type_name[0] != "N" || type_name[7] != "#"
+		return -1
+	end
+	owner := declaration_index(type_name, 8, state.nominal.newtypes.size())
+	if owner >= 0 && newtype_type(owner) == type_name
+		return owner
 	end
 	return -1
 end

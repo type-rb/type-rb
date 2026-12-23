@@ -1,5 +1,6 @@
 import { check, emit_qbe } from compiler
 import { mir_hash_concat_plans, mir_hash_concats_equal } from mir/analysis/hash_concats
+import { mir_function_value_groups } from mir/analysis/flow
 import { MirHashConcatProbe, mir_function_index } from mir/model/module
 import { optimize_verified_mir } from mir/passes/optimize
 import { verify_mir } from mir/verify/module
@@ -163,7 +164,7 @@ describe("MIR Hash concat probes") do
 	test("rejects shared instruction ownership and selects the unchanged workload") do
 		mut state := hash_concat_checked(hash_concat_source("key := left + right\nif table.key?(key)\nreturn key\nend"))
 		state.scalar_mir.functions.push(state.scalar_mir.functions[0])
-		expect(mir_hash_concat_plans(state.scalar_mir).empty?()).to_be_true()
+		expect(mir_hash_concat_plans(state.scalar_mir, mir_function_value_groups(state.scalar_mir)).empty?()).to_be_true()
 		root := Process.environment("TYPE_RB_NATIVE_ROOT")
 		if root != nil
 			workload := hash_concat_checked(array_mir_test_read(root + "/benchmarks/features/hash-string-keys/src/main.trb"))

@@ -32,31 +32,39 @@ def mir_function_array_checks(native_module: MirModule, function: MirFunction, v
 		block := native_module.blocks[block_index]
 		mut captured: Hash<String, Integer> := {}
 		mut checked: Hash<String, Integer> := {}
+		# Calls and writes are frequent. Replace only a table that holds facts.
+		mut has_captured := false
+		mut has_checked := false
 		mut index := block.instruction_start
 		while index < block.instruction_start + block.instruction_count
 			instruction := native_module.instructions[index]
 			if instruction.kind == mir_op_array_load() || instruction.kind == mir_op_array_store()
 				key := integer_string(instruction.second)
-				if captured.key?(key) && captured[key] == instruction.first
+				if has_captured && captured.key?(key) && captured[key] == instruction.first
 					mir_live_add(reuse, index)
 				end
 			end
 			if instruction.kind == mir_op_array_position() || instruction.kind == mir_op_array_load()
 				key := integer_string(instruction.first) + ":" + integer_string(instruction.second)
-				if checked.key?(key)
+				if has_checked && checked.key?(key)
 					mir_live_add(positions, index)
 					sources[integer_string(index)] = checked[key]
 				else
 					checked[key] = index
+					has_checked = true
 				end
 			end
 			effects := mir_instruction_effects(native_module, instruction)
 			if effects != mir_effect_none() && effects != mir_effect_failure()
-				captured = {}
+				if has_captured
+					captured = {}
+					has_captured = false
+				end
 			end
-			if instruction.kind == mir_op_direct_call()
+			if has_checked && instruction.kind == mir_op_direct_call()
 				checked = {}
-			elsif effects != mir_effect_none() && effects != mir_effect_failure()
+				has_checked = false
+			elsif has_checked && effects != mir_effect_none() && effects != mir_effect_failure()
 				# Most functions do not need type membership. Build it only for a
 				# store instead of eagerly scanning every function value.
 				if instruction.kind == mir_op_array_store() && !primitive_ready
@@ -69,10 +77,12 @@ def mir_function_array_checks(native_module: MirModule, function: MirFunction, v
 				end
 				if instruction.kind != mir_op_array_store() || !primitive.key?(integer_string(instruction.payload))
 					checked = {}
+					has_checked = false
 				end
 			end
 			if instruction.kind == mir_op_array_position()
 				captured[integer_string(instruction.result)] = instruction.first
+				has_captured = true
 			end
 			index += 1
 		end

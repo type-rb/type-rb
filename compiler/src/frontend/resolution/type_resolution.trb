@@ -20,7 +20,7 @@ import { generic_application, generic_arguments, generic_base, generic_substitut
 import { enum_type, find_enum_type } from frontend/types/enum_types
 import { nullable_common, nullable_element, nullable_type } from frontend/types/nullable_types
 import { hash_key_type, hash_scalar_key, hash_type, hash_value_type, semantic_value_type } from frontend/types/hash_types
-import { decimal_digit, integer_string } from support/literals
+import { declaration_index, integer_string } from support/literals
 import { string_starts_with } from support/path
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { DefaultInitializer } from state/source_state
@@ -30,24 +30,12 @@ def record_type(record_index: Integer): String
 	return "Record#" + integer_string(record_index)
 end
 
-# Record identities are "Record#" followed by a canonical declaration index.
 def find_record_type(state: CompilerState, type_name: String): Integer
 	if type_name.size() < 8 || type_name[0] != "R" || type_name[6] != "#"
 		return -1
 	end
-	mut value := 0
-	mut index := 7
-	while index < type_name.size()
-		digit := decimal_digit(type_name[index])
-		# Stop before a long suffix can leave the declared index range.
-		if digit < 0 || value >= state.declarations.record_count[0]
-			return -1
-		end
-		value = value * 10 + digit
-		index += 1
-	end
-	# Comparing the canonical spelling rejects other prefixes and leading zeros.
-	if value < state.declarations.record_count[0] && record_type(value) == type_name
+	value := declaration_index(type_name, 7, state.declarations.record_count[0])
+	if value >= 0 && record_type(value) == type_name
 		return value
 	end
 	return -1

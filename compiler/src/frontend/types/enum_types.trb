@@ -1,5 +1,5 @@
 import { ArgumentBindings, argument_bindings } from frontend/resolution/argument_binding
-import { ascii_code, integer_string } from support/literals
+import { ascii_code, declaration_index, integer_string } from support/literals
 import { CompilerState } from state/state
 
 def enum_type(index: Integer): String
@@ -7,12 +7,12 @@ def enum_type(index: Integer): String
 end
 
 def find_enum_type(state: CompilerState, type_name: String): Integer
-	mut index := 0
-	while index < state.nominal.enums.size()
-		if enum_type(index) == type_name
-			return index
-		end
-		index += 1
+	if type_name.size() < 6 || type_name[0] != "E" || type_name[4] != "#"
+		return -1
+	end
+	index := declaration_index(type_name, 5, state.nominal.enums.size())
+	if index >= 0 && enum_type(index) == type_name
+		return index
 	end
 	return -1
 end
