@@ -29,7 +29,10 @@ def mir_field_method_operation(native_module: MirModule, values: Array<MirValue>
 	if kind == mir_op_object_field() || kind == mir_op_object_store() || kind == mir_op_record_field()
 		return true
 	end
-	return kind == mir_op_scalar_literal() || kind == mir_op_scalar_binary() || kind == mir_op_nil_test()
+	if kind == mir_op_scalar_literal() || kind == mir_op_scalar_binary() || kind == mir_op_nil_test()
+		return true
+	end
+	return false
 end
 
 # Admit one straight-line entry block that cannot fail, allocate or call. The
@@ -86,7 +89,7 @@ def mir_field_method_callee(native_module: MirModule, entries: Array<Integer>, i
 	end
 	# A discarded result has no value to define.
 	result := native_module.blocks[entries[call.callee]].return_value
-	if (instruction.result < 0) != (result < 0)
+	if (instruction.result < 0 && result >= 0) || (instruction.result >= 0 && result < 0)
 		return -1
 	end
 	return call.callee
