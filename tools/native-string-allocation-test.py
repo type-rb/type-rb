@@ -64,10 +64,10 @@ extern struct string *trbn_integer_to_string(int64_t);
 extern struct string *trbn_string_from_codepoint(int64_t);
 int64_t trbn_desc_string[3], other_descriptor[3];
 void *trbn_gc_heap;
-int64_t trbn_gc_heap_bytes, trbn_gc_allocated_bytes, trbn_gc_temp_count, trbn_gc_temp_capacity;
+int64_t trbn_gc_heap_bytes, trbn_gc_allocated_bytes, trbn_gc_peak_heap_bytes, trbn_gc_temp_count, trbn_gc_temp_capacity;
 void **trbn_gc_temp_data;
 
-static int64_t projected, peak, published;
+static int64_t projected, published;
 static int fail_allocation;
 static void *bases[32];
 static int64_t sizes[32], previous_bytes;
@@ -76,13 +76,12 @@ void *poison_malloc(size_t size) {
     void *p = malloc(size); assert(p); memset(p, 0xa5, size); return p;
 }
 void trbn_gc_maybe_collect(int64_t size) { projected = size; }
-void trbn_gc_update_peak(int64_t size) { if (peak < size) peak = size; }
 void observe_publication(struct string *s) {
     /* Publication must see the valid initialized header, even before the
        constructor fills the immutable bytes. It must also see accounting. */
     assert((unsigned char *)s == (unsigned char *)trbn_gc_heap + 8);
     assert(trbn_gc_temp_count > 0 && trbn_gc_temp_data[trbn_gc_temp_count - 1] == s);
-    assert(peak == trbn_gc_heap_bytes);
+    assert(trbn_gc_peak_heap_bytes == trbn_gc_heap_bytes);
     if (s->descriptor == (uintptr_t)trbn_desc_string)
         assert(s->length == 0 && s->points == 0);
     assert(published < 32);
@@ -100,7 +99,7 @@ static void clear(void) {
     for (int64_t i = published; i > 0; --i)
         trbn_storage_free(bases[i - 1], sizes[i - 1]);
     trbn_gc_heap = NULL; previous_bytes = 0;
-    trbn_gc_heap_bytes = trbn_gc_allocated_bytes = peak = published = 0;
+    trbn_gc_heap_bytes = trbn_gc_allocated_bytes = trbn_gc_peak_heap_bytes = published = 0;
     trbn_gc_temp_count = 0;
 }
 static void expect_bytes(struct string *s, const void *bytes, size_t size, int64_t points) {

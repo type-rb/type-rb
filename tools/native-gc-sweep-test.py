@@ -31,6 +31,9 @@ for name in ['trbn_storage_alloc', 'trbn_storage_free', 'trbn_storage_insert',
     if name == 'trbn_gc_sweep':
         body = body.replace('call $trbn_array_backing_release(', 'call $observe_backing_release(')
         body = body.replace('call $trbn_storage_free(', 'call $observe_object_free(')
+        # Cells on a page that stays partially live are recycled in the sweep.
+        assert body.count('@recycle\n') == 1
+        body = body.replace('@recycle\n', '@recycle\n\tcall $observe_object_recycle(l %current)\n')
     elif not name.startswith('trbn_array_backing_') and name != 'trbn_gc_mark_grow' and name != 'trbn_gc_mark':
         body = body.replace('call $malloc(', 'call $observe_malloc(')
         body = body.replace('call $free(', 'call $observe_storage_free(')
@@ -78,7 +81,14 @@ void *observe_malloc(size_t size) {
     void *p = malloc(size); assert(p); ++storage_blocks; return p;
 }
 void observe_storage_free(void *p) { assert(storage_blocks); --storage_blocks; free(p); }
+static int bulk;
+static size_t recycled, returned;
+void observe_object_recycle(void *pointer) {
+    if (bulk) { ++recycled; return; }
+    assert(released < expected_releases && pointer == release_order[released++]);
+}
 void observe_object_free(void *pointer, int64_t size) {
+    if (bulk) { ++returned; trbn_storage_free(pointer, size); return; }
     assert(released < expected_releases && pointer == release_order[released++]);
     trbn_storage_free(pointer, size);
 }
@@ -178,7 +188,45 @@ static size_t sweep(unsigned present, unsigned keep, int reverse) {
     assert(!cursor);
     return reclaimed;
 }
+/* Several pages move between full, partial and empty while the sweep recycles
+   cells directly. Survivors, reused cells and page accounting must agree. */
+static void bulk_sweep(void) {
+    enum { COUNT = 1500, ROUNDS = 12 };
+    static uintptr_t *live[COUNT];
+    uint32_t random = 7;
+    bulk = 1; recycled = returned = 0;
+    trbn_gc_heap = NULL; trbn_gc_heap_bytes = 0; trbn_gc_reclaimed_bytes = 0;
+    int64_t allocated = 0;
+    for (unsigned round = 0; round <= ROUNDS; ++round) {
+        for (unsigned i = 0; i < COUNT && round < ROUNDS; ++i) if (!live[i]) {
+            uintptr_t *base = zero_object(40);
+            for (unsigned word = 1; word < 5; ++word) assert(base[word] == 0);
+            base[0] = (uintptr_t)trbn_gc_heap; base[1] = (uintptr_t)fixed_descriptor;
+            base[4] = i; trbn_gc_heap = base; live[i] = base;
+            trbn_gc_heap_bytes += 40; allocated += 40;
+        }
+        size_t kept = 0;
+        for (unsigned i = 0; i < COUNT; ++i) if (live[i]) {
+            random = random * 1664525u + 1013904223u;
+            unsigned keep = round == ROUNDS ? 0 : (random >> 24) < round * 23;
+            if (keep) { trbn_gc_mark(live[i] + 1); ++kept; }
+            else live[i] = NULL;
+        }
+        trbn_gc_sweep();
+        assert(trbn_gc_heap_bytes == (int64_t)kept * 40);
+        assert(trbn_gc_reclaimed_bytes == allocated - trbn_gc_heap_bytes);
+        size_t linked = 0;
+        for (uintptr_t *cursor = trbn_gc_heap; cursor; cursor = (uintptr_t *)cursor[0]) {
+            assert(cursor[1] == (uintptr_t)fixed_descriptor && live[cursor[4]] == cursor);
+            ++linked;
+        }
+        assert(linked == kept);
+    }
+    assert(recycled > 0 && returned > 0 && !trbn_gc_heap && storage_blocks == 0);
+    bulk = 0;
+}
 int main(void) {
+    bulk_sweep();
     trbn_gc_reclaimed_bytes = 8192;
     sweep(0, 0, 0);
     for (unsigned skipped = 0; skipped <= 1; ++skipped) {
