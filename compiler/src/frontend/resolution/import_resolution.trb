@@ -355,7 +355,14 @@ def validate_import_bindings(mut state: CompilerState): Boolean
 			other_declaration := load_string(state.module_graph.import_declarations, other)
 			if target >= 0
 				if other_target == target
-					if other_declaration == declaration
+					# A generated model module can also map one of its own ORM types.
+					mut generated := false
+					state.module_graph.orm_model_modules.each do |owner|
+						if owner == module_index
+							generated = true
+						end
+					end
+					if other_declaration == declaration && !generated
 						diagnostic(
 							state,
 							"TRBN4003",

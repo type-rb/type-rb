@@ -781,6 +781,39 @@ def check_model_enums(cli, root, mode, *, diagnostics=True):
         assert db.execute("SELECT id, status, priority, phase FROM orders WHERE shop_id = 1 ORDER BY id").fetchall() == [
             (103, completed, None, "ready_to_ship"), (104, completed, None, "pending_review"),
             (105, "PENDING", 2, "pending_review")]
+    if diagnostics:
+        # Generated modules already import DbErrorKind. A model can map it too.
+        schema_file = root / "schema.json"
+        schema = json.loads(schema_file.read_text())
+        schema["tables"]["failures"] = {"columns": {
+            "id": {"type": "Integer", "primaryKey": True, "generated": True}, "kind": {"type": "String"}},
+            "uniqueConstraints": {"primary:id": {"primary": True, "columns": ["id"]}}}
+        schema_file.write_text(json.dumps(schema))
+        (root / "src/main.trb").write_text("""import { DbErrorKind, DbResult, Model, enum_column } from trb/orm
+
+class Failure < Model
+	enum_column(:kind, DbErrorKind)
+end
+
+def check_failure(): DbResult<Boolean>
+	failure := try Failure.create(kind: DbErrorKind::InvalidData)
+	found := try Failure.find(failure.id)
+	return DbResult<Boolean>::Ok(found != nil && found.kind == DbErrorKind::InvalidData)
+end
+
+def main()
+	matched := check_failure() catch |error|
+		puts(error.message)
+		return
+	end
+	puts(matched)
+end
+""")
+        with sqlite3.connect(database) as db:
+            db.execute("CREATE TABLE failures(id INTEGER PRIMARY KEY, kind TEXT NOT NULL)")
+        assert run([cli, "run"], root, environment) == "true\n"
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT kind FROM failures").fetchall() == [("invalid_data",)]
 
 
 def main():
