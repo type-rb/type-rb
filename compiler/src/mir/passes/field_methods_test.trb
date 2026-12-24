@@ -1,0 +1,81 @@
+import { emit_qbe } from compiler
+import { mir_op_object_field } from mir/model/instructions
+import { mir_instruction_with_payload } from mir/model/module
+import { CompilerState } from state/state
+import { optimize_verified_mir } from mir/passes/optimize
+import { verify_mir } from mir/verify/module
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def field_method_run(output: String, expected: String)
+	allocation := "function l $trbn_gc_alloc(l %descriptor, l %payload_size, l %reserved_size) {\n@start\n"
+	expect(output.split(allocation).size()).to_equal(2)
+	forced := output.split(allocation).join(allocation + "\tcall $trbn_gc_collect(w 0)\n")
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		[output, forced].each do |program|
+			case logical_run_qbe(qbe, program)
+			when Result::Ok(actual)
+				expect(actual).to_equal(expected)
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+end
+
+def check_and_optimize(mut state: CompilerState): String
+	optimize_verified_mir(state.scalar_mir)
+	return verify_mir(state.scalar_mir, true)
+end
+
+describe("MIR field methods") do
+	test("replaces field reads and writes in statement order") do
+		mut state := array_loop_mir_check("class Node\n@value: Integer\n@label: String\n@following: Node?\ndef initialize(value: Integer)\n@value = value\n@label = value.to_s()\n@following = nil\nend\ndef value(): Integer\nreturn @value\nend\ndef label(): String\nreturn @label\nend\ndef following(): Node?\nreturn @following\nend\ndef store(value: Integer)\n@value = value\nreturn\nend\ndef follow(following: Node?)\n@following = following\nreturn\nend\ndef attach(following: Node)\n@following = following\nreturn\nend\ndef large?(): Boolean\nreturn @value > 10\nend\nend\ndef main()\nmut head := Node.new(1)\nmut tail := Node.new(20)\nhead.attach(tail)\nbefore := head.value()\nhead.store(before + tail.value())\nputs(before)\nputs(head.value())\nputs(head.label() + tail.label())\nputs(head.large?())\nmut found := head.following()\nif found != nil\nputs(found.label() + \"!\")\nend\nhead.follow(nil)\nputs(head.following() == nil)\nend\n")
+		output := control_test_output(emit_qbe(state))
+		# Only main and the two initializer calls remain in the program.
+		expect(output.split("call $trbnf").size()).to_equal(4)
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(control_test_output(emit_qbe(state))).to_equal(output)
+		field_method_run(output, "1\n21\n120\ntrue\n20!\ntrue\n")
+	end
+
+	test("keeps calls that allocate, fail or return an argument") do
+		state := array_loop_mir_check("class Cell\n@value: Integer\n@held: Integer?\ndef initialize(value: Integer)\n@value = value\n@held = nil\nend\ndef next_value(): Integer\nreturn @value + 1\nend\ndef hold(value: Integer)\n@held = value\nreturn\nend\ndef held(): Integer?\nreturn @held\nend\ndef echo(value: Integer): Integer\nreturn value\nend\ndef value(): Integer\nreturn @value\nend\nend\ndef main()\nmut cell := Cell.new(4)\ncell.value()\ncell.hold(9)\nputs(cell.next_value())\nputs(cell.echo(6))\nputs(cell.held() != nil)\nend\n")
+		output := control_test_output(emit_qbe(state))
+		# main, initialize, hold, next_value and echo; held is replaced.
+		expect(output.split("call $trbnf").size()).to_equal(6)
+		field_method_run(output, "5\n6\ntrue\n")
+	end
+
+	test("rejects a replacement whose operand type is changed") do
+		mut state := array_loop_mir_check("class Pair\n@first: String\n@second: Integer\ndef initialize(first: String, second: Integer)\n@first = first\n@second = second\nend\ndef first(): String\nreturn @first\nend\nend\ndef main()\npair := Pair.new(\"a\", 1)\nputs(pair.first())\nend\n")
+		expect(check_and_optimize(state)).to_equal("")
+		mut damaged := false
+		main := state.scalar_mir.functions[state.scalar_mir.functions.size() - 1]
+		mut index := main.block_start
+		while index < main.block_start + main.block_count
+			block := state.scalar_mir.blocks[index]
+			mut position := block.instruction_start
+			while position < block.instruction_start + block.instruction_count
+				instruction := state.scalar_mir.instructions[position]
+				if instruction.kind == mir_op_object_field()
+					state.scalar_mir.instructions[position] = mir_instruction_with_payload(instruction, 1)
+					damaged = true
+				end
+				position += 1
+			end
+			index += 1
+		end
+		expect(damaged).to_be_true()
+		expect(verify_mir(state.scalar_mir, true) == "").to_be_false()
+	end
+end

@@ -1,0 +1,129 @@
+import { mir_function_control } from mir/model/control
+import { mir_op_scalar_binary, mir_op_scalar_literal, mir_op_value_copy } from mir/model/instructions
+import { MirFunction, MirInstruction, MirModule } from mir/model/module
+import { mir_rewrite_block, mir_rewrite_instruction } from mir/passes/rewrite
+import { binary_add, binary_multiply, binary_subtract } from frontend/types/operators
+import { integer_string } from support/literals
+
+def mir_block_value_window(): Integer
+	return 16
+end
+
+def mir_block_value_candidate(instruction: MirInstruction): Boolean
+	if instruction.kind != mir_op_scalar_binary()
+		return false
+	end
+	return instruction.payload == binary_add() || instruction.payload == binary_subtract() || instruction.payload == binary_multiply()
+end
+
+def mir_block_value_literal(native_module: MirModule, literals: Array<Integer>, value: Integer): Integer
+	mut index := literals.size() - 1
+	mut remaining := mir_block_value_window() * 4
+	while index >= 0 && remaining > 0
+		if native_module.instructions[literals[index]].result == value
+			return literals[index]
+		end
+		index -= 1
+		remaining -= 1
+	end
+	return -1
+end
+
+# Literals stay beside their uses. Compare their contents without extending the
+# lifetime of an otherwise short constant.
+def mir_block_value_operand(native_module: MirModule, literals: Array<Integer>, left: Integer, right: Integer): Boolean
+	if left == right
+		return true
+	end
+	first := mir_block_value_literal(native_module, literals, left)
+	second := mir_block_value_literal(native_module, literals, right)
+	if first < 0 || second < 0
+		return false
+	end
+	left_literal := native_module.instructions[first]
+	right_literal := native_module.instructions[second]
+	return left_literal.first == right_literal.first && left_literal.second == right_literal.second && native_module.literal_texts[left_literal.payload] == native_module.literal_texts[right_literal.payload]
+end
+
+# A completed checked operation proves that the identical later operation also
+# completes with the same value. Search a bounded window in one block, where the
+# earlier operation always precedes the later one.
+def mir_block_value_duplicates(native_module: MirModule, function: MirFunction): Hash<String, Integer>
+	mut replacements: Hash<String, Integer> := {}
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		mut candidates: Array<Integer> := []
+		mut literals: Array<Integer> := []
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[position]
+			if instruction.kind == mir_op_scalar_literal()
+				literals.push(position)
+			elsif mir_block_value_candidate(instruction)
+				mut first := instruction.first
+				mut second := instruction.second
+				if replacements.key?(integer_string(first))
+					first = replacements[integer_string(first)]
+				end
+				if replacements.key?(integer_string(second))
+					second = replacements[integer_string(second)]
+				end
+				mut previous := candidates.size() - 1
+				mut remaining := mir_block_value_window()
+				mut matched := false
+				while previous >= 0 && remaining > 0 && !matched
+					earlier := native_module.instructions[candidates[previous]]
+					if earlier.payload == instruction.payload && earlier.failure == instruction.failure
+						if mir_block_value_operand(native_module, literals, earlier.first, first) && mir_block_value_operand(native_module, literals, earlier.second, second)
+							replacements[integer_string(instruction.result)] = earlier.result
+							matched = true
+						end
+					end
+					previous -= 1
+					remaining -= 1
+				end
+				if !matched
+					candidates.push(position)
+				end
+			end
+			position += 1
+		end
+		index += 1
+	end
+	return replacements
+end
+
+# The later definition remains as a copy because definitions are unique MIR
+# facts. Every use moves to the first result, so array and range proofs see one
+# index identity.
+def mir_reuse_block_values(mut native_module: MirModule)
+	mut function_index := 0
+	while function_index < native_module.functions.size()
+		function := native_module.functions[function_index]
+		if function.kind == mir_function_control()
+			replacements := mir_block_value_duplicates(native_module, function)
+			if replacements.size() > 0
+				mut index := function.block_start
+				while index < function.block_start + function.block_count
+					block := native_module.blocks[index]
+					start := native_module.instructions.size()
+					mut position := block.instruction_start
+					while position < block.instruction_start + block.instruction_count
+						instruction := native_module.instructions[position]
+						key := integer_string(instruction.result)
+						if instruction.result >= 0 && replacements.key?(key)
+							native_module.instructions.push(MirInstruction.new(kind: mir_op_value_copy(), result: instruction.result, first: replacements[key], second: -1, payload: 0, failure: -1, source_id: instruction.source_id, line: instruction.line))
+						else
+							native_module.instructions.push(mir_rewrite_instruction(native_module, instruction, replacements, {}))
+						end
+						position += 1
+					end
+					native_module.blocks[index] = mir_rewrite_block(native_module, block, replacements, {}, start, block.instruction_count)
+					index += 1
+				end
+			end
+		end
+		function_index += 1
+	end
+end
