@@ -44,6 +44,79 @@ def serve(config: Web::ServerConfig)
 	return
 end
 
+# The parser pauses at the end of the headers, before reading the body.
+# Validate Host and Expect here. Other fields, the target and the Request
+# belong to the completed message and need no managed copies in this phase.
+def accept_headers(connection: Integer, version: String, raw_headers: String)
+	mut host_count := 0
+	mut host_valid := true
+	mut expect_count := 0
+	mut expect_valid := true
+	raw_headers.split("\n").each do |line|
+		colon := line.index(":")
+		if colon != nil
+			name := line.slice(0...colon).downcase()
+			if name == "host"
+				host_count += 1
+				value := line.slice(colon + 1...line.size()).strip()
+				punctuation := "!$%&()*+,-.:;=[]'_~".codepoints()
+				value.codepoints().each do |point|
+					if !(point >= 65 && point <= 90) && !(point >= 97 && point <= 122) && !(point >= 48 && point <= 57) && !punctuation.include?(point)
+						host_valid = false
+					end
+				end
+			elsif name == "expect"
+				expect_count += 1
+				if line.slice(colon + 1...line.size()).strip().downcase() != "100-continue"
+					expect_valid = false
+				end
+			end
+		end
+	end
+	if !host_valid || host_count > 1 || (version == "1.1" && host_count == 0)
+		NetworkHost.write(connection, encode_response(protocol(400, "bad_request"), false, version, true), true)
+		return
+	end
+	if expect_count > 1 || !expect_valid
+		NetworkHost.write(connection, encode_response(protocol(417, "expectation_failed"), false, version, true), true)
+		return
+	end
+	mut interim := "".to_bytes()
+	if expect_count == 1
+		interim = "HTTP/1.1 100 Continue\r\n\r\n".to_bytes()
+	end
+	NetworkHost.write(connection, interim, false)
+	return
+end
+
+def request_headers(raw_headers: String): Headers
+	mut entries: Array<Header> := []
+	mut chunked := false
+	raw_headers.split("\n").each do |line|
+		colon := line.index(":")
+		if colon != nil
+			name := line.slice(0...colon).downcase()
+			if name == "transfer-encoding"
+				chunked = true
+			elsif name != "host"
+				value := line.slice(colon + 1...line.size()).strip()
+				entries.push(Header.new(name: name, value: value))
+			end
+		end
+	end
+	if !chunked
+		return Headers.new(entries)
+	end
+	# Transfer-Encoding can follow the fields it supersedes.
+	mut filtered: Array<Header> := []
+	entries.each do |header|
+		if header.name != "trailer" && header.name != "content-length"
+			filtered.push(header)
+		end
+	end
+	return Headers.new(filtered)
+end
+
 def respond(connection: Integer, limit: Integer)
 	status := NetworkHost.status(connection)
 	# Negative status denotes a framing/header failure before a valid request.
@@ -56,42 +129,15 @@ def respond(connection: Integer, limit: Integer)
 		NetworkHost.write(connection, encode_response(protocol(0 - status, error), false, "1.1", true), true)
 		return
 	end
-	target := NetworkHost.read(connection, 0).to_s()
-	method := NetworkHost.read(connection, 1).to_s()
-	raw_headers := NetworkHost.read(connection, 2).to_s()
-	body := NetworkHost.read(connection, 3)
 	version := NetworkHost.read(connection, 4).to_s()
-	mut entries: Array<Header> := []
-	mut host_count := 0
-	mut host_valid := true
-	raw_headers.split("\n").each do |line|
-		if line != ""
-			parts := line.split(":")
-			name := parts[0].downcase()
-			value := parts.slice(1...parts.size()).join(":").strip()
-			if name == "host"
-				host_count += 1
-				value.codepoints().each do |point|
-					if !(point >= 65 && point <= 90) && !(point >= 97 && point <= 122) && !(point >= 48 && point <= 57) && !"!$%&()*+,-.:;=[]'_~".codepoints().include?(point)
-						host_valid = false
-					end
-				end
-			else
-				entries.push(Header.new(name: name, value: value))
-			end
-		end
-	end
-	if status == 100 && (!host_valid || host_count > 1 || (version == "1.1" && host_count == 0))
-		NetworkHost.write(connection, encode_response(protocol(400, "bad_request"), false, version, true), true)
+	raw_headers := NetworkHost.read(connection, 2).to_s()
+	if status == 100
+		accept_headers(connection, version, raw_headers)
 		return
 	end
-	mut filtered: Array<Header> := []
-	chunked := Headers.new(entries).key?("transfer-encoding")
-	entries.each do |header|
-		if header.name != "transfer-encoding" && !(chunked && (header.name == "trailer" || header.name == "content-length"))
-			filtered.push(header)
-		end
-	end
+	target := NetworkHost.read(connection, 0).to_s()
+	method := NetworkHost.read(connection, 1).to_s()
+	body := NetworkHost.read(connection, 3)
 	mut path := target
 	if path.start_with?("http://") || path.start_with?("https://")
 		scheme_parts := path.split("://")
@@ -110,41 +156,26 @@ def respond(connection: Integer, limit: Integer)
 		end
 	end
 	mut query := ""
-	parts := path.split("?")
-	if parts.size() > 1
-		path = parts[0]
-		query = parts.slice(1...parts.size()).join("?")
+	question := path.index("?")
+	if question != nil
+		query = path.slice(question + 1...path.size())
+		path = path.slice(0...question)
 	end
-	request := Request.new(method: HttpMethod.new(method), path: path, query_string: query, headers: Headers.new(filtered), body: Body.new(body))
-	if status == 100
-		expectations := request.headers.values("expect")
-		if expectations.size() > 0 && (expectations.size() != 1 || expectations[0].downcase() != "100-continue")
-			NetworkHost.write(connection, encode_response(protocol(417, "expectation_failed"), false, version, true), true)
-			return
-		end
-		mut interim := "".to_bytes()
-		if expectations.size() == 1
-			interim = "HTTP/1.1 100 Continue\r\n\r\n".to_bytes()
-		end
-		NetworkHost.write(connection, interim, false)
-		return
-	end
+	request := Request.new(method: HttpMethod.new(method), path: path, query_string: query, headers: request_headers(raw_headers), body: Body.new(body))
 	response := dispatch_network(request, limit, status)
-	mut close := status != 0 || version == "1.0"
+	mut keep_alive := false
+	mut requested_close := false
 	request.headers.values("connection").each do |value|
 		value.downcase().split(",").each do |token|
-			if token.strip() == "keep-alive" && status == 0
-				close = false
+			directive := token.strip()
+			if directive == "keep-alive"
+				keep_alive = true
+			elsif directive == "close"
+				requested_close = true
 			end
 		end
 	end
-	request.headers.values("connection").each do |value|
-		value.downcase().split(",").each do |token|
-			if token.strip() == "close"
-				close = true
-			end
-		end
-	end
+	mut close := status != 0 || requested_close || (version == "1.0" && !keep_alive)
 	response.headers.values("connection").each do |value|
 		value.downcase().split(",").each do |token|
 			if token.strip() == "close"
