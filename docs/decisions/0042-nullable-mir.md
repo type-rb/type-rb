@@ -45,6 +45,14 @@ box with a traced descriptor when the payload is managed. `mir_nullable_direct`
 is the single rule; emission, descriptors, and test comparison and inspection
 all consult it.
 
+A direct optional has no identity separate from its payload. Deep test equality
+therefore handles absence and then applies the payload type's own rule: Arrays,
+Hashes and class instances keep their identity shortcut, while records and
+enums compare their fields even when both sides share one allocation. An
+optional record holding NaN is consequently unequal to itself, like the
+nonnullable record; Go output, where the optional is a separate pointer,
+reports that one self-comparison as equal.
+
 Shared liveness and root plans retain the payload and its owners in both forms.
 Injection keeps its conservative allocation effect in MIR, so analyses do not
 depend on the layout. Records, Arrays, Hashes, calls, returns and defaults keep
