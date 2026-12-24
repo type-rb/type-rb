@@ -138,7 +138,7 @@ test('the summary separates missing runners from failures and states the next st
   const only = { unacquired: ['native / verify'], failed: [] };
   const mixed = { unacquired: ['native / verify'], failed: ['quick'] };
   assert.equal(describe({ unacquired: [], failed: ['quick'] }, 1), '');
-  assert.match(describe(only, 1), /validated nothing:\n\n- native \/ verify\n\nNo other job failed.*rerun automatically/);
+  assert.match(describe(only, 1), /validated nothing:\n\n- native \/ verify\n\nNo other job failed.*rerun automatically until attempt 10, unless a newer run replaces this one\.\n$/);
   assert.match(describe(only, attemptLimit), /Automatic reruns stopped at attempt 10. Rerun the failed jobs manually/);
   assert.match(describe(mixed, 1), /need review:\n\n- quick\n$/);
   assert.doesNotMatch(describe(mixed, 1), /automatically/);

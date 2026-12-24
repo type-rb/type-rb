@@ -80,13 +80,11 @@ def mir_test_comparison_node(native_module: MirModule, type_id: Integer): MirTes
 			identity = true
 			children.push(row.element)
 		elsif row.kind == mir_type_kind_nullable()
+			kind = "nullable"
 			# A direct optional has no identity apart from its payload, whose own
 			# comparison decides whether sharing one allocation is sufficient.
+			# Native emission reads the same fact to choose the stored word.
 			identity = !mir_nullable_direct(native_module, type_id)
-			kind = "optional"
-			if identity
-				kind = "nullable"
-			end
 			children.push(row.element)
 		elsif row.kind == mir_type_kind_nil()
 			kind = "nil"
