@@ -30,8 +30,9 @@ describe("MIR nullable values") do
 			"def size(text: String?): Integer\nif text != nil && text.size() > 1\nreturn 5\nend\nreturn 0\nend\ndef main()\nputs(size(nil))\nputs(size(\"hello\"))\nend\n",
 			"def label(text: String?): String\nreturn \"nil\" if text == nil\nreturn text\nend\ndef main()\nputs(label(nil))\nputs(label(\"ok\"))\nend\n",
 			"record Cell\nvalue: String?\nend\ndef read(cell: Cell?): String?\nreturn cell&.value\nend\ndef main()\nx := read(nil)\nputs(x == nil)\ny := read(Cell.new(value: \"ok\"))\nif y != nil\nputs(y)\nend\nend\n",
+			"alias Thunk = () -> Integer\nalias Mixed = Integer | String\nenum Color\nRed\nBlue\nend\nenum Shape\nCircle(radius: Integer)\nEmpty\nend\nnewtype Name = String\nnewtype Count = Integer\ninterface Speaker\nspeak(): String\nend\nclass Dog implements Speaker\ndef speak(): String\nreturn \"woof\"\nend\nend\nclass Node\n@label: String?\n@following: Node?\ndef initialize(label: String?, following: Node?)\n@label = label\n@following = following\nend\ndef label(): String?\nreturn @label\nend\ndef following(): Node?\nreturn @following\nend\nend\nrecord Point\nx: Integer\ny: Integer\nend\ndef text(value: String?): String\nif value == nil\nreturn \"nil\"\nend\nreturn \"<\" + value + \">\"\nend\ndef color(value: Color?): String\nif value == nil\nreturn \"nil\"\nend\nif value == Color::Red\nreturn \"red\"\nend\nreturn \"blue\"\nend\ndef shape(value: Shape?): String\nif value == nil\nreturn \"nil\"\nend\ncase value\nwhen Shape::Circle(radius)\nreturn radius.to_s()\nwhen Shape::Empty\nreturn \"empty\"\nend\nend\ndef name(value: Name?): String\nif value == nil\nreturn \"nil\"\nend\nreturn \"named\"\nend\ndef number(value: Integer?): String\nif value == nil\nreturn \"nil\"\nend\nreturn value.to_s()\nend\ndef call(value: Thunk?): String\nif value == nil\nreturn \"nil\"\nend\nreturn value().to_s()\nend\ndef mixed(value: Mixed?): String\nif value == nil\nreturn \"nil\"\nend\nreturn \"present\"\nend\ndef speaker(value: Speaker?): String\nif value == nil\nreturn \"nil\"\nend\nreturn value.speak()\nend\ndef main()\nputs([text(nil), text(\"\"), text(\"a\" + \"b\")].join(\",\"))\nputs([color(nil), color(Color::Red), color(Color::Blue)].join(\",\"))\nputs([shape(nil), shape(Shape::Circle(4)), shape(Shape::Empty)].join(\",\"))\nputs([name(nil), name(Name.new(\"\"))].join(\",\"))\nputs([number(nil), number(0), number(-1)].join(\",\"))\nseven := fn(): Integer\nreturn 7\nend\nputs([call(nil), call(seven)].join(\",\"))\nputs([mixed(nil), mixed(3), mixed(\"text\")].join(\",\"))\nputs([speaker(nil), speaker(Dog.new())].join(\",\"))\nmut head: Node? := nil\nmut index := 0\nwhile index < 5\nhead = Node.new(index.to_s(), head)\nindex += 1\nend\nmut total := \"\"\nwhile head != nil\ntotal += text(head.label())\nhead = head.following()\nend\nputs(total)\npoints: Array<Point?> := [nil, Point.new(x: 1, y: 2)]\npoints.each do |point|\nif point == nil\nputs(\"none\")\nelse\nputs(point.x)\nend\nend\nlists: Hash<String, Array<Integer>?> := {\"a\" => nil, \"b\" => []}\nlist := lists[\"b\"]\nif list != nil\nputs(list.size())\nend\nend\n",
 		]
-		outputs := ["nil\n0\nnil\nfalse\n", "none\nok!\n", "default\nnil\nexplicit\n", "none\nhello!\n", "receiver\ntrue\nreceiver\n5\n2\n", "argument\n2\n2\n", "true\n7\n", "none\nhello\nhi\n", "hello\ntrue\n", "0\n5\n", "nil\nok\n", "true\nok\n"]
+		outputs := ["nil\n0\nnil\nfalse\n", "none\nok!\n", "default\nnil\nexplicit\n", "none\nhello!\n", "receiver\ntrue\nreceiver\n5\n2\n", "argument\n2\n2\n", "true\n7\n", "none\nhello\nhi\n", "hello\ntrue\n", "0\n5\n", "nil\nok\n", "true\nok\n", "nil,<>,<ab>\nnil,red,blue\nnil,4,empty\nnil,named\nnil,0,-1\nnil,7\nnil,present,present\nnil,woof\n<4><3><2><1><0>\nnone\n1\n0\n"]
 		mut index := 0
 		sources.each do |source|
 			mut state := compiler_new(source.size() + 1)
@@ -116,6 +117,23 @@ describe("MIR nullable values") do
 			end
 			expect(message.include?(messages[index])).to_be_true()
 			index += 1
+		end
+	end
+
+	test("boxes only payloads that have a zero value") do
+		payloads := ["String", "Array<Integer>", "Array<String>", "Hash<String, Integer>", "Point", "Color", "Node", "Named", "Mixed", "Label", "Bytes", "Integer", "Float", "Boolean", "Total", "Thunk"]
+		mut position := 0
+		payloads.each do |payload|
+			source := "enum Color\nRed\nBlue\nend\nnewtype Label = String\nnewtype Total = Integer\nalias Mixed = Integer | String\nalias Thunk = () -> Integer\ninterface Named\nname(): String\nend\nrecord Point\nx: Integer\nend\nclass Node\n@value: Integer\ndef initialize(value: Integer)\n@value = value\nend\nend\ndef keep(value: " + payload + "): " + payload + "?\nreturn value\nend\ndef main()\nend\n"
+			mut state := logical_checked_source(source)
+			expect(check(state)).to_be_true()
+			qbe := control_test_output(emit_qbe(state))
+			if position < 11
+				expect(qbe.include?("$trbn_desc_nullable")).to_be_false()
+			else
+				expect(qbe.include?("call $trbn_gc_alloc(l $trbn_desc_nullable")).to_be_true()
+			end
+			position += 1
 		end
 	end
 

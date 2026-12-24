@@ -2,6 +2,7 @@ import { mir_object_id } from mir/model/objects
 import { mir_op_union_inject } from mir/model/instructions
 import { MirModule } from mir/model/module
 import { mir_representation_type } from mir/model/newtypes
+import { mir_nullable_direct } from mir/model/types
 import { mir_type_boolean, mir_type_composite_start, mir_type_float, mir_type_float_array, mir_type_integer, mir_type_integer_array, mir_type_string } from mir/model/type_ids
 import { mir_type_kind_any, mir_type_kind_array, mir_type_kind_bytes, mir_type_kind_callable, mir_type_kind_class, mir_type_kind_empty_array, mir_type_kind_empty_hash, mir_type_kind_enum, mir_type_kind_hash, mir_type_kind_interface, mir_type_kind_nil, mir_type_kind_nullable, mir_type_kind_range, mir_type_kind_record, mir_type_kind_union } from mir/model/type_kinds
 
@@ -80,6 +81,9 @@ def mir_test_comparison_node(native_module: MirModule, type_id: Integer): MirTes
 			children.push(row.element)
 		elsif row.kind == mir_type_kind_nullable()
 			kind = "nullable"
+			if mir_nullable_direct(native_module, type_id)
+				kind = "optional"
+			end
 			identity = true
 			children.push(row.element)
 		elsif row.kind == mir_type_kind_nil()

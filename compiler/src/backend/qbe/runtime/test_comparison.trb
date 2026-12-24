@@ -51,7 +51,7 @@ def emit_test_equal_node(node: MirTestComparisonNode, mut output: QbeOutput)
 		qbe_output_line(output, " jmp @yes")
 	elsif node.kind == "callable"
 		qbe_output_line(output, " jmp @no")
-	elsif node.kind == "alias"
+	elsif node.kind == "alias" || node.kind == "optional"
 		qbe_output_line(output, " %equal =l call " + test_equal_symbol(node.children[0]) + "(l %a, l %b, l " + seen + ")\n %matches =w cnel %equal, 0\n jnz %matches, @yes, @no")
 	elsif node.kind == "nullable"
 		emit_test_equal_fields(node.children, 8, "nullable", seen, output)
