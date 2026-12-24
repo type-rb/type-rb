@@ -19,11 +19,11 @@ def network_runtime_needed(native_module: MirModule): Boolean
 	return needed
 end
 
-def emit_network_runtime(native_module: MirModule, mut output: QbeOutput)
+def emit_network_runtime(native_module: MirModule, mut output: QbeOutput, sqlite: Boolean)
 	if network_runtime_needed(native_module)
 		emit_network_libraries(output)
 		emit_network_buffers(output)
 		emit_network_parser(output)
-		emit_network_transport(output)
+		emit_network_transport(output, sqlite)
 	end
 end

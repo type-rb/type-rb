@@ -341,7 +341,7 @@ def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutpu
 	if sqlite_needed
 		emit_sqlite_write_runtime(output)
 		emit_sqlite_error_runtime(output)
-		emit_sqlite_query_runtime(output)
+		emit_sqlite_query_runtime(output, network_runtime_needed(state.scalar_mir))
 		emit_sqlite_transaction_runtime(output)
 	end
 	emit_entropy_runtime(state.scalar_mir, output)
@@ -360,7 +360,7 @@ def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutpu
 	compiler_set_compression_link(compression_runtime_needed(state.scalar_mir))
 	emit_compression_runtime(state.scalar_mir, output)
 	compiler_set_network_link(network_runtime_needed(state.scalar_mir))
-	emit_network_runtime(state.scalar_mir, output)
+	emit_network_runtime(state.scalar_mir, output, sqlite_needed)
 	emit_test_runtime(state.scalar_mir, output)
 	function_count := state.scalar_mir.signatures.size()
 	value_groups := mir_function_value_groups(state.scalar_mir)
