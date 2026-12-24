@@ -4,9 +4,13 @@ import { json_array, json_boolean, json_null, json_number, json_object, json_str
 import { PackageJson, package_json_fail, package_json_member, package_json_parse, package_json_string_field, package_name_less, package_sorted_indices } from project/package_json
 import { package_lock_fields } from project/package_lock
 
+# An enum mapping replaces type_name with its nominal value type. Storage keeps
+# the locked scalar type that the database reads and writes.
 record OrmColumn
 	name: String
 	type_name: String
+	storage: String
+	enum_id: Integer
 	nullable: Boolean
 	primary_key: Boolean
 	has_default: Boolean
@@ -41,7 +45,7 @@ def orm_column(mut document: PackageJson, name: String, id: Integer): OrmColumn
 	if project_config_blank(name) || !project_json_has_key(["Boolean", "Bytes", "Date", "DateTime", "Float", "Instant", "Integer", "String", "TimeOfDay"], type_name)
 		package_json_fail(document, "invalid schema lock column " + name + " of type " + type_name)
 	end
-	return OrmColumn.new(name: name, type_name: type_name, nullable: orm_boolean(document, id, "nullable"), primary_key: orm_boolean(document, id, "primaryKey"), has_default: orm_boolean(document, id, "hasDefault"), generated: orm_boolean(document, id, "generated"))
+	return OrmColumn.new(name: name, type_name: type_name, storage: type_name, enum_id: -1, nullable: orm_boolean(document, id, "nullable"), primary_key: orm_boolean(document, id, "primaryKey"), has_default: orm_boolean(document, id, "hasDefault"), generated: orm_boolean(document, id, "generated"))
 end
 
 def orm_schema_column(document: PackageJson, table: Integer, name: String): Integer

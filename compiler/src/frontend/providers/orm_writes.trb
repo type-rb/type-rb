@@ -1,4 +1,5 @@
 import { OrmTable } from project/orm_schema
+import { string_starts_with } from support/path
 import { web_dispatch_quote } from project/web_dispatch_source
 import { web_route_join } from project/web_route_paths
 import { integer_string } from support/literals
@@ -27,7 +28,9 @@ def orm_time_column(type_name: String): Boolean
 end
 
 def orm_sql_parameter(type_name: String, value: String): String
-	if orm_time_column(type_name)
+	if string_starts_with(type_name, "OrmEnum")
+		return "orm_store_" + type_name + "(" + value + ")"
+	elsif orm_time_column(type_name)
 		return "SQLite::Parameter::Text(OrmSql.time_parameter(" + value + ".to_s(), " + web_dispatch_quote(type_name) + "))"
 	elsif type_name == "Boolean"
 		return "SQLite::Parameter::Integer(" + value + " ? 1 : 0)"

@@ -1,0 +1,9 @@
+import { Model, has_many } from trb/orm
+import { OrderStatus } from domain/status
+
+class Shop < Model
+	has_many(Order)
+	has_many(Order, name: :completed_orders) do |orders|
+		orders.where(status: OrderStatus::Completed).order(id: :desc)
+	end
+end

@@ -81,6 +81,10 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 			t := mir_semantic_type_name(native_module, alternative)
 			if mir_record_id(native_module, alternative) >= 0
 				has_record = true
+			elsif mir_enum_id(native_module, alternative) >= 0
+				if !layouts.include?(alternative)
+					layouts.push(alternative)
+				end
 			elsif t != "Integer" && t != "String" && t != "Float" && t != "Boolean" && t != "Bytes" && t != "Nil"
 				return ""
 			end

@@ -25,6 +25,7 @@ import { nominal_application_end, nominal_application_name } from frontend/synta
 import { syntax_loop_transfer_kind } from frontend/syntax/syntax_forms
 import { CompilerState, diagnostic, has_diagnostic, terminal_token } from state/state
 import { ResolutionLocals, resolution_local_bind, resolution_local_find } from state/resolution_locals
+import { string_starts_with } from support/path
 import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
 
 def resolution_local_add(
@@ -117,7 +118,7 @@ end
 # Optional model writes use an internal omitted-value alternative. Only the
 # generated model modules may unpack their non-scalar column alternatives.
 def orm_provider_pattern(state: CompilerState, type_name: String): Boolean
-	if type_name == "Bytes" || type_name == "Date" || type_name == "TimeOfDay" || type_name == "DateTime" || type_name == "Instant"
+	if type_name == "Bytes" || type_name == "Date" || type_name == "TimeOfDay" || type_name == "DateTime" || type_name == "Instant" || string_starts_with(type_name, "OrmEnum")
 		state.module_graph.orm_model_modules.each do |owner|
 			if owner == state.module_graph.active_module[0]
 				return true

@@ -705,6 +705,84 @@ end
             assert server.returncode == 0, (stdout, stderr)
 
 
+def check_model_enums(cli, root, mode, *, diagnostics=True):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-enums"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/enums"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    status = "enum_column(:status, OrderStatus)"
+    filtered = "mine.where(status: OrderStatus::Pending)"
+    rejected = {
+        "src/models/order.trb": [
+            (status, "enum_column(:missing, OrderStatus)", "has no column missing"),
+            (status, "enum_column(:status, Missing)", "unknown enum Missing"),
+            (status, "enum_column(:status, Priority)", "uses Integer storage, but the schema column is String"),
+            (status, status + "\n\t" + status, "maps column status more than once"),
+            (status, "enum_column(:status)", "expected ,"),
+            (status, "enum_column(:status, OrderStatus, 1)", "expected )"),
+            ("\tPendingReview\n", "\tPendingReview(note: String)\n", "only payloadless members"),
+            ("enum FulfillmentPhase\n\tPendingReview\n\tReadyToShip\n\tHTTPFailed\n",
+             "enum FulfillmentPhase<T>\n\tPendingReview(value: T)\n",
+             "must not be generic"),
+            ("\tHTTPFailed\n", "\tHTTPFailed\n\tHttpFailed\n", "storage value http_failed more than once")],
+        "src/main.trb": [
+            (filtered, 'mine.where(status: "PENDING")', "expected OrderStatus, found String"),
+            (filtered, "mine.where(status: nil)", "expected OrderStatus, found Nil"),
+            ('"!=", OrderStatus::Pending', '">", OrderStatus::Pending', "unsupported comparison"),
+            ('"!=", OrderStatus::Pending', '"LIKE", "P%"', "unsupported comparison"),
+            (filtered + ".count()", "mine.minimum(:status)", "unknown minimum column status"),
+            (filtered + ".count()", "mine.sum(:priority)", "unknown sum column priority"),
+            ("status: OrderStatus::Completed)", 'status: "PENDING")', "expected OrderStatus, found String"),
+            (".select(:status)", ".select(:phase)", "Subquery<FulfillmentPhase>")],
+        "src/models/shop.trb": [
+            ("OrderStatus::Completed", "OrderStatus::Missing", "expected a OrderStatus literal for status"),
+            ("OrderStatus::Completed", '"PENDING"', "expected a OrderStatus literal for status")]}
+    for name, cases in rejected.items() if diagnostics else []:
+        source = root / name
+        original = source.read_text()
+        for old, new, expected in cases:
+            assert old in original, old
+            source.write_text(original.replace(old, new, 1))
+            run([cli, "check"], root, environment, expected)
+        source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "process-orders"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE shops(id INTEGER PRIMARY KEY);
+            CREATE TABLE orders(id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL REFERENCES shops(id),
+                                status TEXT NOT NULL, priority INTEGER, phase TEXT NOT NULL DEFAULT 'pending_review');
+            CREATE TABLE history(status TEXT, priority INTEGER, phase TEXT);
+            INSERT INTO shops VALUES (1), (2);
+            INSERT INTO orders VALUES (100,2,'UNKNOWN',2,'pending_review'), (101,2,'PENDING',7,'pending_review'),
+                                      (102,2,'PENDING',NULL,'PendingReview');
+            CREATE TRIGGER record_order AFTER INSERT ON orders
+            BEGIN INSERT INTO history VALUES (NEW.status, NEW.priority, NEW.phase); END;
+        """)
+    expect_output(binary, root, environment,
+                  "pending\n" + "true\n" * 4 + "1\n" * 4 + "pending\ncompleted\nfalse\ntrue\ntrue\n1\n"
+                  "completed\n" + "true\n" * 4 + "2\ntrue\n1\n105\n" + "true\n" * 3)
+    completed = 'it\'s "done"'
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT * FROM history ORDER BY rowid").fetchall() == [
+            ("PENDING", -1, "http_failed"), (completed, None, "pending_review"), ("PENDING", 2, "pending_review")]
+        assert db.execute("SELECT id, status, priority, phase FROM orders WHERE shop_id = 1 ORDER BY id").fetchall() == [
+            (103, completed, None, "ready_to_ship"), (104, completed, None, "pending_review"),
+            (105, "PENDING", 2, "pending_review")]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -719,11 +797,14 @@ def main():
         for runtime in ["ruby", "bun"]:
             with tempfile.TemporaryDirectory(prefix="trbn-script-models-") as directory:
                 check_script_models(cli, Path(directory), runtime)
+                mode = "typescript" if runtime == "bun" else runtime
+                check_model_enums(cli, Path(directory) / "enums", mode, diagnostics=False)
         return
     if args.go_submission:
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
             check_model_worker(cli, None, Path(directory), go_submission=True)
             check_model_associations(cli, Path(directory) / "associations", "go")
+            check_model_enums(cli, Path(directory) / "enums", "go", diagnostics=False)
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
         return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
@@ -850,8 +931,10 @@ end
             expect_output(app, root, dict(environment, DATABASE_URL=str(unavailable)),
                           "Connection\ndatabase connection failed\n")
         check_model_associations(cli, root / "associations", "trb")
+        check_model_enums(cli, root / "enums", "trb")
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
+            check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)
         check_model_rows(cli, reference, root, config, environment)
         check_web_reads(cli, root / "web-reads")
         check_model_worker(cli, reference, root / "worker-project")
