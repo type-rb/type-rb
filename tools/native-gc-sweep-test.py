@@ -32,8 +32,8 @@ for name in ['trbn_storage_alloc', 'trbn_storage_free', 'trbn_storage_insert',
         body = body.replace('call $trbn_array_backing_release(', 'call $observe_backing_release(')
         body = body.replace('call $trbn_storage_free(', 'call $observe_object_free(')
         # Cells on a page that stays partially live are recycled in the sweep.
-        assert body.count('@recycle\n') == 1
-        body = body.replace('@recycle\n', '@recycle\n\tcall $observe_object_recycle(l %current)\n')
+        assert body.count('\n@recycle\n') == 1
+        body = body.replace('\n@recycle\n', '\n@recycle\n\tcall $observe_object_recycle(l %current)\n')
     elif not name.startswith('trbn_array_backing_') and name != 'trbn_gc_mark_grow' and name != 'trbn_gc_mark':
         body = body.replace('call $malloc(', 'call $observe_malloc(')
         body = body.replace('call $free(', 'call $observe_storage_free(')
