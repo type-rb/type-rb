@@ -1,9 +1,12 @@
 """Build a lock-derived SQLite model offline and compare its runtime query results."""
 import argparse
+from contextlib import closing
 import json
 import os
+import runpy
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 import subprocess
 import tempfile
@@ -587,6 +590,121 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
         assert db.execute("SELECT id FROM users ORDER BY id").fetchall() == [(1,), (2,), (3,)]
 
 
+def check_web_reads(cli, root):
+    """Read across requests, including uncommitted and failed standalone reads."""
+    network = runpy.run_path(str(Path(__file__).with_name("native-web-network-test.py")))
+    port = network["free_port"]()
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-operations"
+    routes = root / "src/routes"
+    routes.mkdir(parents=True)
+    for name in ("trbconfig.jsonc", "application.schema.json"):
+        shutil.copyfile(fixture / name, root / name)
+    (root / "src/main.trb").write_text(f"""import trb/web
+def main()
+    Web.serve(Web::ServerConfig.new(host: "127.0.0.1", port: {port}))
+end
+""")
+    (root / "src/models.trb").write_text("""import { Model } from trb/orm
+class Report < Model
+end
+""")
+    (routes / "index.trb").write_text("""import { Report } from models
+import { Database, DbResult } from trb/orm
+import { Context, Response } from trb/web
+def get(_context: Context): Response
+    report := Report.find(1) catch |_error|
+        return Response.text("unavailable", 503)
+    end
+    if report == nil
+        return Response.text("missing", 404)
+    end
+    return Response.text(report.title)
+end
+
+def counts(): DbResult<String>
+    return Database.transaction() do |tx|
+        reports := Report.using(tx)
+        _added := try reports.create(title: "inside")
+        scoped := try reports.count()
+        independent := try Report.count()
+        scoped.to_s() + "/" + independent.to_s()
+    end
+end
+
+def post(_context: Context): Response
+    result := counts() catch |_error|
+        return Response.text("unavailable", 503)
+    end
+    return Response.text(result)
+end
+""")
+    database = root.resolve() / "reports.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    binary = root / "server"
+    run([cli, "build", "--config", root / "trbconfig.jsonc", "--compile", "--outfile", binary],
+        root, environment)
+    with closing(sqlite3.connect(database, timeout=0)) as writer:
+        writer.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT NOT NULL, note TEXT)")
+        server = network["run_server"](binary, port, environment)
+        try:
+            def request(status, body, method=b"GET"):
+                with network["Wire"](port) as wire:
+                    wire.send(method + b" / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    actual, _, data = wire.response()
+                    assert (actual, data) == (status, body), (actual, data)
+
+            request(404, b"missing")
+            writer.execute("INSERT INTO reports VALUES(1, 'first', NULL)")
+            writer.commit()
+            request(200, b"first")
+            # The handle sees the pending insert. A standalone read must
+            # continue to see only committed rows, even with a warm reader.
+            request(200, b"2/1", b"POST")
+            writer.execute("UPDATE reports SET title='second'")
+            request(200, b"first")
+            writer.commit()
+            request(200, b"second")
+            writer.execute("BEGIN EXCLUSIVE")
+            request(503, b"unavailable")
+            writer.rollback()
+            request(200, b"second")
+            writer.execute("DROP TABLE reports")
+            request(503, b"unavailable")
+            writer.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT NOT NULL, note TEXT)")
+            request(404, b"missing")
+            # A database replaced at the same path must invalidate an idle reader.
+            def replacement(title):
+                path = database.with_name(f"{title}.sqlite")
+                with closing(sqlite3.connect(path)) as other:
+                    other.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT NOT NULL, note TEXT)")
+                    other.execute("INSERT INTO reports VALUES(1, ?, NULL)", (title,))
+                    other.commit()
+                return path
+
+            replacement("replacement").replace(database)
+            request(200, b"replacement")
+            # An overwrite in place keeps the inode. SQLite's own cache check
+            # sees no change when the header counters and size also match.
+            inode, before = database.stat().st_ino, database.read_bytes()
+            after = replacement("overwritten").read_bytes()
+            assert len(after) == len(before) and after[24:40] == before[24:40]
+            time.sleep(0.05)
+            with database.open("r+b") as target:
+                target.write(after)
+            assert database.stat().st_ino == inode
+            request(200, b"overwritten")
+            request(200, b"overwritten")
+        finally:
+            server.terminate()
+            try:
+                stdout, stderr = server.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+                raise
+            assert server.returncode == 0, (stdout, stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -735,6 +853,7 @@ end
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
         check_model_rows(cli, reference, root, config, environment)
+        check_web_reads(cli, root / "web-reads")
         check_model_worker(cli, reference, root / "worker-project")
     print("SQLite ORM lock-only builds, typed projections, named lookups and page aggregates, counts, create/find/update/delete, nine column types, deferred saves, transaction isolation, nested rollback, failed commit cleanup and worker updates passed")
 

@@ -64,7 +64,8 @@ and does not check out the validated commit.
 
 When missing runners are the only cause on main, the issue reports main as
 incomplete, once per run. Main is still unvalidated, so the same hold on feature
-PRs applies until a run passes.
+PRs applies until a run passes. If a newer push run exists, the older run is not
+rerun; the newer one validates every change since the last passing run.
 
 For an ordinary main push, the expensive per-module recovery mutations run for
 compiler modules changed since the last passing main validation. The canonical
