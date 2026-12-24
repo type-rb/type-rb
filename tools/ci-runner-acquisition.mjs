@@ -91,7 +91,7 @@ export async function rerun(github, id, attempt) {
 // The next step when missing runners are the only reason a run did not pass.
 export function runnerNote({ unacquired, failed }, attempt) {
   if (!unacquired.length || failed.length) return '';
-  return attempt < attemptLimit ? `The unacquired jobs rerun automatically until attempt ${attemptLimit}.` :
+  return attempt < attemptLimit ? `The unacquired jobs rerun automatically until attempt ${attemptLimit}, unless a newer run replaces this one.` :
     `Automatic reruns stopped at attempt ${attempt}. Rerun the failed jobs manually.`;
 }
 
