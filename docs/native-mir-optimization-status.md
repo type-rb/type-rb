@@ -220,7 +220,9 @@ storage grows with emitted lines instead of imposing a source-token size guess.
 `compiler/src/mir/analysis/numeric.trb` derives natural-loop membership through dominance and selects
 expansion in function/block identity order. Modules with at most 32 bodies have
 64 loop operations, six outside operations and two leaf-call expansions; modules
-with at most 96 bodies have 32 loop and three outside operations. Larger modules
+with at most 96 bodies have 32 loop and three outside operations. Products of two
+dynamic operands in a loop have a separate reserve of 32 or 16 expansions: operands
+below 2^26 multiply directly, and all others call the checked helper. Larger modules
 use shared numeric helpers. This retains a bounded policy while removing the
 old backend's lexical-loop and deferred-function budget state. Every ordinary
 function definition is emitted; call expansion no longer decides definition
