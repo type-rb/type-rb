@@ -186,20 +186,19 @@ def emit_scalar_mir_body(
 		mut output: QbeOutput,
 		safe: Boolean,
 	): QbeValue
-	function := state.scalar_mir.functions[mir_function_index(state.scalar_mir, function_index)]
+	mir_index := mir_function_index(state.scalar_mir, function_index)
+	function := state.scalar_mir.functions[mir_index]
 	mut operands: Array<String> := []
 	mut types: Array<String> := []
 	mut value_types: Array<Integer> := []
-	state.scalar_mir.values.each do |value|
-		if value.function_id == function_index
-			while operands.size() <= value.id
-				operands.push("")
-				types.push("")
-				value_types.push(0)
-			end
-			types[value.id] = mir_storage_type_name(state.scalar_mir, value.type_id)
-			value_types[value.id] = value.type_id
+	context.value_groups[mir_index].each do |value|
+		while operands.size() <= value.id
+			operands.push("")
+			types.push("")
+			value_types.push(0)
 		end
+		types[value.id] = mir_storage_type_name(state.scalar_mir, value.type_id)
+		value_types[value.id] = value.type_id
 	end
 	mut index := 0
 	while index < argument_operands.size()

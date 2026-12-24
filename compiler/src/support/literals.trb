@@ -213,23 +213,60 @@ def float_literal_in_range(value: String): Boolean
 	return false
 end
 
+def decimal_digit(character: String): Integer
+	digits := "0123456789"
+	mut index := 0
+	while index < 10
+		if digits[index] == character
+			return index
+		end
+		index += 1
+	end
+	return -1
+end
+
+# Read the canonical declaration index after a type name's fixed prefix. Return
+# -1 for another character or an index outside the declared range. Callers
+# compare the canonical spelling to reject other prefixes and leading zeros.
+def declaration_index(type_name: String, start: Integer, count: Integer): Integer
+	if type_name.size() <= start
+		return -1
+	end
+	mut value := 0
+	mut index := start
+	while index < type_name.size()
+		digit := decimal_digit(type_name[index])
+		# Stop before a long suffix can leave the declared index range.
+		if digit < 0 || value >= count
+			return -1
+		end
+		value = value * 10 + digit
+		index += 1
+	end
+	if value >= count
+		return -1
+	end
+	return value
+end
+
+# Identifiers are usually short. Join up to four digits in one expression, so
+# one allocation holds the result, within the syntax that recovery accepts.
 def integer_string(value: Integer): String
-	if value == 0
-		return "0"
+	if value < 0
+		return "-" + integer_string(0 - value)
 	end
-	mut remaining := value
-	mut negative := false
-	if remaining < 0
-		negative = true
-		remaining = 0 - remaining
+	digits := "0123456789"
+	if value < 10
+		return digits[value]
 	end
-	mut result := ""
-	while remaining > 0
-		result = "0123456789"[remaining % 10] + result
-		remaining /= 10
+	if value < 100
+		return digits[value / 10] + digits[value % 10]
 	end
-	if negative
-		result = "-" + result
+	if value < 1000
+		return digits[value / 100] + digits[value / 10 % 10] + digits[value % 10]
 	end
-	return result
+	if value < 10000
+		return digits[value / 1000] + digits[value / 100 % 10] + digits[value / 10 % 10] + digits[value % 10]
+	end
+	return integer_string(value / 10000) + digits[value / 1000 % 10] + digits[value / 100 % 10] + digits[value / 10 % 10] + digits[value % 10]
 end

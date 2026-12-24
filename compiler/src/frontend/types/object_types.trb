@@ -1,4 +1,4 @@
-import { integer_string } from support/literals
+import { declaration_index, integer_string } from support/literals
 import { nullable_assignable, nullable_element } from frontend/types/nullable_types
 import { CompilerState } from state/state
 import { load_integer, load_string } from support/storage
@@ -15,12 +15,18 @@ def object_instance_type(state: CompilerState, owner: Integer): String
 end
 
 def find_object_type(state: CompilerState, type_name: String): Integer
-	mut owner := 0
-	while owner < state.nominal.object_instances.size()
-		if object_instance_type(state, owner) == type_name
-			return owner
-		end
-		owner += 1
+	mut start := 6
+	if type_name.size() < 7
+		return -1
+	end
+	if type_name[0] == "I"
+		start = 10
+	elsif type_name[0] != "C"
+		return -1
+	end
+	owner := declaration_index(type_name, start, state.nominal.object_instances.size())
+	if owner >= 0 && object_instance_type(state, owner) == type_name
+		return owner
 	end
 	return -1
 end

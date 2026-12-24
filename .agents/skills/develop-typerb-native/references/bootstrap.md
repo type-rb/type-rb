@@ -62,8 +62,10 @@ compiler closure before publishing each compiler-source batch. It checks
 snapshot-v4 compatibility and the byte, source, type and function bounds read
 from the recovery decoder; it does not replace recovery-enabled suites. If a
 larger compiler snapshot reaches a bound, measure the affected size or count
-and retain exact-limit tests when adjusting the compiler-only limit. Keep the
-ordinary snapshot limits separate.
+and retain exact-limit tests when adjusting the compiler-only limit. Derive the
+new bound from measured growth with room for the remaining release work, and
+check decoder memory at that bound, instead of admitting only the current
+change. Keep the ordinary snapshot limits separate.
 When introducing compiler-source constructs or data structures, run this short
 check before expensive unit suites and ordinary regeneration. Repeat it after
 compatibility repairs so a successful ordinary build does not postpone discovery

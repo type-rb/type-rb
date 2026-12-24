@@ -20,7 +20,7 @@ import { generic_application, generic_arguments, generic_base, generic_substitut
 import { enum_type, find_enum_type } from frontend/types/enum_types
 import { nullable_common, nullable_element, nullable_type } from frontend/types/nullable_types
 import { hash_key_type, hash_scalar_key, hash_type, hash_value_type, semantic_value_type } from frontend/types/hash_types
-import { integer_string } from support/literals
+import { declaration_index, integer_string } from support/literals
 import { string_starts_with } from support/path
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { DefaultInitializer } from state/source_state
@@ -31,15 +31,14 @@ def record_type(record_index: Integer): String
 end
 
 def find_record_type(state: CompilerState, type_name: String): Integer
-	mut found := -1
-	mut index := 0
-	while index < state.declarations.record_count[0]
-		if record_type(index) == type_name
-			found = index
-		end
-		index += 1
+	if type_name.size() < 8 || type_name[0] != "R" || type_name[6] != "#"
+		return -1
 	end
-	return found
+	value := declaration_index(type_name, 7, state.declarations.record_count[0])
+	if value >= 0 && record_type(value) == type_name
+		return value
+	end
+	return -1
 end
 
 def type_display(state: CompilerState, type_name: String): String

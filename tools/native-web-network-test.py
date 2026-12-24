@@ -207,6 +207,15 @@ def exercise(program, port, environment, reference=False, dynamic=False):
             wire.send(b'POST /meta?q=a%2Bb&x=2 HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nTrailer: X-Trailer\r\n\r\n0\r\nX-Trailer: hidden\r\n\r\n')
             assert wire.response()[2] == b'POST|/meta|q=a%2Bb&x=2|false|false|false|false'
             passed.append('request metadata and trailer boundary')
+            wire.send(b'POST /meta?tag=a?b&asset=urn:x:y HTTP/1.1\r\nhOsT: [::1]:8080\r\n\r\n')
+            assert wire.response()[2] == b'POST|/meta|tag=a?b&asset=urn:x:y|false|false|false|false'
+            wire.send(b'POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n'
+                      b'X-Trace: urn:sample:42\r\nX-Trace: last:\r\neXpEcT: 100-CoNtInUe\r\n\r\n')
+            assert wire.response()[0] == 100
+            wire.send(b'x')
+            code, headers, body = wire.response()
+            assert (code, body) == (200, b'x') and headers[b'x-trace'] == [b'urn:sample:42', b'last:'], headers
+            passed.append('query delimiters and repeated fields after Continue')
             wire.send(b'POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n')
             assert wire.response()[0] == 100
             wire.send(b'abc')
@@ -285,6 +294,22 @@ def exercise(program, port, environment, reference=False, dynamic=False):
                 assert code == 400, bad
                 assert (b'x-root' in headers) == dispatched, headers
         passed += ['conflicting framing', 'invalid header and path']
+        # Host and Expect must be checked before the client sends the body.
+        for fields, status in [
+            (b'Expect: 100-continue\r\n', 400),
+            (b'Host: first\r\nHOST: second\r\nExpect: 100-continue\r\n', 400),
+            (b'Host: bad host\r\nExpect: unsupported\r\n', 400),
+            (b'Host: localhost\r\nExpect: unsupported\r\n', 417),
+        ]:
+            with Wire(port) as wire:
+                wire.send(b'POST /echo HTTP/1.1\r\nContent-Length: 3\r\n' + fields + b'\r\n')
+                code, headers, _ = wire.response()
+                assert code == status and b'x-root' not in headers, (fields, code, headers)
+        with Wire(port) as wire:
+            wire.send(b'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close, keep-alive\r\n\r\n')
+            assert wire.response()[2] == b'hello'
+            assert wire.file.read(1) == b''
+        passed.append('early header errors and connection close precedence')
         with Wire(port) as partial, Wire(port) as complete:
             partial.send(b'POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\na')
             complete.send(b'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n')

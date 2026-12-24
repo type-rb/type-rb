@@ -17,7 +17,7 @@ import { web_client_source } from frontend/checking/program/web_client
 import { web_openapi_document } from frontend/checking/program/web_openapi
 import { load_string } from support/storage
 import trb/std/process
-import { compiler_main as core_main, compiler_file_exists, compiler_read_source, load_configured_project, load_file_root, check, emit_qbe } from compiler
+import { compiler_main as core_main, compiler_file_exists, compiler_read_source, load_configured_project, load_file_root, check, emit_program_qbe } from compiler
 import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_project_config, project_config_declared_mode, project_default_go_version } from project/config
 import { path_directory, path_basename, path_join, path_normalize, string_ends_with, string_starts_with, string_without_suffix } from support/path
@@ -59,7 +59,7 @@ def cli_compile_state(mut state: CompilerState, path: String, mode: String, file
 				return 0
 			end
 		elsif mode == "emit-qbe"
-			output := emit_qbe(state)
+			output := emit_program_qbe(state)
 			if !has_diagnostic(state)
 				mut index := 0
 				while index < output.lines.used[0]

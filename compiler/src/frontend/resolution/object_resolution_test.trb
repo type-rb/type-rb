@@ -3,15 +3,52 @@ import { lex_module } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
 import { object_syntax_state } from testing/syntax/objects
 import { resolve_object_declarations, validate_object_inheritance } from frontend/resolution/object_resolution
+import { find_enum_type } from frontend/types/enum_types
+import { find_newtype_type } from frontend/types/newtype_types
 import { find_object_type, object_assignable } from frontend/types/object_types
 import { resolve_declarations } from frontend/checking/program/resolution
 import { add_module, compiler_new, has_diagnostic } from state/state
+import { integer_string } from support/literals
 import { load_integer, load_string, store_integer } from support/storage
 import { resolve_type_name, type_display } from frontend/resolution/type_resolution
 import { describe, expect, test } from trb/std/test
 import { object_resolution_state } from testing/types/objects
 
 describe("Object nominal resolution") do
+	test("finds only canonical nominal type identities") do
+		mut source := "interface Named\nname(): String\nend\n"
+		mut index := 0
+		while index < 11
+			source += "class Item" + integer_string(index) + "\nend\nenum Choice" + integer_string(index) + "\nOne\nend\nnewtype Code" + integer_string(index) + " = Integer\n"
+			index += 1
+		end
+		mut state := object_resolution_state(source + "def main()\nend\n")
+		expect(resolve_declarations(state)).to_be_true()
+		named := resolve_type_name(state, 0, "Named", false)
+		expect(state.nominal.objects[state.nominal.object_instances[find_object_type(state, named)].definition].name).to_equal("Named")
+		index = 0
+		while index < 11
+			suffix := integer_string(index)
+			item := find_object_type(state, resolve_type_name(state, 0, "Item" + suffix, false))
+			expect(state.nominal.objects[state.nominal.object_instances[item].definition].name).to_equal("Item" + suffix)
+			choice := find_enum_type(state, resolve_type_name(state, 0, "Choice" + suffix, false))
+			expect(state.nominal.enums[choice].name).to_equal("Choice" + suffix)
+			code := find_newtype_type(state, resolve_type_name(state, 0, "Code" + suffix, false))
+			expect(state.nominal.newtypes[code].name).to_equal("Code" + suffix)
+			index += 1
+		end
+		# A wrong kind, suffix, leading zero or range is another type's spelling.
+		["", "C", "Class#", "Interface#", "Class#01", "Class#1?", "Class#12", "Interface#99", "Integer", "Class", "Enum#1", "Record#0", "Class#" + named.split("#")[1]].each do |name|
+			expect(find_object_type(state, name)).to_equal(-1)
+		end
+		["", "E", "Enum#", "Enum#01", "Enum#1?", "Enum#11", "Class#1"].each do |name|
+			expect(find_enum_type(state, name)).to_equal(-1)
+		end
+		["", "N", "Newtype#", "Newtype#01", "Newtype#1?", "Newtype#11", "Nil", "Enum#1"].each do |name|
+			expect(find_newtype_type(state, name)).to_equal(-1)
+		end
+	end
+
 	test("distinguishes class interface and record identities with recursive fields") do
 		mut state := object_resolution_state("class Node\n@following: Node?\nend\ninterface Named\nname(): String\nend\nrecord Holder\nvalue: Node\nend\ndef main()\nend\n")
 		expect(resolve_declarations(state)).to_be_true()

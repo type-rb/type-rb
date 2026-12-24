@@ -240,7 +240,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/model/program", "\tentry_source: Integer\n\tmain_function: Integer", "\tmain_function: Integer\n\tentry_source: Integer"],
 		["mir/analysis/loop_calls", "\"MIR loop-call plan differs\"", "\"MIR loop-call plan differs~\""],
 		["mir/analysis/numeric_interface", "block.instruction_count > 32", "block.instruction_count > 31"],
-		["mir/analysis/callables", "\tvalues: Hash<String, Integer>\n\tedges: Array<Array<Integer>>", "\tedges: Array<Array<Integer>>\n\tvalues: Hash<String, Integer>"],
+		["mir/analysis/callables", "\tfunctions: MirFunctionDefinitions\n\tvalues: Array<MirFunctionDefinitions>", "\tvalues: Array<MirFunctionDefinitions>\n\tfunctions: MirFunctionDefinitions"],
 		["backend/qbe/runtime/requirements", "\tqueries: Boolean\n\tsequences: Boolean", "\tsequences: Boolean\n\tqueries: Boolean"],
 		["mir/passes/enum_calls", ">= 3", ">= 4"],
 		["mir/passes/enum_components", "\"false\"", "\"false~\""],
@@ -428,5 +428,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/resolution/logger_intrinsics", "\"_observe\"", "\"_observe~\""],
 		["backend/qbe/runtime/web_logger", "\\\"info\\\"", "\\\"info~\\\""],
 		["mir/model/math_contract", "\"base\"", "\"base~\""],
+		["mir/analysis/reachability", "== 0", "== 1"],
 	]
 end

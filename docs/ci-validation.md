@@ -46,6 +46,26 @@ and closes it after a later run passes. Fix or revert main before merging more
 feature PRs; development on branches continues. Release, seed and milestone
 decisions use a main commit with a passing `Main validation` run.
 
+### Jobs without a runner
+
+GitHub cancels a hosted job that receives no runner, mostly on macOS arm64 when
+capacity runs out. The job has no steps and carries the annotation "The job was
+not acquired by Runner of type hosted". It validated nothing, so acceptance
+fails exactly as it does for any other missing authority.
+`tools/ci-runner-acquisition.mjs` adds the cause to the acceptance summary,
+separately from jobs that ran and failed.
+
+`Rerun unacquired jobs` then reruns the failed jobs of that run on the same
+commit until attempt 10. It acts only when every unsuccessful job lacked a
+runner, the run is the newest for its branch and event, and, for a PR, the
+commit is still the head of an open PR. Any other failure needs review and is
+never rerun automatically. The workflow runs the default branch's controller
+and does not check out the validated commit.
+
+When missing runners are the only cause on main, the issue reports main as
+incomplete, once per run. Main is still unvalidated, so the same hold on feature
+PRs applies until a run passes.
+
 For an ordinary main push, the expensive per-module recovery mutations run for
 compiler modules changed since the last passing main validation. The canonical
 compiler emission, missing/malformed controls for every module, all other

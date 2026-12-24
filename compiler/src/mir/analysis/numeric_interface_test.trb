@@ -97,6 +97,29 @@ describe("MIR guarded interface expansion") do
 		guarded_interface_run(state, "92\n")
 	end
 
+	test("selects each inlined body by identity after physical reordering") do
+		mut state := guarded_interface_check(guarded_interface_source())
+		before := control_test_output(emit_qbe(state))
+		functions := state.scalar_mir.functions.size()
+		first := state.scalar_mir.functions[0]
+		state.scalar_mir.functions[0] = state.scalar_mir.functions[functions - 1]
+		state.scalar_mir.functions[functions - 1] = first
+		mut left := 0
+		mut right := state.scalar_mir.values.size() - 1
+		while left < right
+			value := state.scalar_mir.values[left]
+			state.scalar_mir.values[left] = state.scalar_mir.values[right]
+			state.scalar_mir.values[right] = value
+			left += 1
+			right -= 1
+		end
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(guarded_interface_count(state)).to_equal(2)
+		expect(control_test_output(emit_qbe(state))).to_equal(before)
+		guarded_interface_run(state, "92\n")
+	end
+
 	test("rejects forged guard targets owners sites and missing alternatives") do
 		mut mode := 0
 		while mode < 6

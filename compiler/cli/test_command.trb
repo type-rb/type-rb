@@ -4,7 +4,7 @@ import { emit_script_source } from script_source
 import { emit_go_source } from go_source
 import { package_json_quote } from project/package_json
 import { cli_absolute, cli_create_directory, cli_error, cli_execute_go, cli_find_config, cli_program_path } from main
-import { CompilerProjectSources, check, compiler_collect_test_paths, compiler_file_exists, compiler_read_source, emit_qbe, load_configured_test_sources } from compiler
+import { CompilerProjectSources, check, compiler_collect_test_paths, compiler_file_exists, compiler_read_source, emit_program_qbe, load_configured_test_sources } from compiler
 import { cli_diagnostic } from diagnostics
 import { parse_project_config, project_config_trimmed } from project/config
 import { parse_test_options } from project/test_options
@@ -199,7 +199,7 @@ def cli_test_command(arguments: Array<String>): Integer
 	end
 	ssa := path_join(temporary, "tests.ssa")
 	program := path_join(temporary, "tests")
-	output := emit_qbe(state)
+	output := emit_program_qbe(state)
 	mut status := 0
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)

@@ -1,8 +1,8 @@
 import { hash_action_has_key } from mir/model/hash_actions
 import { mir_terminator_branch, mir_terminator_jump } from mir/model/control
 import { mir_op_hash_get, mir_op_hash_method } from mir/model/instructions
-import { MirFunction, MirHashMembershipReuse, MirModule, mir_type_id } from mir/model/module
-import { MirFlow, mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_flow_position, mir_flow_type, mir_instruction_occurrences } from mir/analysis/flow
+import { MirFunction, MirHashMembershipReuse, MirModule, MirValue, mir_type_id } from mir/model/module
+import { MirFlow, mir_build_flow_with_values, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_flow_position, mir_flow_type, mir_instruction_occurrences } from mir/analysis/flow
 import { mir_hash_lookup_preserves } from mir/analysis/hash_lookup
 import { mir_hash_key_type } from mir/model/types
 
@@ -64,10 +64,11 @@ def mir_hash_membership_lookup(native_module: MirModule, function: MirFunction, 
 	return -1
 end
 
-def mir_hash_membership_plans(native_module: MirModule): Array<MirHashMembershipReuse>
+# Value groups follow function storage order and must describe this module.
+def mir_hash_membership_plans(native_module: MirModule, value_groups: Array<Array<MirValue>>): Array<MirHashMembershipReuse>
 	mut plans: Array<MirHashMembershipReuse> := []
 	occurrences := mir_instruction_occurrences(native_module)
-	native_module.functions.each do |function|
+	native_module.functions.each.with_index do |function, function_index|
 		mut candidates: Array<Integer> := []
 		mut index := 0
 		while index < function.block_count
@@ -85,7 +86,7 @@ def mir_hash_membership_plans(native_module: MirModule): Array<MirHashMembership
 			index += 1
 		end
 		if candidates.size() > 0
-			flow := mir_build_flow(native_module, function, mir_flow_blocks(native_module, function))
+			flow := mir_build_flow_with_values(native_module, function, mir_flow_blocks(native_module, function), value_groups[function_index])
 			candidates.each do |index|
 				guard := native_module.blocks[function.block_start + index]
 				if flow.ranks[index] >= 0 && guard.terminator == mir_terminator_branch() && guard.first_target != guard.second_target

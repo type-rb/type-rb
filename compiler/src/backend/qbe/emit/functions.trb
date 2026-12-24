@@ -25,7 +25,7 @@ def emit_function(mut state: CompilerState, function_index: Integer, value_group
 	function := state.scalar_mir.functions[mir_index]
 	signature := state.scalar_mir.signatures[function_index]
 	result_type := mir_storage_name(state.scalar_mir, signature.result_type)
-	mut context := emit_context_new()
+	mut context := emit_context_new(value_groups)
 	mut enum_stack_type := 0
 	if mir_enum_stack_selected(state.scalar_mir.enum_stack_functions, function_index)
 		enum_stack_type = mir_enum_stack_result_type(state.scalar_mir, function_index)
@@ -146,7 +146,7 @@ def emit_function(mut state: CompilerState, function_index: Integer, value_group
 				elsif instruction.kind == mir_op_enum_new()
 					stack_slot = mir_managed_contains(context.local_enum_slots, instruction.result)
 					if !stack_slot && enum_stack_type != 0
-						stack_slot = mir_enum_stack_value_type(state.scalar_mir, function_index, instruction.result) == enum_stack_type
+						stack_slot = mir_enum_stack_value_type(value_groups[mir_index], instruction.result) == enum_stack_type
 					end
 				end
 				if stack_slot
