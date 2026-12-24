@@ -41,7 +41,8 @@ def emit_test_equal_node(node: MirTestComparisonNode, mut output: QbeOutput)
 		qbe_output_line(output, " %visited =l call $trbn_test_pair_seen(l %seen, l " + integer_string(node.type_id) + ", l %a, l %b)\n %already_visited =w cnel %visited, 0\n jnz %already_visited, @yes, @pair\n@pair\n %pair =l alloc8 32\n storel %seen, %pair\n %pair_type =l add %pair, 8\n storel " + integer_string(node.type_id) + ", %pair_type\n %pair_a =l add %pair, 16\n storel %a, %pair_a\n %pair_b =l add %pair, 24\n storel %b, %pair_b")
 		seen = "%pair"
 	end
-	if node.kind == "optional"
+	direct := node.kind == "nullable" && !node.identity
+	if direct
 		qbe_output_line(output, " %a_null =w ceql %a, 0\n %b_null =w ceql %b, 0\n %one_null =w or %a_null, %b_null\n jnz %one_null, @absent, @present\n@absent\n %both_null =w and %a_null, %b_null\n jnz %both_null, @yes, @no\n@present")
 	end
 	if node.kind == "word"
@@ -54,7 +55,7 @@ def emit_test_equal_node(node: MirTestComparisonNode, mut output: QbeOutput)
 		qbe_output_line(output, " jmp @yes")
 	elsif node.kind == "callable"
 		qbe_output_line(output, " jmp @no")
-	elsif node.kind == "alias" || node.kind == "optional"
+	elsif node.kind == "alias" || direct
 		qbe_output_line(output, " %equal =l call " + test_equal_symbol(node.children[0]) + "(l %a, l %b, l " + seen + ")\n %matches =w cnel %equal, 0\n jnz %matches, @yes, @no")
 	elsif node.kind == "nullable"
 		emit_test_equal_fields(node.children, 8, "nullable", seen, output)
