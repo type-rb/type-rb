@@ -6,6 +6,7 @@ import os
 import runpy
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 import subprocess
 import tempfile
@@ -672,13 +673,27 @@ end
             writer.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT NOT NULL, note TEXT)")
             request(404, b"missing")
             # A database replaced at the same path must invalidate an idle reader.
-            replacement = database.with_name("replacement.sqlite")
-            with closing(sqlite3.connect(replacement)) as other:
-                other.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT NOT NULL, note TEXT)")
-                other.execute("INSERT INTO reports VALUES(1, 'replacement', NULL)")
-                other.commit()
-            replacement.replace(database)
+            def replacement(title):
+                path = database.with_name(f"{title}.sqlite")
+                with closing(sqlite3.connect(path)) as other:
+                    other.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT NOT NULL, note TEXT)")
+                    other.execute("INSERT INTO reports VALUES(1, ?, NULL)", (title,))
+                    other.commit()
+                return path
+
+            replacement("replacement").replace(database)
             request(200, b"replacement")
+            # An overwrite in place keeps the inode. SQLite's own cache check
+            # sees no change when the header counters and size also match.
+            inode, before = database.stat().st_ino, database.read_bytes()
+            after = replacement("overwritten").read_bytes()
+            assert len(after) == len(before) and after[24:40] == before[24:40]
+            time.sleep(0.05)
+            with database.open("r+b") as target:
+                target.write(after)
+            assert database.stat().st_ino == inode
+            request(200, b"overwritten")
+            request(200, b"overwritten")
         finally:
             server.terminate()
             try:
