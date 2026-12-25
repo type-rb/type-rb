@@ -14,7 +14,7 @@ import time
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures/mysql-reports"
 IMAGE = "mysql@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378"
-EXPECTED = "見本\ntrue\n1\nO'Brien ? 予定\n確定 ✓\n確定 ✓\ntrue\nConstraint\n0\n2\n"
+EXPECTED = "見本\ntrue\n1\nO'Brien ? 予定\n確定 ✓\n確定 ✓\ntrue\nConstraint\n0\n2\n1\n2\n2\n"
 SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
 
 

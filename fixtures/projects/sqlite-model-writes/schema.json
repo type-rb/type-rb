@@ -1,0 +1,82 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "items": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "name": {
+          "type": "String"
+        },
+        "score": {
+          "type": "Integer"
+        },
+        "note": {
+          "type": "String",
+          "nullable": true
+        },
+        "active": {
+          "type": "Boolean",
+          "hasDefault": true
+        },
+        "doubled": {
+          "type": "Integer",
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "marks": {
+      "columns": {
+        "item_id": {
+          "type": "Integer",
+          "primaryKey": true
+        },
+        "label": {
+          "type": "String",
+          "primaryKey": true
+        },
+        "size": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:item_id,label": {
+          "primary": true,
+          "columns": [
+            "item_id",
+            "label"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "item_id->items.id": {
+          "column": "item_id",
+          "referencedTable": "items",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "logs": {
+      "columns": {
+        "kind": {
+          "type": "String"
+        },
+        "size": {
+          "type": "Integer"
+        }
+      }
+    }
+  }
+}

@@ -639,6 +639,24 @@ nullable model. `count()` counts the selected page, including its limit and
 offset. A zero limit gives an empty array, a missing first row and a count of
 zero. These reads also work through `Report.using(tx)`.
 
+Join alternative conditions with `or`. Each side stays grouped, so
+conditions added afterwards apply to both. Both sides must be queries of the
+same model and transaction scope with at least one condition each. Apply
+`distinct`, `order`, `limit`, `offset` and `preload` after `or`. Combining
+queries that already use them stops the program with an error.
+
+```trb
+def open_reports(): DbResult<Array<Report>>
+    waiting := Report.where(title: "draft").or(Report.where(title: "review"))
+    return waiting.where("id", ">", 10).order(id: :asc).all()
+end
+```
+
+`distinct()` removes repeated rows. Model reads and `count()` compare all
+columns of the model; `pluck`, `pick`, `select` and aggregates compare the
+selected column. For example, `Report.distinct().pluck(:title)` returns each
+title once.
+
 Use `sum(:column)` and `average(:column)` for numeric columns. For example,
 `Report.order(id: :desc).offset(2).limit(3).sum(:id)` adds the IDs of the
 three rows after the first two. `minimum` and `maximum` also accept text
@@ -664,6 +682,24 @@ On a transaction scope or a derived query, add the conditions with `where`
 and call `exists?()`. `find_by` accepts one or more named column filters
 and returns the first matching model or nil. Each terminal runs on the
 connection selected by `using(tx)`.
+
+`update_all` and `delete_all` change every selected row with one statement
+and do not load the models. They return the number of rows changed directly,
+without rows changed by triggers or foreign key actions.
+
+```trb
+def archive_drafts(): DbResult<Integer>
+    return Report.where(title: "draft").update_all(title: "archived", note: nil)
+end
+```
+
+`update_all` needs at least one named column and does not accept primary or
+generated columns. Omitted columns keep their values, and `nil` stores SQL
+NULL. Calling either method on the model itself changes the whole table.
+A query with `distinct`, `order`, `limit`, `offset` or `preload` returns an
+`InvalidData` error without changing any rows. MySQL does not count rows that
+already had the new values. See the
+[SQLite bulk write example](../fixtures/projects/sqlite-model-writes).
 
 A nested `tx.transaction() do |inner| ... end` uses a savepoint. Catching an
 inner failure lets the outer transaction continue with its earlier changes.

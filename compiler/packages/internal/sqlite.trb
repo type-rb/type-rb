@@ -5,6 +5,7 @@ module SQLite
 		ReadOnly
 		WriteReturning
 		ReadOrCreate
+		Change
 	end
 
 	enum Parameter
@@ -150,6 +151,23 @@ def query_one(
 	return Result<Array<SQLite::Parameter>?, SQLite::Error>::Ok(rows[0])
 end
 
+# Run one statement that returns no rows and report the rows it changed directly.
+def change(source: String, statement: String, parameters: Array<SQLite::Parameter>, busy_milliseconds: Integer, scope: Integer): Result<Integer, SQLite::Error>
+	rows := try _query_rows(source, statement, parameters, [1], SQLite::QueryMode::Change, busy_milliseconds, scope, false)
+	return change_count(rows)
+end
+
+def change_count(rows: Array<Array<SQLite::Parameter>>): Result<Integer, SQLite::Error>
+	if rows.size() == 1
+		case rows[0][0]
+		when SQLite::Parameter::Integer(count)
+			return Result<Integer, SQLite::Error>::Ok(count)
+		else
+		end
+	end
+	return Result<Integer, SQLite::Error>::Err(SQLite::Error.new(code: 21, message: "invalid SQLite change count"))
+end
+
 def query_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
 	mut shape: Array<Integer> := []
 	if width < 1 || width > 32767
@@ -191,6 +209,8 @@ def _query_rows(source: String, statement: String, parameters: Array<SQLite::Par
 		open_mode = 1
 	when SQLite::QueryMode::ReadOrCreate
 		open_mode = 2
+	when SQLite::QueryMode::Change
+		open_mode = 4
 	end
 	if many
 		open_mode = 3

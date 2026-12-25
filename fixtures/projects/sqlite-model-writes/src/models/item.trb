@@ -1,0 +1,5 @@
+import { Model, has_many } from trb/orm
+
+class Item < Model
+	has_many(Mark)
+end

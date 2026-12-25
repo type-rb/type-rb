@@ -948,6 +948,87 @@ def check_model_keys(cli, root, mode):
     assert result.stdout.startswith(differs), result.stdout
 
 
+def check_model_writes(cli, root, mode, *, diagnostics=True):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-writes"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/writes"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/main.trb"
+    original = source.read_text()
+    update = 'Item.where(name: "missing").update_all(score: 9)'
+    either = "Item.where(score: 1).or(Item.where(score: 3))"
+    rejected = [
+        (update, "Item.where(score: 1).update_all()", "update_all expects at least one named column"),
+        (update, "Item.update_all(id: 9)", "unknown named argument id"),
+        (update, "Item.update_all(doubled: 9)", "unknown named argument doubled"),
+        (update, "Item.update_all(score: nil)", "found Nil"),
+        (update, 'Item.update_all(score: "9")', "found String"),
+        (update, "Item.update_all(9)", "must be supplied by name"),
+        (either, "Item.where(score: 1).or(Log.where(size: 3))", "or expects one query of the same model"),
+        (either, "Item.where(score: 1).or()", "or expects one query of the same model"),
+        (either, "Item.or(Item.where(score: 3))", "unknown class method or")]
+    for old, replacement, expected in rejected if diagnostics else []:
+        assert old in original, old
+        source.write_text(original.replace(old, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "write-rows"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, score INTEGER NOT NULL, note TEXT,
+                               active BOOLEAN NOT NULL DEFAULT 1, doubled INTEGER GENERATED ALWAYS AS (score * 2));
+            CREATE TABLE marks(item_id INTEGER NOT NULL REFERENCES items(id), label TEXT NOT NULL, size INTEGER NOT NULL,
+                               PRIMARY KEY(item_id, label));
+            CREATE TABLE logs(kind TEXT NOT NULL, size INTEGER NOT NULL);
+            INSERT INTO items(id, name, score, note, active) VALUES
+                (1,'a',1,NULL,1), (2,'b',2,NULL,1), (3,'c',3,'n',1), (4,'d',1,'m',0), (5,'e',2,'k',1);
+            INSERT INTO marks VALUES (1,'x',1), (1,'y',2), (2,'x',3), (3,'z',9), (3,'y',1);
+            INSERT INTO logs VALUES ('a',1), ('a',1), ('b',2);
+            CREATE TRIGGER item_changes AFTER UPDATE ON items BEGIN
+                INSERT INTO logs VALUES ('u', new.score); INSERT INTO logs VALUES ('u', new.score);
+            END;
+        """)
+    combining = "ORM or requires "
+    for operation, message in {
+            "empty": combining + "conditions on both queries",
+            "modified": combining + "unmodified predicate queries",
+            "preloaded": combining + "unmodified predicate queries",
+            "scope": combining + "queries from the same transaction scope"}.items():
+        run(application_command(binary), root, dict(environment, ORM_TEST_OPERATION=operation), message)
+    modifiers = " does not accept distinct, joins, order, limit, offset, lock, or preload\n"
+    rejected_delete, rejected_update = "invalid: database bulk delete" + modifiers, "invalid: database bulk update" + modifiers
+    initial = "a1-t2 b2-t4 c3nt6 d1mf2 e2kt4\n"
+    # Every update adds two rows to logs through a trigger. Counts exclude them.
+    expected = ("grouping = 1,3|4,2,1|1,2,3|4|0\ndistinct = 1,2,3|2,3|6|2.0|2|1|2|empty|tf\n"
+                "order = " + rejected_delete + "limit = " + rejected_delete + "offset = " + rejected_update +
+                "distinct = " + rejected_update + "preload = " + rejected_delete + "unchanged = " + initial +
+                "none = 0\none = 1\nnull = 1\nmany = 3\nrows = a7-t14 b2-f4 c3nt6 d1mf2 e2kf4\n"
+                "unique = constraint: database bulk update failed\ncomposite = 2\nassociated = 2\nowner = 1\n"
+                "no values = 0\nmarks = 2\nseveral = 2\nrows = b2-f4 c3nt6\nremoved = 17 left 0\n"
+                "rolled back = database bulk update failed\nnested = -1\nscoped = 4\naborting = 15\n"
+                "aborted = constraint: stop\nrows = b4-f8 c4nt8\nlogs = 15\nall = 15\n")
+    expect_output(binary, root, environment, expected)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT id, name, score, note, active FROM items ORDER BY id").fetchall() == [
+            (2, "b", 4, None, 0), (3, "c", 4, "n", 1)]
+        assert db.execute("SELECT * FROM marks ORDER BY item_id, label").fetchall() == [
+            (1, "y", 5), (3, "y", 6), (3, "z", 6)]
+        assert db.execute("SELECT count(*) FROM logs").fetchall() == [(0,)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -966,6 +1047,7 @@ def main():
                 check_model_enums(cli, Path(directory) / "enums", mode, diagnostics=False)
                 check_model_preloads(cli, Path(directory) / "preloads", mode, diagnostics=False)
                 check_model_keys(cli, Path(directory) / "keys", mode)
+                check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
         return
     if args.go_submission:
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
@@ -974,6 +1056,7 @@ def main():
             check_model_enums(cli, Path(directory) / "enums", "go", diagnostics=False)
             check_model_preloads(cli, Path(directory) / "preloads", "go", diagnostics=False)
             check_model_keys(cli, Path(directory) / "keys", "go")
+            check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
         return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
@@ -1103,6 +1186,7 @@ end
         check_model_enums(cli, root / "enums", "trb")
         check_model_preloads(cli, root / "preloads", "trb")
         check_model_keys(cli, root / "keys", "trb")
+        check_model_writes(cli, root / "writes", "trb")
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
             check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)
