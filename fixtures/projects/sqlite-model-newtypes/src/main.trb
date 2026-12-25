@@ -71,6 +71,8 @@ def select(): DbResult<String>
 		codes(try Product.where(id: list).order(id: :asc).all()),
 		codes(try Product.where(id: ProductIds.new([id, ProductId.new(4)])).order(id: :asc).all()),
 		(try Product.where(id: empty).count()).to_s(),
+		codes(try Product.where(id: empty.empty?() ? id : ProductId.new(3)).all()),
+		codes(try Product.where(parent_id: (empty.empty?() ? id : parent)).all()),
 		(try Product.where(id: id).or(Product.where(code: code("a"))).count()).to_s(),
 	]
 	return DbResult<String>::Ok(parts.join("|"))

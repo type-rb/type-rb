@@ -39,6 +39,16 @@ def orm_boundary_value(mut state: CompilerState, mut locals: CheckedLocals, valu
 	return concurrent_value(state, mir_newtype_operation(state, locals, mir_op_newtype_project(), value, -1, type_name, origin), value.concurrent_borrowed)
 end
 
+# A branch keeps a newtype that a database boundary could expose, so the whole
+# expression has one nominal type. Its consumer still checks that type.
+def orm_branch_expected(state: CompilerState, value: CheckedValue, expected: String): String
+	type_name := orm_value_type(state, value.type_name)
+	if expected != "" && type_name != value.type_name && type_name != "" && object_value_assignable(state, type_name, expected)
+		return ""
+	end
+	return expected
+end
+
 # Only generated model operations that store or compare a value are boundaries.
 # Page sizes and authored functions on a model stay nominal.
 def orm_value_parameter(state: CompilerState, function: Integer): Boolean
