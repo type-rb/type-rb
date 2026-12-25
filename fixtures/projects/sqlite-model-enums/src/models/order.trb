@@ -1,0 +1,14 @@
+import { Model, enum_column } from trb/orm
+import { OrderStatus, Priority } from domain/status
+
+enum FulfillmentPhase
+	PendingReview
+	ReadyToShip
+	HTTPFailed
+end
+
+class Order < Model
+	enum_column(:status, OrderStatus)
+	enum_column("priority", Priority)
+	enum_column(:phase, FulfillmentPhase)
+end

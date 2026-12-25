@@ -1,0 +1,9 @@
+enum OrderStatus
+	Pending = "PENDING"
+	Completed = "it's \"done\""
+end
+
+enum Priority
+	Low = -1
+	High = 2
+end
