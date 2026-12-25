@@ -703,7 +703,9 @@ already had the new values. See the
 
 A nested `tx.transaction() do |inner| ... end` uses a savepoint. Catching an
 inner failure lets the outer transaction continue with its earlier changes.
-Unscoped model calls use their own connection.
+Unscoped model calls use their own connection. If a SQLite trigger or conflict
+rule rolls back the whole transaction, later calls in its scopes return an
+error and the transaction does not commit.
 
 ### SQLite Jobs
 

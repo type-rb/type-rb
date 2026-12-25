@@ -120,6 +120,30 @@ def aborted(): DbResult<Integer>
 	end
 end
 
+# A trigger ends the whole transaction. Its scopes must not write afterwards.
+def ended(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		nested := tx.transaction() do |inner|
+			changed := Item.using(inner).update_all(score: 99) catch |error|
+				puts("stopped = " + error.message)
+				0
+			end
+			_inside := Log.using(inner).delete_all() catch |error|
+				puts("inside = " + error.message)
+				0
+			end
+			changed
+		end catch |_error|
+			0
+		end
+		_outside := Log.using(tx).delete_all() catch |error|
+			puts("outside = " + error.message)
+			0
+		end
+		nested
+	end
+end
+
 def combine_scopes(): DbResult<Integer>
 	return Database.transaction() do |tx|
 		try Item.where(score: 1).or(Item.using(tx).where(score: 2)).count()
@@ -145,6 +169,7 @@ def main()
 		writes()
 		count("scoped", scoped())
 		count("aborted", aborted())
+		count("ended", ended())
 		text("rows", rows())
 		count("logs", Log.count())
 		count("all", Log.delete_all())

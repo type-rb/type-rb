@@ -973,7 +973,8 @@ def check_model_writes(cli, root, mode, *, diagnostics=True):
         (update, "Item.update_all(9)", "must be supplied by name"),
         (either, "Item.where(score: 1).or(Log.where(size: 3))", "or expects one query of the same model"),
         (either, "Item.where(score: 1).or()", "or expects one query of the same model"),
-        (either, "Item.or(Item.where(score: 3))", "unknown class method or")]
+        (either, "Item.or(Item.where(score: 3))", "unknown class method or"),
+        ("Item.using(tx).update_all(score: 4)", "Item.using(tx).or(Item.using(tx)).count()", "unknown class method or")]
     for old, replacement, expected in rejected if diagnostics else []:
         assert old in original, old
         source.write_text(original.replace(old, replacement, 1))
@@ -1000,6 +1001,9 @@ def check_model_writes(cli, root, mode, *, diagnostics=True):
             CREATE TRIGGER item_changes AFTER UPDATE ON items BEGIN
                 INSERT INTO logs VALUES ('u', new.score); INSERT INTO logs VALUES ('u', new.score);
             END;
+            CREATE TRIGGER score_limit BEFORE UPDATE ON items WHEN new.score = 99 BEGIN
+                SELECT RAISE(ROLLBACK, 'score limit');
+            END;
         """)
     combining = "ORM or requires "
     for operation, message in {
@@ -1019,7 +1023,9 @@ def check_model_writes(cli, root, mode, *, diagnostics=True):
                 "unique = constraint: database bulk update failed\ncomposite = 2\nassociated = 2\nowner = 1\n"
                 "no values = 0\nmarks = 2\nseveral = 2\nrows = b2-f4 c3nt6\nremoved = 17 left 0\n"
                 "rolled back = database bulk update failed\nnested = -1\nscoped = 4\naborting = 15\n"
-                "aborted = constraint: stop\nrows = b4-f8 c4nt8\nlogs = 15\nall = 15\n")
+                "aborted = constraint: stop\nstopped = database bulk update failed\n"
+                "inside = database transaction is closed\noutside = database transaction is closed\n"
+                "ended = other: database transaction failed to commit\nrows = b4-f8 c4nt8\nlogs = 15\nall = 15\n")
     expect_output(binary, root, environment, expected)
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT id, name, score, note, active FROM items ORDER BY id").fetchall() == [

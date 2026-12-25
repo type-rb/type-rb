@@ -8,6 +8,7 @@ def change_groups(): DbResult<Integer>
 		_first := try reports.create(title: "first")
 		_second := try reports.create(title: "second")
 		puts(try reports.where(title: "first").or(reports.where(title: "second")).update_all(title: "同じ"))
+		puts(try reports.where(title: "同じ").update_all(title: "同じ"))
 		puts((try reports.where(title: "同じ").distinct().pluck(:title)).size())
 		try reports.where(title: "同じ").delete_all()
 	end
