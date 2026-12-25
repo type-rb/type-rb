@@ -1,6 +1,7 @@
 import { concurrent_value } from frontend/checking/body/concurrency
 import { CheckedValue } from frontend/checking/body/values
 import { array_element_type, array_type } from frontend/resolution/type_resolution
+import { find_enum_type } from frontend/types/enum_types
 import { namespace_parent, namespace_qualify } from frontend/types/namespace_model
 import { find_newtype_type } from frontend/types/newtype_types
 import { nullable_element, nullable_type } from frontend/types/nullable_types
@@ -9,6 +10,7 @@ import { mir_newtype_operation } from mir/lowering/newtypes
 import { mir_op_newtype_project } from mir/model/instructions
 import { CheckedLocals } from state/local_state
 import { CompilerState } from state/state
+import { string_starts_with } from support/path
 import { load_integer } from support/storage
 
 # Database values expose newtypes, including those inside optional values and
@@ -39,11 +41,31 @@ def orm_boundary_value(mut state: CompilerState, mut locals: CheckedLocals, valu
 	return concurrent_value(state, mir_newtype_operation(state, locals, mir_op_newtype_project(), value, -1, type_name, origin), value.concurrent_borrowed)
 end
 
-# A branch keeps a newtype that a database boundary could expose, so the whole
-# expression has one nominal type. Its consumer still checks that type.
+# A subquery is an enum value.
+def orm_selection_type(state: CompilerState, type_name: String): Boolean
+	if string_starts_with(type_name, "Array<") || string_starts_with(type_name, "Range<") || find_enum_type(state, type_name) >= 0
+		return true
+	end
+	return false
+end
+
+# A branch keeps a type that a database boundary could expose or select by, so
+# the whole expression has one authored type. Its consumer still checks that
+# type. A nil branch joins whichever nullable type the other branch has.
 def orm_branch_expected(state: CompilerState, value: CheckedValue, expected: String): String
+	if value.type_name == "Nil" && nullable_element(expected) != ""
+		return ""
+	end
 	type_name := orm_value_type(state, value.type_name)
-	if expected != "" && type_name != value.type_name && type_name != "" && object_value_assignable(state, type_name, expected)
+	if expected == "" || type_name == ""
+		return expected
+	end
+	assignable := object_value_assignable(state, type_name, expected)
+	if type_name != value.type_name && assignable
+		return ""
+	end
+	# Arrays, Ranges and subqueries select another predicate for a scalar column.
+	if !assignable && orm_selection_type(state, type_name) && !orm_selection_type(state, expected)
 		return ""
 	end
 	return expected

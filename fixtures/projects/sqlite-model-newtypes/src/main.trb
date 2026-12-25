@@ -73,6 +73,10 @@ def select(): DbResult<String>
 		(try Product.where(id: empty).count()).to_s(),
 		codes(try Product.where(id: empty.empty?() ? id : ProductId.new(3)).all()),
 		codes(try Product.where(parent_id: (empty.empty?() ? id : parent)).all()),
+		codes(try Product.where(id: empty.empty?() ? list : empty).order(id: :asc).all()),
+		codes(try Product.where(id: empty.empty?() ? 2..3 : 3..4).order(id: :asc).all()),
+		codes(try Product.where(parent_id: empty.empty?() ? nil : parent).order(id: :asc).all()),
+		codes(try Product.where(id: empty.empty?() ? Product.where(id: id).select(:id) : Product.select(:id)).all()),
 		(try Product.where(id: id).or(Product.where(code: code("a"))).count()).to_s(),
 	]
 	return DbResult<String>::Ok(parts.join("|"))
@@ -90,7 +94,7 @@ def change(): DbResult<String>
 			saved := try updated.with(code: code("f"), parent_id: ProductId.new(2)).save()
 			moved := try products.where(id: ProductId.new(3)).update_all(parent_id: ProductId.new(2), listed: Listed.new(false))
 			root: ProductId? := nil
-			cleared := try products.where(id: ProductId.new(2)).update_all(parent_id: root, price: Price.new(9.5))
+			cleared := try products.where(id: ProductId.new(2)).update_all(parent_id: moved == 1 ? root : nil, price: Price.new(9.5))
 			saved.code + "," + moved.to_s() + "," + cleared.to_s()
 		end
 	end
