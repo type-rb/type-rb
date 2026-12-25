@@ -1,3 +1,4 @@
+import { mir_field_read } from mir/analysis/call_effects
 import { mir_array_copy_load } from mir/analysis/array_copy_groups
 import { mir_array_header_loop, mir_array_header_matches, mir_array_headers_across_pushes, mir_array_stable_headers } from mir/analysis/array_headers
 import { mir_array_cached_values_equal, mir_array_promoted_loops } from mir/analysis/array_promotions
@@ -165,10 +166,10 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 		mut instruction_index := block.instruction_start
 		while instruction_index < block.instruction_start + block.instruction_count
 			instruction := native_module.instructions[instruction_index]
-			# Scalar operations, element access, disjoint fresh-output pushes and
+			# Scalar operations, field reads, element access, disjoint fresh-output pushes and
 			# calls with no continuing side effect retain the selected headers.
 			mut pure_call := false
-			if (instruction.kind == mir_op_direct_call() && instruction.payload >= 0 && instruction.payload < native_module.calls.size()) || instruction.kind == mir_op_indirect_call()
+			if (instruction.kind == mir_op_direct_call() && instruction.payload >= 0 && instruction.payload < native_module.calls.size()) || instruction.kind == mir_op_indirect_call() || mir_field_read(instruction)
 				effects := mir_planned_instruction_effects(native_module, instruction, instruction_index)
 				pure_call = effects == mir_effect_none()
 				if effects == mir_effect_failure()

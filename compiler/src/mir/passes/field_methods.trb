@@ -14,7 +14,7 @@ def mir_field_method_limit(): Integer
 end
 
 def mir_field_method_operation(native_module: MirModule, values: Array<MirValue>, instruction: MirInstruction): Boolean
-	if instruction.failure >= 0
+	if instruction.failure != -1
 		return false
 	end
 	kind := instruction.kind
@@ -55,18 +55,23 @@ def mir_field_method_body(native_module: MirModule, function: MirFunction, value
 		return -1
 	end
 	mut produced := block.return_value < 0
+	# Forwarding a literal or another plain value stays an ordinary call.
+	mut accesses := false
 	mut position := block.instruction_start
 	while position < block.instruction_start + block.instruction_count
 		instruction := native_module.instructions[position]
 		if !mir_field_method_operation(native_module, values, instruction)
 			return -1
 		end
+		if instruction.kind == mir_op_object_field() || instruction.kind == mir_op_object_store() || instruction.kind == mir_op_record_field()
+			accesses = true
+		end
 		if instruction.result >= 0 && instruction.result == block.return_value
 			produced = true
 		end
 		position += 1
 	end
-	if !produced
+	if !produced || !accesses
 		return -1
 	end
 	return entry
@@ -95,6 +100,16 @@ def mir_field_method_callee(native_module: MirModule, methods: MirFieldMethods, 
 	return key
 end
 
+def mir_field_method_next_value(rows: Array<MirValue>): Integer
+	mut largest := -1
+	rows.each do |value|
+		if value.id > largest
+			largest = value.id
+		end
+	end
+	return largest + 1
+end
+
 def mir_field_method_calls?(native_module: MirModule, methods: MirFieldMethods, function: MirFunction): Boolean
 	mut index := function.block_start
 	while index < function.block_start + function.block_count
@@ -115,6 +130,7 @@ end
 # were already evaluated in order, control flow is unchanged, and the callee's
 # definition remains available to indirect and unselected uses.
 def mir_inline_field_method_block(mut native_module: MirModule, methods: MirFieldMethods, function: MirFunction, mut rows: Array<MirValue>, block: MirBlock, first_value: Integer): Integer
+	# A negative value means that no replacement has needed a new identity yet.
 	mut next_value := first_value
 	start := native_module.instructions.size()
 	mut position := block.instruction_start
@@ -145,6 +161,9 @@ def mir_inline_field_method_block(mut native_module: MirModule, methods: MirFiel
 					while row < callee_rows.size()
 						value := callee_rows[row]
 						if value.id == original.result
+							if next_value < 0
+								next_value = mir_field_method_next_value(rows)
+							end
 							values[integer_string(value.id)] = next_value
 							added := MirValue.new(function_id: function.id, id: next_value, type_id: value.type_id, source_id: value.source_id, line: value.line)
 							native_module.values.push(added)
@@ -168,12 +187,7 @@ end
 def mir_inline_function_field_methods(mut native_module: MirModule, methods: MirFieldMethods, position: Integer)
 	function := native_module.functions[position]
 	mut rows := methods.values[position]
-	mut next_value := 0
-	rows.each do |value|
-		if value.id >= next_value
-			next_value = value.id + 1
-		end
-	end
+	mut next_value := -1
 	# Publish private block rows; independent MIR can share the old span.
 	start := native_module.blocks.size()
 	mut index := 0
@@ -184,9 +198,37 @@ def mir_inline_function_field_methods(mut native_module: MirModule, methods: Mir
 	native_module.functions[position] = mir_rewrite_function(function, start, function.block_count)
 end
 
-# A wrapper becomes selectable after its own call is replaced. Later rounds
-# therefore continue only while a rewritten function supplies a new body. No
-# body contains a call, so every round removes direct calls and the work ends.
+# Return each direct callee of a short straight-line body whose other operations
+# are already admitted. An empty result means that no replacement can select it.
+def mir_field_method_wrapped(native_module: MirModule, function: MirFunction, values: Array<MirValue>): Array<String>
+	mut callees: Array<String> := []
+	if function.kind != mir_function_control() || function.block_count > 2
+		return callees
+	end
+	entry := mir_block_index(native_module, function, function.entry_block)
+	if entry < 0
+		return callees
+	end
+	block := native_module.blocks[entry]
+	if block.terminator != mir_terminator_return() || block.instruction_count > mir_field_method_limit()
+		return callees
+	end
+	mut position := block.instruction_start
+	while position < block.instruction_start + block.instruction_count
+		instruction := native_module.instructions[position]
+		if instruction.kind == mir_op_direct_call()
+			callees.push(integer_string(native_module.calls[instruction.payload].callee))
+		elsif !mir_field_method_operation(native_module, values, instruction)
+			return []
+		end
+		position += 1
+	end
+	return callees
+end
+
+# Select bodies from callees to callers. A wrapper is rewritten once, when its
+# last callee becomes selectable, so chain order adds no repeated scans. Every
+# other caller is rewritten once at the end.
 def mir_inline_field_methods(mut native_module: MirModule)
 	mut initializers: Hash<String, Integer> := {}
 	native_module.objects.each do |definition|
@@ -195,38 +237,55 @@ def mir_inline_field_methods(mut native_module: MirModule)
 	methods := MirFieldMethods.new(entries: {}, positions: {}, values: mir_function_value_groups(native_module))
 	mut entries := methods.entries
 	mut positions := methods.positions
-	mut added := false
+	mut selected: Array<Integer> := []
+	mut wrappers: Array<Array<Integer>> := []
+	mut remaining: Array<Integer> := []
 	native_module.functions.each.with_index do |function, position|
-		key := integer_string(function.id)
-		positions[key] = position
+		positions[integer_string(function.id)] = position
+		wrappers.push([])
+		remaining.push(0)
 		entry := mir_field_method_body(native_module, function, methods.values[position], initializers)
 		if entry >= 0
-			entries[key] = entry
-			added = true
+			entries[integer_string(function.id)] = entry
+			selected.push(position)
 		end
 	end
-	mut changed := false
-	while added
-		added = false
-		mut position := 0
-		while position < native_module.functions.size()
-			if mir_field_method_calls?(native_module, methods, native_module.functions[position])
+	if selected.size() == 0
+		return
+	end
+	native_module.functions.each.with_index do |function, position|
+		callees := mir_field_method_wrapped(native_module, function, methods.values[position])
+		callees.each do |callee|
+			remaining[position] = remaining[position] + 1
+			if positions.key?(callee)
+				mut callers := wrappers[positions[callee]]
+				callers.push(position)
+			end
+		end
+	end
+	mut cursor := 0
+	while cursor < selected.size()
+		callers := wrappers[selected[cursor]]
+		callers.each do |position|
+			remaining[position] = remaining[position] - 1
+			if remaining[position] == 0
 				mir_inline_function_field_methods(native_module, methods, position)
-				changed = true
 				function := native_module.functions[position]
-				key := integer_string(function.id)
-				if !entries.key?(key)
-					entry := mir_field_method_body(native_module, function, methods.values[position], initializers)
-					if entry >= 0
-						entries[key] = entry
-						added = true
-					end
+				entry := mir_field_method_body(native_module, function, methods.values[position], initializers)
+				if entry >= 0
+					entries[integer_string(function.id)] = entry
+					selected.push(position)
 				end
 			end
-			position += 1
 		end
+		cursor += 1
 	end
-	if changed
-		mir_refine_call_effects(native_module)
+	mut position := 0
+	while position < native_module.functions.size()
+		if mir_field_method_calls?(native_module, methods, native_module.functions[position])
+			mir_inline_function_field_methods(native_module, methods, position)
+		end
+		position += 1
 	end
+	mir_refine_call_effects(native_module)
 end

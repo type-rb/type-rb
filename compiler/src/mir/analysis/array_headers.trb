@@ -1,3 +1,4 @@
+import { mir_field_read } from mir/analysis/call_effects
 import { mir_natural_loop } from mir/analysis/loops
 import { MirNonnegative, mir_nonnegative_value } from mir/analysis/ranges
 import { mir_type_integer, mir_type_none } from mir/model/type_ids
@@ -154,7 +155,7 @@ def mir_array_header_loop(native_module: MirModule, function: MirFunction, flow:
 		while position < block.instruction_start + block.instruction_count
 			instruction := native_module.instructions[position]
 			mut pure_call := false
-			if instruction.kind == mir_op_direct_call() || instruction.kind == mir_op_indirect_call()
+			if instruction.kind == mir_op_direct_call() || instruction.kind == mir_op_indirect_call() || mir_field_read(instruction)
 				effects := mir_planned_instruction_effects(native_module, instruction, position)
 				pure_call = effects == mir_effect_none()
 				if effects == mir_effect_failure()

@@ -54,11 +54,18 @@ def mir_block_value_operand(native_module: MirModule, literals: Array<Integer>, 
 	return native_module.literal_texts[left_literal.payload] == native_module.literal_texts[right_literal.payload]
 end
 
+def mir_block_value_resolve(replacements: Hash<String, Integer>, value: Integer): Integer
+	mut resolved := value
+	while replacements.key?(integer_string(resolved))
+		resolved = replacements[integer_string(resolved)]
+	end
+	return resolved
+end
+
 # A completed checked operation proves that the identical later operation also
 # completes with the same value. Search a bounded window in one block, where the
 # earlier operation always precedes the later one.
-def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, mut replaced: Array<Integer>): Hash<String, Integer>
-	mut replacements: Hash<String, Integer> := {}
+def mir_block_value_scan(native_module: MirModule, function: MirFunction, mut replaced: Array<Integer>, mut replacements: Hash<String, Integer>)
 	mut index := function.block_start
 	while index < function.block_start + function.block_count
 		block := native_module.blocks[index]
@@ -72,15 +79,9 @@ def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, 
 			instruction := native_module.instructions[position]
 			if instruction.kind == mir_op_scalar_literal()
 				literals.push(position)
-			elsif mir_block_value_candidate(instruction)
-				mut first := instruction.first
-				mut second := instruction.second
-				if replacements.key?(integer_string(first))
-					first = replacements[integer_string(first)]
-				end
-				if replacements.key?(integer_string(second))
-					second = replacements[integer_string(second)]
-				end
+			elsif mir_block_value_candidate(instruction) && !replacements.key?(integer_string(instruction.result))
+				first := mir_block_value_resolve(replacements, instruction.first)
+				second := mir_block_value_resolve(replacements, instruction.second)
 				mut previous := candidates.size() - 1
 				mut remaining := mir_block_value_window()
 				mut matched := false
@@ -106,19 +107,27 @@ def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, 
 		end
 		index += 1
 	end
+end
+
+# Physical block order need not follow dominance. Repeat while a scan finds a
+# result that can make later operands equal, then make every entry direct.
+def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, mut replaced: Array<Integer>): Hash<String, Integer>
+	mut replacements: Hash<String, Integer> := {}
+	mut known := -1
+	while replaced.size() > known
+		known = replaced.size()
+		mir_block_value_scan(native_module, function, replaced, replacements)
+	end
+	replaced.each do |value|
+		replacements[integer_string(value)] = mir_block_value_resolve(replacements, value)
+	end
 	return replacements
 end
 
 # Definitions are unique MIR facts, so the unused later definition remains as a
 # zero literal of its type. Unlike a copy, it adds no use of the first result and
 # stays an ordinary scalar operation for loop analyses.
-def mir_block_value_placeholder(mut native_module: MirModule, values: Array<MirValue>, mut texts: Array<Integer>, instruction: MirInstruction): MirInstruction
-	mut integer := false
-	values.each do |value|
-		if value.id == instruction.result
-			integer = value.type_id == mir_type_integer()
-		end
-	end
+def mir_block_value_placeholder(mut native_module: MirModule, integer: Boolean, mut texts: Array<Integer>, instruction: MirInstruction): MirInstruction
 	mut selected := 0
 	mut text := "0.0"
 	mut fact := 0
@@ -138,6 +147,12 @@ end
 # editing the old span.
 def mir_reuse_function_values(mut native_module: MirModule, function_index: Integer, values: Array<MirValue>, mut texts: Array<Integer>, replacements: Hash<String, Integer>)
 	function := native_module.functions[function_index]
+	mut integers: Hash<String, Integer> := {}
+	values.each do |value|
+		if value.type_id == mir_type_integer()
+			integers[integer_string(value.id)] = 1
+		end
+	end
 	first_block := native_module.blocks.size()
 	mut index := function.block_start
 	while index < function.block_start + function.block_count
@@ -147,7 +162,7 @@ def mir_reuse_function_values(mut native_module: MirModule, function_index: Inte
 		while position < block.instruction_start + block.instruction_count
 			instruction := native_module.instructions[position]
 			if instruction.result >= 0 && replacements.key?(integer_string(instruction.result))
-				native_module.instructions.push(mir_block_value_placeholder(native_module, values, texts, instruction))
+				native_module.instructions.push(mir_block_value_placeholder(native_module, integers.key?(integer_string(instruction.result)), texts, instruction))
 			else
 				native_module.instructions.push(mir_rewrite_instruction(native_module, instruction, replacements, {}))
 			end

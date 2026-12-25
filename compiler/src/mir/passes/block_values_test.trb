@@ -1,4 +1,5 @@
 import { emit_qbe } from compiler
+import { mir_op_scalar_binary } from mir/model/instructions
 import { optimize_verified_mir } from mir/passes/optimize
 import { verify_mir } from mir/verify/module
 import { array_loop_mir_check } from testing/mir/array_loops
@@ -51,8 +52,26 @@ describe("MIR repeated block values") do
 	end
 
 	test("reuses a chain in one optimization and keeps loop proofs") do
-		mut state := array_loop_mir_check("def chain(first: Integer, second: Integer, third: Integer): Integer\nleft := first + second\nright := first + second\nlower := right - third\nupper := left - third\nreturn lower * upper\nend\ndef pairs(values: Array<Integer>): Integer\nmut index := 0\nmut total := 0\nwhile index + 1 < values.size()\ntotal += values[index + 1] * values[index + 1]\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(chain(5, 6, 4))\nputs(pairs([1, 2, 3]))\nend\n")
+		mut state := array_loop_mir_check("def chain(first: Integer, second: Integer, third: Integer): Integer\nputs(first)\nleft := first + second\nright := first + second\nlower := right - third\nupper := left - third\nreturn lower * upper\nend\ndef pairs(values: Array<Integer>): Integer\nmut index := 0\nmut total := 0\nwhile index + 1 < values.size()\ntotal += values[index + 1] * values[index + 1]\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(chain(5, 6, 4))\nputs(pairs([1, 2, 3]))\nend\n")
 		output := control_test_output(emit_qbe(state))
+		chain := state.scalar_mir.functions[0]
+		mut operations := 0
+		mut index := chain.block_start
+		while index < chain.block_start + chain.block_count
+			block := state.scalar_mir.blocks[index]
+			mut position := block.instruction_start
+			while position < block.instruction_start + block.instruction_count
+				if state.scalar_mir.instructions[position].kind == mir_op_scalar_binary()
+					operations += 1
+				end
+				position += 1
+			end
+			index += 1
+		end
+		# One sum, one difference and the final product remain.
+		expect(operations).to_equal(3)
+		# Both element reads share one bounds check.
+		expect(output.split("function l $trbnf1(")[1].split("\n}\n")[0].split("call $trbn_array_bounds_fail(").size()).to_equal(2)
 		intrinsic_mir_erase(state)
 		optimize_verified_mir(state.scalar_mir)
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
@@ -61,7 +80,7 @@ describe("MIR repeated block values") do
 		if qbe != nil
 			case logical_run_qbe(qbe, output)
 			when Result::Ok(actual)
-				expect(actual).to_equal("49\n13\n")
+				expect(actual).to_equal("5\n49\n13\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()

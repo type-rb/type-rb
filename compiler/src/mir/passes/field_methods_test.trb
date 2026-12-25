@@ -68,6 +68,14 @@ describe("MIR field methods") do
 		field_method_run(output, "7\n")
 	end
 
+	test("keeps the Array proofs of a loop that reads a field") do
+		source := "class Cell\n@value: Integer\ndef initialize(value: Integer)\n@value = value\nend\ndef value(): Integer\nreturn @value\nend\nend\ndef total(values: Array<Integer>, cell: Cell): Integer\nmut result := 0\nmut index := 0\nwhile index < values.size()\nresult += values[index] + cell.value()\nindex += 1\nend\nreturn result\nend\ndef main()\nputs(total([1, 2, 3], Cell.new(4)))\nend\n"
+		output := control_test_output(emit_qbe(array_loop_mir_check(source)))
+		expect(output.split("call $trbnf").size()).to_equal(4)
+		expect(output.split("call $trbn_array_bounds_fail(").size()).to_equal(1)
+		field_method_run(output, "18\n")
+	end
+
 	test("rejects a replacement whose operand type is changed") do
 		mut state := array_loop_mir_check("class Pair\n@first: String\n@second: Integer\ndef initialize(first: String, second: Integer)\n@first = first\n@second = second\nend\ndef first(): String\nreturn @first\nend\nend\ndef main()\npair := Pair.new(\"a\", 1)\nputs(pair.first())\nend\n")
 		expect(check_and_optimize(state)).to_equal("")

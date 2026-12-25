@@ -242,7 +242,7 @@ after validating MIR structure, types and operands. Input MIR cannot supply plan
 
 Direct calls to small field methods are replaced by the callee's instructions at
 the same position. A selected body is one block of at most four field, literal,
-comparison or direct optional operations; it cannot fail, allocate or call, and
+comparison or direct optional operations with at least one field access; it cannot fail, allocate or call, and
 initializers keep their separately verified role. A wrapper whose own call was
 replaced can be selected in the same optimization. Within one block, a repeated
 Integer or Float sum, difference or product reuses the first completed result

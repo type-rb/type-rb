@@ -38,6 +38,8 @@ def mir_function_with_guard(function: MirFunction, guard: Integer): MirFunction
 end
 
 def optimize_verified_mir(mut native_module: MirModule)
+	# A field method can compare against a literal return only after folding.
+	mir_fold_integer_literal_calls(native_module)
 	mir_inline_field_methods(native_module)
 	mir_inline_leaf_loops(native_module)
 	mir_resolve_local_callables(native_module)
