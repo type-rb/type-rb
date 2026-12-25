@@ -1,4 +1,4 @@
-import { RecoveryManagedField, RecoveryManagedLayoutKind, RecoveryManagedTypeDefinition, RecoveryManagedValueType, RecoveryManagedVariant, compute_recovery_managed_layout, recovery_managed_field_layout, recovery_managed_value_is_managed, recovery_managed_value_types_equal, recovery_managed_variant_field_layout, recovery_managed_variant_layout, verify_recovery_managed_layouts } from managed/layout
+import { RecoveryManagedField, RecoveryManagedLayoutKind, RecoveryManagedTypeDefinition, RecoveryManagedValueType, RecoveryManagedVariant, compute_recovery_managed_layout, recovery_managed_field_layout, recovery_managed_layout, recovery_managed_type_definition, recovery_managed_type_table, recovery_managed_value_is_managed, recovery_managed_value_types_equal, recovery_managed_variant_field_layout, recovery_managed_variant_layout, verify_recovery_managed_layouts } from managed/layout
 import { ScalarType } from scalar/mir
 import trb/std/result
 import { describe, expect, test } from trb/std/test
@@ -149,9 +149,32 @@ describe("Managed recovery static aggregate layout") do
 		when Result::Err(_diagnostic)
 			expect(false).to_be_true()
 		end
-		case recovery_managed_value_is_managed(definitions, RecoveryManagedValueType::Aggregate("example#ManagedOutcome"))
-		when Result::Ok(managed)
-			expect(managed).to_be_true()
+		case recovery_managed_type_table(definitions)
+		when Result::Ok(types)
+			case recovery_managed_value_is_managed(types, RecoveryManagedValueType::Aggregate("example#ManagedOutcome"))
+			when Result::Ok(managed)
+				expect(managed).to_be_true()
+			when Result::Err(_diagnostic)
+				expect(false).to_be_true()
+			end
+		when Result::Err(_diagnostic)
+			expect(false).to_be_true()
+		end
+	end
+
+	test("indexes every definition with the layout computed for its identifier") do
+		definitions := _recovery_managed_layout_definitions()
+		case recovery_managed_type_table(definitions)
+		when Result::Ok(types)
+			ids := ["example#Point", "example#Envelope", "example#Outcome"]
+			mut index := 0
+			while index < ids.size()
+				expect(types.positions.fetch(ids[index])).to_equal(index)
+				expect(recovery_managed_layout(types, ids[index])).to_equal(compute_recovery_managed_layout(definitions, ids[index]))
+				index += 1
+			end
+			expect(recovery_managed_type_definition(types, "example#Missing") == nil).to_be_true()
+			expect(recovery_managed_layout(types, "example#Missing")).to_equal(compute_recovery_managed_layout(definitions, "example#Missing"))
 		when Result::Err(_diagnostic)
 			expect(false).to_be_true()
 		end

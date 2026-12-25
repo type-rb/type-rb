@@ -1,6 +1,6 @@
 import { Diagnostic, boundary_diagnostic } from support/diagnostic
 import { RecoveryScalarInstruction, ScalarType } from scalar/mir
-import { RecoveryManagedFieldLayout, RecoveryManagedLayout, RecoveryManagedLayoutKind, RecoveryManagedTypeDefinition, RecoveryManagedValueType, RecoveryManagedVariantLayout, compute_recovery_managed_layout, recovery_managed_field_layout, recovery_managed_type_definition, recovery_managed_value_types_equal, recovery_managed_variant_field_layout, recovery_managed_variant_layout, verify_recovery_managed_layouts } from managed/layout
+import { RecoveryManagedFieldLayout, RecoveryManagedLayout, RecoveryManagedLayoutKind, RecoveryManagedTypeDefinition, RecoveryManagedTypeTable, RecoveryManagedValueType, RecoveryManagedVariantLayout, recovery_managed_field_layout, recovery_managed_layout, recovery_managed_type_definition, recovery_managed_type_table, recovery_managed_value_types_equal, recovery_managed_variant_field_layout, recovery_managed_variant_layout } from managed/layout
 import { NativeSource } from snapshot/mir
 import { SourceOrigin } from snapshot/schema
 import trb/std/result
@@ -136,6 +136,19 @@ enum RecoveryManagedInstruction
 		functions: Array<RecoveryManagedFunction>
 	end
 
+	# A module with its identifier lookups, which verification and emission need at
+	# nearly every instruction. index_recovery_managed_mir returns it only after the
+	# whole module verifies.
+	record RecoveryManagedIndex
+		entry_function: String
+		type_definitions: Array<RecoveryManagedTypeDefinition>
+		types: RecoveryManagedTypeTable
+		functions: Array<RecoveryManagedFunction>
+		function_positions: Hash<String, Integer>
+		source_positions: Hash<String, Integer>
+		closure_functions: Hash<String, Boolean>
+	end
+
 	record RecoveryManagedDefinition
 		id: String
 		value_type: RecoveryManagedValueType
@@ -161,63 +174,77 @@ enum RecoveryManagedInstruction
 	end
 
 	def verify_recovery_managed_mir(native_module: RecoveryManagedModule): Result<Boolean, Diagnostic>
-		if native_module.sources.empty?()
-			return Result<Boolean, Diagnostic>::Err(
+		try index_recovery_managed_mir(native_module)
+		return Result<Boolean, Diagnostic>::Ok(true)
+	end
+
+	def index_recovery_managed_mir(source_module: RecoveryManagedModule): Result<RecoveryManagedIndex, Diagnostic>
+		if source_module.sources.empty?()
+			return Result<RecoveryManagedIndex, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/sources", "Managed recovery MIR must declare at least one source")
 			)
 		end
-		if native_module.functions.empty?()
-			return Result<Boolean, Diagnostic>::Err(
+		if source_module.functions.empty?()
+			return Result<RecoveryManagedIndex, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/functions", "Managed recovery MIR must contain at least one function")
 			)
 		end
-		try verify_recovery_managed_layouts(native_module.types)
-		mut source_ids: Array<String> := []
+		types := try recovery_managed_type_table(source_module.types)
+		mut source_positions: Hash<String, Integer> := {}
 		mut index := 0
-		while index < native_module.sources.size()
-			source := native_module.sources[index]
-			if source_ids.include?(source.id)
-				return Result<Boolean, Diagnostic>::Err(
+		while index < source_module.sources.size()
+			source := source_module.sources[index]
+			if source_positions.key?(source.id)
+				return Result<RecoveryManagedIndex, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", "/sources/" + index.to_s() + "/id", "Managed recovery MIR source identifier is duplicated")
 				)
 			end
-			source_ids.push(source.id)
+			source_positions[source.id] = index
 			index += 1
 		end
-		mut function_ids: Hash<String, Boolean> := {}
+		mut function_positions: Hash<String, Integer> := {}
 		index = 0
-		while index < native_module.functions.size()
-			function := native_module.functions[index]
+		while index < source_module.functions.size()
+			function := source_module.functions[index]
 			path := "/functions/" + index.to_s()
-			if function.id.empty?() || function_ids.key?(function.id)
-				return Result<Boolean, Diagnostic>::Err(
+			if function.id.empty?() || function_positions.key?(function.id)
+				return Result<RecoveryManagedIndex, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/id", "Managed recovery MIR function identifier is empty or duplicated")
 				)
 			end
-			function_ids[function.id] = true
-			try _recovery_managed_verify_origin(function.origin, source_ids, path + "/origin")
+			function_positions[function.id] = index
+			try _recovery_managed_verify_origin(function.origin, source_positions, path + "/origin")
 			index += 1
 		end
-		entry := recovery_managed_function(native_module.functions, native_module.entry_function)
+		native_module := RecoveryManagedIndex.new(
+			entry_function: source_module.entry_function,
+			type_definitions: source_module.types,
+			types: types,
+			functions: source_module.functions,
+			function_positions: function_positions,
+			source_positions: source_positions,
+			closure_functions: _recovery_managed_closure_functions(source_module.functions),
+		)
+		entry := recovery_managed_function(native_module, native_module.entry_function)
 		if entry == nil
-			return Result<Boolean, Diagnostic>::Err(
+			return Result<RecoveryManagedIndex, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/entryFunction", "Managed recovery MIR entry function does not exist")
 			)
 		end
 		if !entry.parameters.empty?()
-			return Result<Boolean, Diagnostic>::Err(
+			return Result<RecoveryManagedIndex, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/entryFunction", "Managed recovery MIR entry function must take no arguments")
 			)
 		end
 		if !entry.captures.empty?()
-			return Result<Boolean, Diagnostic>::Err(
+			return Result<RecoveryManagedIndex, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/entryFunction", "Managed recovery MIR entry function must not capture values")
 			)
 		end
 		case entry.result_type
 		when RecoveryManagedResultType::Void
 		when RecoveryManagedResultType::Value(_value_type)
-			return Result<Boolean, Diagnostic>::Err(
+			return Result<RecoveryManagedIndex, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/entryFunction", "Managed recovery MIR entry function must return Void")
 			)
 		end
@@ -226,18 +253,47 @@ enum RecoveryManagedInstruction
 			try _recovery_managed_verify_function(
 				native_module,
 				native_module.functions[index],
-				source_ids,
+				source_positions,
 				"/functions/" + index.to_s(),
 			)
 			index += 1
 		end
-		return Result<Boolean, Diagnostic>::Ok(true)
+		return Result<RecoveryManagedIndex, Diagnostic>::Ok(native_module)
+	end
+
+	# Functions that receive an environment: every capturing function and every
+	# function constructed as a closure, including those without captures.
+	def _recovery_managed_closure_functions(functions: Array<RecoveryManagedFunction>): Hash<String, Boolean>
+		mut closure_functions: Hash<String, Boolean> := {}
+		mut function_index := 0
+		while function_index < functions.size()
+			function := functions[function_index]
+			if !function.captures.empty?()
+				closure_functions[function.id] = true
+			end
+			mut block_index := 0
+			while block_index < function.blocks.size()
+				block := function.blocks[block_index]
+				mut instruction_index := 0
+				while instruction_index < block.instructions.size()
+					case block.instructions[instruction_index]
+					when RecoveryManagedInstruction::ClosureConstruct(_result, _type_id, function_id, _captures, _origin)
+						closure_functions[function_id] = true
+					else
+					end
+					instruction_index += 1
+				end
+				block_index += 1
+			end
+			function_index += 1
+		end
+		return closure_functions
 	end
 
 	def _recovery_managed_verify_function(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			function: RecoveryManagedFunction,
-			source_ids: Array<String>,
+			source_positions: Hash<String, Integer>,
 			path: String,
 		): Result<Boolean, Diagnostic>
 		if function.blocks.empty?()
@@ -250,7 +306,7 @@ enum RecoveryManagedInstruction
 		while index < function.captures.size()
 			capture := function.captures[index]
 			capture_path := path + "/captures/" + index.to_s()
-			try _recovery_managed_verify_origin(capture.origin, source_ids, capture_path + "/origin")
+			try _recovery_managed_verify_origin(capture.origin, source_positions, capture_path + "/origin")
 			try _recovery_managed_verify_value_type(native_module, capture.value_type, capture_path + "/type")
 			try _recovery_managed_define(definitions, capture.id, capture.value_type, capture_path + "/id")
 			index += 1
@@ -259,7 +315,7 @@ enum RecoveryManagedInstruction
 		while index < function.parameters.size()
 			parameter := function.parameters[index]
 			parameter_path := path + "/parameters/" + index.to_s()
-			try _recovery_managed_verify_origin(parameter.origin, source_ids, parameter_path + "/origin")
+			try _recovery_managed_verify_origin(parameter.origin, source_positions, parameter_path + "/origin")
 			try _recovery_managed_verify_value_type(native_module, parameter.value_type, parameter_path + "/type")
 			try _recovery_managed_define(definitions, parameter.id, parameter.value_type, parameter_path + "/id")
 			index += 1
@@ -284,12 +340,12 @@ enum RecoveryManagedInstruction
 					)
 				end
 			end
-			try _recovery_managed_verify_origin(block.origin, source_ids, block_path + "/origin")
+			try _recovery_managed_verify_origin(block.origin, source_positions, block_path + "/origin")
 			mut parameter_index := 0
 			while parameter_index < block.parameters.size()
 				parameter := block.parameters[parameter_index]
 				parameter_path := block_path + "/parameters/" + parameter_index.to_s()
-				try _recovery_managed_verify_origin(parameter.origin, source_ids, parameter_path + "/origin")
+				try _recovery_managed_verify_origin(parameter.origin, source_positions, parameter_path + "/origin")
 				try _recovery_managed_verify_value_type(native_module, parameter.value_type, parameter_path + "/type")
 				try _recovery_managed_define(definitions, parameter.id, parameter.value_type, parameter_path + "/id")
 				parameter_index += 1
@@ -317,7 +373,7 @@ enum RecoveryManagedInstruction
 				function,
 				function.blocks[index],
 				definitions,
-				source_ids,
+				source_positions,
 				path + "/blocks/" + index.to_s(),
 			)
 			index += 1
@@ -331,7 +387,7 @@ enum RecoveryManagedInstruction
 	end
 
 	def _recovery_managed_instruction_definition(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			instruction: RecoveryManagedInstruction,
 			path: String,
 		): Result<RecoveryManagedDefinition?, Diagnostic>
@@ -431,7 +487,7 @@ enum RecoveryManagedInstruction
 		when RecoveryManagedInstruction::RuntimeStatistic(result, _statistic, _origin)
 			return _recovery_managed_some_definition(result, RecoveryManagedValueType::Scalar(ScalarType::Integer))
 		when RecoveryManagedInstruction::RecordConstruct(result, type_id, _arguments, _origin)
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			if layout.kind != RecoveryManagedLayoutKind::Record
 				return Result<RecoveryManagedDefinition?, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/type", "record construction requires a record type")
@@ -439,7 +495,7 @@ enum RecoveryManagedInstruction
 			end
 			return _recovery_managed_some_definition(result, RecoveryManagedValueType::Aggregate(type_id))
 		when RecoveryManagedInstruction::RecordProject(result, type_id, _record, field, _origin)
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			field_layout := recovery_managed_field_layout(layout, field)
 			if layout.kind != RecoveryManagedLayoutKind::Record || field_layout == nil
 				return Result<RecoveryManagedDefinition?, Diagnostic>::Err(
@@ -448,7 +504,7 @@ enum RecoveryManagedInstruction
 			end
 			return _recovery_managed_some_definition(result, field_layout.value_type)
 		when RecoveryManagedInstruction::VariantConstruct(result, type_id, variant, _arguments, _origin)
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			if layout.kind != RecoveryManagedLayoutKind::Tagged || recovery_managed_variant_layout(layout, variant) == nil
 				return Result<RecoveryManagedDefinition?, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/variant", "variant construction references an unknown variant")
@@ -458,7 +514,7 @@ enum RecoveryManagedInstruction
 		when RecoveryManagedInstruction::VariantTest(result, _type_id, _value, _variant, _origin)
 			return _recovery_managed_some_definition(result, RecoveryManagedValueType::Scalar(ScalarType::Boolean))
 		when RecoveryManagedInstruction::VariantProject(result, type_id, _value, variant, field, _origin)
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			variant_layout := recovery_managed_variant_layout(layout, variant)
 			if layout.kind != RecoveryManagedLayoutKind::Tagged
 				return Result<RecoveryManagedDefinition?, Diagnostic>::Err(
@@ -478,7 +534,7 @@ enum RecoveryManagedInstruction
 			end
 			return _recovery_managed_some_definition(result, field_layout.value_type)
 		when RecoveryManagedInstruction::Call(result, function_id, _arguments, _origin)
-			callee := recovery_managed_function(native_module.functions, function_id)
+			callee := recovery_managed_function(native_module, function_id)
 			if callee == nil
 				return Result<RecoveryManagedDefinition?, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/function", "call references an unknown function")
@@ -504,11 +560,11 @@ enum RecoveryManagedInstruction
 	end
 
 	def _recovery_managed_verify_block(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			function: RecoveryManagedFunction,
 			block: RecoveryManagedBlock,
 			definitions: Hash<String, RecoveryManagedValueType>,
-			source_ids: Array<String>,
+			source_positions: Hash<String, Integer>,
 			path: String,
 		): Result<Boolean, Diagnostic>
 		mut available: Hash<String, RecoveryManagedValueType> := {}
@@ -534,50 +590,50 @@ enum RecoveryManagedInstruction
 		while index < block.instructions.size()
 			instruction := block.instructions[index]
 			instruction_path := path + "/instructions/" + index.to_s()
-			try _recovery_managed_verify_instruction(native_module, instruction, available, source_ids, instruction_path)
+			try _recovery_managed_verify_instruction(native_module, instruction, available, source_positions, instruction_path)
 			definition := try _recovery_managed_instruction_definition(native_module, instruction, instruction_path)
 			if definition != nil
 				available[definition.id] = definitions.fetch(definition.id)
 			end
 			index += 1
 		end
-		try _recovery_managed_verify_terminator(native_module, function, block.terminator, available, source_ids, path + "/terminator")
+		try _recovery_managed_verify_terminator(native_module, function, block.terminator, available, source_positions, path + "/terminator")
 		return Result<Boolean, Diagnostic>::Ok(true)
 	end
 
 	def _recovery_managed_verify_instruction(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			instruction: RecoveryManagedInstruction,
 			available: Hash<String, RecoveryManagedValueType>,
-			source_ids: Array<String>,
+			source_positions: Hash<String, Integer>,
 			path: String,
 		): Result<Boolean, Diagnostic>
 		case instruction
 		when RecoveryManagedInstruction::Scalar(scalar)
-			return _recovery_managed_verify_scalar(scalar, available, source_ids, path)
+			return _recovery_managed_verify_scalar(scalar, available, source_positions, path)
 		when RecoveryManagedInstruction::StringLiteral(_result, _value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_string_type(native_module, path)
 		when RecoveryManagedInstruction::StringConcat(_result, left, right, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_string(available, left, path + "/left")
 			try _recovery_managed_require_string(available, right, path + "/right")
 		when RecoveryManagedInstruction::StringEqual(_result, left, right, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_string(available, left, path + "/left")
 			try _recovery_managed_require_string(available, right, path + "/right")
 		when RecoveryManagedInstruction::StringSize(_result, value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_string(available, value, path + "/value")
 		when RecoveryManagedInstruction::StringIndex(_result, value, index, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_string(available, value, path + "/value")
 			try _recovery_managed_require_scalar(available, index, ScalarType::Integer, path + "/index")
 		when RecoveryManagedInstruction::WriteString(value, _newline, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_string(available, value, path + "/value")
 		when RecoveryManagedInstruction::HashConstruct(_result, type_id, keys, values, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try recovery_hash_type(native_module, type_id, path + "/type")
 			if keys.size() != values.size()
 				return Result<Boolean, Diagnostic>::Err(boundary_diagnostic("TRBN0004", path, "Hash key/value counts differ"))
@@ -589,23 +645,23 @@ enum RecoveryManagedInstruction
 				index += 1
 			end
 		when RecoveryManagedInstruction::HashGet(_result, type_id, hash, key, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try recovery_hash_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, hash, RecoveryManagedValueType::Aggregate(type_id), path + "/hash")
 			try _recovery_managed_require_string(available, key, path + "/key")
 		when RecoveryManagedInstruction::HashContains(_result, type_id, hash, key, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try recovery_hash_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, hash, RecoveryManagedValueType::Aggregate(type_id), path + "/hash")
 			try _recovery_managed_require_string(available, key, path + "/key")
 		when RecoveryManagedInstruction::HashSet(type_id, hash, key, value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try recovery_hash_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, hash, RecoveryManagedValueType::Aggregate(type_id), path + "/hash")
 			try _recovery_managed_require_string(available, key, path + "/key")
 			try _recovery_managed_require_scalar(available, value, ScalarType::Integer, path + "/value")
 		when RecoveryManagedInstruction::ArrayConstruct(_result, type_id, arguments, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			element_type := try _recovery_managed_array_element_type(native_module, type_id, path + "/type")
 			mut argument_index := 0
 			while argument_index < arguments.size()
@@ -613,29 +669,29 @@ enum RecoveryManagedInstruction
 				argument_index += 1
 			end
 		when RecoveryManagedInstruction::ArraySize(_result, type_id, array, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_array_element_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, array, RecoveryManagedValueType::Aggregate(type_id), path + "/array")
 		when RecoveryManagedInstruction::ArrayGet(_result, type_id, array, index, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_array_element_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, array, RecoveryManagedValueType::Aggregate(type_id), path + "/array")
 			try _recovery_managed_require_scalar(available, index, ScalarType::Integer, path + "/index")
 		when RecoveryManagedInstruction::ArraySet(type_id, array, index, value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			element_type := try _recovery_managed_array_element_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, array, RecoveryManagedValueType::Aggregate(type_id), path + "/array")
 			try _recovery_managed_require_scalar(available, index, ScalarType::Integer, path + "/index")
 			try _recovery_managed_require(available, value, element_type, path + "/value")
 		when RecoveryManagedInstruction::ArrayPush(type_id, array, value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			element_type := try _recovery_managed_array_element_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, array, RecoveryManagedValueType::Aggregate(type_id), path + "/array")
 			try _recovery_managed_require(available, value, element_type, path + "/value")
 		when RecoveryManagedInstruction::ClosureConstruct(_result, type_id, function_id, captures, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			function_type := try _recovery_managed_function_type(native_module, type_id, path + "/type")
-			callee := recovery_managed_function(native_module.functions, function_id)
+			callee := recovery_managed_function(native_module, function_id)
 			if callee == nil
 				return Result<Boolean, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/function", "closure construction references an unknown function")
@@ -658,7 +714,7 @@ enum RecoveryManagedInstruction
 				capture_index += 1
 			end
 		when RecoveryManagedInstruction::ClosureCall(_result, type_id, closure, arguments, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			function_type := try _recovery_managed_function_type(native_module, type_id, path + "/type")
 			try _recovery_managed_require(available, closure, RecoveryManagedValueType::Aggregate(type_id), path + "/closure")
 			case function_type
@@ -684,25 +740,25 @@ enum RecoveryManagedInstruction
 				)
 			end
 		when RecoveryManagedInstruction::RuntimeCollect(origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 		when RecoveryManagedInstruction::RuntimeStatistic(_result, _statistic, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 		when RecoveryManagedInstruction::RecordConstruct(_result, type_id, arguments, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			try _recovery_managed_require_arguments(available, arguments, layout.fields, path + "/arguments")
 		when RecoveryManagedInstruction::RecordProject(_result, type_id, record, field, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require(available, record, RecoveryManagedValueType::Aggregate(type_id), path + "/record")
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			if layout.kind != RecoveryManagedLayoutKind::Record || recovery_managed_field_layout(layout, field) == nil
 				return Result<Boolean, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/field", "record projection references an unknown field")
 				)
 			end
 		when RecoveryManagedInstruction::VariantConstruct(_result, type_id, variant, arguments, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			variant_layout := recovery_managed_variant_layout(layout, variant)
 			if layout.kind != RecoveryManagedLayoutKind::Tagged || variant_layout == nil
 				return Result<Boolean, Diagnostic>::Err(
@@ -711,18 +767,18 @@ enum RecoveryManagedInstruction
 			end
 			try _recovery_managed_require_arguments(available, arguments, variant_layout.fields, path + "/arguments")
 		when RecoveryManagedInstruction::VariantTest(_result, type_id, value, variant, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require(available, value, RecoveryManagedValueType::Aggregate(type_id), path + "/value")
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			if layout.kind != RecoveryManagedLayoutKind::Tagged || recovery_managed_variant_layout(layout, variant) == nil
 				return Result<Boolean, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/variant", "variant test references an unknown variant")
 				)
 			end
 		when RecoveryManagedInstruction::VariantProject(_result, type_id, value, variant, field, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require(available, value, RecoveryManagedValueType::Aggregate(type_id), path + "/value")
-			layout := try compute_recovery_managed_layout(native_module.types, type_id)
+			layout := try recovery_managed_layout(native_module.types, type_id)
 			variant_layout := recovery_managed_variant_layout(layout, variant)
 			if layout.kind != RecoveryManagedLayoutKind::Tagged
 				return Result<Boolean, Diagnostic>::Err(
@@ -740,8 +796,8 @@ enum RecoveryManagedInstruction
 				)
 			end
 		when RecoveryManagedInstruction::Call(_result, function_id, arguments, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
-			callee := recovery_managed_function(native_module.functions, function_id)
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
+			callee := recovery_managed_function(native_module, function_id)
 			if callee == nil
 				return Result<Boolean, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/function", "call references an unknown function")
@@ -769,74 +825,74 @@ enum RecoveryManagedInstruction
 	def _recovery_managed_verify_scalar(
 			instruction: RecoveryScalarInstruction,
 			available: Hash<String, RecoveryManagedValueType>,
-			source_ids: Array<String>,
+			source_positions: Hash<String, Integer>,
 			path: String,
 		): Result<Boolean, Diagnostic>
 		case instruction
 		when RecoveryScalarInstruction::BooleanLiteral(_result, _value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 		when RecoveryScalarInstruction::IntegerLiteral(_result, value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			if value < -9007199254740991 || value > 9007199254740991
 				return Result<Boolean, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/value", "Integer literal is outside the portable range")
 				)
 			end
 		when RecoveryScalarInstruction::FloatLiteral(_result, value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			if !value.finite?()
 				return Result<Boolean, Diagnostic>::Err(
 					boundary_diagnostic("TRBN0004", path + "/value", "Float literal must be finite")
 				)
 			end
 		when RecoveryScalarInstruction::IntegerBinary(_result, _operator, left, right, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_scalar(available, left, ScalarType::Integer, path + "/left")
 			try _recovery_managed_require_scalar(available, right, ScalarType::Integer, path + "/right")
 		when RecoveryScalarInstruction::FloatBinary(_result, _operator, left, right, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_scalar(available, left, ScalarType::Float, path + "/left")
 			try _recovery_managed_require_scalar(available, right, ScalarType::Float, path + "/right")
 		when RecoveryScalarInstruction::IntegerCompare(_result, _operator, left, right, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_scalar(available, left, ScalarType::Integer, path + "/left")
 			try _recovery_managed_require_scalar(available, right, ScalarType::Integer, path + "/right")
 		when RecoveryScalarInstruction::FloatCompare(_result, _operator, left, right, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_scalar(available, left, ScalarType::Float, path + "/left")
 			try _recovery_managed_require_scalar(available, right, ScalarType::Float, path + "/right")
 		when RecoveryScalarInstruction::BooleanNot(_result, value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_scalar(available, value, ScalarType::Boolean, path + "/value")
 		when RecoveryScalarInstruction::Call(_result, _function_id, _arguments, _origin)
 			return Result<Boolean, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", path, "Scalar recovery call must be normalized to a Managed recovery call")
 			)
 		when RecoveryScalarInstruction::WriteStatic(_value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 		end
 		return Result<Boolean, Diagnostic>::Ok(true)
 	end
 
 	def _recovery_managed_verify_terminator(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			function: RecoveryManagedFunction,
 			terminator: RecoveryManagedTerminator,
 			available: Hash<String, RecoveryManagedValueType>,
-			source_ids: Array<String>,
+			source_positions: Hash<String, Integer>,
 			path: String,
 		): Result<Boolean, Diagnostic>
 		case terminator
 		when RecoveryManagedTerminator::Jump(target, arguments, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_verify_target(function, target, arguments, available, path)
 		when RecoveryManagedTerminator::Branch(condition, when_true, true_arguments, when_false, false_arguments, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			try _recovery_managed_require_scalar(available, condition, ScalarType::Boolean, path + "/condition")
 			try _recovery_managed_verify_target(function, when_true, true_arguments, available, path + "/true")
 			try _recovery_managed_verify_target(function, when_false, false_arguments, available, path + "/false")
 		when RecoveryManagedTerminator::Return(value, origin)
-			try _recovery_managed_verify_origin(origin, source_ids, path + "/origin")
+			try _recovery_managed_verify_origin(origin, source_positions, path + "/origin")
 			case function.result_type
 			when RecoveryManagedResultType::Void
 				if value != nil
@@ -902,10 +958,10 @@ enum RecoveryManagedInstruction
 	end
 
 	def _recovery_managed_require_string_type(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			path: String,
 		): Result<Boolean, Diagnostic>
-		layout := try compute_recovery_managed_layout(native_module.types, "String")
+		layout := try recovery_managed_layout(native_module.types, "String")
 		if layout.kind != RecoveryManagedLayoutKind::String
 			return Result<Boolean, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", path + "/type", "String operation requires the canonical String type")
@@ -915,7 +971,7 @@ enum RecoveryManagedInstruction
 	end
 
 	def _recovery_managed_verify_value_type(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			value_type: RecoveryManagedValueType,
 			path: String,
 		): Result<Boolean, Diagnostic>
@@ -927,7 +983,7 @@ enum RecoveryManagedInstruction
 				)
 			end
 		when RecoveryManagedValueType::Aggregate(type_id)
-			try compute_recovery_managed_layout(native_module.types, type_id)
+			try recovery_managed_layout(native_module.types, type_id)
 		end
 		return Result<Boolean, Diagnostic>::Ok(true)
 	end
@@ -941,7 +997,7 @@ enum RecoveryManagedInstruction
 	end
 
 	def _recovery_managed_array_element_type(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			type_id: String,
 			path: String,
 		): Result<RecoveryManagedValueType, Diagnostic>
@@ -962,7 +1018,7 @@ enum RecoveryManagedInstruction
 	end
 
 	def _recovery_managed_function_type(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			type_id: String,
 			path: String,
 		): Result<RecoveryManagedTypeDefinition, Diagnostic>
@@ -1086,7 +1142,7 @@ enum RecoveryManagedInstruction
 	end
 
 	def _recovery_managed_aggregate_layout(
-			native_module: RecoveryManagedModule,
+			native_module: RecoveryManagedIndex,
 			value_type: RecoveryManagedValueType,
 			path: String,
 		): Result<RecoveryManagedLayout, Diagnostic>
@@ -1096,7 +1152,7 @@ enum RecoveryManagedInstruction
 				boundary_diagnostic("TRBN0004", path, "operation requires an aggregate value")
 			)
 		when RecoveryManagedValueType::Aggregate(type_id)
-			return compute_recovery_managed_layout(native_module.types, type_id)
+			return recovery_managed_layout(native_module.types, type_id)
 		end
 	end
 
@@ -1185,15 +1241,11 @@ enum RecoveryManagedInstruction
 		end
 	end
 
-	def recovery_managed_function(functions: Array<RecoveryManagedFunction>, id: String): RecoveryManagedFunction?
-		mut index := 0
-		while index < functions.size()
-			if functions[index].id == id
-				return functions[index]
-			end
-			index += 1
+	def recovery_managed_function(native_module: RecoveryManagedIndex, id: String): RecoveryManagedFunction?
+		if !native_module.function_positions.key?(id)
+			return nil
 		end
-		return nil
+		return native_module.functions[native_module.function_positions.fetch(id)]
 	end
 
 	def recovery_managed_block(blocks: Array<RecoveryManagedBlock>, id: String): RecoveryManagedBlock?
@@ -1209,10 +1261,10 @@ enum RecoveryManagedInstruction
 
 	def _recovery_managed_verify_origin(
 			origin: SourceOrigin,
-			source_ids: Array<String>,
+			source_positions: Hash<String, Integer>,
 			path: String,
 		): Result<Boolean, Diagnostic>
-		if !source_ids.include?(origin.source_id)
+		if !source_positions.key?(origin.source_id)
 			return Result<Boolean, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", path + "/source", "origin references an unknown source")
 			)
@@ -1230,7 +1282,7 @@ enum RecoveryManagedInstruction
 		return Result<Boolean, Diagnostic>::Ok(true)
 	end
 
-	def recovery_hash_type(native_module: RecoveryManagedModule, type_id: String, path: String): Result<Boolean, Diagnostic>
+	def recovery_hash_type(native_module: RecoveryManagedIndex, type_id: String, path: String): Result<Boolean, Diagnostic>
 		definition := recovery_managed_type_definition(native_module.types, type_id)
 		if definition != nil
 			case definition
