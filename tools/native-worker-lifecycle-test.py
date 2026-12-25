@@ -14,7 +14,7 @@ import tempfile
 import time
 
 
-MAIN = '''import { SampleJob, OtherJob } from jobs/sample
+MAIN = '''import { OrderNumber, OtherJob, SampleJob } from jobs/sample
 import trb/std/process
 
 def main()
@@ -22,7 +22,7 @@ def main()
     if release == nil
         return
     end
-    receipt := SampleJob.perform_later(release, 42, 2.75, true) catch |error|
+    receipt := SampleJob.perform_later(release, OrderNumber.new(42), 2.75, true) catch |error|
         puts(error.message)
         return
     end
@@ -53,13 +53,15 @@ def release_exists(path: String): Boolean
     end
 end
 
+newtype OrderNumber = Integer
+
 class SampleJob < Job
     queue("mail")
     priority(10)
 
-    def perform(path: String, order: Integer, cost: Float, enabled: Boolean)
+    def perform(path: String, order: OrderNumber, cost: Float, enabled: Boolean)
         marked := File.open(Path.new(path + ".started"), mode: FileMode::Write) do |file|
-            try file.write_text(order.to_s() + ":" + cost.to_s() + ":" + enabled.to_s())
+            try file.write_text(order.value().to_s() + ":" + cost.to_s() + ":" + enabled.to_s())
         end
         case marked
         when Result::Ok(_unit)
@@ -90,12 +92,14 @@ def released(): Boolean
     return notice != nil
 end
 
+newtype OrderNumber = Integer
+
 class SampleJob < Job
     queue("mail")
     priority(10)
 
-    def perform(path: String, order: Integer, cost: Float, enabled: Boolean)
-        _notice := Notice.create(id: 1, message: order.to_s() + ":" + cost.to_s() + ":" + enabled.to_s() + ":" + path) catch |error|
+    def perform(path: String, order: OrderNumber, cost: Float, enabled: Boolean)
+        _notice := Notice.create(id: 1, message: order.value().to_s() + ":" + cost.to_s() + ":" + enabled.to_s() + ":" + path) catch |error|
             puts(error.message)
             return
         end
@@ -142,10 +146,12 @@ JOBS_WITH_RESULTS = '''
 import { Job, JobError, JobResult } from trb/jobs
 import trb/std/unit
 
+newtype OrderNumber = Integer
+
 class SampleJob < Job
-    def perform(path: String, order: Integer, cost: Float, enabled: Boolean): JobResult
+    def perform(path: String, order: OrderNumber, cost: Float, enabled: Boolean): JobResult
         if enabled && path != ""
-            return JobResult::Err(JobError.new(message: "fixture rejected " + order.to_s() + ":" + cost.to_s()))
+            return JobResult::Err(JobError.new(message: "fixture rejected " + order.value().to_s() + ":" + cost.to_s()))
         end
         return JobResult::Ok(Unit.new())
     end

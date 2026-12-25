@@ -1,5 +1,6 @@
 import { mir_callable_id } from mir/lowering/callables
 import { MirModule } from mir/model/module
+import { mir_newtype_id } from mir/model/newtypes
 import { mir_object_id } from mir/model/objects
 import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_union_id, mir_semantic_type_name, mir_storage_type_name } from mir/model/types
 import { mir_test_value_id } from mir/model/test_contract
@@ -42,6 +43,13 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 	id := mir_test_value_id(native_module, name)
 	if id <= 0
 		return ""
+	end
+	# Storage is erased, while the checked program keeps the nominal type.
+	if mir_newtype_id(native_module, id) >= 0
+		if public_api
+			return ""
+		end
+		return go_type_name(native_module, mir_storage_type_name(native_module, id), layouts, public_api, records)
 	end
 	callable_id := mir_callable_id(native_module, id)
 	if callable_id >= 0

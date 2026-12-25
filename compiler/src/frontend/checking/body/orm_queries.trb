@@ -1,4 +1,5 @@
 import { check_expression_value, finish_expression_argument } from frontend/checking/body/expressions
+import { orm_boundary_value, orm_value_type } from frontend/checking/body/orm_values
 import { type_diagnostic } from frontend/checking/body/types
 import { CheckedValue, checked_mir_value } from frontend/checking/body/values
 import { mir_checked_range_field } from mir/lowering/ranges
@@ -77,12 +78,14 @@ def orm_query_predicate(mut state: CompilerState, mut position: Array<Integer>, 
 	end
 	value_origin := position[0]
 	mut value := check_expression_value(state, position, locals, 1, expected)
+	value_type := orm_value_type(state, value.type_name)
 	mut values := [checked_mir_value(query)]
-	if !positional && value.type_name == "Range<Integer>"
+	if !positional && value_type == "Range<Integer>"
 		target = object_method_function(state, query.type_name, "$range:" + column, false, [], origin)
 		if target < 0
 			return type_diagnostic(state, line, "range predicate requires an Integer column")
 		end
+		value = orm_boundary_value(state, locals, value, "Range<Integer>", value_origin)
 		value = finish_expression_argument(state, locals, value, "Range<Integer>", value_origin, position[0], false, "")
 		owner := checked_mir_value(value)
 		values.push(checked_mir_value(mir_checked_range_field(state, locals, owner, mir_range_field_first(), origin)))
@@ -91,12 +94,12 @@ def orm_query_predicate(mut state: CompilerState, mut position: Array<Integer>, 
 		return mir_checked_call(state, locals, target, values, query.type_name, origin)
 	end
 	mut included := -1
-	if !positional && string_starts_with(value.type_name, "Array<")
+	if !positional && string_starts_with(value_type, "Array<")
 		included = object_method_function(state, query.type_name, "$in:" + column, false, [], origin)
 	end
-	if included >= 0 && value.type_name == orm_parameter_type(state, included, 1)
+	if included >= 0 && value_type == orm_parameter_type(state, included, 1)
 		target = included
-		expected = value.type_name
+		expected = value_type
 	else
 		if operator == "=" || operator == "!="
 			sub := object_method_function(state, query.type_name, "$sub:" + column, false, [], origin)
@@ -110,6 +113,7 @@ def orm_query_predicate(mut state: CompilerState, mut position: Array<Integer>, 
 		end
 		values.push(orm_query_string(state, locals, operator, origin))
 	end
+	value = orm_boundary_value(state, locals, value, expected, value_origin)
 	value = finish_expression_argument(state, locals, value, expected, value_origin, position[0], false, "")
 	values.push(checked_mir_value(value))
 	return mir_checked_call(state, locals, target, values, query.type_name, origin)

@@ -1,0 +1,48 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "products": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "code": {
+          "type": "String"
+        },
+        "price": {
+          "type": "Float"
+        },
+        "listed": {
+          "type": "Boolean",
+          "hasDefault": true
+        },
+        "parent_id": {
+          "type": "Integer",
+          "nullable": true
+        },
+        "note": {
+          "type": "String",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "parent_id->products.id": {
+          "column": "parent_id",
+          "referencedTable": "products",
+          "referencedColumn": "id"
+        }
+      }
+    }
+  }
+}

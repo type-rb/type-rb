@@ -33,19 +33,25 @@ def job_project(root, runtime):
 import { SQLAdapter, SQLDialect } from trb/jobs/sql
 JOBS_ADAPTER: JobAdapter := SQLAdapter.new(dialect: SQLDialect::SQLite, source_environment: "JOBS_DATABASE_URL")
 ''')
+    # Two modules declare the same newtype name with different payloads.
+    (src / "letters").mkdir()
+    (src / "letters/number.trb").write_text("alias Whole = Integer\nnewtype Code = Whole\n")
+    (src / "letters/label.trb").write_text("newtype Code = String\nnewtype Amount = Float\nnewtype Ready = Boolean\n")
     (src / "deliver.trb").write_text('''import { Job, maximum_attempts, priority, queue } from trb/jobs
+import { Code as Number } from letters/number
+import { Amount, Code, Ready } from letters/label
 import { Duration, Instant } from trb/std/time
 class DeliveryJob < Job
  queue("notices")
  priority(3)
  maximum_attempts(5)
- def perform(number: Integer, name: String, amount: Float, ready: Boolean)
-  puts(number)
+ def perform(number: Number, name: Code, amount: Amount, ready: Ready)
+  puts(number.value().to_s() + name.value() + amount.value().to_s() + ready.value().to_s())
  end
 end
 
 def submit(number: Integer): String
- receipt := DeliveryJob.perform_later(number, "通知💌", 2.75, true) catch |error|
+ receipt := DeliveryJob.perform_later(Number.new(number), Code.new("通知💌"), Amount.new(2.75), Ready.new(true)) catch |error|
   return error.message
  end
  return receipt.job_name
@@ -53,14 +59,14 @@ end
 
 def scheduled(): String
  deadline := Instant.now().add(Duration.seconds(7200))
- receipt := DeliveryJob.perform_at(deadline, 99, "at", 0.00000025, true) catch |_error|
+ receipt := DeliveryJob.perform_at(deadline, Number.new(99), Code.new("at"), Amount.new(0.00000025), Ready.new(true)) catch |_error|
   return "declined"
  end
  return receipt.job_name
 end
 
 def delayed(seconds: Integer): String
- receipt := DeliveryJob.perform_in(Duration.seconds(seconds), 85, "later", 2.0, false) catch |_error|
+ receipt := DeliveryJob.perform_in(Duration.seconds(seconds), Number.new(85), Code.new("later"), Amount.new(2.0), Ready.new(false)) catch |_error|
   return "declined"
  end
  return receipt.job_name
@@ -161,6 +167,14 @@ with tempfile.TemporaryDirectory(prefix="script jobs ") as td:
         with closing(sqlite3.connect(path)) as db:
             assert db.execute("SELECT count(*) FROM trace").fetchone() == (0,)
             assert db.execute("SELECT count(*) FROM trb_jobs").fetchone() == (3,)
+        # Decoding cannot call a private constructor or build a collection.
+        label = project / "src/letters/label.trb"
+        accepted = label.read_text()
+        for rejected in ("newtype Code = String do\nprivate new\nend", "newtype Text = String\nnewtype Code = Text", "newtype Code = Array<String>"):
+            label.write_text(accepted.replace("newtype Code = String", rejected))
+            refused = run(project, env, [native, "check"], 1)
+            assert "DeliveryJob has an unsupported payload parameter name" in refused.stderr, refused
+        label.write_text(accepted)
         unsupported = run(project, env, [native, "jobs", "start", "--once"], 1)
         assert "is not available for mode" in unsupported.stderr, unsupported
         # Keep the declarations and database identical. Only the worker's
@@ -169,8 +183,11 @@ with tempfile.TemporaryDirectory(prefix="script jobs ") as td:
                   "jobs": {"configuration": "config/jobs"}}
         (project / "trbconfig.jsonc").write_text(json.dumps(worker))
         incoming = project / "outgoing 0.db"
-        run(project, dict(env, JOBS_DATABASE_URL=str(incoming)),
+        # The payload has the scalar form, so jobs queued before a parameter
+        # became a newtype remain readable.
+        handled = run(project, dict(env, JOBS_DATABASE_URL=str(incoming)),
             [native, "jobs", "start", "--queue", "notices", "--once"])
+        assert "42通知💌2.75true" in handled.stdout, handled
         with closing(sqlite3.connect(incoming)) as db:
             pending = db.execute("SELECT payload, state, attempts FROM trb_jobs ORDER BY run_at").fetchall()
         assert len(pending) == 2 and json.loads(pending[0][0]) == [85, "later", 2.0, False], pending

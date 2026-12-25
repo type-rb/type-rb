@@ -948,6 +948,61 @@ def check_model_keys(cli, root, mode):
     assert result.stdout.startswith(differs), result.stdout
 
 
+def check_model_newtypes(cli, root, mode, *, diagnostics=True):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-newtypes"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/newtypes"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/main.trb"
+    original = source.read_text()
+    single = "Product.where(id: id).all()"
+    # Page sizes and ordinary functions stay nominal, and a newtype never
+    # changes to another representation.
+    rejected = [
+        (single, "Product.limit(id).all()", "expected Integer, found ProductId"),
+        (single, "Product.offset(id).all()", "expected Integer, found ProductId"),
+        (single, 'Product.where(id: code("a")).all()', "expected Integer, found Code"),
+        (single, 'Product.where(price: code("a")).all()', "found Code"),
+        (single, "Product.where(id: [parent]).all()", "found Array<ProductId?>"),
+        ("Product.find(ProductId.new(2))", 'Product.find(code("a"))', "expected Integer, found Code"),
+        ("price: Price.new(1.5)", "price: Listed.new(true)", "found Listed"),
+        ("price: Price.new(1.5)", "price: parent_price()", "found Price?"),
+        ("found.code", "code(code(found.code))", "expected String, found Code")]
+    for old, replacement, expected in rejected if diagnostics else []:
+        assert old in original, old
+        changed = original.replace(old, replacement, 1)
+        if "parent_price" in replacement:
+            changed += "\ndef parent_price(): Price?\n\treturn nil\nend\n"
+        source.write_text(changed)
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "newtype-rows"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE products(id INTEGER PRIMARY KEY, code TEXT NOT NULL, price REAL NOT NULL,"
+                   " listed BOOLEAN NOT NULL DEFAULT 1, parent_id INTEGER REFERENCES products(id), note TEXT)")
+    expected = ("create = 1,2,3,4\nrows = A1.5f- B2.5t1 c3.5t- D4.5t2\nfind = B,none,A,true\n"
+                "select = B|c,D|A,B|B|A,c|B|A,c|B,D|0|2\nchange = F,1,1\n"
+                "rows = A1.5f- B9.5t- c3.5f2 D4.5t2 F6.5f2\n")
+    expect_output(binary, root, environment, expected)
+    with sqlite3.connect(database) as db:
+        rows = db.execute("SELECT id, code, price, listed, parent_id, note, typeof(id), typeof(parent_id) FROM products ORDER BY id").fetchall()
+    assert rows == [(1, "A", 1.5, 0, None, None, "integer", "null"), (2, "B", 9.5, 1, None, None, "integer", "null"),
+                    (3, "c", 3.5, 0, 2, None, "integer", "integer"), (4, "D", 4.5, 1, 2, None, "integer", "integer"),
+                    (5, "F", 6.5, 0, 2, None, "integer", "integer")], rows
+
+
 def check_model_writes(cli, root, mode, *, diagnostics=True):
     fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-writes"
     shutil.copytree(fixture, root)
@@ -1054,6 +1109,7 @@ def main():
                 check_model_preloads(cli, Path(directory) / "preloads", mode, diagnostics=False)
                 check_model_keys(cli, Path(directory) / "keys", mode)
                 check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
+                check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
         return
     if args.go_submission:
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
@@ -1063,6 +1119,7 @@ def main():
             check_model_preloads(cli, Path(directory) / "preloads", "go", diagnostics=False)
             check_model_keys(cli, Path(directory) / "keys", "go")
             check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
+            check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
         return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
@@ -1193,6 +1250,7 @@ end
         check_model_preloads(cli, root / "preloads", "trb")
         check_model_keys(cli, root / "keys", "trb")
         check_model_writes(cli, root / "writes", "trb")
+        check_model_newtypes(cli, root / "newtypes", "trb")
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
             check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)

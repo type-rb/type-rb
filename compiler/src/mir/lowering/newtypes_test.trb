@@ -4,10 +4,11 @@ import { compiler_test_instruction_with_cell } from testing/compiler
 import { managed_mir_test_fixture } from testing/mir/managed
 import { logical_checked_source } from testing/pipeline
 import { MirNewtype, NewtypeDefinition } from frontend/types/newtype_model
-import { mir_managed_type, mir_storage_type_name } from mir/model/types
+import { mir_managed_type, mir_semantic_type_id, mir_storage_type_name } from mir/model/types
+import { mir_newtype_exposes } from mir/lowering/newtypes
 import { mir_instruction_effects } from mir/analysis/call_effects
 import { verify_mir } from mir/verify/module
-import { MirRootPlan } from mir/model/module
+import { MirInstruction, MirRootPlan } from mir/model/module
 import { CompilerState } from state/state
 import { describe, expect, test } from trb/std/test
 
@@ -63,6 +64,35 @@ describe("Nominal newtype MIR") do
 				cell += 1
 			end
 			kind += 1
+		end
+	end
+	test("exposes newtypes inside nullable and Array values in one direction") do
+		mut state := newtype_mir_state()
+		exposed := [["Newtype#0", "String"], ["Newtype#0?", "String?"], ["Array<Newtype#0>", "Array<String>"], ["Array<Newtype#0?>", "Array<String?>"], ["Newtype#2", "Array<Integer>"]]
+		exposed.each do |pair|
+			source := mir_semantic_type_id(state.scalar_mir, pair[0])
+			result := mir_semantic_type_id(state.scalar_mir, pair[1])
+			expect(mir_newtype_exposes(state.scalar_mir, source, result)).to_be_true()
+			expect(mir_newtype_exposes(state.scalar_mir, result, source)).to_be_false()
+		end
+		different := [["Newtype#1", "Integer"], ["Newtype#0?", "String"], ["Newtype#0", "String?"], ["Newtype#0", "Newtype#1"], ["Array<Newtype#0>", "Array<Integer>"], ["Array<Newtype#0?>", "Array<String>"], ["Hash<String,Newtype#0>", "Hash<String,String>"], ["Integer", "Float"]]
+		different.each do |pair|
+			source := mir_semantic_type_id(state.scalar_mir, pair[0])
+			result := mir_semantic_type_id(state.scalar_mir, pair[1])
+			expect(source != result).to_be_true()
+			expect(mir_newtype_exposes(state.scalar_mir, source, result)).to_be_false()
+		end
+	end
+	test("verifies nested projection without accepting nested construction") do
+		[55, 56].each do |kind|
+			mut state := newtype_mir_state()
+			mut index := 0
+			while state.scalar_mir.instructions[index].kind != kind
+				index += 1
+			end
+			row := state.scalar_mir.instructions[index]
+			state.scalar_mir.instructions[index] = MirInstruction.new(kind: row.kind, result: row.result, first: row.first, second: row.second, payload: -1, failure: row.failure, source_id: row.source_id, line: row.line)
+			expect(verify_mir(state.scalar_mir, true).empty?()).to_equal(kind == 56)
 		end
 	end
 	test("rejects forged declaration cycles storage and closed mutability policy") do

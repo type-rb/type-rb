@@ -1,4 +1,4 @@
-import { NativeJob, discover_native_job, jobs_class_owner } from frontend/providers/jobs_wrappers
+import { NativeJob, bind_job_newtypes, discover_native_job, job_newtype_name, jobs_class_owner } from frontend/providers/jobs_wrappers
 import { native_jobs_worker_source, official_source_kind } from project/official_catalog
 import { web_dispatch_quote } from project/web_dispatch_source
 import { web_route_join } from project/web_route_paths
@@ -70,7 +70,12 @@ def worker_dispatch_case(job: NativeJob, alias_name: String, returns_result: Boo
 		end
 		source += name + " := " + converter + "(values[" + id + "]) catch |error|\n"
 		source += "return JobResult::Err(JobError.new(message: " + web_dispatch_quote("decode " + job.name + "." + job.parameter_names[index] + ": ") + " + error.message))\nend\n"
-		arguments.push(name)
+		owner := job.parameter_newtypes[index]
+		if owner < 0
+			arguments.push(name)
+		else
+			arguments.push(job_newtype_name(owner) + ".new(" + name + ")")
+		end
 		index += 1
 	end
 	call := alias_name + ".new().perform(" + web_route_join(arguments, ", ") + ")\n"
@@ -150,6 +155,7 @@ def append_jobs_worker(mut state: CompilerState, configuration: String, command:
 		bind_worker_dependency(state, generated, row.source_id, row.name, "WorkerJob" + index.to_s())
 		index += 1
 	end
+	bind_job_newtypes(state, generated, jobs)
 	state.module_graph.entry_module[0] = generated
 	return true
 end

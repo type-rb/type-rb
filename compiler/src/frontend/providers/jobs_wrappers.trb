@@ -5,6 +5,7 @@ import { lex_module } from frontend/syntax/lexer
 import { append_import, parse_module } from frontend/syntax/parser
 import { token_is } from frontend/syntax/syntax_tokens
 import { declaration_object } from frontend/types/declaration_kinds
+import { find_newtype_type } from frontend/types/newtype_types
 import { namespace_parent } from frontend/types/namespace_model
 import { ObjectDefinition, ObjectMethod } from frontend/types/object_model
 import { resolve_type_name } from frontend/resolution/type_resolution
@@ -41,7 +42,9 @@ record NativeJob
 	object_id: Integer
 	name: String
 	parameter_names: Array<String>
+	# Payloads store scalar types. A newtype index keeps the authored type, or -1.
 	parameter_types: Array<String>
+	parameter_newtypes: Array<Integer>
 	queue: String
 	priority: Integer
 	maximum_attempts: String
@@ -49,6 +52,49 @@ end
 
 def native_job_error(mut state: CompilerState, origin: Integer, message: String)
 	diagnostic(state, "TRBN4003", load_integer(state.source_tokens.token_lines, origin), "trb/jobs " + message)
+end
+
+def native_job_scalar(type_name: String): Boolean
+	return type_name == "Boolean" || type_name == "Integer" || type_name == "Float" || type_name == "String"
+end
+
+# Job wrappers are generated before declarations receive their representation.
+# Decoding constructs the value, so a closed newtype cannot be a payload.
+def native_job_representation(mut state: CompilerState, owner: Integer): String
+	row := state.nominal.newtypes[owner]
+	if row.closed
+		return ""
+	end
+	previous_module := state.module_graph.active_module[0]
+	previous_owner := state.global_bindings.declaration_owner[0]
+	state.module_graph.active_module[0] = row.source_id
+	state.global_bindings.declaration_owner[0] = namespace_parent(row.name)
+	target := resolve_type_name(state, row.source_id, row.target, false)
+	state.module_graph.active_module[0] = previous_module
+	state.global_bindings.declaration_owner[0] = previous_owner
+	return target
+end
+
+def job_newtype_name(owner: Integer): String
+	return "JobPayload" + integer_string(owner)
+end
+
+# Generated modules import each authored newtype under a name that cannot
+# depend on spelling, because two modules may declare the same name.
+def bind_job_newtypes(mut state: CompilerState, generated: Integer, jobs: Array<NativeJob>)
+	mut seen: Hash<Integer, Integer> := {}
+	jobs.each do |job|
+		job.parameter_newtypes.each do |owner|
+			if owner >= 0 && !seen.key?(owner)
+				seen[owner] = 1
+				row := state.nominal.newtypes[owner]
+				binding := append_import(state, load_string(state.module_graph.module_names, row.source_id), row.name, job_newtype_name(owner), import_kind_named(), 1)
+				store_integer(state.module_graph.import_targets, binding, row.source_id)
+				store_integer(state.module_graph.import_used, binding, 1)
+				store_integer(state.module_graph.module_import_counts, generated, load_integer(state.module_graph.module_import_counts, generated) + 1)
+			end
+		end
+	end
 end
 
 def native_job_integer_literal(value: String): Integer
@@ -75,6 +121,7 @@ def discover_native_job(mut state: CompilerState, object_id: Integer): NativeJob
 	mut maximum_attempts := "nil"
 	mut names: Array<String> := []
 	mut types: Array<String> := []
+	mut newtypes: Array<Integer> := []
 	mut perform := -1
 	row.methods.each do |method|
 		if method.name == "perform" && !method.class_member
@@ -96,14 +143,19 @@ def discover_native_job(mut state: CompilerState, object_id: Integer): NativeJob
 		mut index := 1
 		while index < method.parameters.size()
 			parameter := method.parameters[index]
-			argument := resolve_type_name(state, row.source_id, parameter.type_name, false)
+			mut argument := resolve_type_name(state, row.source_id, parameter.type_name, false)
+			owner := find_newtype_type(state, argument)
+			if owner >= 0
+				argument = native_job_representation(state, owner)
+			end
 			if parameter.mutable != 0 || parameter.named_only != 0 || parameter.default_start >= 0
 				native_job_error(state, row.origin, row.name + " perform accepts required positional parameters")
-			elsif argument != "Boolean" && argument != "Integer" && argument != "Float" && argument != "String"
+			elsif !native_job_scalar(argument)
 				native_job_error(state, row.origin, row.name + " has an unsupported payload parameter " + parameter.name)
 			end
 			names.push(parameter.name)
 			types.push(argument)
+			newtypes.push(owner)
 			index += 1
 		end
 	end
@@ -145,7 +197,7 @@ def discover_native_job(mut state: CompilerState, object_id: Integer): NativeJob
 			end
 		end
 	end
-	return NativeJob.new(object_id: object_id, name: row.name, parameter_names: names, parameter_types: types, queue: queue, priority: priority, maximum_attempts: maximum_attempts)
+	return NativeJob.new(object_id: object_id, name: row.name, parameter_names: names, parameter_types: types, parameter_newtypes: newtypes, queue: queue, priority: priority, maximum_attempts: maximum_attempts)
 end
 
 def jobs_request_source(job: NativeJob, name: String): String
@@ -189,9 +241,18 @@ def append_native_job_method(mut state: CompilerState, generated: Integer, job: 
 	elsif name == "perform_in"
 		parameters.push(delay + ": Duration")
 	end
+	mut values: Array<String> := []
 	mut index := 0
 	while index < job.parameter_types.size()
-		parameters.push(job.parameter_names[index] + ": " + job.parameter_types[index])
+		parameter := job.parameter_names[index]
+		owner := job.parameter_newtypes[index]
+		if owner < 0
+			parameters.push(parameter + ": " + job.parameter_types[index])
+			values.push(parameter)
+		else
+			parameters.push(parameter + ": " + job_newtype_name(owner))
+			values.push(parameter + ".value()")
+		end
 		index += 1
 	end
 	result := "Result<JobReference, EnqueueError>"
@@ -199,7 +260,7 @@ def append_native_job_method(mut state: CompilerState, generated: Integer, job: 
 	if name == "perform_in"
 		source += "if " + delay + ".before?(Duration.seconds(0))\nreturn " + result + "::Err(EnqueueError.new(kind: EnqueueErrorKind::InvalidArgument, message: \"job delay must not be negative\"))\nend\n"
 	end
-	source += request_variable + " := " + request + "(" + web_route_join(job.parameter_names, ", ") + ") catch |" + error_variable + "|\nreturn " + result + "::Err(" + error_variable + ")\nend\n"
+	source += request_variable + " := " + request + "(" + web_route_join(values, ", ") + ") catch |" + error_variable + "|\nreturn " + result + "::Err(" + error_variable + ")\nend\n"
 	if name == "perform_at"
 		source += "return JOBS_ADAPTER.enqueue_at(" + request_variable + ", " + scheduled + ")\n"
 	elsif name == "perform_in"
@@ -271,6 +332,7 @@ def prepare_native_jobs(mut state: CompilerState, configuration: String): Boolea
 	configuration_binding := append_import(state, configuration, "JOBS_ADAPTER", "JOBS_ADAPTER", import_kind_named(), 1)
 	store_integer(state.module_graph.import_targets, configuration_binding, config)
 	store_integer(state.module_graph.module_import_counts, generated, load_integer(state.module_graph.module_import_counts, generated) + 1)
+	bind_job_newtypes(state, generated, jobs)
 	index = 0
 	while index < jobs.size()
 		request := "_jobs_request_" + integer_string(index)
