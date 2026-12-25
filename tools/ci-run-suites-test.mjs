@@ -15,6 +15,25 @@ function workspace(t) {
   return dir;
 }
 const readStatus = dir => JSON.parse(fs.readFileSync(path.join(dir, 'status.json')));
+// Child source: publish a complete PID file. A plain write is visible while
+// still empty, and an empty file reads as PID 0, which always looks alive.
+const publishPid = file => `fs.writeFileSync(${file}+'.tmp',String(process.pid));fs.renameSync(${file}+'.tmp',${file});`;
+function readPid(file) {
+  const pid = Number(fs.readFileSync(file, 'utf8'));
+  assert.ok(Number.isInteger(pid) && pid > 1, `${path.basename(file)} should hold a PID`);
+  return pid;
+}
+// These processes never exit by themselves, so a generous limit only allows
+// for a busy host reaping killed processes late.
+async function assertExited(pids) {
+  const alive = pid => {
+    try { process.kill(pid, 0); return true; }
+    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+  };
+  const deadline = performance.now() + 5000;
+  while (pids.some(alive) && performance.now() < deadline) await delay(10);
+  assert.deepEqual(pids.filter(alive), [], 'no owned child or descendant should remain');
+}
 
 test('runs both suites concurrently and retains independent complete logs', async t => {
   const dir = workspace(t);
@@ -77,9 +96,9 @@ test('a log setup failure occurs before either suite starts', async t => {
 
 test('cancellation terminates owned descendants even after their parent exits', { timeout: 10000 }, async t => {
   const dir = workspace(t);
-  const descendant = `const fs=require('fs');process.on('SIGTERM',()=>{});fs.writeFileSync(process.argv[1],String(process.pid));setInterval(()=>{},1000);`;
+  const descendant = `const fs=require('fs');process.on('SIGTERM',()=>{});${publishPid('process.argv[1]')}setInterval(()=>{},1000);`;
   const parent = `const fs=require('fs');const {spawn}=require('child_process');
-    fs.writeFileSync(process.argv[1],String(process.pid));
+    ${publishPid('process.argv[1]')}
     spawn(process.execPath,['-e',${JSON.stringify(descendant)},process.argv[1]+'.desc'],{stdio:'ignore'});setInterval(()=>{},1000);`;
   const suites = ['root', 'compiler'].map(name=>({name,args:['-e',parent,dir+'/'+name+'.pid']}));
   const script = `import {runSuites} from ${JSON.stringify(moduleUrl.href)};process.exitCode=await runSuites({executable:process.execPath,evidence:${JSON.stringify(dir)},suites:${JSON.stringify(suites)},graceMs:200});`;
@@ -91,16 +110,11 @@ test('cancellation terminates owned descendants even after their parent exits', 
     assert.ok(attempt < 200, 'children should start');
     await delay(10);
   }
-  const pids = pidFiles.map(p=>Number(fs.readFileSync(path.join(dir,p))));
+  const pids = pidFiles.map(p=>readPid(path.join(dir,p)));
   controller.kill('SIGTERM');
   assert.deepEqual(await done, [143, null]);
   assert.equal(readStatus(dir).cancellation, 'SIGTERM');
-  const alive = pid => {
-    try { process.kill(pid, 0); return true; }
-    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
-  };
-  for (let attempt=0; pids.some(alive) && attempt<100; attempt++) await delay(10);
-  assert.ok(pids.every(pid=>!alive(pid)), 'no owned child or descendant should remain');
+  await assertExited(pids);
 });
 
 test('an unwritable status path fails before launching children', async t => {
@@ -116,15 +130,13 @@ test('an unwritable status path fails before launching children', async t => {
 test('a normally exiting parent cannot leave a descendant for later CI steps', async t => {
   const dir = workspace(t);
   const pidFile = dir + '/descendant.pid';
-  const descendant = `require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.on('SIGTERM',()=>{});setInterval(()=>{},1000);`;
+  const descendant = `const fs=require('fs');process.on('SIGTERM',()=>{});${publishPid(JSON.stringify(pidFile))}setInterval(()=>{},1000);`;
   const parent = `const fs=require('fs');require('child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:'ignore'}).unref();setInterval(()=>{if(fs.existsSync(${JSON.stringify(pidFile)}))process.exit(0);},10);`;
   assert.equal(await runSuites({ executable: process.execPath, evidence: dir, graceMs: 200, suites: [
     { name: 'root', args: ['-e', parent] }, { name: 'compiler', args: ['-e', ''] },
   ] }), 1);
   assert.equal(readStatus(dir).suites[0].orphanedDescendants, true);
-  const pid = Number(fs.readFileSync(pidFile));
-  await delay(100);
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  await assertExited([readPid(pidFile)]);
 });
 
 test('successful suite exit cannot replace missing or incomplete recovery stage evidence', async t => {
