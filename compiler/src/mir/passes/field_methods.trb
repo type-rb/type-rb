@@ -100,6 +100,8 @@ def mir_field_method_callee(native_module: MirModule, methods: MirFieldMethods, 
 	return key
 end
 
+# Leave room for replacement identities. Independent MIR can use any portable
+# Integer as an identity; such a function keeps its calls.
 def mir_field_method_next_value(rows: Array<MirValue>): Integer
 	mut largest := -1
 	rows.each do |value|
@@ -107,10 +109,17 @@ def mir_field_method_next_value(rows: Array<MirValue>): Integer
 			largest = value.id
 		end
 	end
+	if largest >= 1099511627776
+		return -1
+	end
 	return largest + 1
 end
 
 def mir_field_method_calls?(native_module: MirModule, methods: MirFieldMethods, function: MirFunction): Boolean
+	# Fixture functions have no signature and keep their own kind.
+	if function.kind != mir_function_control()
+		return false
+	end
 	mut index := function.block_start
 	while index < function.block_start + function.block_count
 		block := native_module.blocks[index]
@@ -130,7 +139,6 @@ end
 # were already evaluated in order, control flow is unchanged, and the callee's
 # definition remains available to indirect and unselected uses.
 def mir_inline_field_method_block(mut native_module: MirModule, methods: MirFieldMethods, function: MirFunction, mut rows: Array<MirValue>, block: MirBlock, first_value: Integer): Integer
-	# A negative value means that no replacement has needed a new identity yet.
 	mut next_value := first_value
 	start := native_module.instructions.size()
 	mut position := block.instruction_start
@@ -161,9 +169,6 @@ def mir_inline_field_method_block(mut native_module: MirModule, methods: MirFiel
 					while row < callee_rows.size()
 						value := callee_rows[row]
 						if value.id == original.result
-							if next_value < 0
-								next_value = mir_field_method_next_value(rows)
-							end
 							values[integer_string(value.id)] = next_value
 							added := MirValue.new(function_id: function.id, id: next_value, type_id: value.type_id, source_id: value.source_id, line: value.line)
 							native_module.values.push(added)
@@ -187,7 +192,10 @@ end
 def mir_inline_function_field_methods(mut native_module: MirModule, methods: MirFieldMethods, position: Integer)
 	function := native_module.functions[position]
 	mut rows := methods.values[position]
-	mut next_value := -1
+	mut next_value := mir_field_method_next_value(rows)
+	if next_value < 0
+		return
+	end
 	# Publish private block rows; independent MIR can share the old span.
 	start := native_module.blocks.size()
 	mut index := 0
