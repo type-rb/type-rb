@@ -1,0 +1,184 @@
+import models/comment
+import models/post
+import models/profile
+import models/user
+import { Database, DbErrorKind, DbResult } from trb/orm
+
+def show(label: String, result: DbResult<String>)
+	text := result catch |error|
+		(error.kind == DbErrorKind::InvalidData ? "invalid: " : "failed: ") + error.message
+	end
+	puts(label + " = " + text)
+end
+
+def profile_name(profile: Profile?): String
+	return profile == nil ? "-" : profile.id.to_s()
+end
+
+def user_name(user: User?): String
+	return user == nil ? "-" : user.name
+end
+
+def read_profile(id: Integer): DbResult<String>
+	user := try User.find(id)
+	if user == nil
+		return DbResult<String>::Ok("missing")
+	end
+	return DbResult<String>::Ok(profile_name(try user.profile))
+end
+
+def read_scoped_profile(id: Integer): DbResult<String>
+	user := try User.find(id)
+	if user == nil
+		return DbResult<String>::Ok("missing")
+	end
+	profile := try user.written_profile
+	return DbResult<String>::Ok(profile_name(profile) + " of " + (try user.profile_query().count()).to_s())
+end
+
+# A preloaded tree stays unchanged when rows are added later.
+def nested_posts(): DbResult<String>
+	comments := Comment.order(id: :desc)
+	posts := Post.where(published: true).order(id: :desc).preload(:comments, comments)
+	users := try User.where(id: [4, 1, 2]).order(id: :asc).preload(:posts, posts).all()
+	try Comment.create(post_id: 1, body: "late")
+	mut text := ""
+	users.each do |user|
+		text += "[" + user.name
+		found := try user.posts
+		found.each do |post|
+			text += " " + post.id.to_s() + ":"
+			notes := try post.comments
+			notes.each { |note| text += note.body }
+		end
+		text += "]"
+	end
+	return DbResult<String>::Ok(text)
+end
+
+def single_profiles(): DbResult<String>
+	users := try User.where(id: [1, 2]).order(id: :asc).preload(:profile).preload(:written_profile, Profile.order(id: :asc)).all()
+	mut text := ""
+	users.each do |user|
+		text += user.profile.loaded?().to_s() + user.posts.loaded?().to_s()
+		text += profile_name(try user.profile) + profile_name(try user.written_profile) + " "
+	end
+	return DbResult<String>::Ok(text.strip())
+end
+
+def duplicate_profiles(): DbResult<String>
+	users := try User.preload(:profile).all()
+	return DbResult<String>::Ok(users.size().to_s())
+end
+
+def post_people(): DbResult<String>
+	posts := try Post.preload(:reviewer).preload("user").order(id: :asc).all()
+	mut text := ""
+	posts.each do |post|
+		text += user_name(try post.reviewer) + "/" + user_name(try post.user) + " "
+	end
+	return DbResult<String>::Ok(text.strip())
+end
+
+def unreviewed_posts(): DbResult<String>
+	post := try Post.where(reviewer_id: nil).preload(:reviewer).first()
+	return DbResult<String>::Ok(post == nil ? "missing" : user_name(try post.reviewer))
+end
+
+# Deriving a second query must not change the first query's target.
+def replaced_target(): DbResult<String>
+	drafts := User.where(id: 1).preload(:posts, Post.where(published: false))
+	published := drafts.preload(:posts, Post.where(published: true)).limit(1)
+	first := try drafts.first()
+	second := try published.first()
+	if first == nil || second == nil
+		return DbResult<String>::Ok("missing")
+	end
+	return DbResult<String>::Ok((try first.posts).size().to_s() + "," + (try second.posts).size().to_s())
+end
+
+def paged_target(id: Integer, target: PostPage): DbResult<String>
+	base := User.where(id: id)
+	query := target == PostPage::Limit ? base.preload(:posts, Post.limit(0)) : base.preload(:posts, Post.offset(0))
+	user := try query.first()
+	return DbResult<String>::Ok(user_name(user))
+end
+
+enum PostPage
+	Limit
+	Offset
+end
+
+def unloaded_reads(): DbResult<String>
+	query := User.preload(:profile)
+	names := try query.where(id: 1).pluck(:name)
+	return DbResult<String>::Ok((try query.count()).to_s() + names[0] + (try query.exists?()).to_s())
+end
+
+def array_filters(): DbResult<String>
+	none: Array<Integer> := []
+	mut counts := [try Post.where(id: none).count(), try Post.where(id: [1, 1, 2]).count()]
+	counts.push(try Post.where(title: ["a", "it's"]).count())
+	counts.push(try Post.where(reviewer_id: [2, 3]).count())
+	counts.push(try Post.where(published: [true, false], user_id: [1]).count())
+	found := try Post.find_by(id: [4])
+	missing := try Post.exists?(id: none)
+	return DbResult<String>::Ok(counts.map { |count| count.to_s() }.join(",") + (found == nil).to_s() + missing.to_s())
+end
+
+def transaction_reads(): DbResult<String>
+	return Database.transaction() do |tx|
+		try Post.using(tx).create(user_id: 4, title: "new", published: true)
+		users := try User.using(tx).where(id: 4).preload(:posts, Post.preload(:user)).all()
+		posts := try users[0].posts
+		posts[0].title + user_name(try posts[0].user)
+	end
+end
+
+def transaction_target(): DbResult<String>
+	return Database.transaction() do |tx|
+		users := try User.using(tx).preload(:posts, Post.using(tx).where(published: true)).all()
+		users.size().to_s()
+	end
+end
+
+# A failed reload leaves the earlier successful value in place.
+def cache_controls(): DbResult<String>
+	user := try User.find(1)
+	if user == nil
+		return DbResult<String>::Ok("missing")
+	end
+	before := user.profile.loaded?()
+	loaded := try user.profile.load()
+	try Profile.create(user_id: 1, bio: "more")
+	show("reload", refreshed_profile(user))
+	kept := try user.profile.load()
+	posts := try user.posts
+	try Post.create(user_id: 1, title: "last", published: false)
+	stale := (try user.posts).size()
+	fresh := (try user.posts.reload()).size()
+	text := before.to_s() + user.profile.loaded?().to_s() + profile_name(loaded) + profile_name(kept)
+	return DbResult<String>::Ok(text + " " + posts.size().to_s() + stale.to_s() + fresh.to_s())
+end
+
+def refreshed_profile(user: User): DbResult<String>
+	return DbResult<String>::Ok(profile_name(try user.profile.reload()))
+end
+
+def main()
+	[1, 2, 3, 9].each { |id| show("profile", read_profile(id)) }
+	[1, 3].each { |id| show("scoped", read_scoped_profile(id)) }
+	show("nested", nested_posts())
+	show("single", single_profiles())
+	show("duplicate", duplicate_profiles())
+	show("people", post_people())
+	show("unreviewed", unreviewed_posts())
+	show("replaced", replaced_target())
+	show("limit", paged_target(1, PostPage::Limit))
+	show("offset", paged_target(9, PostPage::Offset))
+	show("unloaded", unloaded_reads())
+	show("arrays", array_filters())
+	show("transaction", transaction_reads())
+	show("target scope", transaction_target())
+	show("cache", cache_controls())
+end

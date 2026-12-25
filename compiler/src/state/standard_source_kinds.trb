@@ -325,7 +325,7 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		return name == "::call"
 	end
 	if kind == standard_source_orm_sql()
-		if name == "::filter_range" || name == "::filter_subquery" || name == "::aggregate_value" || name == "::average_value"
+		if name == "::filter_in" || name == "::preload_target" || name == "::filter_range" || name == "::filter_subquery" || name == "::aggregate_value" || name == "::average_value"
 			return true
 		end
 		if name == "::selection" || name == "::empty_selection" || name == "::filter" || name == "::ordered" || name == "::limited" || name == "::skipped" || name == "::read_statement" || name == "::read_rows"

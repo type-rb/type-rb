@@ -1,0 +1,7 @@
+import { Model, belongs_to, has_many } from trb/orm
+
+class Post < Model
+	belongs_to(User)
+	belongs_to(User, name: :reviewer, foreign_key: :reviewer_id, references: :id)
+	has_many(Comment)
+end

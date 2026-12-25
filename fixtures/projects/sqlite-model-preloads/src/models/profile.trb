@@ -1,0 +1,5 @@
+import { Model, belongs_to } from trb/orm
+
+class Profile < Model
+	belongs_to(User)
+end

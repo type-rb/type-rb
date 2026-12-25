@@ -1,0 +1,19 @@
+import { Model, enum_column, has_many, has_one } from trb/orm
+
+enum TeamKind
+	Red = "R"
+	Blue = "B"
+end
+
+enum TeamLevel
+	Low = 1
+	High = 2
+end
+
+class Team < Model
+	enum_column(:kind, TeamKind)
+	enum_column(:level, TeamLevel)
+	has_many(Member, foreign_key: :team_code, references: :code)
+	has_many(Member, name: :flagged, foreign_key: :team_flag, references: :flag)
+	has_one(Member, name: :rated, foreign_key: :team_rate, references: :rate)
+end

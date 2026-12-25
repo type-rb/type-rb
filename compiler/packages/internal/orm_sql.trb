@@ -208,6 +208,30 @@ def filter_range(query: OrmSql::Selection, column: String, first: Integer, last:
 	return _filter_clause(query, clause, [SQLite::Parameter::Integer(first), SQLite::Parameter::Integer(last)])
 end
 
+# An empty selection of values matches no rows, while an absent filter matches all.
+def filter_in(query: OrmSql::Selection, column: String, parameters: Array<SQLite::Parameter>): OrmSql::Selection
+	if parameters.empty?()
+		return _filter_clause(query, "1 = 0", [])
+	end
+	mut slots: Array<String> := []
+	parameters.each { |_value| slots.push("?") }
+	return _filter_clause(query, column + " IN (" + slots.join(", ") + ")", parameters)
+end
+
+# The owner read supplies the scope. A page would apply to all owners together.
+def preload_target(query: OrmSql::Selection, scope: Integer): Result<OrmSql::Selection, DbError>
+	mut message := ""
+	if query.scope != 0
+		message = "ORM preload query must not have a transaction scope; scope the base query instead"
+	elsif query.row_limit != nil || query.row_offset != nil
+		message = "ORM preload query does not accept limit, offset, or lock"
+	end
+	if message != ""
+		return Result<OrmSql::Selection, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: message))
+	end
+	return Result<OrmSql::Selection, DbError>::Ok(OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: nil, row_offset: nil))
+end
+
 def filter_subquery(query: OrmSql::Selection, column: String, operator: String, inner: OrmSql::Selection, projection: String): OrmSql::Selection
 	if inner.scope != 0 && inner.scope != query.scope
 		return Runtime.fail<OrmSql::Selection>("ORM subquery transaction scope must match the base query")

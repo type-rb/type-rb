@@ -816,6 +816,126 @@ end
             assert db.execute("SELECT kind FROM failures").fetchall() == [("invalid_data",)]
 
 
+def check_model_preloads(cli, root, mode, *, diagnostics=True, reference=False):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-preloads"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/preloads"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    target = "Post.where(published: false)"
+    repeated = "Post.where(id: [1, 1, 2])"
+    written = "has_one(Profile, name: :written_profile, foreign_key: :user_id, references: :id)"
+    rejected = {
+        "src/main.trb": [
+            ("User.preload(:profile).all()", "User.preload(:missing).all()", "unknown preload association missing"),
+            ("User.preload(:profile).all()", "User.preload().all()", "one literal association name"),
+            ("User.preload(:profile).all()", "User.preload(:profile, Profile.all()).all()", "found Result<"),
+            (target, "Comment.order(id: :asc)", "expected "),
+            (target, target + ", 1", "expected )"),
+            (repeated, 'Post.where(id: ["1"])', "expected Integer, found Array<String>"),
+            (repeated, "Post.where(id: [1, nil])", "expected Integer, found Array<"),
+            (repeated, 'Post.where("id", "=", [1, 2])', "expected Integer, found Array<Integer>")],
+        "src/models/user.trb": [
+            (written, "has_one(Missing)", "unknown model Missing"),
+            (written, "has_one(Profile)", "duplicate association member profile"),
+            (written, "has_one(Post, foreign_key: :title)", "missing schema foreign key"),
+            (written, "has_one(Profile, through: :posts)", "unsupported or repeated option through")]}
+    for name, cases in rejected.items() if diagnostics else []:
+        source = root / name
+        original = source.read_text()
+        for old, replacement, expected in cases:
+            assert old in original, old
+            source.write_text(original.replace(old, replacement, 1))
+            run([cli, "check"], root, environment, expected)
+        source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "read-users"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE profiles(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), bio TEXT);
+            CREATE TABLE posts(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+                               reviewer_id INTEGER REFERENCES users(id), title TEXT NOT NULL, published BOOLEAN NOT NULL);
+            CREATE TABLE comments(id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts(id), body TEXT NOT NULL);
+            INSERT INTO users VALUES (1,'ann'), (2,'bob'), (3,'cid'), (4,'dee');
+            INSERT INTO profiles VALUES (10,1,'written'), (30,3,'written'), (31,3,NULL);
+            INSERT INTO posts VALUES (1,1,2,'a',1), (2,1,NULL,'b',0), (3,1,3,'it''s',1), (4,2,2,'d',1);
+            INSERT INTO comments VALUES (1,1,'x'), (2,1,'y'), (3,4,'z');
+        """)
+    several = "invalid: database has_one association returned multiple rows\n"
+    paged = "invalid: ORM preload query does not accept limit, offset, or lock\n"
+    people, unreviewed = "bob/ann -/ann cid/ann bob/bob\n", "-\n"
+    if reference:
+        # The pinned Go target rejects its own cached nil for a preloaded belongs_to.
+        people = unreviewed = "invalid: cached ORM association Post.reviewer has an invalid type\n"
+    expected = ("profile = 10\nprofile = -\nprofile = " + several + "profile = missing\n"
+                "scoped = 10 of 1\nscoped = 30 of 2\nnested = [ann 3: 1:yx][bob 4:z][dee]\n"
+                "single = truefalse1010 truefalse--\nduplicate = " + several + "people = " + people +
+                "unreviewed = " + unreviewed + "replaced = 1,2\nlimit = " + paged + "offset = " + paged +
+                "unloaded = 4anntrue\narrays = 0,2,2,3,3falsefalse\ntransaction = newdee\n"
+                "target scope = invalid: ORM preload query must not have a transaction scope; "
+                "scope the base query instead\nreload = " + several + "cache = falsetrue1010 334\n")
+    if mode == "ruby":
+        # All outputs share these generated query plans. Ruby can report each
+        # statement without changing the application or its database.
+        trace = root / "trace.rb"
+        statements = root / "statements.txt"
+        trace.write_text("""log = File.open(ENV.fetch("ORM_TRACE"), "w")
+at_exit { log.close }
+TracePoint.new(:call) do |event|
+  log.puts(event.binding.local_variable_get(:sql)) if event.method_id == :sqlite_query
+end.enable
+""")
+        environment.update(ORM_TRACE=str(statements), RUBYOPT="-r" + str(trace))
+    expect_output(binary, root, environment, expected)
+    if mode == "ruby":
+        lines = statements.read_text().splitlines()
+        nested = next(index for index, line in enumerate(lines) if "\"comments\"" in line)
+        assert ['"users"' in lines[nested - 2], '"posts"' in lines[nested - 1], '"comments"' in lines[nested]] == [True] * 3
+        assert [line.count("?") for line in lines[nested - 2:nested + 1]] == [3, 4, 3], lines[nested - 2:nested + 1]
+        assert "INSERT INTO" in lines[nested + 1], "nested reads must not query again for each owner"
+
+
+def check_model_keys(cli, root, mode):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-keys"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    config["mode"] = mode
+    if mode != "trb":
+        config[mode] = {"go": {"module": "example.com/keys"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+    config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE teams(id INTEGER PRIMARY KEY, code TEXT, flag BOOLEAN, rate REAL, day DATE,
+                               at TIMESTAMP NOT NULL, kind TEXT NOT NULL, level INTEGER, data BLOB NOT NULL);
+            CREATE TABLE members(id INTEGER PRIMARY KEY, team_code TEXT, team_flag BOOLEAN, team_rate REAL, team_day DATE);
+            INSERT INTO teams VALUES
+                (1,'x',1,1.5,'2026-01-02','2026-01-02 03:04:05 +0000 UTC','R',2,X'6162'),
+                (2,'it''s',0,2.0,NULL,'2026-01-03 03:04:05 +0000 UTC','B',NULL,X'00'),
+                (3,NULL,NULL,NULL,NULL,'2026-01-03 03:04:05 +0000 UTC','B',1,X'00');
+            INSERT INTO members VALUES
+                (1,'x',1,1.5,NULL), (2,'x',0,2,NULL), (3,NULL,NULL,NULL,NULL), (4,'it''s',1,9.5,NULL);
+        """)
+    result = subprocess.run([cli, "run"], cwd=root, env=environment, text=True, capture_output=True, timeout=180)
+    assert result.returncode == 0, result.stderr
+    # Team 3 and member 3 have only null keys, which never match each other.
+    assert result.stdout == "1:12|41|1;2:4|2|2;3:||-;\n111;122;---;\n3,1,1,1,1,1\n", result.stdout
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -832,12 +952,16 @@ def main():
                 check_script_models(cli, Path(directory), runtime)
                 mode = "typescript" if runtime == "bun" else runtime
                 check_model_enums(cli, Path(directory) / "enums", mode, diagnostics=False)
+                check_model_preloads(cli, Path(directory) / "preloads", mode, diagnostics=False)
+                check_model_keys(cli, Path(directory) / "keys", mode)
         return
     if args.go_submission:
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
             check_model_worker(cli, None, Path(directory), go_submission=True)
             check_model_associations(cli, Path(directory) / "associations", "go")
             check_model_enums(cli, Path(directory) / "enums", "go", diagnostics=False)
+            check_model_preloads(cli, Path(directory) / "preloads", "go", diagnostics=False)
+            check_model_keys(cli, Path(directory) / "keys", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
         return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
@@ -965,9 +1089,12 @@ end
                           "Connection\ndatabase connection failed\n")
         check_model_associations(cli, root / "associations", "trb")
         check_model_enums(cli, root / "enums", "trb")
+        check_model_preloads(cli, root / "preloads", "trb")
+        check_model_keys(cli, root / "keys", "trb")
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
             check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)
+            check_model_preloads(reference, root / "reference-preloads", "go", diagnostics=False, reference=True)
         check_model_rows(cli, reference, root, config, environment)
         check_web_reads(cli, root / "web-reads")
         check_model_worker(cli, reference, root / "worker-project")

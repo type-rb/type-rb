@@ -1,0 +1,61 @@
+import { Team, TeamKind, TeamLevel } from models/team
+import models/member
+import { DbResult } from trb/orm
+import { Date } from trb/std/time
+
+def team_id(team: Team?): String
+	return team == nil ? "-" : team.id.to_s()
+end
+
+# String, Boolean and Float keys, including keys that are absent on both sides.
+def owners(): DbResult<String>
+	teams := try Team.order(id: :asc).preload(:members).preload(:flagged, Member.order(id: :desc)).preload(:rated).all()
+	mut text := ""
+	teams.each do |team|
+		text += team.id.to_s() + ":"
+		members := try team.members
+		members.each { |member| text += member.id.to_s() }
+		text += "|"
+		flagged := try team.flagged
+		flagged.each { |member| text += member.id.to_s() }
+		rated := try team.rated
+		text += "|" + (rated == nil ? "-" : rated.id.to_s()) + ";"
+	end
+	return DbResult<String>::Ok(text)
+end
+
+def members(): DbResult<String>
+	rows := try Member.where(id: [1, 2, 3]).order(id: :asc).preload(:team).preload(:flag_team).preload(:rate_team).all()
+	mut text := ""
+	rows.each do |member|
+		text += team_id(try member.team) + team_id(try member.flag_team) + team_id(try member.rate_team) + ";"
+	end
+	return DbResult<String>::Ok(text)
+end
+
+# Each element uses the column's database value, as a single value does.
+def arrays(): DbResult<String>
+	mut counts := [try Team.where(kind: [TeamKind::Red, TeamKind::Blue]).count()]
+	counts.push(try Team.where(level: [TeamLevel::High]).count())
+	counts.push(try Team.where(rate: [1.5]).count())
+	counts.push(try Team.where(day: [Date.new(2026, 1, 2)]).count())
+	counts.push(try Team.where(data: ["ab".to_bytes()]).count())
+	first := try Team.order(id: :asc).first()
+	if first != nil
+		counts.push(try Team.where(at: [first.at]).count())
+	end
+	return DbResult<String>::Ok(counts.map { |n| n.to_s() }.join(","))
+end
+
+def show(result: DbResult<String>)
+	text := result catch |error|
+		error.message
+	end
+	puts(text)
+end
+
+def main()
+	show(owners())
+	show(members())
+	show(arrays())
+end

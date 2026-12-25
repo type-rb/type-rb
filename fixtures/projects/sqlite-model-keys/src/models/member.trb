@@ -1,0 +1,7 @@
+import { Model, belongs_to } from trb/orm
+
+class Member < Model
+	belongs_to(Team, foreign_key: :team_code, references: :code)
+	belongs_to(Team, name: :flag_team, foreign_key: :team_flag, references: :flag)
+	belongs_to(Team, name: :rate_team, foreign_key: :team_rate, references: :rate)
+end

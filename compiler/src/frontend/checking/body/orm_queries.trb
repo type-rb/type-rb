@@ -12,6 +12,7 @@ import { mir_op_string_literal } from mir/model/instructions
 import { CheckedLocals } from state/local_state
 import { CompilerState, has_diagnostic } from state/state
 import { token_kind_identifier, token_kind_string, token_kind_symbol } from state/token_kinds
+import { string_starts_with } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
 # Quoted strings and symbol spellings may select schema members. A variable or
@@ -46,6 +47,10 @@ def orm_query_literal(state: CompilerState, mut position: Array<Integer>): Strin
 	return load_string(state.source_tokens.token_texts, origin)
 end
 
+def orm_parameter_type(state: CompilerState, function: Integer, slot: Integer): String
+	return load_string(state.declarations.parameter_types, load_integer(state.declarations.function_parameter_starts, function) + slot)
+end
+
 def orm_query_string(mut state: CompilerState, mut locals: CheckedLocals, text: String, origin: Integer): Integer
 	slot := locals.mir_literal_texts.size()
 	locals.mir_literal_texts.push(text)
@@ -65,8 +70,7 @@ end
 # Evaluate the predicate once, then use the selected schema signature for
 # ownership checks, literal widening and optional-value coercion.
 def orm_query_predicate(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, query: CheckedValue, column: String, operator: String, positional: Boolean, mut target: Integer, origin: Integer): CheckedValue
-	start := load_integer(state.declarations.function_parameter_starts, target)
-	mut expected := load_string(state.declarations.parameter_types, start + 2)
+	mut expected := orm_parameter_type(state, target, 2)
 	line := load_integer(state.source_tokens.token_lines, origin)
 	if operator == "LIKE" && expected != "String"
 		return type_diagnostic(state, line, "LIKE requires a String column")
@@ -85,12 +89,19 @@ def orm_query_predicate(mut state: CompilerState, mut position: Array<Integer>, 
 		values.push(checked_mir_value(mir_checked_range_field(state, locals, owner, mir_range_field_last(), origin)))
 		values.push(checked_mir_value(mir_checked_range_field(state, locals, owner, mir_range_field_exclusive(), origin)))
 		return mir_checked_call(state, locals, target, values, query.type_name, origin)
+	end
+	mut included := -1
+	if !positional && string_starts_with(value.type_name, "Array<")
+		included = object_method_function(state, query.type_name, "$in:" + column, false, [], origin)
+	end
+	if included >= 0 && value.type_name == orm_parameter_type(state, included, 1)
+		target = included
+		expected = value.type_name
 	else
 		if operator == "=" || operator == "!="
 			sub := object_method_function(state, query.type_name, "$sub:" + column, false, [], origin)
 			if sub >= 0
-				parameters := load_integer(state.declarations.function_parameter_starts, sub)
-				sub_type := load_string(state.declarations.parameter_types, parameters + 2)
+				sub_type := orm_parameter_type(state, sub, 2)
 				if value.type_name == sub_type
 					target = sub
 					expected = sub_type
@@ -102,6 +113,68 @@ def orm_query_predicate(mut state: CompilerState, mut position: Array<Integer>, 
 	value = finish_expression_argument(state, locals, value, expected, value_origin, position[0], false, "")
 	values.push(checked_mir_value(value))
 	return mir_checked_call(state, locals, target, values, query.type_name, origin)
+end
+
+# An association property reads its cache. Explicit controls are resolved on the
+# property itself, before its value becomes an ordinary database result.
+def orm_association_control(state: CompilerState, mut position: Array<Integer>): String
+	origin := position[0]
+	if !token_is(state, origin, ".") || !token_is(state, origin + 2, "(")
+		return ""
+	end
+	mut finish := [origin + 3]
+	skip_newlines(state, finish)
+	if !token_is(state, finish[0], ")")
+		return ""
+	end
+	mut prefix := ""
+	if token_is(state, origin + 1, "load")
+		prefix = "$association:"
+	elsif token_is(state, origin + 1, "reload")
+		prefix = "$association-reload:"
+	elsif token_is(state, origin + 1, "loaded?")
+		prefix = "$association-loaded:"
+	end
+	if prefix != ""
+		position[0] = finish[0] + 1
+	end
+	return prefix
+end
+
+# Select the association before checking its target, whose type depends on it.
+def check_orm_preload(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, query: CheckedValue, origin: Integer): CheckedValue
+	line := load_integer(state.source_tokens.token_lines, origin)
+	name := orm_query_literal(state, position)
+	if name == ""
+		return type_diagnostic(state, line, "preload expects one literal association name")
+	end
+	target := object_method_function(state, query.type_name, "$preload:" + name, false, [], origin)
+	if target < 0
+		return type_diagnostic(state, line, "unknown preload association " + name)
+	end
+	skip_newlines(state, position)
+	mut more := token_is(state, position[0], ",")
+	if more
+		advance(position)
+		skip_newlines(state, position)
+		more = !token_is(state, position[0], ")")
+	end
+	if !more
+		expect(state, position, ")")
+		related := orm_query_terminal(state, locals, query, "$preload-target:" + name, origin, "unknown preload association " + name)
+		return mir_checked_call(state, locals, target, [checked_mir_value(query), checked_mir_value(related)], query.type_name, origin)
+	end
+	expected := orm_parameter_type(state, target, 1)
+	value_origin := position[0]
+	mut related := check_expression_value(state, position, locals, 1, expected)
+	related = finish_expression_argument(state, locals, related, expected, value_origin, position[0], false, "")
+	skip_newlines(state, position)
+	if token_is(state, position[0], ",")
+		advance(position)
+		skip_newlines(state, position)
+	end
+	expect(state, position, ")")
+	return mir_checked_call(state, locals, target, [checked_mir_value(query), checked_mir_value(related)], query.type_name, origin)
 end
 
 def orm_literal_column_method(member: String): Boolean
@@ -143,6 +216,9 @@ def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut 
 		end
 		advance(position)
 		return orm_query_terminal(state, locals, query, method, origin, unavailable)
+	end
+	if member == "preload"
+		return check_orm_preload(state, position, locals, query, origin)
 	end
 	if member == "find_by" && token_is(state, position[0], ")")
 		return type_diagnostic(state, line, "find_by expects at least one named column")

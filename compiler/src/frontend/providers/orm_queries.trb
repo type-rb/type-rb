@@ -24,15 +24,29 @@ def orm_project_column(table: String, column: OrmColumn, connection: String, slo
 	return source + "values.push(value)\ni += 1\nend\nreturn " + result + "::Ok(values)\nend\n"
 end
 
+# Derived queries keep their preloads and never change the original query.
+# Each preload captures its typed target query and fills the owners' caches.
+# Loaders run in registration order after the owner rows have been decoded.
+def orm_preload_source(): String
+	load := "(Integer, Array<OrmModelType>) -> Result<Integer, DbError>"
+	mut source := "record OrmPreload\nname: String\nload: " + load + "\nend\n"
+	source += "def orm_add_preload(current: Array<OrmPreload>, name: String, load: " + load + "): Array<OrmPreload>\n"
+	source += "mut result: Array<OrmPreload> := []\nmut replaced := false\ncurrent.each do |step|\nif step.name == name\nresult.push(OrmPreload.new(name: name, load: load))\nreplaced = true\nelse\nresult.push(step)\nend\nend\n"
+	source += "if !replaced\nresult.push(OrmPreload.new(name: name, load: load))\nend\nreturn result\nend\n"
+	source += "def orm_run_preloads(steps: Array<OrmPreload>, scope: Integer, owners: Array<OrmModelType>): Result<Integer, DbError>\nmut index := 0\nwhile index < steps.size()\nload := steps[index].load\ntry load(scope, owners)\nindex += 1\nend\nreturn Result<Integer, DbError>::Ok(index)\nend\n"
+	return source
+end
+
 def orm_query_type(table: OrmTable, connection: String, projection: String): String
 	select_rows := web_dispatch_quote("SELECT " + projection + " FROM \"" + table.name + "\"")
 	count_rows := web_dispatch_quote("SELECT 1 FROM \"" + table.name + "\"")
 	args := connection + ", @_query, " + select_rows + ", " + integer_string(table.columns.size())
-	mut source := "class OrmQuery\nreadonly @_query: OrmSql::Selection\ndef initialize(query: OrmSql::Selection)\n@_query = query\nend\n"
-	source += "def limit(count: Integer): OrmQuery\nreturn OrmQuery.new(OrmSql.limited(@_query, count))\nend\n"
-	source += "def offset(count: Integer): OrmQuery\nreturn OrmQuery.new(OrmSql.skipped(@_query, count))\nend\n"
-	source += "def all(): Result<Array<OrmModelType>, DbError>\nrows := try OrmSql.read_rows(" + args + ", false)\nmut items: Array<OrmModelType> := []\nmut i := 0\nwhile i < rows.size()\nitem := try orm_read(rows[i], @_query.scope)\nitems.push(item)\ni += 1\nend\nreturn Result<Array<OrmModelType>, DbError>::Ok(items)\nend\n"
-	source += "def first(): Result<OrmModelType?, DbError>\nrows := try OrmSql.read_rows(" + args + ", true)\nif rows.size() == 0\nreturn Result<OrmModelType?, DbError>::Ok(nil)\nend\nitem := try orm_read(rows[0], @_query.scope)\nreturn Result<OrmModelType?, DbError>::Ok(item)\nend\n"
+	mut source := orm_preload_source()
+	source += "class OrmQuery\nreadonly @_query: OrmSql::Selection\nreadonly @_preloads: Array<OrmPreload>\ndef initialize(query: OrmSql::Selection, preloads: Array<OrmPreload> = [])\n@_query = query\n@_preloads = preloads\nend\n"
+	source += "def limit(count: Integer): OrmQuery\nreturn OrmQuery.new(OrmSql.limited(@_query, count), @_preloads)\nend\n"
+	source += "def offset(count: Integer): OrmQuery\nreturn OrmQuery.new(OrmSql.skipped(@_query, count), @_preloads)\nend\n"
+	source += "def all(): Result<Array<OrmModelType>, DbError>\nrows := try OrmSql.read_rows(" + args + ", false)\nmut items: Array<OrmModelType> := []\nmut i := 0\nwhile i < rows.size()\nitem := try orm_read(rows[i], @_query.scope)\nitems.push(item)\ni += 1\nend\ntry orm_run_preloads(@_preloads, @_query.scope, items)\nreturn Result<Array<OrmModelType>, DbError>::Ok(items)\nend\n"
+	source += "def first(): Result<OrmModelType?, DbError>\nrows := try OrmSql.read_rows(" + args + ", true)\nif rows.size() == 0\ntry orm_run_preloads(@_preloads, @_query.scope, [])\nreturn Result<OrmModelType?, DbError>::Ok(nil)\nend\nitem := try orm_read(rows[0], @_query.scope)\ntry orm_run_preloads(@_preloads, @_query.scope, [item])\nreturn Result<OrmModelType?, DbError>::Ok(item)\nend\n"
 	# A bounded SELECT 1 can stop at the first match and preserves zero limits.
 	source += "def exists?(): Result<Boolean, DbError>\nrows := try OrmSql.read_rows(" + connection + ", @_query, " + count_rows + ", 1, true, \"database existence query failed\")\nreturn Result<Boolean, DbError>::Ok(rows.size() > 0)\nend\n"
 	source += "def count(): Result<Integer, DbError>\npage := OrmSql.read_statement(@_query, " + count_rows + ", false)\nreturn OrmSql.count_rows(" + connection + ", \"SELECT count(*) FROM (\" + page + \") AS trb_page\", @_query.scope, @_query.values)\nend\nend\n"
@@ -125,7 +139,7 @@ def orm_query_columns(table: OrmTable, key: String, connection: String): Array<O
 		mut setup := ""
 		if col.nullable
 			type_name += "?"
-			setup = "if value == nil\nreturn OrmQuery.new(OrmSql.filter(@_query, " + column + ", operator, SQLite::Parameter::Null))\nend\n"
+			setup = "if value == nil\nreturn OrmQuery.new(OrmSql.filter(@_query, " + column + ", operator, SQLite::Parameter::Null), @_preloads)\nend\n"
 		end
 		slot := "v" + integer_string(index)
 		index += 1
@@ -140,19 +154,21 @@ def orm_query_columns(table: OrmTable, key: String, connection: String): Array<O
 		subquery := "OrmSql::Subquery<" + col.type_name + ">"
 		project_sql := web_dispatch_quote("SELECT \"" + col.name + "\" FROM \"" + table.name + "\"")
 		methods.push(OrmQueryMethod.new(name: "$select:" + col.name, source: "def orm_select_" + slot + "(): " + subquery + "\nreturn " + subquery + "::Projected(@_query, " + project_sql + ")\nend\n"))
-		methods.push(OrmQueryMethod.new(name: "$sub:" + col.name, source: "def orm_sub_" + slot + "(operator: String, sub: " + subquery + "): OrmQuery\ncase sub\nwhen OrmSql::Subquery::Projected(inner, projection)\nreturn OrmQuery.new(OrmSql.filter_subquery(@_query, " + column + ", operator, inner, projection))\nend\nend\n"))
+		methods.push(OrmQueryMethod.new(name: "$sub:" + col.name, source: "def orm_sub_" + slot + "(operator: String, sub: " + subquery + "): OrmQuery\ncase sub\nwhen OrmSql::Subquery::Projected(inner, projection)\nreturn OrmQuery.new(OrmSql.filter_subquery(@_query, " + column + ", operator, inner, projection), @_preloads)\nend\nend\n"))
 		if col.type_name == "Integer"
-			methods.push(OrmQueryMethod.new(name: "$range:" + col.name, source: "def orm_range_" + slot + "(first: Integer, last: Integer, exclusive: Boolean): OrmQuery\nreturn OrmQuery.new(OrmSql.filter_range(@_query, " + column + ", first, last, exclusive))\nend\n"))
+			methods.push(OrmQueryMethod.new(name: "$range:" + col.name, source: "def orm_range_" + slot + "(first: Integer, last: Integer, exclusive: Boolean): OrmQuery\nreturn OrmQuery.new(OrmSql.filter_range(@_query, " + column + ", first, last, exclusive), @_preloads)\nend\n"))
 		end
 		if col.name == key
 			methods.push(OrmQueryMethod.new(name: "$ids", source: "def orm_project_ids" + pluck))
 		end
-		mut body := "return OrmQuery.new(OrmSql.filter(@_query, " + column + ", operator, " + parameter + "))\nend\n"
+		mut body := "return OrmQuery.new(OrmSql.filter(@_query, " + column + ", operator, " + parameter + "), @_preloads)\nend\n"
 		methods.push(OrmQueryMethod.new(name: "$eq:" + col.name, source: "def orm_eq_" + col.name + "(operator: String, value: " + type_name + "): OrmQuery\n" + setup + body))
 		if orm_time_column(col.type_name) || col.type_name == "Integer" || col.type_name == "Float" || col.type_name == "String"
 			methods.push(OrmQueryMethod.new(name: "$cmp:" + col.name, source: "def orm_cmp_" + col.name + "(operator: String, value: " + col.type_name + "): OrmQuery\n" + body))
 		end
-		methods.push(OrmQueryMethod.new(name: "$sort:" + col.name, source: "def orm_sort_" + col.name + "(direction: String): OrmQuery\nreturn OrmQuery.new(OrmSql.ordered(@_query, " + column + ", direction))\nend\n"))
+		in_body := "mut parameters: Array<SQLite::Parameter> := []\nvalues.each { |value| parameters.push(" + parameter + ") }\nreturn OrmQuery.new(OrmSql.filter_in(@_query, " + column + ", parameters), @_preloads)\nend\n"
+		methods.push(OrmQueryMethod.new(name: "$in:" + col.name, source: "def orm_in_" + slot + "(values: Array<" + col.type_name + ">): OrmQuery\n" + in_body))
+		methods.push(OrmQueryMethod.new(name: "$sort:" + col.name, source: "def orm_sort_" + col.name + "(direction: String): OrmQuery\nreturn OrmQuery.new(OrmSql.ordered(@_query, " + column + ", direction), @_preloads)\nend\n"))
 	end
 	return methods
 end
