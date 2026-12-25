@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix="native-path-values-") as temporary:
                 forced.append("\tcall $trbn_gc_collect(w 0)")
                 hooks += 1
             forced.append(line)
-        assert hooks >= 10, (case["id"], hooks)
+        assert hooks >= 8, (case["id"], hooks)
         il, assembly, program = [root / name for name in ("program.ssa", "program.s", "program")]
         il.write_text("\n".join(forced) + "\n")
         run([binary.with_name("qbe"), "-o", assembly, il])

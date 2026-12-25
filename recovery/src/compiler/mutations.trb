@@ -141,7 +141,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/build/value_control", "\"Never\"", "\"Never~\""],
 		["frontend/resolution/default_arguments", "$default", "$initializer"],
 		["frontend/resolution/argument_binding", "unknown named argument ", "unknown labelled argument "],
-		["mir/analysis/numeric", "budget = [64, 6, 2]", "budget = [63, 6, 2]"],
+		["mir/analysis/numeric", ">= 1", ">= 2"],
 		["mir/analysis/enum_stack", "return payloads > 0", "return payloads > 1"],
 		["mir/analysis/array_loops", "!= 0", "!= 1"],
 		["frontend/checking/program/functions", "checker did not consume the complete function body", "checker did not consume the entire function body"],
@@ -431,5 +431,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/analysis/reachability", "== 0", "== 1"],
 		["frontend/providers/orm_enums", "\"TRBN4003\"", "\"TRBN4003~\""],
 		["frontend/checking/body/orm_values", "\"find\"", "\"find~\""],
+		["mir/passes/field_methods", "< 1", "< 2"],
+		["mir/passes/block_values", "\t\t\t\tmut matched := false\n", "\t\t\t\tmut matched := true\n"],
 	]
 end

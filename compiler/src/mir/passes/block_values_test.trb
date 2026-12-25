@@ -1,0 +1,90 @@
+import { emit_qbe } from compiler
+import { mir_op_scalar_binary } from mir/model/instructions
+import { optimize_verified_mir } from mir/passes/optimize
+import { verify_mir } from mir/verify/module
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+describe("MIR repeated block values") do
+	test("computes one product and one position for an updated element") do
+		mut state := array_loop_mir_check("def update(mut values: Array<Integer>, row: Integer, size: Integer, column: Integer)\nvalues[row * size + column] = values[row * size + column] + row * size\nreturn\nend\ndef main()\nmut values := [1, 2, 3, 4]\nupdate(values, 1, 2, 1)\nupdate(values, 0, 9, -1)\nputs(values[3])\nputs(values[2])\nend\n")
+		output := control_test_output(emit_qbe(state))
+		update := output.split("function $trbnf0(")[1].split("\n}\n")[0]
+		expect(update.split("call $trbn_integer_mul(").size()).to_equal(2)
+		expect(update.split("call $trbn_array_bounds_fail(").size()).to_equal(2)
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(control_test_output(emit_qbe(state))).to_equal(output)
+	end
+
+	test("keeps the first range failure and distinct operands") do
+		source := "def pick(row: Integer, size: Integer): Integer\nleft := row * size + 1\nright := row * size + 1\nother := size * row + 2\nscaled := row.to_f() * 1.5\nreturn left - right + other + scaled.to_i() + (row - size) + (size - row)\nend\ndef main()\nputs(pick(6, 7))\nputs(pick(3037000500, 3037000500))\nend\n"
+		state := array_loop_mir_check(source)
+		output := control_test_output(emit_qbe(state))
+		pick := output.split("function l $trbnf0(")[1].split("\n}\n")[0]
+		# The reversed product is a separate operation.
+		expect(pick.split("call $trbn_integer_mul(").size()).to_equal(3)
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, output, 2)
+			when Result::Ok(actual)
+				expect(actual).to_equal("a range failure")
+			when Result::Err(error)
+				expect(error).to_equal("panic: Integer is outside the portable range\n")
+			end
+			[["6", "7", "53"], ["2", "3", "11"], ["0", "4", "2"]].each do |row|
+				program := array_loop_mir_check(source.split("def main()")[0] + "def main()\nputs(pick(" + row[0] + ", " + row[1] + "))\nend\n")
+				case logical_run_qbe(qbe, control_test_output(emit_qbe(program)))
+				when Result::Ok(actual)
+					expect(actual).to_equal(row[2] + "\n")
+				when Result::Err(error)
+					puts(error)
+					expect(false).to_be_true()
+				end
+			end
+		end
+	end
+
+	test("reuses a chain in one optimization and keeps loop proofs") do
+		mut state := array_loop_mir_check("def chain(first: Integer, second: Integer, third: Integer): Integer\nputs(first)\nleft := first + second\nright := first + second\nlower := right - third\nupper := left - third\nreturn lower * upper\nend\ndef pairs(values: Array<Integer>): Integer\nmut index := 0\nmut total := 0\nwhile index + 1 < values.size()\ntotal += values[index + 1] * values[index + 1]\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(chain(5, 6, 4))\nputs(pairs([1, 2, 3]))\nend\n")
+		output := control_test_output(emit_qbe(state))
+		chain := state.scalar_mir.functions[0]
+		mut operations := 0
+		mut index := chain.block_start
+		while index < chain.block_start + chain.block_count
+			block := state.scalar_mir.blocks[index]
+			mut position := block.instruction_start
+			while position < block.instruction_start + block.instruction_count
+				if state.scalar_mir.instructions[position].kind == mir_op_scalar_binary()
+					operations += 1
+				end
+				position += 1
+			end
+			index += 1
+		end
+		# One sum, one difference and the final product remain.
+		expect(operations).to_equal(3)
+		# Both element reads share one bounds check.
+		expect(output.split("function l $trbnf1(")[1].split("\n}\n")[0].split("call $trbn_array_bounds_fail(").size()).to_equal(2)
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(control_test_output(emit_qbe(state))).to_equal(output)
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, output)
+			when Result::Ok(actual)
+				expect(actual).to_equal("5\n49\n13\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+end

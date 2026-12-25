@@ -1,0 +1,77 @@
+# Singly linked nodes built, reversed and filtered through nullable fields.
+
+class Node
+	@value: Integer
+	@following: Node?
+
+	def initialize(value: Integer, following: Node?)
+		@value = value
+		@following = following
+	end
+
+	def value(): Integer
+		return @value
+	end
+
+	def following(): Node?
+		return @following
+	end
+
+	def follow(following: Node?)
+		@following = following
+		return
+	end
+end
+
+def build(count: Integer, seed: Integer): Node?
+	mut head: Node? := nil
+	mut index := 0
+	while index < count
+		head = Node.new((index * seed) % 1000, head)
+		index += 1
+	end
+	return head
+end
+
+def reverse(mut rest: Node?): Node?
+	mut result: Node? := nil
+	while rest != nil
+		mut following := rest.following()
+		rest.follow(result)
+		result = rest
+		rest = following
+	end
+	return result
+end
+
+def keep_below(mut rest: Node?, limit: Integer): Node?
+	mut result: Node? := nil
+	while rest != nil
+		if rest.value() < limit
+			result = Node.new(rest.value(), result)
+		end
+		rest = rest.following()
+	end
+	return result
+end
+
+def checksum(mut rest: Node?): Integer
+	mut total := 0
+	while rest != nil
+		total = (total * 31 + rest.value()) % 1000003
+		rest = rest.following()
+	end
+	return total
+end
+
+def main()
+	mut total := 0
+	mut round := 1
+	while round <= 200
+		mut list := reverse(build(20000, round))
+		total = (total + checksum(keep_below(list, 500))) % 1000003
+		round += 1
+	end
+	puts(total)
+	return
+end

@@ -1,0 +1,48 @@
+# Flat Float matrices addressed by a computed row and column.
+
+def fill(size: Integer, seed: Integer): Array<Float>
+	mut values: Array<Float> := []
+	mut index := 0
+	while index < size * size
+		values.push(((index * seed) % 97).to_f() / 16.0)
+		index += 1
+	end
+	return values
+end
+
+def product(left: Array<Float>, right: Array<Float>, size: Integer): Array<Float>
+	mut result: Array<Float> := []
+	mut index := 0
+	while index < size * size
+		result.push(0.0)
+		index += 1
+	end
+	mut row := 0
+	while row < size
+		mut middle := 0
+		while middle < size
+			factor := left[row * size + middle]
+			mut column := 0
+			while column < size
+				result[row * size + column] = result[row * size + column] + factor * right[middle * size + column]
+				column += 1
+			end
+			middle += 1
+		end
+		row += 1
+	end
+	return result
+end
+
+def main()
+	size := 360
+	result := product(fill(size, 31), fill(size, 57), size)
+	mut total := 0.0
+	mut index := 0
+	while index < size
+		total += result[index * size + index]
+		index += 1
+	end
+	puts((total * 256.0).to_i())
+	return
+end

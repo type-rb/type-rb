@@ -1,6 +1,6 @@
 import { ComparisonOperator, RecoveryScalarInstruction, ScalarType } from scalar/mir
 import { RecoveryManagedField, RecoveryManagedTypeDefinition, RecoveryManagedValueType } from managed/layout
-import { RecoveryManagedBlock, RecoveryManagedFunction, RecoveryManagedInstruction, RecoveryManagedModule, RecoveryManagedParameter, RecoveryManagedResultType, RecoveryManagedTerminator } from managed/mir
+import { RecoveryManagedBlock, RecoveryManagedFunction, RecoveryManagedInstruction, RecoveryManagedModule, RecoveryManagedParameter, RecoveryManagedResultType, RecoveryManagedTerminator, index_recovery_managed_mir } from managed/mir
 import { build_recovery_managed_executable } from managed/toolchain
 import { NativeSource } from snapshot/mir
 import { SourceOrigin } from snapshot/schema
@@ -191,6 +191,20 @@ def _recovery_managed_capture_module(): RecoveryManagedModule
 end
 
 describe("Managed recovery closure capture runtime") do
+	test("indexes functions and every closure target, including one without captures") do
+		case index_recovery_managed_mir(_recovery_managed_capture_module())
+		when Result::Ok(native_module)
+			expect(native_module.function_positions.fetch("capture#identity")).to_equal(1)
+			expect(native_module.source_positions.fetch("main")).to_equal(0)
+			expect(native_module.closure_functions.key?("capture#body")).to_be_true()
+			expect(native_module.closure_functions.key?("capture#identity")).to_be_true()
+			expect(native_module.closure_functions.key?("capture#main")).to_be_false()
+		when Result::Err(diagnostic)
+			puts(diagnostic.path + ": " + diagnostic.message)
+			expect(false).to_be_true()
+		end
+	end
+
 	test("supports zero-capture and capturing closure ABIs") do
 		qbe_command := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe_command == nil

@@ -24,7 +24,7 @@ describe("Native TypeRB frontend") do
 		).to_be_true()
 		expect(qbe.include?("function $trbn_gc_temp_grow(l %value, l %count, l %capacity) {")).to_be_true()
 		expect(occurrence_count(qbe, "%root_count =l loadl $trbn_gc_temp_count")).to_equal(2)
-		expect(qbe.include?("storel %base, $trbn_gc_heap\n\n\t%root_count =l loadl $trbn_gc_temp_count")).to_be_true()
+		expect(qbe.include?("storel %base, $trbn_gc_heap\n\t%root_count =l loadl $trbn_gc_temp_count")).to_be_true()
 		expect(qbe.include?("call $trbn_gc_temp_grow(l %object, l %root_count, l %root_capacity)")).to_be_true()
 		expect(qbe.include?("%new_data =l call $realloc(l %data, l %bytes)")).to_be_true()
 		expect(qbe.include?("%nil =w ceql %value, 0\n\tjnz %nil, @root_finish, @descriptor")).to_be_true()
