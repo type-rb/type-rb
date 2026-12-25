@@ -835,6 +835,7 @@ def check_model_preloads(cli, root, mode, *, diagnostics=True, reference=False):
         "src/main.trb": [
             ("User.preload(:profile).all()", "User.preload(:missing).all()", "unknown preload association missing"),
             ("User.preload(:profile).all()", "User.preload().all()", "one literal association name"),
+            ("User.preload(:profile).all()", "User.preload(:profile)._preloads", "private class field"),
             ("User.preload(:profile).all()", "User.preload(:profile, Profile.all()).all()", "found Result<"),
             (target, "Comment.order(id: :asc)", "expected "),
             (target, target + ", 1", "expected )"),
@@ -934,6 +935,17 @@ def check_model_keys(cli, root, mode):
     assert result.returncode == 0, result.stderr
     # Team 3 and member 3 have only null keys, which never match each other.
     assert result.stdout == "1:12|41|1;2:4|2|2;3:||-;\n111;122;---;\n3,1,1,1,1,1\n", result.stdout
+    # A collation may match keys that differ exactly; never cache a partial result.
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            ALTER TABLE members RENAME TO old_members;
+            CREATE TABLE members(id INTEGER PRIMARY KEY, team_code TEXT COLLATE NOCASE, team_flag BOOLEAN, team_rate REAL, team_day DATE);
+            INSERT INTO members SELECT id, upper(team_code), team_flag, team_rate, team_day FROM old_members;
+        """)
+    result = subprocess.run([cli, "run"], cwd=root, env=environment, text=True, capture_output=True, timeout=180)
+    assert result.returncode == 0, result.stderr
+    differs = "database preload returned a key that differs from its owner; association keys require exact comparison\n"
+    assert result.stdout.startswith(differs), result.stdout
 
 
 def main():

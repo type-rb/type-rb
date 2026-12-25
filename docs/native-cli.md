@@ -572,6 +572,9 @@ giving it a limit, an offset or its own transaction returns an `InvalidData`
 error. `count`, `exists?`, `pluck` and other reads that return no models skip
 preloads. The key must be a String, Integer, Float or Boolean column. SQLite's
 limit on bound values applies to the number of distinct keys.
+Preloading compares String keys exactly, so key columns need SQLite's default
+`BINARY` collation. A row that matches only through another collation, such as
+`NOCASE`, returns an `InvalidData` error instead of an incomplete association.
 
 `user.posts.loaded?()` reports whether the value is cached. `load()` reads it
 like the property, and `reload()` queries again. A failed reload keeps the

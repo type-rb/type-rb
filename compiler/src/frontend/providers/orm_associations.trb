@@ -268,7 +268,9 @@ def orm_preload_method(kind: String, name: String, cache: String, scope: String,
 	if kind == "has_one"
 		source += orm_single_row_check(result, "groups[position].size()")
 	end
-	source += "end\n" + target_finish + "index += 1\nend\nend\nindex = 0\n"
+	# SQL collation can match text that differs here. Report it instead of caching
+	# an incomplete association.
+	source += "else\nreturn " + result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: \"database preload returned a key that differs from its owner; association keys require exact comparison\"))\nend\n" + target_finish + "index += 1\nend\nend\nindex = 0\n"
 	source += "while index < owners.size()\nmut related: Array<OrmRelated> := []\nkey := owners[index]." + owner_key.name + "\n" + owner_guard + "related = groups[slots[slot]]\n" + owner_finish
 	source += "owners[index]." + cache + " = related\nindex += 1\nend\nreturn " + result + "::Ok(keys.size())\nend\n"
 	return source + "return OrmOwnerQuery.new(@_query, orm_add_preload(@_preloads, " + web_dispatch_quote(name) + ", load))\nend\n"
