@@ -1,0 +1,88 @@
+import { FulfillmentPhase, Order } from models/order
+import models/shop
+import { OrderStatus, Priority } from domain/status
+import { Database, DbErrorKind, DbResult } from trb/orm
+
+def label(status: OrderStatus): String
+	case status
+	when OrderStatus::Pending
+		return "pending"
+	when OrderStatus::Completed
+		return "completed"
+	end
+end
+
+def high?(priority: Priority?): Boolean
+	return priority != nil && priority == Priority::High
+end
+
+def process_orders(): DbResult<Integer>
+	first := try Order.create(shop_id: 1, status: OrderStatus::Pending, priority: Priority::Low, phase: FulfillmentPhase::HTTPFailed)
+	puts(label(first.status))
+	puts(first.priority != nil && !high?(first.priority))
+	puts(first.phase == FulfillmentPhase::HTTPFailed)
+	defaulted := try Order.create(shop_id: 1, status: OrderStatus::Completed)
+	puts(defaulted.priority == nil)
+	puts(defaulted.phase == FulfillmentPhase::PendingReview)
+	mine := Order.where(shop_id: 1)
+	puts(try mine.where(status: OrderStatus::Pending).count())
+	puts(try mine.where("status", "!=", OrderStatus::Pending).count())
+	puts(try mine.where(priority: nil).count())
+	puts(try mine.where(priority: Priority::Low, phase: FulfillmentPhase::HTTPFailed).count())
+	statuses := try mine.order(id: :asc).pluck(:status)
+	statuses.each do |status|
+		puts(label(status))
+	end
+	priorities := try mine.order(id: :asc).pluck(:priority)
+	puts(priorities[0] == nil)
+	puts(priorities[1] == nil)
+	picked := try mine.where(id: defaulted.id).pick(:phase)
+	puts(picked != nil && picked == FulfillmentPhase::PendingReview)
+	puts(try mine.where(status: Order.where(id: first.id).select(:status)).count())
+	updated := try first.update(status: OrderStatus::Completed, priority: Priority::High)
+	puts(label(updated.status))
+	puts(high?(updated.priority))
+	cleared := try updated.with(priority: nil, phase: FulfillmentPhase::ReadyToShip).save()
+	puts(cleared.priority == nil)
+	puts(cleared.phase == FulfillmentPhase::ReadyToShip)
+	found := try Order.find_by(shop_id: 1, phase: FulfillmentPhase::ReadyToShip)
+	if found != nil
+		puts(found.id == first.id)
+	end
+	shop := try Shop.find(1)
+	if shop != nil
+		completed := try shop.completed_orders
+		puts(completed.size())
+		puts(completed[0].id == defaulted.id)
+	end
+	return Database.transaction() do |tx|
+		scoped := try Order.using(tx).create(shop_id: 1, status: OrderStatus::Pending, priority: Priority::High)
+		puts(try Order.using(tx).where(shop_id: 1, priority: Priority::High).count())
+		scoped.id
+	end
+end
+
+def report_failure(result: DbResult<Order?>)
+	case result
+	when DbResult::Ok(_order)
+		puts("unexpected order")
+	when DbResult::Err(error)
+		puts(error.kind == DbErrorKind::InvalidData)
+	end
+end
+
+def main()
+	id := process_orders() catch |error|
+		puts(error.message)
+		return
+	end
+	puts(id)
+	report_failure(Order.find(100))
+	report_failure(Order.find(101))
+	case Order.where(id: 102).pluck(:phase)
+	when DbResult::Ok(_phases)
+		puts("unexpected phase")
+	when DbResult::Err(error)
+		puts(error.kind == DbErrorKind::InvalidData)
+	end
+end

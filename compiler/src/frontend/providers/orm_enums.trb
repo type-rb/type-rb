@@ -1,0 +1,239 @@
+import { find_visible_enum, find_visible_function, find_visible_generic } from frontend/resolution/declaration_lookup
+import { advance, expect, expect_identifier, skip_newlines, token_is } from frontend/syntax/syntax_tokens
+import { enum_payloadless, find_enum_variant } from frontend/types/enum_types
+import { raw_enum_type, raw_enum_value } from frontend/types/raw_enum_types
+import { project_config_lower_ascii } from project/config
+import { official_source_kind } from project/official_catalog
+import { OrmColumn, OrmTable } from project/orm_schema
+import { web_dispatch_quote } from project/web_dispatch_source
+import { CompilerState, diagnostic_at, has_diagnostic } from state/state
+import { token_kind_string } from state/token_kinds
+import { ascii_code, integer_string } from support/literals
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+def orm_enum_error(mut state: CompilerState, token: Integer, message: String)
+	diagnostic_at(state, "TRBN4003", token, "trb/orm enum_column: " + message)
+end
+
+# Generated modules bind each mapped enum under this private name. The
+# declaration index keeps equal spellings from different modules distinct.
+def orm_enum_binding(owner: Integer): String
+	return "OrmEnum" + integer_string(owner)
+end
+
+def orm_enum_storage_name(name: String): String
+	mut result := ""
+	mut index := 0
+	while index < name.size()
+		code := ascii_code(name[index])
+		if code < 65 || code > 90
+			result += name[index]
+			index += 1
+			next
+		end
+		if index > 0
+			previous := ascii_code(name[index - 1])
+			mut boundary := false
+			if (previous >= 97 && previous <= 122) || (previous >= 48 && previous <= 57)
+				boundary = true
+			elsif index + 1 < name.size()
+				following := ascii_code(name[index + 1])
+				if following >= 97 && following <= 122
+					boundary = true
+				end
+			end
+			if boundary
+				result += "_"
+			end
+		end
+		result += project_config_lower_ascii(name[index])
+		index += 1
+	end
+	return result
+end
+
+# Stored values follow declaration order. Raw text was validated with the enum.
+def orm_enum_values(state: CompilerState, owner: Integer): Array<String>
+	definition := state.nominal.enums[owner]
+	raw := raw_enum_type(state, owner) != ""
+	mut values: Array<String> := []
+	mut index := definition.variant_start
+	while index < definition.variant_start + definition.variant_count
+		if raw
+			values.push(raw_enum_value(state, index).text)
+		else
+			values.push(orm_enum_storage_name(state.nominal.enum_variants[index].name))
+		end
+		index += 1
+	end
+	return values
+end
+
+# Map one locked column. Its value becomes the nominal enum while the schema
+# type still selects how the database cell is decoded.
+def orm_enum_column(mut state: CompilerState, origin: Integer, finish: Integer, model: String, table: OrmTable, mut columns: Array<OrmColumn>)
+	source := state.module_graph.active_module[0]
+	mut cursor := [origin + 1]
+	if !expect(state, cursor, "(")
+		return
+	end
+	skip_newlines(state, cursor)
+	if token_is(state, cursor[0], ":")
+		advance(cursor)
+	end
+	column_token := cursor[0]
+	name := load_string(state.source_tokens.token_texts, column_token)
+	if load_integer(state.source_tokens.token_kinds, column_token) != token_kind_string() || sparse_integer_at(state.source_tokens.token_fused_literals, column_token) != 0
+		orm_enum_error(state, column_token, "expected a literal column name")
+		return
+	end
+	advance(cursor)
+	skip_newlines(state, cursor)
+	if !expect(state, cursor, ",")
+		return
+	end
+	skip_newlines(state, cursor)
+	enum_token := cursor[0]
+	mut enum_name := expect_identifier(state, cursor)
+	while token_is(state, cursor[0], "::") && !has_diagnostic(state)
+		advance(cursor)
+		enum_name += "::" + expect_identifier(state, cursor)
+	end
+	skip_newlines(state, cursor)
+	if token_is(state, cursor[0], ",")
+		advance(cursor)
+		skip_newlines(state, cursor)
+	end
+	if has_diagnostic(state) || !expect(state, cursor, ")")
+		return
+	end
+	if cursor[0] != finish
+		orm_enum_error(state, cursor[0], "expected a column name and enum type")
+		return
+	end
+	mut slot := 0
+	while slot < columns.size() && columns[slot].name != name
+		slot += 1
+	end
+	if slot == columns.size()
+		orm_enum_error(state, column_token, model + " has no column " + name + " in table " + table.name)
+		return
+	end
+	column := columns[slot]
+	if column.enum_id >= 0
+		orm_enum_error(state, column_token, model + " maps column " + name + " more than once")
+		return
+	end
+	owner := find_visible_enum(state, source, enum_name)
+	if owner < 0
+		if find_visible_generic(state, source, enum_name) >= 0
+			orm_enum_error(state, enum_token, "enum " + enum_name + " must not be generic")
+		else
+			orm_enum_error(state, enum_token, "unknown enum " + enum_name)
+		end
+		return
+	end
+	if !enum_payloadless(state, owner)
+		orm_enum_error(state, enum_token, "enum " + enum_name + " must contain only payloadless members")
+		return
+	end
+	mut storage := raw_enum_type(state, owner)
+	if storage == ""
+		storage = "String"
+	end
+	if storage != column.storage
+		orm_enum_error(state, origin, name + " uses " + storage + " storage, but the schema column is " + column.storage)
+		return
+	end
+	values := orm_enum_values(state, owner)
+	mut seen: Hash<String, Integer> := {}
+	values.each do |value|
+		if seen.key?(value)
+			orm_enum_error(state, enum_token, "enum " + enum_name + " uses the storage value " + value + " more than once")
+			return
+		end
+		seen[value] = 1
+	end
+	columns[slot] = OrmColumn.new(name: name, type_name: orm_enum_binding(owner), storage: storage, enum_id: owner, nullable: column.nullable, primary_key: column.primary_key, has_default: column.has_default, generated: column.generated)
+end
+
+def orm_enum_directive(mut state: CompilerState, source: Integer, origin: Integer): Boolean
+	function := find_visible_function(state, source, load_string(state.source_tokens.token_texts, origin))
+	if function < 0 || sparse_integer_at(state.standard_modules, load_integer(state.declarations.function_modules, function)) != official_source_kind("trb/orm")
+		return false
+	end
+	return load_string(state.declarations.function_names, function) == "enum_column"
+end
+
+def orm_enum_table(mut state: CompilerState, model: Integer, table: OrmTable): OrmTable
+	row := state.nominal.objects[model]
+	mut columns: Array<OrmColumn> := []
+	table.columns.each { |column| columns.push(column) }
+	state.nominal.object_directives.each do |directive|
+		if !has_diagnostic(state) && directive.source_id == row.source_id && directive.owner == row.name && orm_enum_directive(state, row.source_id, directive.origin)
+			orm_enum_column(state, directive.origin, directive.finish, row.name, table, columns)
+		end
+	end
+	return OrmTable.new(name: table.name, columns: columns, foreign_keys: table.foreign_keys)
+end
+
+def orm_enum_owners(table: OrmTable): Array<Integer>
+	mut owners: Array<Integer> := []
+	table.columns.each do |column|
+		mut present := column.enum_id < 0
+		owners.each do |owner|
+			if owner == column.enum_id
+				present = true
+			end
+		end
+		if !present
+			owners.push(column.enum_id)
+		end
+	end
+	return owners
+end
+
+# Each generated module converts members through one pair of functions. An
+# unknown stored value has no member, so row readers report invalid data.
+def orm_enum_codec(state: CompilerState, owner: Integer): String
+	definition := state.nominal.enums[owner]
+	name := orm_enum_binding(owner)
+	values := orm_enum_values(state, owner)
+	mut storage := raw_enum_type(state, owner)
+	mut variant := storage
+	if storage != "Integer"
+		storage = "String"
+		variant = "Text"
+	end
+	mut store := "def orm_store_" + name + "(value: " + name + "): SQLite::Parameter\ncase value\n"
+	mut load := "def orm_load_" + name + "(value: " + storage + "): " + name + "?\n"
+	mut index := 0
+	while index < values.size()
+		member := name + "::" + state.nominal.enum_variants[definition.variant_start + index].name
+		mut literal := values[index]
+		if storage == "String"
+			literal = web_dispatch_quote(literal)
+		end
+		store += "when " + member + "\nreturn SQLite::Parameter::" + variant + "(" + literal + ")\n"
+		load += "if value == " + literal + "\nreturn " + member + "\nend\n"
+		index += 1
+	end
+	return store + "end\nend\n" + load + "return nil\nend\n"
+end
+
+# An association scope accepts a member spelled through the mapped enum.
+def orm_enum_member(mut state: CompilerState, mut cursor: Array<Integer>, owner: Integer): String
+	mut name := expect_identifier(state, cursor)
+	mut member := ""
+	while token_is(state, cursor[0], "::") && !has_diagnostic(state)
+		advance(cursor)
+		if member != ""
+			name += "::" + member
+		end
+		member = expect_identifier(state, cursor)
+	end
+	if has_diagnostic(state) || find_enum_variant(state, owner, member) < 0 || find_visible_enum(state, state.module_graph.active_module[0], name) != owner
+		return ""
+	end
+	return orm_enum_binding(owner) + "::" + member
+end

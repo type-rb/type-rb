@@ -1,4 +1,5 @@
-import { orm_add_method, orm_bind, orm_unused_field } from frontend/providers/orm_lookup
+import { orm_enum_directive, orm_enum_member, orm_enum_owners } from frontend/providers/orm_enums
+import { orm_add_method, orm_bind, orm_bind_enums, orm_unused_field } from frontend/providers/orm_lookup
 import { find_visible_function } from frontend/resolution/declaration_lookup
 import { character_in } from frontend/syntax/lexer
 import { advance, expect, expect_identifier, skip_newlines, token_is } from frontend/syntax/syntax_tokens
@@ -8,7 +9,7 @@ import { OrmTable } from project/orm_schema
 import { web_dispatch_quote } from project/web_dispatch_source
 import { web_route_has } from project/web_route_paths
 import { CompilerState, add_module, diagnostic_at, find_module, has_diagnostic } from state/state
-import { token_kind_number, token_kind_string } from state/token_kinds
+import { token_kind_identifier, token_kind_number, token_kind_string } from state/token_kinds
 import { float_literal_in_range, integer_literal_in_range, integer_string, number_is_float } from support/literals
 import { path_directory } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
@@ -35,6 +36,7 @@ record OrmAssociation
 	name: String
 	cache: String
 	query: String
+	enums: Array<Integer>
 end
 
 def orm_association_error(mut state: CompilerState, token: Integer, message: String)
@@ -127,10 +129,12 @@ def orm_association_scope(mut state: CompilerState, mut cursor: Array<Integer>, 
 			column := expect_identifier(state, cursor)
 			mut expected := ""
 			mut nullable := false
+			mut enum_id := -1
 			table.columns.each do |field|
 				if field.name == column
 					expected = field.type_name
 					nullable = field.nullable
+					enum_id = field.enum_id
 				end
 			end
 			if expected == ""
@@ -155,23 +159,35 @@ def orm_association_scope(mut state: CompilerState, mut cursor: Array<Integer>, 
 				value = ":" + direction
 			else
 				mut negative := ""
+				if enum_id >= 0
+					expected = state.nominal.enums[enum_id].name
+				end
 				if token_is(state, cursor[0], "-")
 					advance(cursor)
 					negative = "-"
 				end
 				kind := load_integer(state.source_tokens.token_kinds, cursor[0])
 				literal := load_string(state.source_tokens.token_texts, cursor[0])
-				if kind == token_kind_number() && ((expected == "Integer" && !number_is_float(literal) && integer_literal_in_range(literal)) || (expected == "Float" && number_is_float(literal) && float_literal_in_range(literal)))
+				mut finished := false
+				if enum_id >= 0 && negative == "" && kind == token_kind_identifier() && literal != "nil"
+					value = orm_enum_member(state, cursor, enum_id)
+					finished = true
+				elsif kind == token_kind_number() && ((expected == "Integer" && !number_is_float(literal) && integer_literal_in_range(literal)) || (expected == "Float" && number_is_float(literal) && float_literal_in_range(literal)))
 					value = negative + literal
 				elsif negative == "" && expected == "String" && kind == token_kind_string()
 					value = web_dispatch_quote(literal)
 				elsif negative == "" && ((nullable && token_is(state, cursor[0], "nil")) || (expected == "Boolean" && (token_is(state, cursor[0], "true") || token_is(state, cursor[0], "false"))))
 					value = literal
-				else
+				end
+				if has_diagnostic(state)
+					return ""
+				elsif value == ""
 					orm_association_error(state, origin, "expected a " + expected + " literal for " + column)
 					return ""
 				end
-				advance(cursor)
+				if !finished
+					advance(cursor)
+				end
 			end
 			query += "." + method + "(" + column + ": " + value + ")"
 			skip_newlines(state, cursor)
@@ -334,14 +350,14 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	cache := orm_unused_field(state, owner, "_orm_cached_" + name)
 	state.nominal.objects[owner].fields.push(ObjectField.new(type_source: related.source_id, name: "@" + cache, type_name: "Array<" + related.name + ">?", line: row.line, origin: origin, readonly: false, default_start: -1, default_finish: -1))
 	caches.push(cache)
-	plans.push(OrmAssociation.new(singular: singular, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query))
+	plans.push(OrmAssociation.new(singular: singular, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, enums: orm_enum_owners(target_table)))
 end
 
 def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
 	owner := model.object_id
 	row := state.nominal.objects[owner]
 	state.nominal.object_directives.each do |directive|
-		if !has_diagnostic(state) && directive.source_id == row.source_id && directive.owner == row.name
+		if !has_diagnostic(state) && directive.source_id == row.source_id && directive.owner == row.name && !orm_enum_directive(state, row.source_id, directive.origin)
 			orm_association_plan(state, models, model, directive, plans, caches)
 		end
 	end
@@ -363,6 +379,7 @@ def orm_install_association(mut state: CompilerState, plan: OrmAssociation)
 	orm_bind(state, related.source_id, related.name, "OrmRelated")
 	orm_bind(state, target, "OrmQuery", "OrmRelatedQuery")
 	orm_bind(state, find_module(state, "trb/internal/orm/sql/index"), "OrmSql", "OrmSql")
+	orm_bind_enums(state, plan.enums)
 	orm_bind(state, find_module(state, "trb/std/result/index"), "Result", "Result")
 	orm_bind(state, find_module(state, "trb/orm/index"), "DbError", "DbError")
 	method := plan.name + "_query"
