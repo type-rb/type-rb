@@ -1,0 +1,46 @@
+# Short-lived binary trees allocated beside one retained tree.
+
+class Tree
+	@left: Tree?
+	@right: Tree?
+	@weight: Integer
+
+	def initialize(left: Tree?, right: Tree?, weight: Integer)
+		@left = left
+		@right = right
+		@weight = weight
+	end
+
+	def total(): Integer
+		mut result := @weight
+		left := @left
+		if left != nil
+			result += left.total()
+		end
+		right := @right
+		if right != nil
+			result += right.total()
+		end
+		return result
+	end
+end
+
+def grow(depth: Integer, weight: Integer): Tree
+	if depth == 0
+		return Tree.new(nil, nil, weight)
+	end
+	return Tree.new(grow(depth - 1, weight), grow(depth - 1, weight + 1), weight)
+end
+
+def main()
+	retained := grow(16, 1)
+	mut total := 0
+	mut round := 0
+	while round < 600
+		total = (total + grow(11, round % 7).total()) % 1000000007
+		round += 1
+	end
+	puts(total)
+	puts(retained.total())
+	return
+end

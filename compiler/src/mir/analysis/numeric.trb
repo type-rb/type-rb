@@ -111,6 +111,12 @@ def mir_numeric_mode(operator: Integer, left_small: Boolean, right_small: Boolea
 	if operator == mir_scalar_inline_multiply() && inline
 		return mir_numeric_guarded_multiply_mode()
 	end
+	# A dynamic product in a loop keeps the checked runtime entry for large or
+	# negative operands. Its own reserve leaves every other selection unchanged.
+	if (operator == binary_multiply() || operator == mir_scalar_inline_multiply()) && loop == 0 && budget[3] > 0
+		budget[3] -= 1
+		return mir_numeric_guarded_multiply_mode()
+	end
 	return mir_numeric_default_mode()
 end
 
@@ -331,9 +337,9 @@ def mir_numeric_plans(native_module: MirModule): Array<MirNumericPlan>
 	if count > 96
 		return plans
 	end
-	mut budget := [32, 3, 0]
+	mut budget := [32, 3, 0, 16]
 	if count <= 32
-		budget = [64, 6, 2]
+		budget = [64, 6, 2, 32]
 	end
 	mut ordered: Array<Integer> := []
 	mut index := 0
@@ -359,7 +365,7 @@ def mir_numeric_plans(native_module: MirModule): Array<MirNumericPlan>
 		nonnegative := mir_nonnegative_values(native_module, function, flow)
 		reflected := mir_loop_reflected_arithmetic(native_module, function, flow, nonnegative)
 		fallbacks := mir_array_guard_fallbacks(native_module, function, flow)
-		mut fallback_budget := [0, 0, 0]
+		mut fallback_budget := [0, 0, 0, 0]
 		mut operations: Array<MirNumericOperation> := []
 		mut aliases := MirFlowAliases.new(dense: [], sparse: {})
 		mut aliases_ready := false

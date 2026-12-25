@@ -34,13 +34,30 @@ forged control-flow assumption cannot turn into an unchecked pointer load.
 Numeric optional widening maps a present Integer to Float through ordinary CFG
 edges and leaves absence unchanged.
 
-The initial private ABI uses zero for absence and a managed one-slot box for a
-present value. A descriptor traces the payload when it is managed. Injection is
-an allocation safepoint; shared liveness and root plans retain both the payload
-and its owners. Records, Arrays, Hashes, calls, returns and defaults keep one
-word per optional value. This representation prioritizes correctness and a
-uniform ABI. Escape analysis, scalar replacement and specialized layouts are
-future MIR optimizations; this integration is not a performance qualification.
+The private ABI uses zero for absence. A present String, Bytes, Array, Hash,
+record, enum, class, interface, union or `Any` is already a pointer that is
+never zero, so it is stored as its own word: injection and extraction copy the
+pointer and the collector traces it like the nonnullable value. Newtypes and
+literal types follow their representation. Integer, Float and Boolean have a
+meaningful zero, and an elided function value can be represented by zero, so
+those payloads, and any storage kind not listed here, use a managed one-slot
+box with a traced descriptor when the payload is managed. `mir_nullable_direct`
+is the single rule; emission, descriptors, and test comparison and inspection
+all consult it.
+
+A direct optional has no identity separate from its payload. Deep test equality
+therefore handles absence and then applies the payload type's own rule: Arrays,
+Hashes and class instances keep their identity shortcut, while records and
+enums compare their fields even when both sides share one allocation. An
+optional record holding NaN is consequently unequal to itself, like the
+nonnullable record; Go output, where the optional is a separate pointer,
+reports that one self-comparison as equal.
+
+Shared liveness and root plans retain the payload and its owners in both forms.
+Injection keeps its conservative allocation effect in MIR, so analyses do not
+depend on the layout. Records, Arrays, Hashes, calls, returns and defaults keep
+one word per optional value. Escape analysis and scalar replacement of the
+remaining boxes are future MIR optimizations.
 
 ## Evidence and compatibility
 

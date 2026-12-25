@@ -564,6 +564,31 @@ def mir_nullable_element(native_module: MirModule, type_id: Integer): Integer
 	return mir_type_none()
 end
 
+# Zero is absence in every optional value. A present payload can use its own word
+# only when no value of that storage is zero. Numbers, Boolean, nested optionals
+# and callables, whose planned form can be an elided zero, keep the payload box.
+def mir_nullable_direct(native_module: MirModule, type_id: Integer): Boolean
+	element := mir_nullable_element(native_module, type_id)
+	if element == mir_type_none()
+		return false
+	end
+	storage := mir_representation_type(native_module, element)
+	if storage == mir_type_string() || storage == mir_type_integer_array() || storage == mir_type_float_array()
+		return true
+	end
+	if storage < mir_type_composite_start() || storage - mir_type_composite_start() >= native_module.types.size()
+		return false
+	end
+	kind := native_module.types[storage - mir_type_composite_start()].kind
+	if kind == mir_type_kind_array() || kind == mir_type_kind_hash() || kind == mir_type_kind_record() || kind == mir_type_kind_enum()
+		return true
+	end
+	if kind == mir_type_kind_class() || kind == mir_type_kind_interface() || kind == mir_type_kind_union() || kind == mir_type_kind_any()
+		return true
+	end
+	return kind == mir_type_kind_bytes()
+end
+
 def mir_enum_id(native_module: MirModule, type_id: Integer): Integer
 	if type_id >= mir_type_composite_start() && type_id - mir_type_composite_start() < native_module.types.size()
 		row := native_module.types[type_id - mir_type_composite_start()]

@@ -68,6 +68,13 @@ record RecoveryManagedLayout
 	managed: Boolean
 end
 
+# Definitions, their positions and their verified layouts by type identifier.
+record RecoveryManagedTypeTable
+	definitions: Hash<String, RecoveryManagedTypeDefinition>
+	positions: Hash<String, Integer>
+	layouts: Hash<String, RecoveryManagedLayout>
+end
+
 record RecoveryManagedSizeAlignment
 	size: Integer
 	alignment: Integer
@@ -94,34 +101,56 @@ def recovery_managed_value_types_equal(left: RecoveryManagedValueType, right: Re
 end
 
 def verify_recovery_managed_layouts(definitions: Array<RecoveryManagedTypeDefinition>): Result<Boolean, Diagnostic>
+	try recovery_managed_type_table(definitions)
+	return Result<Boolean, Diagnostic>::Ok(true)
+end
+
+def recovery_managed_type_table(
+		definitions: Array<RecoveryManagedTypeDefinition>,
+	): Result<RecoveryManagedTypeTable, Diagnostic>
 	if definitions.size() > MANAGED_RECOVERY_MAX_TYPE_DEFINITIONS
-		return Result<Boolean, Diagnostic>::Err(
+		return Result<RecoveryManagedTypeTable, Diagnostic>::Err(
 			boundary_diagnostic("TRBN0005", "/types", "type definition count exceeds the Managed recovery limit")
 		)
 	end
-	mut type_ids: Hash<String, Boolean> := {}
+	mut definitions_by_id: Hash<String, RecoveryManagedTypeDefinition> := {}
+	mut positions: Hash<String, Integer> := {}
 	mut index := 0
 	while index < definitions.size()
 		type_id := _recovery_managed_definition_id(definitions[index])
 		if type_id.empty?()
-			return Result<Boolean, Diagnostic>::Err(
+			return Result<RecoveryManagedTypeTable, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/types/" + index.to_s() + "/id", "type identifier must not be empty")
 			)
 		end
-		if type_ids.key?(type_id)
-			return Result<Boolean, Diagnostic>::Err(
+		if positions.key?(type_id)
+			return Result<RecoveryManagedTypeTable, Diagnostic>::Err(
 				boundary_diagnostic("TRBN0004", "/types/" + index.to_s() + "/id", "type identifier is duplicated")
 			)
 		end
-		type_ids[type_id] = true
+		definitions_by_id[type_id] = definitions[index]
+		positions[type_id] = index
 		index += 1
 	end
+	mut layouts: Hash<String, RecoveryManagedLayout> := {}
 	index = 0
 	while index < definitions.size()
-		try compute_recovery_managed_layout(definitions, _recovery_managed_definition_id(definitions[index]))
+		type_id := _recovery_managed_definition_id(definitions[index])
+		layouts[type_id] = try compute_recovery_managed_layout(definitions, type_id)
 		index += 1
 	end
-	return Result<Boolean, Diagnostic>::Ok(true)
+	return Result<RecoveryManagedTypeTable, Diagnostic>::Ok(
+		RecoveryManagedTypeTable.new(definitions: definitions_by_id, positions: positions, layouts: layouts)
+	)
+end
+
+def recovery_managed_layout(types: RecoveryManagedTypeTable, type_id: String): Result<RecoveryManagedLayout, Diagnostic>
+	if !types.layouts.key?(type_id)
+		return Result<RecoveryManagedLayout, Diagnostic>::Err(
+			boundary_diagnostic("TRBN0004", "/types/" + type_id, "aggregate type does not exist")
+		)
+	end
+	return Result<RecoveryManagedLayout, Diagnostic>::Ok(types.layouts.fetch(type_id))
 end
 
 def compute_recovery_managed_layout(
@@ -560,22 +589,22 @@ def _recovery_managed_definition(
 	return nil
 end
 
-def recovery_managed_type_definition(
-		definitions: Array<RecoveryManagedTypeDefinition>,
-		type_id: String,
-	): RecoveryManagedTypeDefinition?
-	return _recovery_managed_definition(definitions, type_id)
+def recovery_managed_type_definition(types: RecoveryManagedTypeTable, type_id: String): RecoveryManagedTypeDefinition?
+	if !types.definitions.key?(type_id)
+		return nil
+	end
+	return types.definitions.fetch(type_id)
 end
 
 def recovery_managed_value_is_managed(
-		definitions: Array<RecoveryManagedTypeDefinition>,
+		types: RecoveryManagedTypeTable,
 		value_type: RecoveryManagedValueType,
 	): Result<Boolean, Diagnostic>
 	case value_type
 	when RecoveryManagedValueType::Scalar(_scalar)
 		return Result<Boolean, Diagnostic>::Ok(false)
 	when RecoveryManagedValueType::Aggregate(type_id)
-		layout := try compute_recovery_managed_layout(definitions, type_id)
+		layout := try recovery_managed_layout(types, type_id)
 		return Result<Boolean, Diagnostic>::Ok(layout.managed)
 	end
 end

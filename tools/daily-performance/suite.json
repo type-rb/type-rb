@@ -162,6 +162,46 @@
       "expectedFile": "benchmarks/features/enum-result/expected.txt",
       "pureGoSource": "benchmarks/features/pure-go/enum-result/main.go",
       "frozenBaseline": false
+    },
+    {
+      "id": "linked-list",
+      "area": "Linked objects and nullable fields",
+      "family": "nullable",
+      "source": "benchmarks/features/linked-list/src/main.trb",
+      "args": [],
+      "expectedFile": "benchmarks/features/linked-list/expected.txt",
+      "pureGoSource": "benchmarks/features/pure-go/linked-list/main.go",
+      "frozenBaseline": false
+    },
+    {
+      "id": "object-trees",
+      "area": "Linked objects and nullable fields",
+      "family": "nullable",
+      "source": "benchmarks/features/object-trees/src/main.trb",
+      "args": [],
+      "expectedFile": "benchmarks/features/object-trees/expected.txt",
+      "pureGoSource": "benchmarks/features/pure-go/object-trees/main.go",
+      "frozenBaseline": false
+    },
+    {
+      "id": "splay-tree",
+      "area": "Linked objects and nullable fields",
+      "family": "nullable",
+      "source": "benchmarks/features/splay-tree/src/main.trb",
+      "args": [],
+      "expectedFile": "benchmarks/features/splay-tree/expected.txt",
+      "pureGoSource": "benchmarks/features/pure-go/splay-tree/main.go",
+      "frozenBaseline": false
+    },
+    {
+      "id": "matrix-product",
+      "area": "Arrays and checked indexes",
+      "family": "arrays",
+      "source": "benchmarks/features/matrix-product/src/main.trb",
+      "args": [],
+      "expectedFile": "benchmarks/features/matrix-product/expected.txt",
+      "pureGoSource": "benchmarks/features/pure-go/matrix-product/main.go",
+      "frozenBaseline": false
     }
   ],
   "pureGoRevision": "40296663ed350d5fe4a6ab5e367bab61cb77c219"

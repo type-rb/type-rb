@@ -55,14 +55,20 @@ released before the Array handle. A collection leaves objects in place, so the
 QBE ABI does not require forwarding updates. The next heap target is at least
 1 MiB and otherwise twice the post-sweep live heap plus 64 KiB.
 
-Managed object requests from 16 through 64 bytes use eight-byte size classes
-within 4 KiB storage pages. Each page has a 64-byte header and each cell has an
+Managed object requests from 16 through 256 bytes use eight-byte size classes
+within 16 KiB storage pages. Each page has a 64-byte header and each cell has an
 eight-byte owner prefix outside the visible object layout. Available pages and
 freed cells are linked per class and per page respectively; full pages leave
 the available list, and the final cell release immediately frees its page.
 Larger objects retain direct system allocation. Array backing stores and the
 exact-root buffer remain separate allocations. These raw storage operations
 cannot trigger collection or a managed callback.
+
+Managed allocation takes a freed cell directly when its page stays available,
+and the sweep returns a cell directly when its page stays partially live. Page
+creation, the transition from or to a full page, and the final cell release
+always use the storage functions, which alone change the available lists. The
+sweep publishes its byte totals once after visiting the heap.
 
 Released four-element Array backing buffers enter a bounded reuse cache. It
 retains at most 8192 ordinary libc allocations, or 256 KiB of payload plus

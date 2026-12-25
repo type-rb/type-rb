@@ -9,6 +9,11 @@ import unittest
 import qualify
 
 
+# The registration covers the suite its candidate contained. Later daily cases
+# are outside that closed budget, so the synthetic suite leaves them out.
+ADDED_AFTER_REGISTRATION = {"linked-list", "object-trees", "splay-tree", "matrix-product"}
+
+
 class QualificationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -18,8 +23,10 @@ class QualificationTests(unittest.TestCase):
         self.git("config", "user.name", "Qualification Test")
         self.git("config", "user.email", "test@example.invalid")
         suite_path = "tools/daily-performance/suite.json"
-        suite_bytes = (qualify.ROOT / suite_path).read_bytes()
-        self.suite = json.loads(suite_bytes)
+        self.suite = json.loads((qualify.ROOT / suite_path).read_bytes())
+        self.suite["cases"] = [case for case in self.suite["cases"]
+                               if case["id"] not in ADDED_AFTER_REGISTRATION]
+        suite_bytes = json.dumps(self.suite).encode()
         paths = {suite_path, "tools/daily-performance/prepare-compilers.sh",
                  "tools/daily-performance/measure.py", "tools/daily-performance/state.py",
                  "tools/build-reference.py", "tools/bootstrap-seed-download.sh", "tools/bootstrap-seed-manifest.sh"}
@@ -27,6 +34,7 @@ class QualificationTests(unittest.TestCase):
             paths.update(case[key] for key in ("source", "expectedFile", "pureGoSource") if key in case)
         for path in paths:
             self.put(path, (qualify.ROOT / path).read_bytes())
+        self.put(suite_path, suite_bytes)
         self.put("TYPE_RB_REVISION", b"a" * 40 + b"\n")
         self.put("compiler/src/compiler.trb", b"original synthetic compiler\n")
         comparison = self.commit()

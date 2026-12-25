@@ -133,9 +133,6 @@ def managed_mir_test_fixture(name: String, minimum_hooks: Integer)
 				end
 				forced += line + "\n"
 			end
-			if hooks < minimum_hooks
-				puts(name + ": collection hooks " + hooks.to_s() + ", diagnostic " + load_string(state.diagnostics.messages, 0))
-			end
 			puts(name + ": forced collection hooks " + hooks.to_s())
 			expect(hooks >= minimum_hooks).to_be_true()
 			case logical_run_qbe(qbe, forced)

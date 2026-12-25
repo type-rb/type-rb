@@ -17,6 +17,7 @@ measurements provide intermediate feedback.
 | Function values and lexical capture | Authored `fn` bodies, supported named function values, structural callback signatures, selected captured environments and indirect calls use verified MIR. Module-owned singleton code identities propagate through SSA block arguments and ordinary direct-call parameters, including forwarding cycles. The verifier independently rebuilds call plans before the backend can invoke the ordinary body with the unchanged captured environment. Mixed identities and unsupported producers remain indirect; allocation, effects and roots are unchanged. Mutable captures share cells; the REPL retains checked code, environments and nominal type identities across submissions. |
 | Namespaces and constants | Source-owned lexical declarations resolve before lowering. Exact global types, initializer functions, order, guarded reads and persistent managed roots live in MIR; the adapter consumes the verified catalog. Nullable global facts retain declaration identity across lexical scopes. See [decision 0067](decisions/0067-namespaces-and-constant-mir.md). |
 | Managed Strings and roots | String literals, concatenation, equality, size, indexing, Integer/String/Float conversions and String/Boolean output use typed operations. Integer output explicitly converts first. Managed parameters, rebinding, returns and control joins use the same value/block path. MIR derives live-before roots at allocating operations and ordinary calls; verification recomputes the complete plan. |
+| Nullable values | Injection, nil testing and checked extraction stay explicit MIR operations. Present managed payloads that are never zero share their own pointer; numbers, Boolean values and function values keep a one-slot box. One layout rule drives emission, descriptors and test comparison and inspection. See [decision 0042](decisions/0042-nullable-mir.md). |
 | Literal String splits | Verified per-function literal identities propagate through SSA block arguments, including seeded loops. Bounded constant splitting retains the canonical allocating operation and fresh mutable Array; only immutable fragment bytes are shared. Dynamic, conflicting, empty-delimiter and over-budget cases keep the runtime path. |
 | Dynamic String splitting | The runtime reuses fragment byte lengths as point counts when the source header proves every decoding unit has width one, including malformed bytes. Other sources use bounded decoding. The full-result path can derive the larger fragment’s point count when there is exactly one ASCII delimiter. If MIR proves that a fresh Array is observed only through its size and constant nonnegative reads, the runtime copies just the inclusive range between the smallest and largest index read. It scans all fields and preserves the full Array length and checked reads. If a field is immediately parsed as an Integer and the projected reads consume the current split in its defining block or its exclusive successor, the compiler can keep byte spans in a bounded stack workspace. The virtual Array carries the managed source, text reads publish live roots and materialize owned Strings, and numeric reads parse bounded bytes directly. |
 | String concatenation chains | Same-block, single-use concatenations separated only by literal materialization have verified ordered fragment and intermediate-elision plans. Root liveness retains every original fragment through the final allocation. The adapter copies each byte once without changing observable String values or crossing calls, allocation, mutation, I/O, failure or CFG edges. |
@@ -220,7 +221,9 @@ storage grows with emitted lines instead of imposing a source-token size guess.
 `compiler/src/mir/analysis/numeric.trb` derives natural-loop membership through dominance and selects
 expansion in function/block identity order. Modules with at most 32 bodies have
 64 loop operations, six outside operations and two leaf-call expansions; modules
-with at most 96 bodies have 32 loop and three outside operations. Larger modules
+with at most 96 bodies have 32 loop and three outside operations. Products of two
+dynamic operands in a loop have a separate reserve of 32 or 16 expansions: operands
+below 2^26 multiply directly, and all others call the checked helper. Larger modules
 use shared numeric helpers. This retains a bounded policy while removing the
 old backend's lexical-loop and deferred-function budget state. Every ordinary
 function definition is emitted; call expansion no longer decides definition
@@ -236,6 +239,17 @@ Inline leaf copies can use verified caller argument bounds. Their emitted litera
 operands do not silently become new caller proofs. Optimized-module verification
 recomputes the entire plan, including owners, sites, operations and modes, only
 after validating MIR structure, types and operands. Input MIR cannot supply plans.
+
+Direct calls to small field methods are replaced by the callee's instructions at
+the same position. A selected body is one block of at most four field, literal,
+comparison or direct optional operations with at least one field access; it cannot fail, allocate or call, and
+initializers keep their separately verified role. A wrapper whose own call was
+replaced can be selected in the same optimization. Within one block, a repeated
+Integer or Float sum, difference or product reuses the first completed result
+when both operands are the same value or equal literals. The first operation keeps
+its range failure, and later uses share one value, so repeated index expressions
+also share one bounds proof. The unused later definition stays as a zero literal,
+which keeps loop and Array analyses applicable.
 
 ## Remaining work
 

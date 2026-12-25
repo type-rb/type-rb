@@ -9,7 +9,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 20,
+          "line": 24,
           "name": "Equality / scalar NaN is unequal to itself",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -17,7 +17,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 20,
+          "line": 24,
           "name": "Equality / scalar NaN is unequal to itself",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -25,7 +25,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 24,
+          "line": 28,
           "name": "Equality / signed zero compares by value",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -33,7 +33,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 24,
+          "line": 28,
           "name": "Equality / signed zero compares by value",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -41,7 +41,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 27,
+          "line": 31,
           "name": "Equality / same array identity retains the reference shortcut",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -49,7 +49,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 27,
+          "line": 31,
           "name": "Equality / same array identity retains the reference shortcut",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -57,7 +57,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 32,
+          "line": 36,
           "name": "Equality / same hash identity retains the reference shortcut",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -65,7 +65,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 32,
+          "line": 36,
           "name": "Equality / same hash identity retains the reference shortcut",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -73,7 +73,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 37,
+          "line": 41,
           "name": "Equality / record storage identity does not bypass field equality",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -81,7 +81,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 37,
+          "line": 41,
           "name": "Equality / record storage identity does not bypass field equality",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -89,7 +89,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 41,
+          "line": 45,
           "name": "Equality / class identity and class fields have distinct roles",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -97,7 +97,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 41,
+          "line": 45,
           "name": "Equality / class identity and class fields have distinct roles",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -105,7 +105,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 47,
+          "line": 51,
           "name": "Equality / cycles compare without recurring forever",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -113,7 +113,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 47,
+          "line": 51,
           "name": "Equality / cycles compare without recurring forever",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -121,7 +121,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 57,
+          "line": 61,
           "name": "Equality / non-nil functions never compare deeply equal",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -129,7 +129,7 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 57,
+          "line": 61,
           "name": "Equality / non-nil functions never compare deeply equal",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -137,7 +137,23 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 63,
+          "line": 67,
+          "name": "Equality / nullable records compare present fields",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_started"
+        },
+        {
+          "column": 5,
+          "file": "<project>/src/sample_test.trb",
+          "line": 67,
+          "name": "Equality / nullable records compare present fields",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_passed"
+        },
+        {
+          "column": 5,
+          "file": "<project>/src/sample_test.trb",
+          "line": 74,
           "name": "Equality / nullable absence is different from an empty array",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -145,19 +161,19 @@
         {
           "column": 5,
           "file": "<project>/src/sample_test.trb",
-          "line": 63,
+          "line": 74,
           "name": "Equality / nullable absence is different from an empty array",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
         },
         {
           "failed": 0,
-          "total": 9,
+          "total": 10,
           "type": "test_summary"
         }
       ],
       "stderr": "",
-      "sourceSha256": "f8efeffd3c1b6d76bfc5f63014f59dfde5e10fe656d6f56df55f14f08583a677"
+      "sourceSha256": "cab99c95de178d5091112f63b0e91ada9ee4494aeafe47bcc22294279a830758"
     },
     "origins": {
       "code": 1,

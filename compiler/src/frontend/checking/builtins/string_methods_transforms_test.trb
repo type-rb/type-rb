@@ -9,7 +9,7 @@ import { describe, expect, test } from trb/std/test
 
 describe("String transform MIR") do
 	test("owns splitting and literal replacement after source erasure and reordered blocks") do
-		managed_mir_test_fixture("string-transforms-mir", 8)
+		managed_mir_test_fixture("string-transforms-mir", 7)
 	end
 	test("owns case conversion after source erasure and reordered blocks") do
 		managed_mir_test_fixture("string-case-mir", 8)

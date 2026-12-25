@@ -15,6 +15,10 @@ record Sample
     value: Float
 end
 
+def optional_sample(value: Sample): Sample?
+    return value
+end
+
 class Link
     @value: Float
     @next: Link?
@@ -70,6 +74,13 @@ describe("Equality") do
             return 1
         end
         expect(action).to_not_equal(action)
+    end
+    test("nullable records compare present fields") do
+        value := Sample.new(value: 0.0 / 0.0)
+        expect(optional_sample(value)).to_not_equal(optional_sample(value))
+        present: Sample? := Sample.new(value: 4.0)
+        expect(present).to_equal(Sample.new(value: 4.0))
+        expect(present).to_not_equal(nil)
     end
     test("nullable absence is different from an empty array") do
         absent: Array<Integer>? := nil
@@ -277,7 +288,7 @@ SUPPORT = {"portable": {str(path.relative_to(PORTABLE_ROOT)): path.read_text()
                         for path in sorted(PORTABLE_ROOT.rglob("*.trb"))
                         if path.name != "sample_test.trb"}}
 
-GROUPS = (("values", VALUES, 0, 9), ("origins", ORIGINS, 9, 10),
+GROUPS = (("values", VALUES, 0, 10), ("origins", ORIGINS, 9, 10),
           ("dynamic", DYNAMIC, 0, 5), ("scalars", SCALARS, 6, 8),
           ("traps", TRAPS, 2, 3), ("results", RESULTS, 2, 6),
           ("portable", PORTABLE, 36, 37), ("predicates", PREDICATES, 4, 11),
