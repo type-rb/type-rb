@@ -39,6 +39,9 @@ def process_orders(): DbResult<Integer>
 	picked := try mine.where(id: defaulted.id).pick(:phase)
 	puts(picked != nil && picked == FulfillmentPhase::PendingReview)
 	puts(try mine.where(status: Order.where(id: first.id).select(:status)).count())
+	either := statuses.size() > 0
+	puts(try mine.where(status: either ? statuses : [OrderStatus::Pending]).count())
+	puts(try mine.where(status: either ? Order.where(id: first.id).select(:status) : Order.select(:status)).count())
 	updated := try first.update(status: OrderStatus::Completed, priority: Priority::High)
 	puts(label(updated.status))
 	puts(high?(updated.priority))

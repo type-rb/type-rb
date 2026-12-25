@@ -41,9 +41,8 @@ def orm_boundary_value(mut state: CompilerState, mut locals: CheckedLocals, valu
 	return concurrent_value(state, mir_newtype_operation(state, locals, mir_op_newtype_project(), value, -1, type_name, origin), value.concurrent_borrowed)
 end
 
-# A subquery is an enum value.
-def orm_selection_type(state: CompilerState, type_name: String): Boolean
-	if string_starts_with(type_name, "Array<") || string_starts_with(type_name, "Range<") || find_enum_type(state, type_name) >= 0
+def orm_collection_type(type_name: String): Boolean
+	if string_starts_with(type_name, "Array<") || string_starts_with(type_name, "Range<")
 		return true
 	end
 	return false
@@ -64,8 +63,9 @@ def orm_branch_expected(state: CompilerState, value: CheckedValue, expected: Str
 	if type_name != value.type_name && assignable
 		return ""
 	end
-	# Arrays, Ranges and subqueries select another predicate for a scalar column.
-	if !assignable && orm_selection_type(state, type_name) && !orm_selection_type(state, expected)
+	# Arrays, Ranges and subqueries select another predicate. A subquery is an
+	# enum value, and an enum column expects another enum.
+	if !assignable && !orm_collection_type(expected) && (orm_collection_type(type_name) || find_enum_type(state, type_name) >= 0)
 		return ""
 	end
 	return expected

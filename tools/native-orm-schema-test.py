@@ -772,7 +772,7 @@ def check_model_enums(cli, root, mode, *, diagnostics=True):
             BEGIN INSERT INTO history VALUES (NEW.status, NEW.priority, NEW.phase); END;
         """)
     expect_output(binary, root, environment,
-                  "pending\n" + "true\n" * 4 + "1\n" * 4 + "pending\ncompleted\nfalse\ntrue\ntrue\n1\n"
+                  "pending\n" + "true\n" * 4 + "1\n" * 4 + "pending\ncompleted\nfalse\ntrue\ntrue\n1\n2\n1\n"
                   "completed\n" + "true\n" * 4 + "2\ntrue\n1\n105\n" + "true\n" * 3)
     completed = 'it\'s "done"'
     with sqlite3.connect(database) as db:
