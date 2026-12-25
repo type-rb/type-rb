@@ -1,7 +1,10 @@
-import { mir_function_control } from mir/model/control
-import { mir_op_scalar_binary, mir_op_scalar_literal, mir_op_value_copy } from mir/model/instructions
-import { MirFunction, MirInstruction, MirModule } from mir/model/module
-import { mir_rewrite_block, mir_rewrite_instruction } from mir/passes/rewrite
+import { mir_block } from mir/build/blocks
+import { mir_function_value_groups } from mir/analysis/flow
+import { mir_function_control, mir_terminator_trap } from mir/model/control
+import { mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
+import { MirFunction, MirInstruction, MirModule, MirValue } from mir/model/module
+import { mir_type_integer } from mir/model/type_ids
+import { mir_rewrite_block, mir_rewrite_function, mir_rewrite_instruction } from mir/passes/rewrite
 import { binary_add, binary_multiply, binary_subtract } from frontend/types/operators
 import { integer_string } from support/literals
 
@@ -60,6 +63,9 @@ def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, 
 	while index < function.block_start + function.block_count
 		block := native_module.blocks[index]
 		mut candidates: Array<Integer> := []
+		# Compare rewritten operands on both sides, so a chain needs one pass.
+		mut lefts: Array<Integer> := []
+		mut rights: Array<Integer> := []
 		mut literals: Array<Integer> := []
 		mut position := block.instruction_start
 		while position < block.instruction_start + block.instruction_count
@@ -81,7 +87,7 @@ def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, 
 				while previous >= 0 && remaining > 0 && !matched
 					earlier := native_module.instructions[candidates[previous]]
 					if earlier.payload == instruction.payload && earlier.failure == instruction.failure
-						if mir_block_value_operand(native_module, literals, earlier.first, first) && mir_block_value_operand(native_module, literals, earlier.second, second)
+						if mir_block_value_operand(native_module, literals, lefts[previous], first) && mir_block_value_operand(native_module, literals, rights[previous], second)
 							replacements[integer_string(instruction.result)] = earlier.result
 							replaced.push(instruction.result)
 							matched = true
@@ -92,6 +98,8 @@ def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, 
 				end
 				if !matched
 					candidates.push(position)
+					lefts.push(first)
+					rights.push(second)
 				end
 			end
 			position += 1
@@ -101,10 +109,67 @@ def mir_block_value_duplicates(native_module: MirModule, function: MirFunction, 
 	return replacements
 end
 
-# The later definition remains as a copy because definitions are unique MIR
-# facts. Every use moves to the first result, so array and range proofs see one
-# index identity.
+# Definitions are unique MIR facts, so the unused later definition remains as a
+# zero literal of its type. Unlike a copy, it adds no use of the first result and
+# stays an ordinary scalar operation for loop analyses.
+def mir_block_value_placeholder(mut native_module: MirModule, values: Array<MirValue>, mut texts: Array<Integer>, instruction: MirInstruction): MirInstruction
+	mut integer := false
+	values.each do |value|
+		if value.id == instruction.result
+			integer = value.type_id == mir_type_integer()
+		end
+	end
+	mut selected := 0
+	mut text := "0.0"
+	mut fact := 0
+	if integer
+		selected = 1
+		text = "0"
+		fact = 1
+	end
+	if texts[selected] < 0
+		texts[selected] = native_module.literal_texts.size()
+		native_module.literal_texts.push(text)
+	end
+	return MirInstruction.new(kind: mir_op_scalar_literal(), result: instruction.result, first: fact, second: -1, payload: texts[selected], failure: -1, source_id: instruction.source_id, line: instruction.line)
+end
+
+# Independent MIR can share physical block rows. Publish private rows instead of
+# editing the old span.
+def mir_reuse_function_values(mut native_module: MirModule, function_index: Integer, values: Array<MirValue>, mut texts: Array<Integer>, replacements: Hash<String, Integer>)
+	function := native_module.functions[function_index]
+	first_block := native_module.blocks.size()
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		start := native_module.instructions.size()
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[position]
+			if instruction.result >= 0 && replacements.key?(integer_string(instruction.result))
+				native_module.instructions.push(mir_block_value_placeholder(native_module, values, texts, instruction))
+			else
+				native_module.instructions.push(mir_rewrite_instruction(native_module, instruction, replacements, {}))
+			end
+			position += 1
+		end
+		if block.terminator == mir_terminator_trap()
+			# The common helper builds empty failure traps. Keep the parameters
+			# of a trap that ordinary edges also reach.
+			native_module.blocks.push(mir_block(block.id, block.source_id, block.line, block.parameter_start, block.parameter_count, start, block.instruction_count, block.terminator, -1, -1, -1, 0, 0, 0, 0, -1))
+		else
+			native_module.blocks.push(mir_rewrite_block(native_module, block, replacements, {}, start, block.instruction_count))
+		end
+		index += 1
+	end
+	native_module.functions[function_index] = mir_rewrite_function(function, first_block, function.block_count)
+end
+
+# Every use of a repeated result moves to the first one, so array and range
+# proofs see one index identity.
 def mir_reuse_block_values(mut native_module: MirModule)
+	mut groups: Array<Array<MirValue>> := []
+	mut texts := [-1, -1]
 	mut function_index := 0
 	while function_index < native_module.functions.size()
 		function := native_module.functions[function_index]
@@ -112,24 +177,10 @@ def mir_reuse_block_values(mut native_module: MirModule)
 			mut replaced: Array<Integer> := []
 			replacements := mir_block_value_duplicates(native_module, function, replaced)
 			if replaced.size() > 0
-				mut index := function.block_start
-				while index < function.block_start + function.block_count
-					block := native_module.blocks[index]
-					start := native_module.instructions.size()
-					mut position := block.instruction_start
-					while position < block.instruction_start + block.instruction_count
-						instruction := native_module.instructions[position]
-						key := integer_string(instruction.result)
-						if instruction.result >= 0 && replacements.key?(key)
-							native_module.instructions.push(MirInstruction.new(kind: mir_op_value_copy(), result: instruction.result, first: replacements[key], second: -1, payload: 0, failure: -1, source_id: instruction.source_id, line: instruction.line))
-						else
-							native_module.instructions.push(mir_rewrite_instruction(native_module, instruction, replacements, {}))
-						end
-						position += 1
-					end
-					native_module.blocks[index] = mir_rewrite_block(native_module, block, replacements, {}, start, block.instruction_count)
-					index += 1
+				if groups.size() == 0
+					groups = mir_function_value_groups(native_module)
 				end
+				mir_reuse_function_values(native_module, function_index, groups[function_index], texts, replacements)
 			end
 		end
 		function_index += 1

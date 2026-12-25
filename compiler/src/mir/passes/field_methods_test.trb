@@ -56,6 +56,18 @@ describe("MIR field methods") do
 		field_method_run(output, "5\n6\ntrue\n")
 	end
 
+	test("replaces a wrapper in the same optimization") do
+		mut state := array_loop_mir_check("class Cell\n@value: Integer\ndef initialize(value: Integer)\n@value = value\nend\ndef value(): Integer\nreturn @value\nend\nend\ndef outer(cell: Cell): Integer\nreturn read(cell)\nend\ndef read(cell: Cell): Integer\nreturn cell.value()\nend\ndef main()\nputs(outer(Cell.new(7)))\nend\n")
+		output := control_test_output(emit_qbe(state))
+		# Only main and the initializer call remain.
+		expect(output.split("call $trbnf").size()).to_equal(3)
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(control_test_output(emit_qbe(state))).to_equal(output)
+		field_method_run(output, "7\n")
+	end
+
 	test("rejects a replacement whose operand type is changed") do
 		mut state := array_loop_mir_check("class Pair\n@first: String\n@second: Integer\ndef initialize(first: String, second: Integer)\n@first = first\n@second = second\nend\ndef first(): String\nreturn @first\nend\nend\ndef main()\npair := Pair.new(\"a\", 1)\nputs(pair.first())\nend\n")
 		expect(check_and_optimize(state)).to_equal("")

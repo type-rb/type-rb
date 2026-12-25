@@ -49,4 +49,23 @@ describe("MIR repeated block values") do
 			end
 		end
 	end
+
+	test("reuses a chain in one optimization and keeps loop proofs") do
+		mut state := array_loop_mir_check("def chain(first: Integer, second: Integer, third: Integer): Integer\nleft := first + second\nright := first + second\nlower := right - third\nupper := left - third\nreturn lower * upper\nend\ndef pairs(values: Array<Integer>): Integer\nmut index := 0\nmut total := 0\nwhile index + 1 < values.size()\ntotal += values[index + 1] * values[index + 1]\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(chain(5, 6, 4))\nputs(pairs([1, 2, 3]))\nend\n")
+		output := control_test_output(emit_qbe(state))
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(control_test_output(emit_qbe(state))).to_equal(output)
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, output)
+			when Result::Ok(actual)
+				expect(actual).to_equal("49\n13\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
 end
