@@ -55,7 +55,10 @@ def native_job_error(mut state: CompilerState, origin: Integer, message: String)
 end
 
 def native_job_scalar(type_name: String): Boolean
-	return type_name == "Boolean" || type_name == "Integer" || type_name == "Float" || type_name == "String"
+	if type_name == "Boolean" || type_name == "Integer" || type_name == "Float" || type_name == "String"
+		return true
+	end
+	return false
 end
 
 # Job wrappers are generated before declarations receive their representation.

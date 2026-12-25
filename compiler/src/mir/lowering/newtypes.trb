@@ -46,15 +46,24 @@ def mir_newtype_exposes(native_module: MirModule, source: Integer, result: Integ
 	optional := mir_nullable_element(native_module, current)
 	if optional > 0
 		target := mir_nullable_element(native_module, result)
-		return target > 0 && mir_newtype_exposes(native_module, optional, target)
+		if target > 0
+			return mir_newtype_exposes(native_module, optional, target)
+		end
+		return false
 	end
 	element := mir_element_type(native_module, current)
 	target := mir_element_type(native_module, result)
-	return element > 0 && target > 0 && mir_newtype_exposes(native_module, element, target)
+	if element > 0 && target > 0
+		return mir_newtype_exposes(native_module, element, target)
+	end
+	return false
 end
 
 def mir_newtype_instruction_error(flow: MirFlow, native_module: MirModule, block: MirBlock, index: Integer, instruction: MirInstruction): String
-	nested := instruction.kind == mir_op_newtype_project() && instruction.payload == -1
+	mut nested := false
+	if instruction.kind == mir_op_newtype_project() && instruction.payload == -1
+		nested = true
+	end
 	if (instruction.payload < 0 && !nested) || instruction.payload >= native_module.newtypes.size() || instruction.second != -1 || instruction.failure != -1
 		return "MIR newtype instruction shape differs"
 	end
