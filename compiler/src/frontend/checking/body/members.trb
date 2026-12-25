@@ -1,7 +1,7 @@
 import { math_adapter } from mir/model/math_contract
 import { mir_adapter_none } from mir/model/call_kinds
 import { mir_checked_call } from mir/lowering/calls
-import { check_orm_query, orm_association_control, orm_literal_column_method } from frontend/checking/body/orm_queries
+import { check_orm_either, check_orm_query, orm_association_control, orm_literal_column_method } from frontend/checking/body/orm_queries
 import { concurrent_mutation, concurrent_value } from frontend/checking/body/concurrency
 import { check_orm_transaction } from frontend/checking/body/orm_transactions
 import { check_file_acquisition } from frontend/checking/body/file_acquisition
@@ -513,6 +513,17 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 		return type_diagnostic(state, line, "unknown class field or missing method call")
 	end
 	class_member := receiver.category == checked_category_object()
+	if (member == "or" || member == "update_all") && method_arguments.size() == 0 && object_method_function(state, receiver.type_name, "$orm_query", class_member, [], origin) >= 0
+		if member == "update_all"
+			mut following := [position[0] + 1]
+			skip_newlines(state, following)
+			if token_is(state, following[0], ")")
+				return type_diagnostic(state, line, "update_all expects at least one named column")
+			end
+		elsif object_method_function(state, receiver.type_name, "or", class_member, [], origin) >= 0
+			return check_orm_either(state, position, locals, receiver)
+		end
+	end
 	if (member == "where" || member == "order" || member == "preload" || member == "find_by" || member == "exists?" || member == "ids" || orm_literal_column_method(member)) && method_arguments.size() == 0
 		root := object_method_function(state, receiver.type_name, "$orm_query", class_member, [], origin)
 		if root >= 0

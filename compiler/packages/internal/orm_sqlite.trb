@@ -26,3 +26,8 @@ end
 def _driver_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
 	return SQLite.query_rows(source, statement, parameters, width, scope)
 end
+
+# The statement returns no rows. Its single result is the number of direct changes.
+def _driver_change(source: String, statement: String, parameters: Array<SQLite::Parameter>, scope: Integer): Result<Integer, SQLite::Error>
+	return SQLite.change(source, statement, parameters, 0, scope)
+end

@@ -164,6 +164,7 @@ def count_rows(database: String, environment: String, statement: String, scope: 
 end
 
 # Each chain owns a new query description. Shared parameter arrays are read-only.
+# An empty predicate selects every row; it never stands for an empty selection.
 module OrmSql
 	record Selection
 		scope: Integer
@@ -172,6 +173,7 @@ module OrmSql
 		ordering: String
 		row_limit: Integer?
 		row_offset: Integer?
+		distinct: Boolean
 	end
 	enum Subquery<T>
 		Projected(query: Selection, projection: String)
@@ -179,19 +181,88 @@ module OrmSql
 end
 
 def selection(scope: Integer): OrmSql::Selection
-	return OrmSql::Selection.new(scope: scope, predicate: "", values: [], ordering: "", row_limit: nil, row_offset: nil)
+	return _conditions(scope, "", [])
+end
+
+def _conditions(scope: Integer, predicate: String, values: Array<SQLite::Parameter>): OrmSql::Selection
+	return OrmSql::Selection.new(scope: scope, predicate: predicate, values: values, ordering: "", row_limit: nil, row_offset: nil, distinct: false)
 end
 
 def _filter_clause(query: OrmSql::Selection, clause: String, parameters: Array<SQLite::Parameter>): OrmSql::Selection
-	predicate := query.predicate + (query.predicate.empty?() ? " WHERE " : " AND ") + clause
+	predicate := query.predicate.empty?() ? clause : query.predicate + " AND " + clause
 	mut values := query.values.dup()
 	parameters.each { |value| values.push(value) }
-	return OrmSql::Selection.new(scope: query.scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset)
+	return OrmSql::Selection.new(scope: query.scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
 end
 
 # A missing foreign key stays unsatisfiable when the caller replaces a limit.
 def empty_selection(scope: Integer): OrmSql::Selection
 	return _filter_clause(selection(scope), "1 = 0", [])
+end
+
+# Everything except row conditions changes which rows a combined or bulk
+# statement would touch, so neither may discard it silently.
+def _modified(query: OrmSql::Selection, preloaded: Boolean): Boolean
+	return preloaded || query.distinct || !query.ordering.empty?() || query.row_limit != nil || query.row_offset != nil
+end
+
+def either(left: OrmSql::Selection, right: OrmSql::Selection, preloaded: Boolean): OrmSql::Selection
+	mut failure := ""
+	if left.predicate.empty?() || right.predicate.empty?()
+		failure = "ORM or requires conditions on both queries"
+	elsif _modified(left, preloaded) || _modified(right, false)
+		failure = "ORM or requires unmodified predicate queries; apply distinct, joins, order, limit, offset, lock, and preload after or"
+	elsif left.scope != right.scope
+		failure = "ORM or requires queries from the same transaction scope"
+	end
+	if failure != ""
+		return Runtime.fail<OrmSql::Selection>(failure)
+	end
+	mut values := left.values.dup()
+	right.values.each { |value| values.push(value) }
+	return _conditions(left.scope, "((" + left.predicate + ") OR (" + right.predicate + "))", values)
+end
+
+def distinct_rows(query: OrmSql::Selection): OrmSql::Selection
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: true)
+end
+
+# Update or delete the selected rows with one statement. The result excludes
+# rows that triggers or foreign key actions change.
+def change_rows(database: String, environment: String, query: OrmSql::Selection, preloaded: Boolean, table: String, updating: Boolean, columns: Array<String>, assigned: Array<SQLite::Parameter>): Result<Integer, DbError>
+	operation := updating ? "database bulk update" : "database bulk delete"
+	mut invalid := ""
+	if updating && columns.empty?()
+		invalid = " requires at least one value"
+	elsif _modified(query, preloaded)
+		invalid = " does not accept distinct, joins, order, limit, offset, lock, or preload"
+	end
+	if invalid != ""
+		return Result<Integer, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: operation + invalid))
+	end
+	source := try _orm_database(database, environment, query.scope)
+	mut statement := "DELETE FROM " + table
+	if updating
+		mut assignments: Array<String> := []
+		columns.each { |column| assignments.push(column + " = ?") }
+		statement = "UPDATE " + table + " SET " + assignments.join(", ")
+	end
+	if !query.predicate.empty?()
+		statement += " WHERE " + query.predicate
+	end
+	mut parameters := assigned.dup()
+	query.values.each { |value| parameters.push(value) }
+	case _driver_change(source, statement, parameters, query.scope)
+	when Result::Ok(count)
+		return Result<Integer, DbError>::Ok(count)
+	when Result::Err(error)
+		if error.code == -1
+			return Result<Integer, DbError>::Err(_closed_transaction())
+		elsif error.code == 14
+			return Result<Integer, DbError>::Err(DbError.new(kind: DbErrorKind::Connection, message: "database connection failed"))
+		end
+	end
+	return Result<Integer, DbError>::Err(DbError.new(kind: DbErrorKind::Constraint, message: operation + " failed"))
 end
 
 def filter(query: OrmSql::Selection, column: String, operator: String, value: SQLite::Parameter): OrmSql::Selection
@@ -229,7 +300,7 @@ def preload_target(query: OrmSql::Selection, scope: Integer): Result<OrmSql::Sel
 	if message != ""
 		return Result<OrmSql::Selection, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: message))
 	end
-	return Result<OrmSql::Selection, DbError>::Ok(OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: nil, row_offset: nil))
+	return Result<OrmSql::Selection, DbError>::Ok(OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: nil, row_offset: nil, distinct: query.distinct))
 end
 
 def filter_subquery(query: OrmSql::Selection, column: String, operator: String, inner: OrmSql::Selection, projection: String): OrmSql::Selection
@@ -242,25 +313,32 @@ end
 
 def ordered(query: OrmSql::Selection, column: String, direction: String): OrmSql::Selection
 	ordering := query.ordering + (query.ordering.empty?() ? " ORDER BY " : ", ") + column + (direction == "asc" ? " ASC" : " DESC")
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: ordering, row_limit: query.row_limit, row_offset: query.row_offset)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
 end
 
 def limited(query: OrmSql::Selection, count: Integer): OrmSql::Selection
 	if count < 0
 		return Runtime.fail<OrmSql::Selection>("ORM limit must be non-negative")
 	end
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: count, row_offset: query.row_offset)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: count, row_offset: query.row_offset, distinct: query.distinct)
 end
 
 def skipped(query: OrmSql::Selection, count: Integer): OrmSql::Selection
 	if count < 0
 		return Runtime.fail<OrmSql::Selection>("ORM offset must be non-negative")
 	end
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: count)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: count, distinct: query.distinct)
 end
 
 def read_statement(query: OrmSql::Selection, project: String, first: Boolean): String
-	mut sql := project + query.predicate + query.ordering
+	mut sql := project
+	if query.distinct
+		sql = "SELECT DISTINCT" + project.slice(6...project.size())
+	end
+	if !query.predicate.empty?()
+		sql += " WHERE " + query.predicate
+	end
+	sql += query.ordering
 	mut cap := query.row_limit
 	if first && (cap == nil || cap > 1)
 		cap = 1
@@ -279,6 +357,21 @@ end
 
 def read_rows(database: String, environment: String, query: OrmSql::Selection, projection: String, width: Integer, first: Boolean, failure: String = "database query failed"): Result<Array<Array<SQLite::Parameter>>, DbError>
 	return _read_page_rows(database, environment, query, read_statement(query, projection, first), width, failure)
+end
+
+# Distinct pages compare complete model rows, which a constant marker would merge.
+def page_exists(database: String, environment: String, query: OrmSql::Selection, marker: String, projection: String): Result<Boolean, DbError>
+	mut statement := read_statement(query, marker, true)
+	if query.distinct
+		statement = "SELECT 1 FROM (" + read_statement(query, projection, true) + ") AS trb_page"
+	end
+	rows := try _read_page_rows(database, environment, query, statement, 1, "database existence query failed")
+	return Result<Boolean, DbError>::Ok(rows.size() > 0)
+end
+
+def page_count(database: String, environment: String, query: OrmSql::Selection, marker: String, projection: String): Result<Integer, DbError>
+	page := read_statement(query, query.distinct ? projection : marker, false)
+	return count_rows(database, environment, "SELECT count(*) FROM (" + page + ") AS trb_page", query.scope, query.values)
 end
 
 def aggregate_value(database: String, environment: String, query: OrmSql::Selection, projection: String, expression: String): Result<SQLite::Parameter, DbError>

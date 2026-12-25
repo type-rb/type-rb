@@ -328,6 +328,9 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		if name == "::filter_in" || name == "::preload_target" || name == "::filter_range" || name == "::filter_subquery" || name == "::aggregate_value" || name == "::average_value"
 			return true
 		end
+		if name == "::either" || name == "::distinct_rows" || name == "::change_rows" || name == "::page_exists" || name == "::page_count"
+			return true
+		end
 		if name == "::selection" || name == "::empty_selection" || name == "::filter" || name == "::ordered" || name == "::limited" || name == "::skipped" || name == "::read_statement" || name == "::read_rows"
 			return true
 		end
@@ -346,7 +349,7 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		return false
 	end
 	if kind == standard_source_sqlite()
-		if name == "::append_parameters" || name == "::decode_rows"
+		if name == "::append_parameters" || name == "::decode_rows" || name == "::change" || name == "::change_count"
 			return true
 		end
 		if name == "::execute_writes" || name == "::query_one" || name == "::query_rows" || name == "::transaction" || name == "::worker_control" || name == "::worker_log"

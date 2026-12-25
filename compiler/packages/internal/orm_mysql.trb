@@ -20,7 +20,7 @@ def _mysql_identifiers(statement: String): String
 	return statement.replace_all("\"", "`")
 end
 
-# Operations are read, insert, update and delete. A negative key index requests
+# Operations are read, insert, update, delete and bulk change. A negative key index requests
 # the generated insert id from the same session that executed the statement.
 def mysql_query(
 		source: String,
@@ -72,4 +72,10 @@ end
 
 def _driver_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
 	return _mysql_rows(source, statement, parameters, width, scope, 0, "", -1)
+end
+
+# The statement returns no rows. Its single result is the number of direct changes.
+def _driver_change(source: String, statement: String, parameters: Array<SQLite::Parameter>, scope: Integer): Result<Integer, SQLite::Error>
+	rows := try _mysql_rows(source, statement, parameters, 1, scope, 4, "", -1)
+	return SQLite.change_count(rows)
 end

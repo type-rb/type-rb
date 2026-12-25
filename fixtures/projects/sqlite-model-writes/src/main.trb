@@ -1,0 +1,177 @@
+import { Item } from models/item
+import { Log } from models/log
+import { Mark } from models/mark
+import { Database, DbError, DbErrorKind, DbResult } from trb/orm
+import trb/std/process
+
+def join(values: Array<Integer>): String
+	return values.map { |value| value.to_s() }.join(",")
+end
+
+def text(name: String, result: DbResult<String>)
+	value := result catch |error|
+		"error: " + error.message
+	end
+	puts(name + " = " + value)
+end
+
+def count(name: String, result: DbResult<Integer>)
+	value := result catch |error|
+		kind := error.kind == DbErrorKind::InvalidData ? "invalid: " : (error.kind == DbErrorKind::Constraint ? "constraint: " : "other: ")
+		puts(name + " = " + kind + error.message)
+		return
+	end
+	puts(name + " = " + value.to_s())
+end
+
+def rows(): DbResult<String>
+	items := try Item.order(id: :asc).all()
+	mut shown: Array<String> := []
+	items.each do |item|
+		note := item.note
+		shown.push(item.name + item.score.to_s() + (note == nil ? "-" : note) + (item.active ? "t" : "f") + item.doubled.to_s())
+	end
+	return DbResult<String>::Ok(shown.join(" "))
+end
+
+# Conditions stay grouped, and their values keep the order of the placeholders.
+def grouping(): DbResult<String>
+	either := Item.where(score: 1).or(Item.where(score: 3))
+	active := try either.where(active: true).order(id: :asc).ids()
+	inner := Item.where(score: 2, note: nil).or(Item.where("name", "LIKE", "d%"))
+	nested := try Item.where(name: "a").or(inner).where("id", "<", 5).order(id: :desc).ids()
+	inside := try Item.where(id: Mark.where(label: "x").or(Mark.where(size: 9)).select(:item_id)).order(id: :asc).ids()
+	page := try either.order(id: :desc).limit(1).ids()
+	absent: Array<Integer> := []
+	none := try Item.where(id: absent).or(Item.where(score: absent)).count()
+	return DbResult<String>::Ok([join(active), join(nested), join(inside), join(page), none.to_s()].join("|"))
+end
+
+def distinct_rows(): DbResult<String>
+	scores := try Item.distinct().order(score: :asc).pluck(:score)
+	page := try Item.distinct().order(score: :asc).limit(2).offset(1).pluck(:score)
+	sum := try Item.distinct().sum(:score)
+	average := try Item.distinct().average(:score)
+	complete := try Log.distinct().count()
+	some := try Log.where(kind: "a").distinct().count()
+	models := try Log.distinct().order(size: :asc).all()
+	first := try Item.distinct().limit(0).first()
+	found := try Log.distinct().offset(1).exists?()
+	missing := try Log.distinct().offset(2).exists?()
+	return DbResult<String>::Ok([join(scores), join(page), sum.to_s(), (average == nil ? "-" : average.to_s()), complete.to_s(), some.to_s(), models.size().to_s(), first == nil ? "empty" : first.name, (found ? "t" : "f") + (missing ? "t" : "f")].join("|"))
+end
+
+def associated(): DbResult<Integer>
+	item := try Item.where(name: "c").first()
+	if item == nil
+		return DbResult<Integer>::Ok(-1)
+	end
+	return item.marks_query().update_all(size: 6)
+end
+
+def rejected()
+	count("order", Item.order(id: :asc).delete_all())
+	count("limit", Item.where(score: 1).limit(1).delete_all())
+	count("offset", Item.offset(1).update_all(score: 0))
+	count("distinct", Item.distinct().update_all(score: 0))
+	count("preload", Item.preload(:marks).delete_all())
+end
+
+def writes()
+	count("none", Item.where(name: "missing").update_all(score: 9))
+	count("one", Item.where(name: "a").update_all(note: "it's", score: 7))
+	count("null", Item.where(score: 7).update_all(note: nil))
+	count("many", Item.where(score: 1).or(Item.where(score: 2)).update_all(active: false))
+	text("rows", rows())
+	count("unique", Item.where(score: 3).update_all(name: "a"))
+	count("composite", Mark.where(item_id: 1).update_all(size: 5))
+	count("associated", associated())
+	count("owner", Item.where(id: 1).delete_all())
+	absent: Array<Integer> := []
+	count("no values", Mark.where(item_id: absent).delete_all())
+	count("marks", Mark.where(label: "x").or(Mark.where(size: 9)).delete_all())
+	count("several", Item.where(id: [4, 5]).delete_all())
+	text("rows", rows())
+end
+
+def scoped(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		first := try Item.using(tx).update_all(score: 4)
+		nested := tx.transaction() do |inner|
+			removed := try Log.using(inner).delete_all()
+			puts("removed = " + removed.to_s() + " left " + (try Log.using(inner).count()).to_s())
+			failed := try Item.using(inner).update_all(name: "same")
+			removed + failed
+		end catch |error|
+			puts("rolled back = " + error.message)
+			-1
+		end
+		puts("nested = " + nested.to_s())
+		kept := try Log.using(tx).where(kind: "a").delete_all()
+		first + kept
+	end
+end
+
+def aborted(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		removed := try Log.using(tx).delete_all()
+		puts("aborting = " + removed.to_s())
+		try DbResult<Integer>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "stop"))
+	end
+end
+
+# A trigger ends the whole transaction. Its scopes must not write afterwards.
+def ended(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		nested := tx.transaction() do |inner|
+			changed := Item.using(inner).update_all(score: 99) catch |error|
+				puts("stopped = " + error.message)
+				0
+			end
+			_inside := Log.using(inner).delete_all() catch |error|
+				puts("inside = " + error.message)
+				0
+			end
+			changed
+		end catch |_error|
+			0
+		end
+		_outside := Log.using(tx).delete_all() catch |error|
+			puts("outside = " + error.message)
+			0
+		end
+		nested
+	end
+end
+
+def combine_scopes(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		try Item.where(score: 1).or(Item.using(tx).where(score: 2)).count()
+	end
+end
+
+def main()
+	requested := Process.environment("ORM_TEST_OPERATION")
+	operation := requested == nil ? "" : requested
+	if operation == "empty"
+		count("unreachable", Item.where(score: 1).or(Item.distinct()).count())
+	elsif operation == "modified"
+		count("unreachable", Item.where(score: 1).or(Item.where(score: 2).limit(1)).count())
+	elsif operation == "preloaded"
+		count("unreachable", Item.where(score: 1).preload(:marks).or(Item.where(score: 2)).count())
+	elsif operation == "scope"
+		count("unreachable", combine_scopes())
+	else
+		text("grouping", grouping())
+		text("distinct", distinct_rows())
+		rejected()
+		text("unchanged", rows())
+		writes()
+		count("scoped", scoped())
+		count("aborted", aborted())
+		count("ended", ended())
+		text("rows", rows())
+		count("logs", Log.count())
+		count("all", Log.delete_all())
+	end
+end

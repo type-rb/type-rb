@@ -4,6 +4,11 @@ import { web_dispatch_quote } from project/web_dispatch_source
 import { web_route_join } from project/web_route_paths
 import { integer_string } from support/literals
 
+record OrmQueryMethod
+	name: String
+	source: String
+end
+
 record OrmWriteArguments
 	valid: Boolean
 	named: String
@@ -44,7 +49,8 @@ end
 
 # A private omitted value keeps an explicitly supplied SQL NULL distinct from
 # an omitted column, for which SQLite evaluates the column's declared default.
-def orm_write_arguments(table: OrmTable, updating: Boolean): OrmWriteArguments
+# Bulk updates also leave generated columns to the database.
+def orm_write_arguments(table: OrmTable, updating: Boolean, bulk: Boolean): OrmWriteArguments
 	mut required: Array<String> := []
 	mut optional: Array<String> := []
 	mut parameters: Array<String> := []
@@ -53,7 +59,7 @@ def orm_write_arguments(table: OrmTable, updating: Boolean): OrmWriteArguments
 	mut index := 0
 	while index < table.columns.size()
 		col := table.columns[index]
-		if updating && col.primary_key
+		if (updating && col.primary_key) || (bulk && col.generated)
 			index += 1
 			next
 		end
@@ -90,16 +96,7 @@ def orm_write_arguments(table: OrmTable, updating: Boolean): OrmWriteArguments
 	return OrmWriteArguments.new(valid: true, named: named, parameters: web_route_join(parameters, ", "), forwarding: web_route_join(arguments, ", "), setup: setup)
 end
 
-def orm_write_source(table: OrmTable, connection: String, projection: String, key: String, change_type: String, scope_field: String): OrmWriteSource
-	if key == ""
-		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped_create: "")
-	end
-	insert := orm_write_arguments(table, false)
-	change := orm_write_arguments(table, true)
-	if !insert.valid || !change.valid
-		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped_create: "")
-	end
-	result := "Result<OrmModelType, DbError>"
+def orm_optional_types(table: OrmTable): String
 	mut declarations := "record OrmMissing\nend\n"
 	mut aliases: Hash<String, Integer> := {}
 	table.columns.each do |column|
@@ -108,6 +105,51 @@ def orm_write_source(table: OrmTable, connection: String, projection: String, ke
 			declarations += "alias OrmOptional" + column.type_name + " = " + column.type_name + " | OrmMissing\n"
 		end
 	end
+	return declarations
+end
+
+record OrmBulkSource
+	declarations: String
+	# Methods take the private selection and its preload state from their receiver.
+	update_signature: String
+	update_call: String
+	delete_call: String
+end
+
+# Bulk writes need no primary key. They select rows only by their conditions.
+def orm_bulk_source(table: OrmTable, connection: String): OrmBulkSource
+	result := "Result<Integer, DbError>"
+	arguments := orm_write_arguments(table, true, true)
+	table_argument := web_dispatch_quote("\"" + table.name + "\"")
+	mut declarations := "def orm_delete_rows(query: OrmSql::Selection, preloaded: Boolean): " + result + "\nreturn OrmSql.change_rows(" + connection + ", query, preloaded, " + table_argument + ", false, [], [])\nend\n"
+	mut signature := ""
+	if arguments.valid && arguments.named != ""
+		signature = "update_all(" + arguments.named + "): " + result
+		declarations += "def orm_update_rows(selected: OrmSql::Selection, preloaded: Boolean, " + arguments.parameters + "): " + result + "\n" + arguments.setup
+		declarations += "return OrmSql.change_rows(" + connection + ", selected, preloaded, " + table_argument + ", true, columns, values)\nend\n"
+	end
+	return OrmBulkSource.new(declarations: declarations, update_signature: signature, update_call: arguments.forwarding, delete_call: "delete_all(): " + result)
+end
+
+def orm_bulk_methods(bulk: OrmBulkSource, prefix: String, selected: String, preloaded: String): Array<OrmQueryMethod>
+	mut methods := [OrmQueryMethod.new(name: "delete_all", source: "def " + prefix + bulk.delete_call + "\nreturn orm_delete_rows(" + selected + ", " + preloaded + ")\nend\n")]
+	if bulk.update_signature != ""
+		methods.push(OrmQueryMethod.new(name: "update_all", source: "def " + prefix + bulk.update_signature + "\nreturn orm_update_rows(" + selected + ", " + preloaded + ", " + bulk.update_call + ")\nend\n"))
+	end
+	return methods
+end
+
+def orm_write_source(table: OrmTable, connection: String, projection: String, key: String, change_type: String, scope_field: String): OrmWriteSource
+	if key == ""
+		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped_create: "")
+	end
+	insert := orm_write_arguments(table, false, false)
+	change := orm_write_arguments(table, true, false)
+	if !insert.valid || !change.valid
+		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped_create: "")
+	end
+	result := "Result<OrmModelType, DbError>"
+	mut declarations := ""
 	table_argument := web_dispatch_quote("\"" + table.name + "\"")
 	returning := web_dispatch_quote(projection) + ", " + integer_string(table.columns.size())
 	declarations += "def orm_insert(scope: Integer, " + insert.parameters + "): " + result + "\n" + insert.setup

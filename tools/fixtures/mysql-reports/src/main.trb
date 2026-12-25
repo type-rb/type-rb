@@ -1,6 +1,19 @@
 import models/report
 import { Database, DbErrorKind, DbResult } from trb/orm
 
+# Update, read and remove several rows without loading them.
+def change_groups(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		reports := Report.using(tx)
+		_first := try reports.create(title: "first")
+		_second := try reports.create(title: "second")
+		puts(try reports.where(title: "first").or(reports.where(title: "second")).update_all(title: "同じ"))
+		puts(try reports.where(title: "同じ").update_all(title: "同じ"))
+		puts((try reports.where(title: "同じ").distinct().pluck(:title)).size())
+		try reports.where(title: "同じ").delete_all()
+	end
+end
+
 def change_reports(): DbResult<Integer>
 	first := try Report.find(1)
 	if first != nil
@@ -48,6 +61,7 @@ def change_reports(): DbResult<Integer>
 		try Report.where(title: "rolled back").count()
 	end
 	puts(observed)
+	puts(try change_groups())
 	return Report.count()
 end
 

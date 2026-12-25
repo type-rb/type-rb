@@ -1,12 +1,7 @@
-import { orm_sql_parameter, orm_time_column } from frontend/providers/orm_writes
+import { OrmQueryMethod, orm_sql_parameter, orm_time_column } from frontend/providers/orm_writes
 import { OrmColumn, OrmTable } from project/orm_schema
 import { web_dispatch_quote } from project/web_dispatch_source
 import { integer_string } from support/literals
-
-record OrmQueryMethod
-	name: String
-	source: String
-end
 
 # Select only the requested storage column. Model reads and column projections
 # share the same schema decoder, including nullable binary and temporal values.
@@ -45,18 +40,20 @@ def orm_query_type(table: OrmTable, connection: String, projection: String): Str
 	source += "class OrmQuery\nreadonly @_query: OrmSql::Selection\nreadonly @_preloads: Array<OrmPreload>\ndef initialize(query: OrmSql::Selection, preloads: Array<OrmPreload> = [])\n@_query = query\n@_preloads = preloads\nend\n"
 	source += "def limit(count: Integer): OrmQuery\nreturn OrmQuery.new(OrmSql.limited(@_query, count), @_preloads)\nend\n"
 	source += "def offset(count: Integer): OrmQuery\nreturn OrmQuery.new(OrmSql.skipped(@_query, count), @_preloads)\nend\n"
+	source += "def distinct(): OrmQuery\nreturn OrmQuery.new(OrmSql.distinct_rows(@_query), @_preloads)\nend\n"
+	source += "def or(other: OrmQuery): OrmQuery\nreturn OrmQuery.new(OrmSql.either(@_query, other._query, @_preloads.size() + other._preloads.size() > 0))\nend\n"
 	source += "def all(): Result<Array<OrmModelType>, DbError>\nrows := try OrmSql.read_rows(" + args + ", false)\nmut items: Array<OrmModelType> := []\nmut i := 0\nwhile i < rows.size()\nitem := try orm_read(rows[i], @_query.scope)\nitems.push(item)\ni += 1\nend\ntry orm_run_preloads(@_preloads, @_query.scope, items)\nreturn Result<Array<OrmModelType>, DbError>::Ok(items)\nend\n"
 	source += "def first(): Result<OrmModelType?, DbError>\nrows := try OrmSql.read_rows(" + args + ", true)\nif rows.size() == 0\ntry orm_run_preloads(@_preloads, @_query.scope, [])\nreturn Result<OrmModelType?, DbError>::Ok(nil)\nend\nitem := try orm_read(rows[0], @_query.scope)\ntry orm_run_preloads(@_preloads, @_query.scope, [item])\nreturn Result<OrmModelType?, DbError>::Ok(item)\nend\n"
 	# A bounded SELECT 1 can stop at the first match and preserves zero limits.
-	source += "def exists?(): Result<Boolean, DbError>\nrows := try OrmSql.read_rows(" + connection + ", @_query, " + count_rows + ", 1, true, \"database existence query failed\")\nreturn Result<Boolean, DbError>::Ok(rows.size() > 0)\nend\n"
-	source += "def count(): Result<Integer, DbError>\npage := OrmSql.read_statement(@_query, " + count_rows + ", false)\nreturn OrmSql.count_rows(" + connection + ", \"SELECT count(*) FROM (\" + page + \") AS trb_page\", @_query.scope, @_query.values)\nend\nend\n"
+	source += "def exists?(): Result<Boolean, DbError>\nreturn OrmSql.page_exists(" + connection + ", @_query, " + count_rows + ", " + select_rows + ")\nend\n"
+	source += "def count(): Result<Integer, DbError>\nreturn OrmSql.page_count(" + connection + ", @_query, " + count_rows + ", " + select_rows + ")\nend\nend\n"
 	return source
 end
 
 def orm_query_roots(scope: String, prefix: String): Array<OrmQueryMethod>
 	root := "OrmQuery.new(OrmSql.selection(" + scope + "))"
 	mut methods: Array<OrmQueryMethod> := []
-	["all", "first", "limit", "offset"].each do |name|
+	["all", "first", "distinct", "limit", "offset"].each do |name|
 		mut result := "OrmQuery"
 		mut param := ""
 		mut arg := ""
@@ -64,7 +61,7 @@ def orm_query_roots(scope: String, prefix: String): Array<OrmQueryMethod>
 			result = "Result<Array<OrmModelType>, DbError>"
 		elsif name == "first"
 			result = "Result<OrmModelType?, DbError>"
-		else
+		elsif name != "distinct"
 			param = "count: Integer"
 			arg = "count"
 		end
