@@ -209,7 +209,7 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 					"function valid_utf8(value: Uint8Array): boolean {",
 					"  try { new TextDecoder('utf-8', {fatal: true}).decode(value); return true; } catch { return false; }",
 					"}",
-				])
+				].join("\n"))
 			expression = "valid_utf8(" + a + ")"
 		end
 	elsif kind == mir_op_string_to_bytes()

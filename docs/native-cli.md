@@ -613,6 +613,12 @@ to obtain a model with a required enum column. Association scopes accept
 members such as `orders.where(status: OrderStatus::Completed)`. See the
 [SQLite enum example](../fixtures/projects/sqlite-model-enums).
 
+SQLite keeps a BLOB in a text or Integer column without converting it. String
+columns read its UTF-8 text, and Integer columns read an optional sign followed
+by decimal digits within the exact range. Enum columns then match that value.
+Invalid UTF-8, other number formats and out-of-range values return an
+`InvalidData` error.
+
 Build a read query from the model or its transaction scope. Equality filters
 accept scalar values (including `nil` for nullable columns), arrays, integer
 ranges and single-column subqueries. `Report.where(id: [2, 3])` matches either
