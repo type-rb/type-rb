@@ -545,6 +545,37 @@ With a null key, the query stays empty even after changing the limit.
 See the [SQLite association example](../fixtures/projects/sqlite-model-associations).
 Further association kinds, preloading and dependent writes remain open.
 
+Map a String or Integer column to a domain enum with `enum_column`. The
+enum can be declared beside the model or imported from another module.
+
+```trb
+import { Model, enum_column } from trb/orm
+
+enum OrderStatus
+    Pending = "PENDING"
+    Completed = "COMPLETED"
+end
+
+enum FulfillmentPhase
+    PendingReview
+    ReadyToShip
+end
+
+class Order < Model
+    enum_column(:status, OrderStatus)
+    enum_column(:phase, FulfillmentPhase)
+end
+```
+
+Raw-value enums store their exact values. Ordinary enums store lower snake
+case names, so `PendingReview` is stored as `pending_review`. Model fields,
+writes, equality filters, projections and subqueries then use the enum type.
+The locked column decides whether the value can be `nil`. Reading a stored
+value that has no member returns an `InvalidData` error. Use `create` or `find`
+to obtain a model with a required enum column. Association scopes accept
+members such as `orders.where(status: OrderStatus::Completed)`. See the
+[SQLite enum example](../fixtures/projects/sqlite-model-enums).
+
 Build a read query from the model or its transaction scope. Equality filters
 accept scalar values (including `nil` for nullable columns), integer ranges
 and single-column subqueries.

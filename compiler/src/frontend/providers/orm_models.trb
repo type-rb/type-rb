@@ -2,6 +2,7 @@ import { parse_function } from frontend/syntax/declaration_syntax
 import { lex_module } from frontend/syntax/lexer
 import { compiler_reserve_source } from state/source_capacity
 import { OrmAssociation, OrmAssociationModel, orm_association_plans, orm_install_association } from frontend/providers/orm_associations
+import { orm_enum_table } from frontend/providers/orm_enums
 import { orm_add_method, orm_lookup_methods, orm_unused_field } from frontend/providers/orm_lookup
 import { find_visible_declaration } from frontend/resolution/declaration_lookup
 import { escape_scalar } from frontend/syntax/string_escapes
@@ -9,6 +10,7 @@ import { web_dispatch_quote } from project/web_dispatch_source
 import { resolve_bare_imports } from frontend/resolution/import_resolution
 import { resolve_type_name } from frontend/resolution/type_resolution
 import { declaration_object } from frontend/types/declaration_kinds
+import { enum_type } from frontend/types/enum_types
 import { ObjectField } from frontend/types/object_model
 import { official_source_kind } from project/official_catalog
 import { project_config_lower_ascii } from project/config
@@ -110,6 +112,8 @@ def orm_model_fields(mut state: CompilerState, table: OrmTable, index: Integer)
 				return
 			end
 			field_type = resolve_type_name(state, time, field_type, false)
+		elsif column.enum_id >= 0
+			field_type = enum_type(column.enum_id)
 		end
 		if column.nullable
 			field_type += "?"
@@ -153,9 +157,10 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 			state.module_graph.active_module[0] = row.source_id
 			name := orm_table_name(state, row.name, row.line)
 			mut found := false
-			schema.tables.each do |table|
-				if table.name == name
+			schema.tables.each do |locked|
+				if locked.name == name
 					found = true
+					table := orm_enum_table(state, index, locked)
 					orm_model_fields(state, table, index)
 					lease := orm_unused_field(state, index, "_orm_scope")
 					catalog.push(OrmAssociationModel.new(object_id: index, table: table, lease: lease, base: orm_base_name(state, row.name, row.line)))

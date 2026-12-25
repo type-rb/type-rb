@@ -17,7 +17,7 @@ def orm_project_column(table: String, column: OrmColumn, connection: String, slo
 	source += "rows := try OrmSql.read_rows(" + connection + ", query, " + statement + ", 1, first, \"database projection query failed\")\n"
 	source += "mut values: Array<" + element + "> := []\nmut i := 0\nwhile i < rows.size()\n"
 	mut errors := "first ? \"database projection value was invalid\" : \"database projection row was invalid\""
-	if column.type_name == "Integer"
+	if column.storage == "Integer"
 		errors += ", \"database Integer is outside the portable range\""
 	end
 	source += "value := try orm_read_" + slot + "(rows[i][0], " + errors + ")\n"
