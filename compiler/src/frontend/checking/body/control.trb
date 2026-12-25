@@ -31,7 +31,8 @@ import { syntax_loop_transfer_kind, syntax_statement_boundary } from frontend/sy
 import { CompilerState, diagnostic, diagnostic_at, has_diagnostic } from state/state
 import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
-import { check_expression } from frontend/checking/body/expressions
+import { check_expression, check_expression_value, finish_expression_argument } from frontend/checking/body/expressions
+import { orm_branch_expected } from frontend/checking/body/orm_values
 import { check_block, check_block_value, check_direct_statement_value, checked_readonly_reference_binding } from frontend/checking/body/statements
 
 def checked_while(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, result_type: String): Boolean
@@ -176,7 +177,9 @@ def check_control_value(mut state: CompilerState, mut position: Array<Integer>, 
 		position[0] = branch.body
 		mut value := checked_value("Void", checked_category_value(), 9007199254740991, 0)
 		if control.kind == control_syntax_ternary()
-			value = check_expression(state, position, locals, 1, expected)
+			value_origin := position[0]
+			value = check_expression_value(state, position, locals, 1, expected)
+			value = finish_expression_argument(state, locals, value, orm_branch_expected(state, value, expected), value_origin, position[0], false, "")
 		else
 			mut result_type := "Void"
 			if locals.mir_state[mir_state_function_slot()] >= 0 || locals.lambda_result.size() > 0

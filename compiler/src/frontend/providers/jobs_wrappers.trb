@@ -55,7 +55,10 @@ def native_job_error(mut state: CompilerState, origin: Integer, message: String)
 end
 
 def native_job_scalar(type_name: String): Boolean
-	return type_name == "Boolean" || type_name == "Integer" || type_name == "Float" || type_name == "String"
+	if type_name == "Boolean" || type_name == "Integer" || type_name == "Float" || type_name == "String"
+		return true
+	end
+	return false
 end
 
 # Job wrappers are generated before declarations receive their representation.
@@ -82,13 +85,14 @@ end
 # Generated modules import each authored newtype under a name that cannot
 # depend on spelling, because two modules may declare the same name.
 def bind_job_newtypes(mut state: CompilerState, generated: Integer, jobs: Array<NativeJob>)
-	mut seen: Hash<Integer, Integer> := {}
+	mut seen: Hash<String, Integer> := {}
 	jobs.each do |job|
 		job.parameter_newtypes.each do |owner|
-			if owner >= 0 && !seen.key?(owner)
-				seen[owner] = 1
+			imported := job_newtype_name(owner)
+			if owner >= 0 && !seen.key?(imported)
+				seen[imported] = 1
 				row := state.nominal.newtypes[owner]
-				binding := append_import(state, load_string(state.module_graph.module_names, row.source_id), row.name, job_newtype_name(owner), import_kind_named(), 1)
+				binding := append_import(state, load_string(state.module_graph.module_names, row.source_id), row.name, imported, import_kind_named(), 1)
 				store_integer(state.module_graph.import_targets, binding, row.source_id)
 				store_integer(state.module_graph.import_used, binding, 1)
 				store_integer(state.module_graph.module_import_counts, generated, load_integer(state.module_graph.module_import_counts, generated) + 1)
