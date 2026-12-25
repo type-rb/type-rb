@@ -240,6 +240,17 @@ operands do not silently become new caller proofs. Optimized-module verification
 recomputes the entire plan, including owners, sites, operations and modes, only
 after validating MIR structure, types and operands. Input MIR cannot supply plans.
 
+Direct calls to small field methods are replaced by the callee's instructions at
+the same position. A selected body is one block of at most four field, literal,
+comparison or direct optional operations with at least one field access; it cannot fail, allocate or call, and
+initializers keep their separately verified role. A wrapper whose own call was
+replaced can be selected in the same optimization. Within one block, a repeated
+Integer or Float sum, difference or product reuses the first completed result
+when both operands are the same value or equal literals. The first operation keeps
+its range failure, and later uses share one value, so repeated index expressions
+also share one bounds proof. The unused later definition stays as a zero literal,
+which keeps loop and Array analyses applicable.
+
 ## Remaining work
 
 The ordinary emission route is unified; this does not establish full TypeRB

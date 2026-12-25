@@ -21,6 +21,8 @@ import { mir_enum_stack_plans } from mir/analysis/enum_stack
 import { mir_function_value_groups } from mir/analysis/flow
 import { MirFunction, MirModule, mir_instruction_with_payload } from mir/model/module
 import { mir_scalar_guard } from mir/analysis/ranges
+import { mir_reuse_block_values } from mir/passes/block_values
+import { mir_inline_field_methods } from mir/passes/field_methods
 import { mir_inline_leaf_loops } from mir/passes/leaf_loops
 import { mir_resolve_local_callables } from mir/passes/local_callables
 import { mir_hoist_loop_records } from mir/passes/record_loops
@@ -36,6 +38,9 @@ def mir_function_with_guard(function: MirFunction, guard: Integer): MirFunction
 end
 
 def optimize_verified_mir(mut native_module: MirModule)
+	# A field method can compare against a literal return only after folding.
+	mir_fold_integer_literal_calls(native_module)
+	mir_inline_field_methods(native_module)
 	mir_inline_leaf_loops(native_module)
 	mir_resolve_local_callables(native_module)
 	mir_hoist_loop_records(native_module)
@@ -43,6 +48,7 @@ def optimize_verified_mir(mut native_module: MirModule)
 	mir_fold_integer_literal_calls(native_module)
 	mir_fold_literal_repetitions(native_module)
 	mir_fold_loop_exit_constants(native_module)
+	mir_reuse_block_values(native_module)
 	mut index := 0
 	while index < native_module.instructions.size()
 		instruction := native_module.instructions[index]

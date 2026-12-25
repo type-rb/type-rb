@@ -430,5 +430,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/model/math_contract", "\"base\"", "\"base~\""],
 		["mir/analysis/reachability", "== 0", "== 1"],
 		["frontend/providers/orm_enums", "\"TRBN4003\"", "\"TRBN4003~\""],
+		["mir/passes/field_methods", "< 1", "< 2"],
+		["mir/passes/block_values", "\t\t\t\tmut matched := false\n", "\t\t\t\tmut matched := true\n"],
 	]
 end

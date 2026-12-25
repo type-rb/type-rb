@@ -110,10 +110,31 @@ def mir_array_values_disjoint(native_module: MirModule, function: MirFunction, f
 	return false
 end
 
-# Assignment captures normalize negative indexes before the RHS. The separate
-# read-guard proof already excludes every length change between that capture
-# and the later load, so its original raw index denotes the same position.
-def mir_array_stored_position(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, store: MirInstruction, load: MirInstruction): Boolean
+# Assignment captures normalize negative indexes before the RHS. The read-guard
+# proof excludes length changes only after its source. A capture before that
+# source needs the same evidence.
+def mir_array_capture_current(native_module: MirModule, block: MirBlock, capture: Integer, source: Integer): Boolean
+	if capture >= source
+		return true
+	end
+	if capture < block.instruction_start
+		return false
+	end
+	mut position := capture + 1
+	while position < source
+		instruction := native_module.instructions[position]
+		if instruction.kind != mir_op_array_store()
+			effects := mir_instruction_effects(native_module, instruction)
+			if effects != mir_effect_none() && effects != mir_effect_failure()
+				return false
+			end
+		end
+		position += 1
+	end
+	return true
+end
+
+def mir_array_stored_position(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, block: MirBlock, source: Integer, store: MirInstruction, load: MirInstruction): Boolean
 	owner := mir_flow_alias(aliases, load.first)
 	if owner < 0 || mir_flow_alias(aliases, store.first) != owner
 		return false
@@ -127,7 +148,7 @@ def mir_array_stored_position(native_module: MirModule, flow: MirFlow, aliases: 
 	end
 	capture := native_module.instructions[position]
 	if capture.kind == mir_op_array_position() && mir_flow_alias(aliases, capture.first) == owner && capture.second == load.second
-		return true
+		return mir_array_capture_current(native_module, block, position, source)
 	end
 	return false
 end
@@ -158,7 +179,7 @@ def mir_array_reused_value(native_module: MirModule, function: MirFunction, flow
 	while index < guard.instruction
 		instruction := native_module.instructions[index]
 		if instruction.kind == mir_op_array_store()
-			if mir_array_stored_position(native_module, flow, aliases, instruction, later)
+			if mir_array_stored_position(native_module, flow, aliases, native_module.blocks[function.block_start + block_index], guard.source, instruction, later)
 				value = instruction.payload
 			elsif !mir_array_values_disjoint(native_module, function, flow, aliases, block_index, later.first, instruction.first)
 				value = -1
