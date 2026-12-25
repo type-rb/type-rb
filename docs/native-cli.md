@@ -543,7 +543,44 @@ that post. A null key or a missing owner yields `nil`.
 `post.editor_query()` builds a fresh query in the post's transaction.
 With a null key, the query stays empty even after changing the limit.
 See the [SQLite association example](../fixtures/projects/sqlite-model-associations).
-Further association kinds, preloading and dependent writes remain open.
+
+`has_one` stores the key on the related model, like `has_many`, but reads one
+optional row. The schema does not need a unique constraint. Reading an
+association with more than one matching row returns an `InvalidData` error.
+
+```trb
+class User < Model
+    has_one(Profile)
+    has_many(Post)
+end
+```
+
+`preload` reads an association for all selected owners with one further query
+and fills the same cache. Its optional second argument filters, orders or
+preloads the related rows.
+
+```trb
+def recent_users(): DbResult<Array<User>>
+    posts := Post.where(published: true).order(id: :desc).preload(:comments)
+    return User.order(id: :asc).limit(20).preload(:profile).preload(:posts, posts).all()
+end
+```
+
+The association name must be a literal. A second `preload` of the same
+association replaces the first. The related query uses the owners' transaction;
+giving it a limit, an offset or its own transaction returns an `InvalidData`
+error. `count`, `exists?`, `pluck` and other reads that return no models skip
+preloads. The key must be a String, Integer, Float or Boolean column. SQLite's
+limit on bound values applies to the number of distinct keys.
+Preloading compares String keys exactly, so key columns need SQLite's default
+`BINARY` collation. A row that matches only through another collation, such as
+`NOCASE`, returns an `InvalidData` error instead of an incomplete association.
+
+`user.posts.loaded?()` reports whether the value is cached. `load()` reads it
+like the property, and `reload()` queries again. A failed reload keeps the
+earlier value. See the
+[SQLite preload example](../fixtures/projects/sqlite-model-preloads).
+Associations through another model and dependent writes remain open.
 
 Map a String or Integer column to a domain enum with `enum_column`. The
 enum can be declared beside the model or imported from another module.
@@ -577,8 +614,9 @@ members such as `orders.where(status: OrderStatus::Completed)`. See the
 [SQLite enum example](../fixtures/projects/sqlite-model-enums).
 
 Build a read query from the model or its transaction scope. Equality filters
-accept scalar values (including `nil` for nullable columns), integer ranges
-and single-column subqueries.
+accept scalar values (including `nil` for nullable columns), arrays, integer
+ranges and single-column subqueries. `Report.where(id: [2, 3])` matches either
+value, and an empty typed array matches no rows. Array elements cannot be `nil`.
 For example, `Report.where(id: 2...5)` includes 2, 3 and 4.
 `select(:id)` creates a typed subquery and preserves its filters, ordering,
 limit and offset. A transaction-scoped subquery requires the same outer

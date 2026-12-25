@@ -1,0 +1,129 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "users": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "name": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "profiles": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "user_id": {
+          "type": "Integer"
+        },
+        "bio": {
+          "type": "String",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "user_id->users.id": {
+          "column": "user_id",
+          "referencedTable": "users",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "posts": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "user_id": {
+          "type": "Integer"
+        },
+        "reviewer_id": {
+          "type": "Integer",
+          "nullable": true
+        },
+        "title": {
+          "type": "String"
+        },
+        "published": {
+          "type": "Boolean"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "user_id->users.id": {
+          "column": "user_id",
+          "referencedTable": "users",
+          "referencedColumn": "id"
+        },
+        "reviewer_id->users.id": {
+          "column": "reviewer_id",
+          "referencedTable": "users",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "comments": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "post_id": {
+          "type": "Integer"
+        },
+        "body": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "post_id->posts.id": {
+          "column": "post_id",
+          "referencedTable": "posts",
+          "referencedColumn": "id"
+        }
+      }
+    }
+  }
+}

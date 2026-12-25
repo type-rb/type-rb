@@ -1,0 +1,107 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "teams": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "code": {
+          "type": "String",
+          "nullable": true
+        },
+        "flag": {
+          "type": "Boolean",
+          "nullable": true
+        },
+        "rate": {
+          "type": "Float",
+          "nullable": true
+        },
+        "day": {
+          "type": "Date",
+          "nullable": true
+        },
+        "at": {
+          "type": "Instant"
+        },
+        "kind": {
+          "type": "String"
+        },
+        "level": {
+          "type": "Integer",
+          "nullable": true
+        },
+        "data": {
+          "type": "Bytes"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "members": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "team_code": {
+          "type": "String",
+          "nullable": true
+        },
+        "team_flag": {
+          "type": "Boolean",
+          "nullable": true
+        },
+        "team_rate": {
+          "type": "Float",
+          "nullable": true
+        },
+        "team_day": {
+          "type": "Date",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "team_code->teams.code": {
+          "column": "team_code",
+          "referencedTable": "teams",
+          "referencedColumn": "code"
+        },
+        "team_flag->teams.flag": {
+          "column": "team_flag",
+          "referencedTable": "teams",
+          "referencedColumn": "flag"
+        },
+        "team_rate->teams.rate": {
+          "column": "team_rate",
+          "referencedTable": "teams",
+          "referencedColumn": "rate"
+        },
+        "team_day->teams.day": {
+          "column": "team_day",
+          "referencedTable": "teams",
+          "referencedColumn": "day"
+        }
+      }
+    }
+  }
+}

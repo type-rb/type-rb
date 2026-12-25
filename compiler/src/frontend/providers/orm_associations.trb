@@ -1,4 +1,6 @@
 import { orm_enum_directive, orm_enum_member, orm_enum_owners } from frontend/providers/orm_enums
+import { orm_sql_parameter } from frontend/providers/orm_writes
+import { find_object_in_module } from frontend/types/object_types
 import { orm_add_method, orm_bind, orm_bind_enums, orm_unused_field } from frontend/providers/orm_lookup
 import { find_visible_function } from frontend/resolution/declaration_lookup
 import { character_in } from frontend/syntax/lexer
@@ -29,13 +31,15 @@ record OrmAssociationOptions
 end
 
 record OrmAssociation
-	singular: Boolean
+	kind: String
 	owner: Integer
 	target: Integer
 	origin: Integer
 	name: String
 	cache: String
 	query: String
+	# Preload source for a supported key type, or empty.
+	preload: String
 	enums: Array<Integer>
 end
 
@@ -208,11 +212,68 @@ def orm_association_scope(mut state: CompilerState, mut cursor: Array<Integer>, 
 	return query
 end
 
-def orm_referenced_table(singular: Boolean, source: OrmTable, target: OrmTable): OrmTable
-	if singular
+def orm_referenced_table(inward: Boolean, source: OrmTable, target: OrmTable): OrmTable
+	if inward
 		return target
 	end
 	return source
+end
+
+record OrmAssociationKey
+	name: String
+	nullable: Boolean
+end
+
+# has_one declarations do not promise a unique key, so a second row is an error.
+def orm_single_row_check(result: String, count: String): String
+	return "if " + count + " > 1\nreturn " + result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: \"database has_one association returned multiple rows\"))\nend\n"
+end
+
+# Read one page of related rows for all owners. Hash slots join both sides in
+# memory, so owners keep their order and related rows keep the target's order.
+def orm_preload_method(kind: String, name: String, cache: String, scope: String, key_type: String, owner_key: OrmAssociationKey, target_key: OrmAssociationKey): String
+	result := "Result<Integer, DbError>"
+	mut slot_type := key_type
+	mut slot := "key"
+	if key_type == "Boolean"
+		slot_type = "Integer"
+		slot = "key ? 1 : 0"
+	elsif key_type == "Float"
+		# Adding zero gives both signed zeros the same text.
+		slot_type = "String"
+		slot = "(key + 0.0).to_s()"
+	end
+	mut owner_guard := ""
+	mut target_guard := ""
+	mut owner_finish := ""
+	mut target_finish := ""
+	if owner_key.nullable
+		owner_guard = "if key != nil\n"
+		owner_finish = "end\n"
+	end
+	if target_key.nullable
+		target_guard = "if key != nil\n"
+		target_finish = "end\n"
+	end
+	owner_guard += "slot := " + slot + "\n"
+	target_guard += "slot := " + slot + "\n"
+	mut source := "def orm_preload(target: OrmRelatedQuery): OrmOwnerQuery\nscoped := target" + scope + "\n"
+	source += "load := fn(scope: Integer, owners: Array<OrmOwner>): " + result + "\n"
+	source += "selection := try OrmSql.preload_target(scoped._query, scope)\n"
+	source += "mut slots: Hash<" + slot_type + ", Integer> := {}\nmut groups: Array<Array<OrmRelated>> := []\nmut keys: Array<SQLite::Parameter> := []\nmut index := 0\n"
+	source += "while index < owners.size()\nkey := owners[index]." + owner_key.name + "\n" + owner_guard
+	source += "if !slots.key?(slot)\nslots[slot] = groups.size()\ngroups.push([])\nkeys.push(" + orm_sql_parameter(key_type, "key") + ")\nend\n" + owner_finish + "index += 1\nend\n"
+	source += "if keys.size() > 0\nrows := try OrmRelatedQuery.new(OrmSql.filter_in(selection, " + web_dispatch_quote("\"" + target_key.name + "\"") + ", keys), scoped._preloads).all()\nindex = 0\n"
+	source += "while index < rows.size()\nkey := rows[index]." + target_key.name + "\n" + target_guard + "if slots.key?(slot)\nposition := slots[slot]\ngroups[position].push(rows[index])\n"
+	if kind == "has_one"
+		source += orm_single_row_check(result, "groups[position].size()")
+	end
+	# SQL collation can match text that differs here. Report it instead of caching
+	# an incomplete association.
+	source += "else\nreturn " + result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: \"database preload returned a key that differs from its owner; association keys require exact comparison\"))\nend\n" + target_finish + "index += 1\nend\nend\nindex = 0\n"
+	source += "while index < owners.size()\nmut related: Array<OrmRelated> := []\nkey := owners[index]." + owner_key.name + "\n" + owner_guard + "related = groups[slots[slot]]\n" + owner_finish
+	source += "owners[index]." + cache + " = related\nindex += 1\nend\nreturn " + result + "::Ok(keys.size())\nend\n"
+	return source + "return OrmOwnerQuery.new(@_query, orm_add_preload(@_preloads, " + web_dispatch_quote(name) + ", load))\nend\n"
 end
 
 def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, directive: ObjectDirective, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
@@ -222,12 +283,13 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	spelling := load_string(state.source_tokens.token_texts, origin)
 	function := find_visible_function(state, row.source_id, spelling)
 	if function < 0 || sparse_integer_at(state.standard_modules, load_integer(state.declarations.function_modules, function)) != official_source_kind("trb/orm")
-		orm_association_error(state, origin, "expected an imported has_many or belongs_to declaration")
+		orm_association_error(state, origin, "expected an imported belongs_to, has_one or has_many declaration")
 		return
 	end
 	kind := load_string(state.declarations.function_names, function)
-	singular := kind == "belongs_to"
-	if !singular && kind != "has_many"
+	# Only belongs_to stores the key on its owner; only has_many reads an array.
+	inward := kind == "belongs_to"
+	if !inward && kind != "has_one" && kind != "has_many"
 		orm_association_error(state, origin, "unsupported association " + kind)
 		return
 	end
@@ -260,18 +322,18 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	end
 	source_table := model.table
 	target_table := models[slot].table
-	# The referenced key is on the owner for has_many and on the target for belongs_to.
-	parent := orm_referenced_table(singular, source_table, target_table)
-	child := orm_referenced_table(!singular, source_table, target_table)
+	# The referenced key is on the target for belongs_to and on the owner otherwise.
+	parent := orm_referenced_table(inward, source_table, target_table)
+	child := orm_referenced_table(!inward, source_table, target_table)
 	mut name := target_table.name
-	if singular
+	if kind != "has_many"
 		name = models[slot].base
 	end
 	if options.name != ""
 		name = options.name
 	end
 	mut foreign := model.base + "_id"
-	if singular
+	if inward
 		foreign = name + "_id"
 	end
 	if options.foreign_key != ""
@@ -305,9 +367,11 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 		end
 	end
 	mut compatible := false
+	mut nullable_primary := false
 	parent.columns.each do |column|
 		if column.name == primary && column.type_name == key_type
 			compatible = true
+			nullable_primary = column.nullable
 		end
 	end
 	if !compatible
@@ -334,23 +398,31 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 		orm_association_error(state, origin, "duplicate association member " + name)
 		return
 	end
-	mut setup := ""
-	mut condition := foreign + ": @" + primary
-	if singular
-		setup = "key := @" + foreign + "\n"
-		if nullable
-			setup += "if key == nil\nreturn OrmRelatedQuery.new(OrmSql.empty_selection(@" + model.lease + "))\nend\n"
-		end
-		condition = primary + ": key"
+	mut owner_key := OrmAssociationKey.new(name: primary, nullable: nullable_primary)
+	mut target_key := OrmAssociationKey.new(name: foreign, nullable: nullable)
+	if inward
+		prior := owner_key
+		owner_key = target_key
+		target_key = prior
 	end
-	query := setup + "return OrmRelatedQuery.new(OrmSql.selection(@" + model.lease + ")).where(" + condition + ")" + orm_association_scope(state, cursor, directive.finish, target_table)
+	# SQL NULL never identifies a related row, including one with a null key.
+	mut setup := "key := @" + owner_key.name + "\n"
+	if owner_key.nullable
+		setup += "if key == nil\nreturn OrmRelatedQuery.new(OrmSql.empty_selection(@" + model.lease + "))\nend\n"
+	end
+	scope := orm_association_scope(state, cursor, directive.finish, target_table)
+	query := setup + "return OrmRelatedQuery.new(OrmSql.selection(@" + model.lease + ")).where(" + target_key.name + ": key)" + scope
 	if has_diagnostic(state)
 		return
 	end
 	cache := orm_unused_field(state, owner, "_orm_cached_" + name)
 	state.nominal.objects[owner].fields.push(ObjectField.new(type_source: related.source_id, name: "@" + cache, type_name: "Array<" + related.name + ">?", line: row.line, origin: origin, readonly: false, default_start: -1, default_finish: -1))
 	caches.push(cache)
-	plans.push(OrmAssociation.new(singular: singular, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, enums: orm_enum_owners(target_table)))
+	mut preload := ""
+	if web_route_has(["Boolean", "Float", "Integer", "String"], key_type)
+		preload = orm_preload_method(kind, name, cache, scope, key_type, owner_key, target_key)
+	end
+	plans.push(OrmAssociation.new(kind: kind, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, preload: preload, enums: orm_enum_owners(target_table)))
 end
 
 def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
@@ -361,6 +433,14 @@ def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociation
 			orm_association_plan(state, models, model, directive, plans, caches)
 		end
 	end
+end
+
+# A missing row is a successful, cacheable lookup. Only nil means unread.
+def orm_association_value(kind: String, result: String, rows: String): String
+	if kind == "has_many"
+		return "return " + result + "::Ok(" + rows + ")\nend\n"
+	end
+	return "if " + rows + ".size() == 0\nreturn " + result + "::Ok(nil)\nend\nreturn " + result + "::Ok(" + rows + "[0])\nend\n"
 end
 
 def orm_install_association(mut state: CompilerState, plan: OrmAssociation)
@@ -382,20 +462,35 @@ def orm_install_association(mut state: CompilerState, plan: OrmAssociation)
 	orm_bind_enums(state, plan.enums)
 	orm_bind(state, find_module(state, "trb/std/result/index"), "Result", "Result")
 	orm_bind(state, find_module(state, "trb/orm/index"), "DbError", "DbError")
+	orm_bind(state, find_module(state, "trb/orm/index"), "DbErrorKind", "DbErrorKind")
 	method := plan.name + "_query"
 	query := "def " + method + "(): OrmRelatedQuery\n" + plan.query + "\nend\n"
 	orm_add_method(state, plan.owner, query, method, "OrmOwner")
-	if plan.singular
-		# A missing row is a successful, cacheable lookup. Only nil means unread.
-		result := "Result<OrmRelated?, DbError>"
-		mut read := "def orm_association_read(): " + result + "\ncached := @" + plan.cache + "\n"
-		read += "if cached != nil\nif cached.size() == 0\nreturn " + result + "::Ok(nil)\nend\nreturn " + result + "::Ok(cached[0])\nend\n"
-		read += "rows := try self." + method + "().limit(1).all()\n@" + plan.cache + " = rows\n"
-		read += "if rows.size() == 0\nreturn " + result + "::Ok(nil)\nend\nreturn " + result + "::Ok(rows[0])\nend\n"
-		orm_add_method(state, plan.owner, read, "$association:" + plan.name, "OrmOwner")
+	mut result := "Result<OrmRelated?, DbError>"
+	mut page := "()"
+	mut check := ""
+	if plan.kind == "has_many"
+		result = "Result<Array<OrmRelated>, DbError>"
+	elsif plan.kind == "belongs_to"
+		page = "().limit(1)"
+	else
+		check = orm_single_row_check(result, "rows.size()")
+	end
+	# A failed read returns before it can replace an earlier successful value.
+	reload := "rows := try self." + method + page + ".all()\n" + check + "@" + plan.cache + " = rows\n" + orm_association_value(plan.kind, result, "rows")
+	read := "cached := @" + plan.cache + "\nif cached != nil\n" + orm_association_value(plan.kind, result, "cached")
+	orm_add_method(state, plan.owner, "def orm_association_read(): " + result + "\n" + read + reload, "$association:" + plan.name, "OrmOwner")
+	orm_add_method(state, plan.owner, "def orm_association_reload(): " + result + "\n" + reload, "$association-reload:" + plan.name, "OrmOwner")
+	orm_add_method(state, plan.owner, "def orm_association_loaded(): Boolean\nreturn @" + plan.cache + " != nil\nend\n", "$association-loaded:" + plan.name, "OrmOwner")
+	if plan.preload == ""
 		return
 	end
-	result := "Result<Array<OrmRelated>, DbError>"
-	read := "def orm_association_read(): " + result + "\ncached := @" + plan.cache + "\nif cached != nil\nreturn " + result + "::Ok(cached)\nend\nrows := try self." + method + "().all()\n@" + plan.cache + " = rows\nreturn " + result + "::Ok(rows)\nend\n"
-	orm_add_method(state, plan.owner, read, "$association:" + plan.name, "OrmOwner")
+	source := find_module(state, "$orm:" + integer_string(plan.owner))
+	orm_bind(state, source, "OrmQuery", "OrmOwnerQuery")
+	orm_bind(state, source, "orm_add_preload", "orm_add_preload")
+	orm_bind(state, find_module(state, "trb/internal/sqlite/index"), "SQLite", "SQLite")
+	owner_query := find_object_in_module(state, source, "OrmQuery")
+	orm_add_method(state, owner_query, plan.preload, "$preload:" + plan.name, "OrmOwnerQuery")
+	target_query := "def orm_preload_target(): OrmRelatedQuery\nreturn OrmRelatedQuery.new(OrmSql.selection(0))\nend\n"
+	orm_add_method(state, owner_query, target_query, "$preload-target:" + plan.name, "OrmOwnerQuery")
 end

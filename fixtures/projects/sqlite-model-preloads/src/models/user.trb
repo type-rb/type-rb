@@ -1,0 +1,9 @@
+import { Model, has_many, has_one } from trb/orm
+
+class User < Model
+	has_one(Profile)
+	has_one(Profile, name: :written_profile, foreign_key: :user_id, references: :id) do |profiles|
+		profiles.where(bio: "written")
+	end
+	has_many(Post)
+end
