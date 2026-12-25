@@ -970,6 +970,7 @@ def check_model_newtypes(cli, root, mode, *, diagnostics=True):
         (single, "Product.offset(id).all()", "expected Integer, found ProductId"),
         (single, 'Product.where(id: code("a")).all()', "expected Integer, found Code"),
         (single, 'Product.where(price: code("a")).all()', "found Code"),
+        (single, "Product.limit(root == nil ? [1] : [2]).all()", "expected Integer, found Array<Integer>"),
         (single, "Product.where(id: [parent]).all()", "found Array<ProductId?>"),
         (single, "Product.limit(root == nil ? id : ProductId.new(1)).all()", "expected Integer, found ProductId"),
         (single, "Product.where(parent_id: root == nil ? id : nil).all()", "incompatible types"),
@@ -996,7 +997,7 @@ def check_model_newtypes(cli, root, mode, *, diagnostics=True):
         db.execute("CREATE TABLE products(id INTEGER PRIMARY KEY, code TEXT NOT NULL, price REAL NOT NULL,"
                    " listed BOOLEAN NOT NULL DEFAULT 1, parent_id INTEGER REFERENCES products(id), note TEXT)")
     expected = ("create = 1,2,3,4\nrows = A1.5f- B2.5t1 c3.5t- D4.5t2\nfind = B,none,A,true\n"
-                "select = B|c,D|A,B|B|A,c|B|A,c|B,D|0|B|D|2\nchange = F,1,1\n"
+                "select = B|c,D|A,B|B|A,c|B|A,c|B,D|0|B|D|A,c|B,c|A,c|B|2\nchange = F,1,1\n"
                 "rows = A1.5f- B9.5t- c3.5f2 D4.5t2 F6.5f2\n")
     expect_output(binary, root, environment, expected)
     with sqlite3.connect(database) as db:
