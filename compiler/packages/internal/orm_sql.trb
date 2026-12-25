@@ -454,6 +454,41 @@ def boolean_value(text: String): Boolean?
 	return nil
 end
 
+def text_value(bytes: Bytes): String?
+	if !bytes.valid_utf8?()
+		return nil
+	end
+	return bytes.to_s()
+end
+
+# An optional sign and ASCII digits form an exact portable Integer.
+def integer_value(bytes: Bytes): Integer?
+	text := text_value(bytes)
+	if text == nil
+		return nil
+	end
+	mut index := 0
+	if text.start_with?("-") || text.start_with?("+")
+		index = 1
+	end
+	if index == text.size()
+		return nil
+	end
+	mut parsed := 0
+	while index < text.size()
+		digit := "0123456789".index(text[index])
+		if digit == nil
+			return nil
+		end
+		if parsed > 900719925474099 || (parsed == 900719925474099 && digit > 1)
+			return nil
+		end
+		parsed = parsed * 10 + digit
+		index += 1
+	end
+	return text.start_with?("-") ? 0 - parsed : parsed
+end
+
 def scope_id(tx: Transaction): Integer
 	lease := tx._orm_lease
 	if lease == nil

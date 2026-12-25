@@ -70,8 +70,10 @@ def orm_cell_reader(column: OrmColumn, slot: String, type_name: String, variant:
 	if column.storage == "Integer"
 		source += "if value < -9007199254740991 || value > 9007199254740991\nreturn " + cell_result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: overflow_message))\nend\n"
 	end
+	enum_load := slot + " = orm_load_" + column.type_name + "("
+	enum_check := ")\nif " + slot + " == nil\n" + invalid + "end\n"
 	if column.enum_id >= 0
-		source += slot + " = orm_load_" + column.type_name + "(value)\nif " + slot + " == nil\n" + invalid + "end\n"
+		source += enum_load + "value" + enum_check
 	elsif orm_time_column(column.type_name)
 		parser := column.type_name + ".try_parse(OrmSql.time_text("
 		finish := ", " + web_dispatch_quote(column.type_name) + ")) catch |_error|\n" + invalid + "end\n"
@@ -90,6 +92,18 @@ def orm_cell_reader(column: OrmColumn, slot: String, type_name: String, variant:
 		source += "when SQLite::Parameter::Blob(value)\nparsed := OrmSql.boolean_value(value.to_s())\n" + text_bool
 	elsif column.type_name == "Bytes"
 		source += "when SQLite::Parameter::Text(value)\n" + slot + " = value.to_bytes()\n"
+	elsif column.enum_id >= 0 || column.type_name == "String" || column.type_name == "Integer"
+		# Column affinity does not convert a BLOB, so its text is read here.
+		mut decoder := "text_value"
+		if variant == "Integer"
+			decoder = "integer_value"
+		end
+		source += "when SQLite::Parameter::Blob(value)\ndecoded := OrmSql." + decoder + "(value)\nif decoded == nil\n" + invalid + "end\n"
+		if column.enum_id >= 0
+			source += enum_load + "decoded" + enum_check
+		else
+			source += slot + " = decoded\n"
+		end
 	end
 	if column.nullable
 		source += "when SQLite::Parameter::Null\n"
