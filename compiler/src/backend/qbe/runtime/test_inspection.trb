@@ -95,6 +95,8 @@ def emit_test_inspection_node(node: MirTestInspectionNode, mut output: QbeOutput
 	if kind == "alias" || kind == "nullable" || kind == "tagged"
 		if kind == "alias"
 			qbe_output_line(output, " call " + test_inspection_symbol(value.children[0]) + "(l %context, l %value, l %depth, l %seen)\n ret")
+		elsif kind == "nullable" && !value.identity
+			qbe_output_line(output, " %absent =w ceql %value, 0\n jnz %absent, @nil, @unwrap\n@nil\n call $trbn_inspect_text(l %context, l $trbn_inspect_nil)\n ret\n@unwrap\n call " + test_inspection_symbol(value.children[0]) + "(l %context, l %value, l %depth, l %seen)\n ret")
 		elsif kind == "nullable"
 			qbe_output_line(output, " %absent =w ceql %value, 0\n jnz %absent, @nil, @unwrap\n@nil\n call $trbn_inspect_text(l %context, l $trbn_inspect_nil)\n ret\n@unwrap\n %vp =l add %value, 8\n %child =l loadl %vp\n call " + test_inspection_symbol(value.children[0]) + "(l %context, l %child, l %depth, l %seen)\n ret")
 		else

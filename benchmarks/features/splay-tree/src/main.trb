@@ -1,0 +1,153 @@
+# A top-down splay tree with steady insertion and removal of keyed nodes.
+
+class Entry
+	@key: Integer
+	@label: String
+	@left: Entry?
+	@right: Entry?
+
+	def initialize(key: Integer, label: String)
+		@key = key
+		@label = label
+		@left = nil
+		@right = nil
+	end
+
+	def key(): Integer
+		return @key
+	end
+
+	def label(): String
+		return @label
+	end
+
+	def left(): Entry?
+		return @left
+	end
+
+	def right(): Entry?
+		return @right
+	end
+
+	def set_left(entry: Entry?)
+		@left = entry
+		return
+	end
+
+	def set_right(entry: Entry?)
+		@right = entry
+		return
+	end
+end
+
+def splay(mut current: Entry, key: Integer): Entry
+	mut header := Entry.new(0, "")
+	mut low := header
+	mut high := header
+	while true
+		if key < current.key()
+			mut child := current.left()
+			if child != nil
+				if key < child.key()
+					current.set_left(child.right())
+					child.set_right(current)
+					current = child
+					child = current.left()
+				end
+			end
+			if child != nil
+				high.set_left(current)
+				high = current
+				current = child
+			else
+				break
+			end
+		elsif key > current.key()
+			mut child := current.right()
+			if child != nil
+				if key > child.key()
+					current.set_right(child.left())
+					child.set_left(current)
+					current = child
+					child = current.right()
+				end
+			end
+			if child != nil
+				low.set_right(current)
+				low = current
+				current = child
+			else
+				break
+			end
+		else
+			break
+		end
+	end
+	low.set_right(current.left())
+	high.set_left(current.right())
+	current.set_left(header.right())
+	current.set_right(header.left())
+	return current
+end
+
+def insert(mut root: Entry, key: Integer): Entry
+	mut top := splay(root, key)
+	if top.key() == key
+		return top
+	end
+	mut entry := Entry.new(key, key.to_s())
+	if key < top.key()
+		entry.set_left(top.left())
+		entry.set_right(top)
+		top.set_left(nil)
+	else
+		entry.set_right(top.right())
+		entry.set_left(top)
+		top.set_right(nil)
+	end
+	return entry
+end
+
+def remove(mut root: Entry, key: Integer): Entry
+	mut top := splay(root, key)
+	if top.key() != key
+		return top
+	end
+	mut left := top.left()
+	mut right := top.right()
+	if left == nil
+		if right == nil
+			return top
+		end
+		return right
+	end
+	mut joined := splay(left, key)
+	joined.set_right(right)
+	return joined
+end
+
+def main()
+	mut root := Entry.new(500000, "500000")
+	mut key := 1
+	mut live: Array<Integer> := []
+	mut index := 0
+	while index < 8000
+		key = (key * 48271) % 2147483647
+		live.push(key)
+		root = insert(root, key)
+		index += 1
+	end
+	mut total := 0
+	index = 0
+	while index < 400000
+		slot := index % 8000
+		root = remove(root, live[slot])
+		key = (key * 48271) % 2147483647
+		live[slot] = key
+		root = insert(root, key)
+		total = (total + root.key() + root.label().size()) % 1000000007
+		index += 1
+	end
+	puts(total)
+	return
+end

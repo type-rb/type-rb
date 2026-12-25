@@ -79,6 +79,11 @@ and Pure Go. Add a workload only when ordinary Native support for its features
 exists and both TypeRB outputs match the Pure Go output; do not extend language
 semantics just to port a benchmark.
 
+Linked lists, object trees and a splay tree exercise nullable object fields,
+small-object allocation and collection of linked graphs. A flat matrix product
+exercises checked multiplication in computed indexes. Collection-heavy Go
+programs may use several cores; compare CPU time as well as elapsed time.
+
 JSON and varied working sets are covered by the separate
 [application workload view](https://type-rb.github.io/benchmarks/application/), whose
 measurements run on demand rather than daily. I/O and service latency remain
