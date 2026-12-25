@@ -1018,9 +1018,16 @@ def check_model_stored_bytes(cli, root, mode):
     (root / "trbconfig.jsonc").write_text(json.dumps(config))
     names = {"plain": "String", "number": "Integer", "phase": "String", "rank": "Integer"}
     columns = {name: {"type": kind, "nullable": True} for name, kind in names.items()}
-    (root / "schema.json").write_text(json.dumps({"formatVersion": 1, "adapter": "sqlite", "tables": {"cells": {
-        "columns": {"id": {"type": "Integer", "primaryKey": True}, **columns},
-        "uniqueConstraints": {"primary:id": {"primary": True, "columns": ["id"]}}}}}))
+    def table(primary, columns, foreign_keys=None):
+        return {"columns": columns, "foreignKeys": foreign_keys or {},
+                "uniqueConstraints": {"primary:" + primary: {"primary": True, "columns": [primary]}}}
+    integer, text = {"type": "Integer", "primaryKey": True}, {"type": "String", "nullable": True}
+    code = {"column": "team_code", "referencedTable": "teams", "referencedColumn": "code"}
+    (root / "schema.json").write_text(json.dumps({"formatVersion": 1, "adapter": "sqlite", "tables": {
+        "cells": table("id", {"id": integer, **columns}),
+        "tags": table("name", {"name": {"type": "String", "primaryKey": True}, "label": text}),
+        "teams": table("id", {"id": integer, "code": text}),
+        "members": table("id", {"id": integer, "team_code": text}, {"team_code->teams.code": code})}}))
     projections = "".join(f"""
 def {name}(id: Integer): String
 	values := Cell.where(id: id).pluck(:{name}) catch |error|
@@ -1048,7 +1055,7 @@ end
         ("x''", "#0", "invalid", "invalid", "invalid"),
         ("x'FF61'", "invalid", "invalid", "invalid", "invalid"),
         ("NULL", "nil", "nil", "nil", "nil")]
-    (root / "src/main.trb").write_text(f"""import {{ Model, enum_column }} from trb/orm
+    (root / "src/main.trb").write_text(f"""import {{ DbResult, Model, belongs_to, enum_column, has_many }} from trb/orm
 
 enum Phase
 	Open
@@ -1064,8 +1071,60 @@ class Cell < Model
 	enum_column(:phase, Phase)
 	enum_column(:rank, Rank)
 end
+
+class Tag < Model
+end
+
+class Team < Model
+	has_many(Member, foreign_key: :team_code, references: :code)
+end
+
+class Member < Model
+	belongs_to(Team, foreign_key: :team_code, references: :code)
+end
 {projections}
+# A key read as text would select the other row, whose key is text.
+def delete_tag(label: String): DbResult<String>
+	tag := try Tag.find_by(label: label)
+	if tag == nil
+		return DbResult<String>::Ok("missing")
+	end
+	deleted := try tag.delete()
+	return DbResult<String>::Ok(deleted.to_s())
+end
+
+def members(id: Integer): DbResult<String>
+	team := try Team.find(id)
+	if team == nil
+		return DbResult<String>::Ok("missing")
+	end
+	related := try team.members
+	return DbResult<String>::Ok(related.size().to_s())
+end
+
+def team(id: Integer): DbResult<String>
+	member := try Member.find(id)
+	if member == nil
+		return DbResult<String>::Ok("missing")
+	end
+	related := try member.team
+	return DbResult<String>::Ok((related != nil).to_s())
+end
+
+def show(result: DbResult<String>)
+	value := result catch |error|
+		error.message
+	end
+	puts(value)
+end
+
 def main()
+	show(delete_tag("blob"))
+	show(delete_tag("text"))
+	show(members(1))
+	show(team(1))
+	show(members(2))
+	show(team(2))
 	mut id := 1
 	while id <= {len(cells)}
 		puts([plain(id), number(id), phase(id), rank(id)].join("|"))
@@ -1098,10 +1157,21 @@ end
             db.execute(f"INSERT INTO cells(plain, number, phase, rank) VALUES ({', '.join([value] * 4)})")
         db.execute("INSERT INTO cells(plain, number, phase, rank) VALUES (CAST('open' AS BLOB), CAST('7' AS BLOB),"
                    " CAST('open' AS BLOB), CAST('-2' AS BLOB))")
+        db.executescript("""
+            CREATE TABLE tags(name TEXT PRIMARY KEY, label TEXT);
+            INSERT INTO tags VALUES (x'41', 'blob'), ('A', 'text'), ('B', 'other');
+            CREATE TABLE teams(id INTEGER PRIMARY KEY, code TEXT UNIQUE);
+            INSERT INTO teams VALUES (1, x'41'), (2, 'A');
+            CREATE TABLE members(id INTEGER PRIMARY KEY, team_code TEXT REFERENCES teams(code));
+            INSERT INTO members VALUES (1, x'41'), (2, 'A'), (3, 'A');
+        """)
         assert db.execute("SELECT DISTINCT typeof(number) FROM cells ORDER BY 1").fetchall() == [("blob",), ("null",)]
-    expected = "".join("|".join(row[1:]) + "\n" for row in cells) + "open,7,true,true\ndatabase row was invalid\n"
+    keys = "database row was invalid\ntrue\n" + "database row was invalid\n" * 2 + "2\ntrue\n"
+    expected = keys + "".join("|".join(row[1:]) + "\n" for row in cells) + "open,7,true,true\ndatabase row was invalid\n"
     actual = run([cli, "run"], root, dict(os.environ, DATABASE_URL=str(database)))
     assert actual == expected, (mode, actual)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT label FROM tags ORDER BY label").fetchall() == [("blob",), ("other",)]
 
 
 def check_model_writes(cli, root, mode, *, diagnostics=True):

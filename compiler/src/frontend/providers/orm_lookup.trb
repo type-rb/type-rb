@@ -49,7 +49,7 @@ def orm_add_method(mut state: CompilerState, index: Integer, source: String, nam
 end
 
 # Model reads and scalar projections must decode a stored value identically.
-def orm_cell_reader(column: OrmColumn, slot: String, type_name: String, variant: String, zero: String): String
+def orm_cell_reader(column: OrmColumn, slot: String, type_name: String, variant: String, zero: String, identity: Boolean): String
 	reader := "orm_read_" + slot
 	cell_result := "Result<" + type_name + ", DbError>"
 	invalid := "return " + cell_result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: invalid_message))\n"
@@ -92,8 +92,10 @@ def orm_cell_reader(column: OrmColumn, slot: String, type_name: String, variant:
 		source += "when SQLite::Parameter::Blob(value)\nparsed := OrmSql.boolean_value(value.to_s())\n" + text_bool
 	elsif column.type_name == "Bytes"
 		source += "when SQLite::Parameter::Text(value)\n" + slot + " = value.to_bytes()\n"
-	elsif column.enum_id >= 0 || column.type_name == "String" || column.type_name == "Integer"
-		# Column affinity does not convert a BLOB, so its text is read here.
+	elsif !identity && (column.enum_id >= 0 || column.type_name == "String" || column.type_name == "Integer")
+		# Column affinity does not convert a BLOB, so its text is read here. SQL
+		# compares a BLOB and equal text as different values, so a converted key
+		# would later select another row.
 		mut decoder := "text_value"
 		if variant == "Integer"
 			decoder = "integer_value"
@@ -131,7 +133,7 @@ def orm_unused_field(state: CompilerState, index: Integer, mut name: String): St
 	return name
 end
 
-def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable, database: String, environment: String, scope_field: String, caches: Array<String>)
+def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable, database: String, environment: String, scope_field: String, caches: Array<String>, association_keys: Array<String>)
 	row := state.nominal.objects[index]
 	mut key := ""
 	mut primary_columns := 0
@@ -215,7 +217,13 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 		arguments.push(slot + ": " + slot)
 		columns.push("\"" + column.name + "\"")
 		initialize += "@" + column.name + " = values." + slot + "\n"
-		readers += orm_cell_reader(column, slot, type_name, variant, zero)
+		mut identity := column.primary_key
+		association_keys.each do |name|
+			if name == column.name
+				identity = true
+			end
+		end
+		readers += orm_cell_reader(column, slot, type_name, variant, zero, identity)
 		readers += orm_project_column(table.name, column, connection, slot, type_name)
 		decode += slot + " := try orm_read_" + slot + "(raw[" + integer_string(position) + "])\n"
 		position += 1

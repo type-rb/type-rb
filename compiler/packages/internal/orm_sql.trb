@@ -463,30 +463,25 @@ end
 
 # An optional sign and ASCII digits form an exact portable Integer.
 def integer_value(bytes: Bytes): Integer?
-	text := text_value(bytes)
-	if text == nil
-		return nil
-	end
 	mut index := 0
-	if text.start_with?("-") || text.start_with?("+")
+	mut negative := false
+	if bytes.size() > 0 && (bytes.at(0) == 43 || bytes.at(0) == 45)
+		negative = bytes.at(0) == 45
 		index = 1
 	end
-	if index == text.size()
+	if index == bytes.size()
 		return nil
 	end
 	mut parsed := 0
-	while index < text.size()
-		digit := "0123456789".index(text[index])
-		if digit == nil
-			return nil
-		end
-		if parsed > 900719925474099 || (parsed == 900719925474099 && digit > 1)
+	while index < bytes.size()
+		digit := bytes.at(index) - 48
+		if digit < 0 || digit > 9 || parsed > 900719925474099 || (parsed == 900719925474099 && digit > 1)
 			return nil
 		end
 		parsed = parsed * 10 + digit
 		index += 1
 	end
-	return text.start_with?("-") ? 0 - parsed : parsed
+	return negative ? 0 - parsed : parsed
 end
 
 def scope_id(tx: Transaction): Integer
