@@ -1,0 +1,111 @@
+import { Code, Listed, ParentId, Price, ProductId, ProductIds } from values
+import { Product } from models/product
+import { Database, DbResult } from trb/orm
+
+record Owner
+	id: ProductId
+	parent: ProductId?
+end
+
+def text(name: String, result: DbResult<String>)
+	value := result catch |error|
+		"error: " + error.message
+	end
+	puts(name + " = " + value)
+end
+
+def codes(products: Array<Product>): String
+	return products.map { |product| product.code }.join(",")
+end
+
+def rows(): DbResult<String>
+	products := try Product.order(id: :asc).all()
+	shown := products.map do |product|
+		parent := product.parent_id
+		product.code + product.price.to_s() + (product.listed ? "t" : "f") + (parent == nil ? "-" : parent.to_s())
+	end
+	return DbResult<String>::Ok(shown.join(" "))
+end
+
+def code(source: String): Code
+	parsed := Code.parse(source)
+	if parsed == nil
+		return code("none")
+	end
+	return parsed
+end
+
+def create(): DbResult<String>
+	first := try Product.create(code: code("a"), price: Price.new(1.5), listed: Listed.new(false))
+	owner := Owner.new(id: ProductId.new(first.id), parent: nil)
+	second := try Product.create(code: code("b"), price: Price.new(2.5), parent_id: owner.id)
+	third := try Product.create(code: "c", price: 3.5, parent_id: owner.parent)
+	nested := try Product.create(code: code("d"), price: 4.5, parent_id: ParentId.new(ProductId.new(second.id)))
+	return DbResult<String>::Ok([first.id, second.id, third.id, nested.id].map { |id| id.to_s() }.join(","))
+end
+
+def find(): DbResult<String>
+	found := try Product.find(ProductId.new(2))
+	missing := try Product.find(ParentId.new(ProductId.new(9)))
+	named := try Product.find_by(code: code("a"), listed: Listed.new(false))
+	present := try Product.exists?(id: ProductId.new(4))
+	mut shown := found == nil ? "none" : found.code
+	shown += missing == nil ? ",none" : "," + missing.code
+	shown += named == nil ? ",none" : "," + named.code
+	return DbResult<String>::Ok(shown + "," + present.to_s())
+end
+
+def select(): DbResult<String>
+	id := ProductId.new(2)
+	root: ProductId? := nil
+	parent: ProductId? := ProductId.new(1)
+	list := [ProductId.new(1), ProductId.new(3)]
+	mut empty: Array<ProductId> := []
+	parts := [
+		codes(try Product.where(id: id).all()),
+		codes(try Product.where("id", ">", id).order(id: :asc).all()),
+		codes(try Product.where("price", "<=", Price.new(2.5)).order(id: :asc).all()),
+		codes(try Product.where("code", "LIKE", code("b%")).all()),
+		codes(try Product.where(parent_id: root).order(id: :asc).all()),
+		codes(try Product.where(parent_id: parent).order(id: :asc).all()),
+		codes(try Product.where(id: list).order(id: :asc).all()),
+		codes(try Product.where(id: ProductIds.new([id, ProductId.new(4)])).order(id: :asc).all()),
+		(try Product.where(id: empty).count()).to_s(),
+		codes(try Product.where(id: empty.empty?() ? id : ProductId.new(3)).all()),
+		codes(try Product.where(parent_id: (empty.empty?() ? id : parent)).all()),
+		codes(try Product.where(id: empty.empty?() ? list : empty).order(id: :asc).all()),
+		codes(try Product.where(id: empty.empty?() ? 2..3 : 3..4).order(id: :asc).all()),
+		codes(try Product.where(parent_id: empty.empty?() ? nil : parent).order(id: :asc).all()),
+		codes(try Product.where(id: empty.empty?() ? Product.where(id: id).select(:id) : Product.select(:id)).all()),
+		(try Product.where(id: id).or(Product.where(code: code("a"))).count()).to_s(),
+	]
+	return DbResult<String>::Ok(parts.join("|"))
+end
+
+def change(): DbResult<String>
+	result := Database.transaction() do |tx|
+		products := Product.using(tx)
+		created := try products.create(code: code("e"), price: Price.new(5.5), parent_id: ProductId.new(1))
+		first := try products.find(ProductId.new(created.id))
+		if first == nil
+			"missing"
+		else
+			updated := try first.update(price: Price.new(6.5), listed: Listed.new(false))
+			saved := try updated.with(code: code("f"), parent_id: ProductId.new(2)).save()
+			moved := try products.where(id: ProductId.new(3)).update_all(parent_id: ProductId.new(2), listed: Listed.new(false))
+			root: ProductId? := nil
+			cleared := try products.where(id: ProductId.new(2)).update_all(parent_id: moved == 1 ? root : nil, price: Price.new(9.5))
+			saved.code + "," + moved.to_s() + "," + cleared.to_s()
+		end
+	end
+	return result
+end
+
+def main()
+	text("create", create())
+	text("rows", rows())
+	text("find", find())
+	text("select", select())
+	text("change", change())
+	text("rows", rows())
+end

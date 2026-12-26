@@ -51,7 +51,8 @@ import { array_element_type, find_record_type, record_type, type_display } from 
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { CheckedLocals, local_find } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at } from support/storage
-import { check_expression, check_expression_argument } from frontend/checking/body/expressions
+import { check_expression, check_expression_argument, check_expression_value, finish_expression_argument } from frontend/checking/body/expressions
+import { orm_boundary_value, orm_value_parameter } from frontend/checking/body/orm_values
 import { checked_hash_call } from frontend/checking/body/collections
 import { check_newtype_member } from frontend/checking/body/members
 import { abstract_generic_type_valid } from frontend/types/generic_bindings
@@ -140,6 +141,7 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 		result_type = "Float"
 	end
 	saved_mir := locals.mir_state[mir_state_enabled_slot()]
+	database_values := orm_value_parameter(state, function)
 	mut diverged := false
 	mut finished := false
 	while !finished
@@ -163,7 +165,14 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 			end
 			borrowed := checked_resource_parameter(state, function, slot)
 			context := test_assertion_argument_context(state, function, slot)
-			mut argument := check_expression_argument(state, position, locals, 1, expected, borrowed, context)
+			mut argument := checked_value("Invalid", checked_category_value(), origin, 0)
+			if database_values
+				value_origin := position[0]
+				argument = orm_boundary_value(state, locals, check_expression_value(state, position, locals, 1, expected), expected, value_origin)
+				argument = finish_expression_argument(state, locals, argument, expected, value_origin, position[0], borrowed, context)
+			else
+				argument = check_expression_argument(state, position, locals, 1, expected, borrowed, context)
+			end
 			if callee_name == "puts" && encoded == 0
 				argument = mir_literal_scalar(state, locals, argument, origin)
 				argument = checked_enum_puts(state, locals, argument, origin)

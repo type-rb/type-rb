@@ -1,0 +1,18 @@
+newtype ProductId = Integer
+newtype ParentId = ProductId
+newtype ProductIds = Array<ProductId>
+newtype Price = Float
+newtype Listed = Boolean
+
+# A closed value leaves the application through its representation, but a
+# database value does not become one without the factory.
+newtype Code = String do
+	private new
+
+	def self.parse(source: String): Code?
+		if source.empty?()
+			return nil
+		end
+		return self.new(source.upcase())
+	end
+end

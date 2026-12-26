@@ -701,6 +701,23 @@ A query with `distinct`, `order`, `limit`, `offset` or `preload` returns an
 already had the new values. See the
 [SQLite bulk write example](../fixtures/projects/sqlite-model-writes).
 
+`find`, `find_by`, `where`, `exists?`, `create`, `update`, `with` and
+`update_all` also accept a newtype whose representation matches the column.
+This includes optional values, and Arrays in named conditions:
+
+```trb
+newtype ProductId = Integer
+
+parent: ProductId? := nil
+products := try Product.where(id: [ProductId.new(1), ProductId.new(2)]).all()
+changed := try Product.where(id: ProductId.new(3)).update_all(parent_id: parent)
+```
+
+Models return the column type, so construct the newtype from a value that was
+read. A closed newtype can be written and compared, but only its factory
+creates one. `limit`, `offset` and ordinary functions stay nominal. See the
+[SQLite newtype example](../fixtures/projects/sqlite-model-newtypes).
+
 A nested `tx.transaction() do |inner| ... end` uses a savepoint. Catching an
 inner failure lets the outer transaction continue with its earlier changes.
 Unscoped model calls use their own connection. If a SQLite trigger or conflict
@@ -747,6 +764,9 @@ SQLite `JOBS_ADAPTER`. `--config PATH` selects the project explicitly,
 `--queue NAME` limits acquisition to one queue, and `--once` processes up to
 one eligible job. The initial worker dispatches Integer, String, Float and
 Boolean payload arguments to `perform` and records its outcome in SQLite.
+A `perform` parameter can also be an open newtype of one of these types. The
+queue stores its representation, so jobs submitted before the parameter became
+a newtype remain readable. Closed and nested newtypes are rejected.
 
 Use the same project and SQLite adapter to manage its persistent queue:
 
