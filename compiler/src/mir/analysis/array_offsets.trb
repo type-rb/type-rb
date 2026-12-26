@@ -1,0 +1,129 @@
+import { mir_type_integer } from mir/model/type_ids
+import { binary_add, binary_less_equal, binary_subtract } from frontend/types/operators
+import { mir_scalar_inline_add } from mir/model/scalar_operators
+import { mir_op_array_size, mir_op_scalar_binary } from mir/model/instructions
+import { MirBlock, MirFunction, MirModule } from mir/model/module
+import { MirLoopBound, mir_array_bound_identity, mir_array_bound_match, mir_array_bound_region_stable, mir_array_guard_conditions, mir_array_guard_exclusive } from mir/analysis/array_bounds
+import { MirFlow, MirFlowAliases, mir_flow_alias, mir_flow_block_index, mir_flow_dominates, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
+import { mir_exact_integer_literal } from mir/analysis/ranges
+import { mir_live_add } from mir/analysis/liveness
+import { mir_loop_entry_operand } from mir/analysis/loops
+
+# Return the other operand of a checked index "base + induction", in either
+# source order. The caller separately proves that the base cannot change.
+def mir_loop_offset_base(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, header: MirBlock, index: Integer): Integer
+	condition := native_module.instructions[mir_flow_position(flow, header.condition)]
+	position := mir_flow_position(flow, mir_flow_alias(aliases, index))
+	if position < 0
+		return -1
+	end
+	addition := native_module.instructions[position]
+	if addition.kind != mir_op_scalar_binary() || (addition.payload != binary_add() && addition.payload != mir_scalar_inline_add()) || addition.failure < 0
+		return -1
+	end
+	if mir_flow_alias(aliases, addition.first) == condition.first
+		return addition.second
+	end
+	if mir_flow_alias(aliases, addition.second) == condition.first
+		return addition.first
+	end
+	return -1
+end
+
+# Name one Integer which every iteration observes unchanged and which already
+# exists on entry. A value recomputed inside the loop has no such identity.
+def mir_loop_offset_identity(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, origins: MirFlowAliases, header: MirBlock, preheader: MirBlock, value: Integer): Integer
+	entry := mir_loop_entry_operand(native_module, flow, aliases, header, preheader, value)
+	if entry < 0
+		return -1
+	end
+	identity := mir_array_bound_identity(origins, entry)
+	if mir_flow_type(flow, identity) != mir_type_integer() || !mir_value_available(flow, preheader, preheader.instruction_start + preheader.instruction_count, identity)
+		return -1
+	end
+	return identity
+end
+
+# One guard must establish 0 <= base and bound <= length - base together. With
+# 0 <= induction < bound this gives 0 <= base + induction < length, so neither
+# the access nor its index addition can fail. Return the oldest length read.
+def mir_array_offset_guard(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, guard: MirBlock, bound: MirLoopBound, owner: Integer, base: Integer): Integer
+	if !mir_array_guard_exclusive(flow, guard)
+		return -1
+	end
+	mut nonnegative := false
+	mut observation := -1
+	mir_array_guard_conditions(native_module, flow, guard).each do |position|
+		condition := native_module.instructions[position]
+		if condition.kind == mir_op_scalar_binary() && condition.payload == binary_less_equal()
+			lower := mir_flow_position(flow, condition.first)
+			if lower >= 0 && mir_exact_integer_literal(native_module, native_module.instructions[lower], "0") && mir_array_bound_identity(aliases, condition.second) == base
+				nonnegative = true
+			end
+			room_position := mir_flow_position(flow, condition.second)
+			if room_position >= guard.instruction_start && room_position < position
+				room := native_module.instructions[room_position]
+				if room.kind == mir_op_scalar_binary() && room.payload == binary_subtract() && mir_array_bound_identity(aliases, room.second) == base
+					length_position := mir_flow_position(flow, room.first)
+					if length_position >= guard.instruction_start && length_position < room_position
+						length := native_module.instructions[length_position]
+						if length.kind == mir_op_array_size() && mir_array_bound_identity(aliases, length.first) == owner
+							matched := mir_array_bound_match(native_module, flow, aliases, guard, bound, condition.first, position, length_position)
+							if matched >= 0
+								observation = matched
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	if nonnegative
+		return observation
+	end
+	return -1
+end
+
+def mir_array_offset_proven(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, header: Integer, bound: MirLoopBound, owner: Integer, base: Integer): Boolean
+	if native_module.functions.size() > 96 || owner < 0 || base < 0 || (bound.value < 0 && bound.owner < 0)
+		return false
+	end
+	mut index := 0
+	while index < function.block_count
+		guard := native_module.blocks[function.block_start + index]
+		if !mir_flow_dominates(flow, header, index) && mir_flow_dominates(flow, index, header)
+			observation := mir_array_offset_guard(native_module, flow, aliases, guard, bound, owner, base)
+			if observation >= 0
+				first := mir_flow_block_index(flow, guard.first_target)
+				if mir_flow_dominates(flow, first, header) && mir_array_bound_region_stable(native_module, function, flow, index, observation)
+					return true
+				end
+			end
+		end
+		index += 1
+	end
+	return false
+end
+
+# A bounded access proves that its mathematical index lies inside the Array.
+# The addition producing that index therefore stays in the portable range.
+def mir_bounded_index_additions(native_module: MirModule, function_index: Integer, flow: MirFlow): Array<Integer>
+	mut additions: Array<Integer> := []
+	if function_index >= native_module.array_loops.size()
+		return additions
+	end
+	native_module.array_loops[function_index].each do |plan|
+		plan.headers.each do |header|
+			header.bounded_accesses.each do |access|
+				position := mir_flow_position(flow, native_module.instructions[access].second)
+				if position >= 0
+					addition := native_module.instructions[position]
+					if addition.kind == mir_op_scalar_binary() && (addition.payload == binary_add() || addition.payload == mir_scalar_inline_add()) && addition.failure >= 0
+						mir_live_add(additions, position)
+					end
+				end
+			end
+		end
+	end
+	return additions
+end

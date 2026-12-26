@@ -3,7 +3,7 @@ import { mir_array_copy_load } from mir/analysis/array_copy_groups
 import { mir_array_header_loop, mir_array_header_matches, mir_array_headers_across_pushes, mir_array_stable_headers } from mir/analysis/array_headers
 import { mir_array_cached_values_equal, mir_array_promoted_loops } from mir/analysis/array_promotions
 import { mir_array_loop_peels } from mir/analysis/array_peeling
-import { mir_array_bound_identity, mir_array_bound_proven, mir_loop_bound, mir_loop_bounded_index, mir_loop_successor_index } from mir/analysis/array_bounds
+import { MirLoopBound, mir_array_bound_identity, mir_array_bound_proven, mir_loop_bound, mir_loop_bounded_index, mir_loop_successor_index } from mir/analysis/array_bounds
 import { mir_scalar_inline_add } from mir/model/scalar_operators
 import { binary_add, binary_less } from frontend/types/operators
 import { mir_function_control, mir_terminator_branch, mir_terminator_jump } from mir/model/control
@@ -12,6 +12,7 @@ import { mir_effect_failure, mir_effect_none } from mir/model/effects
 import { mir_planned_instruction_effects } from mir/analysis/callables
 import { mir_array_reserved_pushes } from mir/analysis/array_appends
 import { integer_string } from support/literals
+import { mir_array_offset_proven, mir_loop_offset_base, mir_loop_offset_identity } from mir/analysis/array_offsets
 import { MirArrayHeader, MirArrayLoop, MirBlock, MirFunction, MirModule, MirValue } from mir/model/module
 import { MirNonnegative, mir_exact_integer_literal, mir_nonnegative_value, mir_nonnegative_values } from mir/analysis/ranges
 import { MirFlow, MirFlowAliases, mir_build_flow_with_values, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_flow_dominates, mir_flow_parameter_slot, mir_flow_position } from mir/analysis/flow
@@ -146,9 +147,10 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 	mut bounded: Array<Integer> := []
 	mut successors: Array<Integer> := []
 	mut origins := MirFlowAliases.new(dense: [], sparse: {})
+	mut bound := MirLoopBound.new(value: -1, owner: -1)
 	if native_module.functions.size() <= 96
 		origins = mir_flow_aliases(native_module, function, flow, native_module.blocks[function.block_start + flow.entry])
-		bound := mir_loop_bound(native_module, flow, aliases, origins, header, preheader_block)
+		bound = mir_loop_bound(native_module, flow, aliases, origins, header, preheader_block)
 		headers.each do |candidate|
 			entry_owner := mir_array_bound_identity(origins, candidate.owner)
 			if mir_array_bound_proven(native_module, function, flow, origins, header_index, bound, entry_owner, false)
@@ -209,15 +211,25 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 				headers.each do |candidate|
 					if mir_array_header_matches(candidate, aliases, identity) && !covered
 						mir_live_add(candidate.accesses, instruction_index)
-						if mir_managed_contains(bounded, candidate.identity) && mir_flow_dominates(flow, body, member)
-							mut guarded := mir_loop_bounded_index(native_module, flow, aliases, origins, header, preheader_block, instruction.second)
-							if !guarded && mir_managed_contains(successors, candidate.identity)
-								guarded = mir_loop_successor_index(native_module, flow, aliases, header, instruction.second)
+						if instruction.kind >= mir_op_array_position() && native_module.functions.size() <= 96 && mir_flow_dominates(flow, body, member)
+							mut guarded := false
+							if mir_managed_contains(bounded, candidate.identity)
+								guarded = mir_loop_bounded_index(native_module, flow, aliases, origins, header, preheader_block, instruction.second)
+								if !guarded && mir_managed_contains(successors, candidate.identity)
+									guarded = mir_loop_successor_index(native_module, flow, aliases, header, instruction.second)
+								end
+							end
+							if !guarded
+								base := mir_loop_offset_base(native_module, flow, aliases, header, instruction.second)
+								if base >= 0
+									base_identity := mir_loop_offset_identity(native_module, flow, aliases, origins, header, preheader_block, base)
+									guarded = mir_array_offset_proven(native_module, function, flow, origins, header_index, bound, mir_array_bound_identity(origins, candidate.owner), base_identity)
+								end
 							end
 							if !guarded && captured.key?(integer_string(instruction.second))
 								guarded = captured[integer_string(instruction.second)] == candidate.identity
 							end
-							if guarded && instruction.kind >= mir_op_array_position()
+							if guarded
 								mir_live_add(candidate.bounded_accesses, instruction_index)
 								if instruction.kind == mir_op_array_position()
 									captured[integer_string(instruction.result)] = candidate.identity

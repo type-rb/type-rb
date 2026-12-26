@@ -9,6 +9,7 @@ import { mir_op_array_size, mir_op_direct_call, mir_op_indirect_call, mir_op_sca
 import { mir_callable_plan_at } from mir/analysis/callables
 import { mir_fixed_array_length } from mir/analysis/array_lengths
 import { mir_array_guard_fallbacks } from mir/analysis/array_bounds
+import { mir_bounded_index_additions } from mir/analysis/array_offsets
 import { mir_loop_reflected_arithmetic } from mir/analysis/loop_arithmetic
 import { mir_managed_contains } from mir/analysis/liveness
 import { mir_numeric_interface_function, mir_numeric_interface_targets } from mir/analysis/numeric_interface
@@ -365,6 +366,7 @@ def mir_numeric_plans(native_module: MirModule): Array<MirNumericPlan>
 		nonnegative := mir_nonnegative_values(native_module, function, flow)
 		reflected := mir_loop_reflected_arithmetic(native_module, function, flow, nonnegative)
 		fallbacks := mir_array_guard_fallbacks(native_module, function, flow)
+		indexed := mir_bounded_index_additions(native_module, function_index, flow)
 		mut fallback_budget := [0, 0, 0, 0]
 		mut operations: Array<MirNumericOperation> := []
 		mut aliases := MirFlowAliases.new(dense: [], sparse: {})
@@ -400,7 +402,7 @@ def mir_numeric_plans(native_module: MirModule): Array<MirNumericPlan>
 					# Removing a proven check does not expand code. It must neither
 					# consume the reserve nor depend on earlier functions spending it.
 					mut mode := mir_numeric_default_mode()
-					if (instruction.payload == binary_add() || instruction.payload == mir_scalar_inline_add()) && mir_guarded_increment_proven(native_module, function, flow, block_index - function.block_start, instruction)
+					if (instruction.payload == binary_add() || instruction.payload == mir_scalar_inline_add()) && (mir_managed_contains(indexed, position) || mir_guarded_increment_proven(native_module, function, flow, block_index - function.block_start, instruction))
 						mode = mir_numeric_proven_arithmetic_mode()
 					else
 						mode = mir_numeric_mode(instruction.payload, left_small, right_small, left_nonnegative, right_nonnegative, false, selected_budget, loop)

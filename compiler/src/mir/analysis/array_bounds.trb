@@ -50,7 +50,11 @@ def mir_array_guard_fallbacks(native_module: MirModule, function: MirFunction, f
 			mir_array_guard_conditions(native_module, flow, guard).each do |position|
 				condition := native_module.instructions[position]
 				if condition.kind == mir_op_scalar_binary() && (condition.payload == binary_less_equal() || condition.payload == binary_less())
-					length := mir_flow_position(flow, condition.second)
+					mut length := mir_flow_position(flow, condition.second)
+					if length >= guard.instruction_start && length < position && native_module.instructions[length].kind == mir_op_scalar_binary() && native_module.instructions[length].payload == binary_subtract()
+						# An offset guard compares with the room after its base.
+						length = mir_flow_position(flow, native_module.instructions[length].first)
+					end
 					if length >= guard.instruction_start && length < position && native_module.instructions[length].kind == mir_op_array_size()
 						fallback_index := mir_flow_block_index(flow, guard.second_target)
 						fallback := native_module.blocks[function.block_start + fallback_index]
@@ -189,19 +193,23 @@ def mir_loop_successor_index(native_module: MirModule, flow: MirFlow, aliases: M
 	return mir_exact_integer_literal(native_module, native_module.instructions[one], "1")
 end
 
+# Block dominance alone does not prove a branch predicate: the false path could
+# enter the same block, directly or through another edge.
+def mir_array_guard_exclusive(flow: MirFlow, guard: MirBlock): Boolean
+	if guard.terminator != mir_terminator_branch() || guard.first_target == guard.second_target
+		return false
+	end
+	first := mir_flow_block_index(flow, guard.first_target)
+	if flow.predecessors[first].size() != 1
+		return false
+	end
+	return flow.predecessors[first][0] == mir_flow_block_index(flow, guard.id)
+end
+
 # Require the length observation in the guard itself. Older observations could
 # have been invalidated before the guard. Only its true edge proves the bound.
 def mir_array_bound_guard(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, guard: MirBlock, bound: MirLoopBound, owner: Integer, strict: Boolean): Integer
-	if guard.terminator != mir_terminator_branch()
-		return -1
-	end
-	# Block dominance alone does not prove a branch predicate: the false
-	# path could enter the same block, directly or through another edge.
-	first := mir_flow_block_index(flow, guard.first_target)
-	if guard.first_target == guard.second_target || flow.predecessors[first].size() != 1
-		return -1
-	end
-	if flow.predecessors[first][0] != mir_flow_block_index(flow, guard.id)
+	if !mir_array_guard_exclusive(flow, guard)
 		return -1
 	end
 	conditions := mir_array_guard_conditions(native_module, flow, guard)
@@ -232,12 +240,18 @@ def mir_array_bound_condition(native_module: MirModule, flow: MirFlow, aliases: 
 	if length.kind != mir_op_array_size() || mir_array_bound_identity(aliases, length.first) != owner
 		return -1
 	end
+	return mir_array_bound_match(native_module, flow, aliases, guard, bound, condition.first, position, length_position)
+end
+
+# Match the smaller side of a guard condition with the loop bound. Return the
+# older of the two length observations which the condition depends on.
+def mir_array_bound_match(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, guard: MirBlock, bound: MirLoopBound, operand: Integer, position: Integer, length_position: Integer): Integer
 	if bound.value >= 0
-		if mir_array_bound_identity(aliases, condition.first) == bound.value
+		if mir_array_bound_identity(aliases, operand) == bound.value
 			return length_position
 		end
 	elsif bound.owner >= 0
-		bound_position := mir_flow_position(flow, condition.first)
+		bound_position := mir_flow_position(flow, operand)
 		if bound_position >= guard.instruction_start && bound_position < position
 			left := native_module.instructions[bound_position]
 			if left.kind == mir_op_array_size() && mir_array_bound_identity(aliases, left.first) == bound.owner

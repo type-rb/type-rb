@@ -3,14 +3,13 @@ import { binary_less, binary_less_equal, binary_not_equal } from frontend/types/
 import { mir_type_boolean, mir_type_integer } from mir/model/type_ids
 import { mir_function_control, mir_terminator_branch, mir_terminator_jump } from mir/model/control
 import { mir_op_array_position, mir_op_array_size, mir_op_array_store, mir_op_scalar_binary } from mir/model/instructions
-import { mir_effect_failure, mir_effect_none } from mir/model/effects
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue } from mir/model/module
 import { mir_block } from mir/build/blocks
 import { MirLoopBound, mir_array_bound_guard, mir_array_bound_identity, mir_array_guard_fallbacks, mir_loop_bound, mir_loop_bounded_index, mir_loop_successor_index } from mir/analysis/array_bounds
 import { mir_array_loop, mir_array_loop_candidate } from mir/analysis/array_loops
+import { MirArrayOffsetPlan, mir_array_offset_candidate, mir_array_version_members, mir_empty_offset_plan, mir_offset_room, mir_offset_screen } from mir/passes/array_loop_offsets
 import { MirArraySeparation, mir_array_value_separations } from mir/analysis/array_values
 import { mir_array_promotion_separations } from mir/analysis/array_promotions
-import { mir_planned_instruction_effects } from mir/analysis/callables
 import { MirFlow, MirFlowAliases, mir_build_flow, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_flow_dominates, mir_value_available } from mir/analysis/flow
 import { mir_nonnegative_values } from mir/analysis/ranges
 import { mir_natural_loop } from mir/analysis/loops
@@ -30,50 +29,6 @@ end
 
 def mir_no_array_version(): MirArrayVersion
 	return MirArrayVersion.new(header: -1, preheader: -1, bound: MirLoopBound.new(value: -1, owner: -1), owners: [], strict_owners: [], members: [], separations: [])
-end
-
-# A complete natural loop is cloned, including nested loops and early exits.
-# Keep growth bounded, and reject effects which could invalidate a length guard.
-def mir_array_version_members(native_module: MirModule, function: MirFunction, flow: MirFlow, header: Integer): Array<Integer>
-	mut members: Array<Integer> := [header]
-	mut pending: Array<Integer> := []
-	flow.predecessors[header].each do |previous|
-		if mir_flow_dominates(flow, header, previous)
-			pending.push(previous)
-		end
-	end
-	mut cursor := 0
-	while cursor < pending.size()
-		member := pending[cursor]
-		cursor += 1
-		if !mir_managed_contains(members, member)
-			if !mir_flow_dominates(flow, header, member) || members.size() >= 16
-				return []
-			end
-			mir_live_add(members, member)
-			flow.predecessors[member].each do |previous|
-				pending.push(previous)
-			end
-		end
-	end
-	mut instructions := 0
-	members.each do |member|
-		block := native_module.blocks[function.block_start + member]
-		instructions += block.instruction_count
-		mut position := block.instruction_start
-		while position < block.instruction_start + block.instruction_count
-			instruction := native_module.instructions[position]
-			effects := mir_planned_instruction_effects(native_module, instruction, position)
-			if instruction.kind != mir_op_array_store() && effects != mir_effect_none() && effects != mir_effect_failure()
-				return []
-			end
-			position += 1
-		end
-	end
-	if instructions > 256
-		return []
-	end
-	return members
 end
 
 # Recognize either arm of an existing guard, including the original fallback.
@@ -224,7 +179,22 @@ def mir_array_version_instruction(mut native_module: MirModule, function: MirFun
 	native_module.instructions.push(MirInstruction.new(kind: kind, result: result, first: first, second: second, payload: payload, failure: -1, source_id: origin.source_id, line: origin.line))
 end
 
-def mir_apply_array_version(mut native_module: MirModule, function_index: Integer, plan: MirArrayVersion)
+# Copy one fast loop block without the operations its guard already evaluated.
+def mir_array_offset_block(mut native_module: MirModule, block: MirBlock, positions: Array<Integer>): MirBlock
+	start := native_module.instructions.size()
+	mut position := block.instruction_start
+	while position < block.instruction_start + block.instruction_count
+		if !mir_managed_contains(positions, position)
+			native_module.instructions.push(native_module.instructions[position])
+		end
+		position += 1
+	end
+	return mir_block(block.id, block.source_id, block.line, block.parameter_start, block.parameter_count, start, native_module.instructions.size() - start, block.terminator, block.condition, block.first_target, block.second_target, block.first_argument_start, block.first_argument_count, block.second_argument_start, block.second_argument_count, block.return_value)
+end
+
+# An offset plan supplies its own guard. A screen block first admits only small
+# leaves, so evaluating the moved operations early cannot introduce a failure.
+def mir_apply_array_version(mut native_module: MirModule, function_index: Integer, plan: MirArrayVersion, offsets: MirArrayOffsetPlan)
 	function := native_module.functions[function_index]
 	preheader := native_module.blocks[function.block_start + plan.preheader]
 	header := native_module.blocks[function.block_start + plan.header]
@@ -233,6 +203,11 @@ def mir_apply_array_version(mut native_module: MirModule, function_index: Intege
 	slow := guard_start + 1
 	fast := slow + 1
 	mut next_block := fast + 1
+	mut entry := guard_start
+	if offsets.leaves.size() > 0
+		entry = next_block
+		next_block += 1
+	end
 	mut blocks: Hash<String, Integer> := {}
 	mut values: Hash<String, Integer> := {}
 	names := mir_rewrite_confined_values(native_module, function, plan.members)
@@ -256,7 +231,9 @@ def mir_apply_array_version(mut native_module: MirModule, function_index: Intege
 	while index < function.block_count
 		block := native_module.blocks[function.block_start + index]
 		if index == plan.preheader
-			native_module.blocks.push(mir_block(block.id, block.source_id, block.line, block.parameter_start, block.parameter_count, block.instruction_start, block.instruction_count, mir_terminator_jump(), -1, guard_start, -1, 0, 0, 0, 0, -1))
+			native_module.blocks.push(mir_block(block.id, block.source_id, block.line, block.parameter_start, block.parameter_count, block.instruction_start, block.instruction_count, mir_terminator_jump(), -1, entry, -1, 0, 0, 0, 0, -1))
+		elsif offsets.positions.size() > 0 && mir_managed_contains(plan.members, index)
+			native_module.blocks.push(mir_array_offset_block(native_module, block, offsets.positions))
 		else
 			native_module.blocks.push(block)
 		end
@@ -264,14 +241,24 @@ def mir_apply_array_version(mut native_module: MirModule, function_index: Intege
 	end
 	# Length reads and comparisons cannot fail. A single conjunction lets
 	# later loop-invariant code motion reuse the complete guard as one value.
+	mut next_values := [next_value]
+	if offsets.leaves.size() > 0
+		screen_start := native_module.instructions.size()
+		admitted := mir_offset_screen(native_module, function, header, next_values, offsets)
+		native_module.blocks.push(mir_block(entry, header.source_id, header.line, 0, 0, screen_start, native_module.instructions.size() - screen_start, mir_terminator_branch(), admitted, guard_start, slow, 0, 0, 0, 0, -1))
+	end
 	guard_instruction_start := native_module.instructions.size()
+	mut combined := -1
+	if offsets.offsets.size() > 0
+		combined = mir_offset_room(native_module, function, header, next_values, offsets)
+	end
+	next_value = next_values[0]
 	mut bound := plan.bound.value
-	if plan.bound.owner >= 0
+	if plan.bound.owner >= 0 && plan.owners.size() > 0
 		bound = next_value
 		mir_array_version_instruction(native_module, function, header, mir_op_array_size(), mir_type_integer(), bound, plan.bound.owner, -1, 0)
 		next_value += 1
 	end
-	mut combined := -1
 	index = 0
 	while index < plan.owners.size()
 		length := next_value
@@ -341,11 +328,17 @@ def mir_version_array_loops(mut native_module: MirModule): Boolean
 		# Bound total cloning across repeated optimization, while admitting
 		# a third independent loop after earlier guard arms have rejoined.
 		while count < 3
-			plan := mir_array_version_candidate(native_module, native_module.functions[index])
+			mut plan := mir_array_version_candidate(native_module, native_module.functions[index])
+			mut offsets := mir_empty_offset_plan(-1, -1, plan.bound, [], 0)
 			if plan.header < 0
-				break
+				# Offset guards use only the budget left by plain length guards.
+				offsets = mir_array_offset_candidate(native_module, native_module.functions[index])
+				if offsets.header < 0
+					break
+				end
+				plan = MirArrayVersion.new(header: offsets.header, preheader: offsets.preheader, bound: offsets.bound, owners: [], strict_owners: [], members: offsets.members, separations: [])
 			end
-			mir_apply_array_version(native_module, index, plan)
+			mir_apply_array_version(native_module, index, plan, offsets)
 			changed = true
 			count += 1
 		end

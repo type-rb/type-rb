@@ -1,0 +1,173 @@
+import { emit_qbe } from compiler
+import { CompilerState } from state/state
+import { binary_less, binary_less_equal, binary_subtract } from frontend/types/operators
+import { mir_op_scalar_binary } from mir/model/instructions
+import { mir_instruction_with_payload } from mir/model/module
+import { mir_numeric_proven_arithmetic_mode } from mir/model/numeric_modes
+import { optimize_verified_mir } from mir/passes/optimize
+import { mir_array_version_count } from mir/passes/array_loop_versions
+import { verify_mir } from mir/verify/module
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def offset_bounded_count(state: CompilerState): Integer
+	mut count := 0
+	state.scalar_mir.array_loops.each do |plans|
+		plans.each do |plan|
+			plan.headers.each do |header|
+				count += header.bounded_accesses.size()
+			end
+		end
+	end
+	return count
+end
+
+def offset_proven_count(state: CompilerState): Integer
+	mut count := 0
+	state.scalar_mir.numeric_plans[0].each do |plan|
+		plan.operations.each do |operation|
+			if operation.mode == mir_numeric_proven_arithmetic_mode()
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+def offset_run(state: CompilerState, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
+		when Result::Ok(actual)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+def offset_fail(state: CompilerState, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, control_test_output(emit_qbe(state)), 2)
+		when Result::Ok(_actual)
+			expect(false).to_be_true()
+		when Result::Err(error)
+			expect(error).to_equal(expected)
+		end
+	end
+end
+
+def offset_sum(index: String, main: String): CompilerState
+	return array_loop_mir_check("def sum(cells: Array<Integer>, row: Integer, width: Integer): Integer\nmut total := 0\nmut column := 0\nwhile column < width\ntotal += cells[" + index + "]\ncolumn += 1\nend\nreturn total\nend\ndef main()\n" + main + "end\n")
+end
+
+describe("MIR Array offset loop versions") do
+	test("moves invariant products before both peer accesses") do
+		mut state := array_loop_mir_check("def scale(mut out: Array<Integer>, cells: Array<Integer>, row: Integer, width: Integer, factor: Integer)\nmut column := 0\nwhile column < width\nout[row * width + column] = out[row * width + column] + factor * cells[column + row * width]\ncolumn += 1\nend\nend\ndef main()\nmut out := [1, 2, 3, 4]\nscale(out, [10, 20, 30, 40], 1, 2, 3)\nputs(out[0])\nputs(out[2])\nputs(out[3])\nscale(out, out, 0, 2, 1)\nputs(out[1])\nend\n")
+		expect(mir_array_version_count(state.scalar_mir, state.scalar_mir.functions[0])).to_equal(1)
+		expect(offset_bounded_count(state) >= 3).to_be_true()
+		expect(offset_proven_count(state) >= 3).to_be_true()
+		before := control_test_output(emit_qbe(state))
+		blocks := state.scalar_mir.blocks.size()
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(state.scalar_mir.blocks.size()).to_equal(blocks)
+		expect(control_test_output(emit_qbe(state))).to_equal(before)
+		offset_run(state, "1\n93\n124\n4\n")
+	end
+
+	test("accepts small expressions, literals and values computed before the loop") do
+		main := "puts(sum([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 1, 2))\n"
+		cases := [
+			["(row - 1) * width + column", "3\n"],
+			["(row + 1) * width + column", "11\n"],
+			["row * width * 2 + column", "11\n"],
+			["(row * width + 1) * 2 + column", "15\n"],
+			["row + column", "5\n"],
+			["3 + column", "9\n"],
+			["row * width - 1 + column", "5\n"],
+		]
+		cases.each do |entry|
+			state := offset_sum(entry[0], main)
+			expect(mir_array_version_count(state.scalar_mir, state.scalar_mir.functions[0])).to_equal(1)
+			expect(offset_bounded_count(state)).to_equal(1)
+			offset_run(state, entry[1])
+		end
+	end
+
+	test("keeps negative indexes, zero visits and large operands on the checked path") do
+		state := offset_sum("row * width + column", "puts(sum([1, 2, 3, 4], -1, 2))\nputs(sum([1, 2, 3, 4], -2, 2))\nputs(sum([1], 9007199254740991, 0))\nputs(sum([1], 9007199254740991, -5))\nputs(sum([7, 8], 0, 2))\nputs(sum([7, 8], 67108864, 0))\n")
+		expect(offset_bounded_count(state)).to_equal(1)
+		offset_run(state, "7\n3\n0\n0\n15\n0\n")
+	end
+
+	test("reports the original failure after the original work") do
+		short := offset_sum("row * width + column", "puts(sum([1, 2, 3], 1, 2))\n")
+		offset_fail(short, "panic: index is out of bounds\n")
+		wide := offset_sum("row * width + column", "puts(sum([1, 2, 3], 9007199254740991, 2))\n")
+		offset_fail(wide, "panic: Integer is outside the portable range\n")
+		added := offset_sum("row + column", "puts(sum([1, 2, 3], 9007199254740991, 2))\n")
+		offset_fail(added, "panic: index is out of bounds\n")
+	end
+
+	test("rejects changing bases, resized arrays and enclosing loops") do
+		changing := array_loop_mir_check("def sum(cells: Array<Integer>, width: Integer): Integer\nmut total := 0\nmut base := 0\nmut column := 0\nwhile column < width\ntotal += cells[base + column]\nbase += 1\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3, 4, 5], 3))\nend\n")
+		expect(offset_bounded_count(changing)).to_equal(0)
+		offset_run(changing, "9\n")
+		resized := array_loop_mir_check("def sum(mut cells: Array<Integer>, row: Integer, width: Integer): Integer\nmut total := 0\nmut column := 0\nwhile column < width\ntotal += cells[row * width + column]\ncells.push(1)\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2], 1, 2))\nend\n")
+		expect(offset_bounded_count(resized)).to_equal(0)
+		nested := array_loop_mir_check("def sum(cells: Array<Integer>, rows: Integer, width: Integer): Integer\nmut total := 0\nmut row := 0\nwhile row < rows\ntotal += cells[width + row]\nmut column := 0\nwhile column < width\ntotal += cells[row * width + column]\ncolumn += 1\nend\nrow += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3, 4], 2, 2))\nend\n")
+		expect(mir_array_version_count(nested.scalar_mir, nested.scalar_mir.functions[0])).to_equal(1)
+		expect(offset_bounded_count(nested)).to_equal(1)
+		offset_run(nested, "17\n")
+	end
+
+	test("requires both guard facts during verification") do
+		source := "row * width + column"
+		mut nonnegative := offset_sum(source, "puts(sum([1, 2], 0, 2))\n")
+		mut room := offset_sum(source, "puts(sum([1, 2], 0, 2))\n")
+		mut weakened := 0
+		mut index := nonnegative.scalar_mir.functions[0].block_start
+		finish := index + nonnegative.scalar_mir.functions[0].block_count
+		while index < finish
+			block := nonnegative.scalar_mir.blocks[index]
+			mut subtraction := -1
+			mut position := block.instruction_start
+			while position < block.instruction_start + block.instruction_count
+				instruction := nonnegative.scalar_mir.instructions[position]
+				if instruction.kind == mir_op_scalar_binary() && instruction.payload == binary_subtract()
+					subtraction = position
+				end
+				position += 1
+			end
+			if subtraction >= 0
+				position = block.instruction_start
+				while position < block.instruction_start + block.instruction_count
+					instruction := nonnegative.scalar_mir.instructions[position]
+					if instruction.kind == mir_op_scalar_binary() && instruction.payload == binary_less_equal()
+						if position < subtraction
+							# "0 < base" is not the recorded lower bound.
+							nonnegative.scalar_mir.instructions[position] = mir_instruction_with_payload(instruction, binary_less())
+						else
+							room.scalar_mir.instructions[position] = mir_instruction_with_payload(instruction, binary_less())
+						end
+						weakened += 1
+					end
+					position += 1
+				end
+			end
+			index += 1
+		end
+		expect(weakened).to_equal(2)
+		expect(verify_mir(nonnegative.scalar_mir, true)).to_equal("MIR Array-loop plan differs")
+		expect(verify_mir(room.scalar_mir, true)).to_equal("MIR Array-loop plan differs")
+	end
+end

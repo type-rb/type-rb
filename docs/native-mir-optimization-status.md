@@ -111,6 +111,17 @@ not a performance improvement.
   The original checked path handles short or aliased Arrays. Cloned values,
   calls, origins and edge arguments remain canonical MIR. Expansion is limited
   per function and disabled for large modules to bound compiler cost.
+- `compiler/src/mir/passes/array_loop_offsets.trb`: the same duplication for
+  accesses at `base + index` in an innermost loop, such as `row * width + column`.
+  The base may be a value from outside the loop or a short addition, subtraction
+  and multiplication expression over such values. A first guard admits only small
+  nonnegative operands, so evaluating that expression before the loop cannot
+  introduce a failure. A second guard checks `0 <= base` and compares the loop
+  bound with the length left after the base. The original loop handles every
+  other case in its original order, including negative indexes and failures.
+- `compiler/src/mir/analysis/array_offsets.trb`: the matching proof, rebuilt from
+  the guard alone. It removes the bounds check of the access and the range check
+  of the addition producing its index.
 - `compiler/src/mir/analysis/array_values.trb`: primitive load reuse and store
   forwarding within one block. SSA identity alone never proves disjoint storage;
   intervening writes need an independently verified identity guard. Normalized
