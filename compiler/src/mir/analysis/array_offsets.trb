@@ -87,6 +87,7 @@ end
 # Collect the dominating guards which compare something with a remaining room.
 # Walk the dominator chain once per loop, not once for every access. A version's
 # own guard is the nearest one, so a few candidates suffice and bound the cost.
+# An exclusive true successor dominates the loop only as the next chain member.
 def mir_array_offset_guards(native_module: MirModule, function: MirFunction, flow: MirFlow, header: Integer): Array<Integer>
 	mut guards: Array<Integer> := []
 	if !mir_flow_dominates(flow, flow.entry, header)
@@ -94,9 +95,10 @@ def mir_array_offset_guards(native_module: MirModule, function: MirFunction, flo
 	end
 	mut index := header
 	while index != flow.entry && guards.size() < 4
+		following := index
 		index = flow.dominators[index]
 		guard := native_module.blocks[function.block_start + index]
-		if mir_array_guard_exclusive(flow, guard) && mir_flow_dominates(flow, mir_flow_block_index(flow, guard.first_target), header)
+		if mir_array_guard_exclusive(flow, guard) && mir_flow_block_index(flow, guard.first_target) == following
 			mut room := false
 			mir_array_guard_conditions(native_module, flow, guard).each do |position|
 				condition := native_module.instructions[position]

@@ -5,10 +5,10 @@ import { mir_op_scalar_binary } from mir/model/instructions
 import { mir_terminator_branch } from mir/model/control
 import { mir_block } from mir/build/blocks
 import { mir_array_guard_exclusive } from mir/analysis/array_bounds
-import { mir_build_flow, mir_flow_blocks, mir_function_value_groups } from mir/analysis/flow
+import { mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_function_value_groups } from mir/analysis/flow
 import { mir_function_array_loops, mir_function_shares_instructions } from mir/analysis/array_loops
 import { mir_scalar_inline_add } from mir/model/scalar_operators
-import { MirInstruction, mir_instruction_with_payload } from mir/model/module
+import { MirFunction, MirInstruction, mir_instruction_with_payload } from mir/model/module
 import { mir_numeric_proven_arithmetic_mode } from mir/model/numeric_modes
 import { optimize_verified_mir } from mir/passes/optimize
 import { mir_array_version_count } from mir/passes/array_loop_versions
@@ -286,5 +286,27 @@ describe("MIR Array offset loop versions") do
 		state.scalar_mir.blocks[last] = mir_block(block.id, block.source_id, block.line, block.parameter_start, block.parameter_count, start, 1, block.terminator, block.condition, block.first_target, block.second_target, block.first_argument_start, block.first_argument_count, block.second_argument_start, block.second_argument_count, block.return_value)
 		expect(mir_function_shares_instructions(state.scalar_mir, function)).to_be_true()
 		expect(mir_function_array_loops(state.scalar_mir, function, mir_function_value_groups(state.scalar_mir)[0]).size()).to_equal(0)
+	end
+
+	test("keeps an entry parameter distinct from the value a backedge supplies") do
+		mut state := array_loop_mir_check("def wait(limit: Integer): Integer\nmut index := 0\nwhile index < limit\nindex += 1\nend\nreturn index\nend\ndef main()\nputs(wait(3))\nend\n")
+		function := state.scalar_mir.functions[0]
+		flow := mir_build_flow(state.scalar_mir, function, mir_flow_blocks(state.scalar_mir, function))
+		mut loop := -1
+		mut index := 0
+		while index < function.block_count
+			if state.scalar_mir.blocks[function.block_start + index].terminator == mir_terminator_branch()
+				loop = index
+			end
+			index += 1
+		end
+		header := state.scalar_mir.blocks[function.block_start + loop]
+		parameter := state.scalar_mir.arguments[header.parameter_start]
+		# Start the function at its loop: one incoming value has no edge.
+		moved := MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: function.integer_guard, id: function.id, entry_block: header.id, source_id: function.source_id, line: function.line, parameter_start: function.parameter_start, parameter_count: function.parameter_count, block_start: function.block_start, block_count: function.block_count)
+		looped := mir_build_flow(state.scalar_mir, moved, mir_flow_blocks(state.scalar_mir, moved))
+		expect(looped.entry).to_equal(loop)
+		body := state.scalar_mir.blocks[function.block_start + mir_flow_block_index(flow, header.first_target)]
+		expect(mir_flow_alias(mir_flow_aliases(state.scalar_mir, moved, looped, body), parameter)).to_equal(parameter)
 	end
 end
