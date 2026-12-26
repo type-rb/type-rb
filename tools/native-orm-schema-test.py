@@ -1007,6 +1007,173 @@ def check_model_newtypes(cli, root, mode, *, diagnostics=True):
                     (5, "F", 6.5, 0, 2, None, "integer", "integer")], rows
 
 
+def check_model_stored_bytes(cli, root, mode):
+    """Column affinity keeps a BLOB, so its text supplies String and Integer values."""
+    (root / "src").mkdir(parents=True)
+    config = {"name": "stored-bytes", "version": "0.1.0", "mode": mode, "sourceDir": "src", "outDir": "dist",
+              "packageOptions": {"trb/orm": {"adapter": "sqlite", "database": {"environment": "DATABASE_URL"},
+                                             "schemaLock": "schema.json"}}}
+    if mode != "trb":
+        config[mode] = {"go": {"module": "example.com/cells"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+    (root / "trbconfig.jsonc").write_text(json.dumps(config))
+    names = {"plain": "String", "number": "Integer", "phase": "String", "rank": "Integer"}
+    columns = {name: {"type": kind, "nullable": True} for name, kind in names.items()}
+    def table(primary, columns, foreign_keys=None):
+        return {"columns": columns, "foreignKeys": foreign_keys or {},
+                "uniqueConstraints": {"primary:" + primary: {"primary": True, "columns": [primary]}}}
+    integer, text = {"type": "Integer", "primaryKey": True}, {"type": "String", "nullable": True}
+    code = {"column": "team_code", "referencedTable": "teams", "referencedColumn": "code"}
+    (root / "schema.json").write_text(json.dumps({"formatVersion": 1, "adapter": "sqlite", "tables": {
+        "cells": table("id", {"id": integer, **columns}),
+        "tags": table("name", {"name": {"type": "String", "primaryKey": True}, "label": text}),
+        "teams": table("id", {"id": integer, "code": text}),
+        "members": table("id", {"id": integer, "team_code": text}, {"team_code->teams.code": code})}}))
+    projections = "".join(f"""
+def {name}(id: Integer): String
+	values := Cell.where(id: id).pluck(:{name}) catch |error|
+		return error.message.include?("projection") ? "invalid" : error.message
+	end
+	return values.map {{ |value| value == nil ? "nil" : ({shown}) }}.join("")
+end
+""" for name, shown in {"plain": 'value + "#" + value.size().to_s()', "number": "value.to_s()",
+                        "phase": 'value == Phase::Open ? "open" : "closed"',
+                        "rank": 'value == Rank::First ? "first" : "last"'}.items())
+    cells = [
+        # stored value, plain, number, phase, rank
+        ("CAST('open' AS BLOB)", "open#4", "invalid", "open", "invalid"),
+        ("CAST('日本' AS BLOB)", "日本#2", "invalid", "invalid", "invalid"),
+        ("CAST('1' AS BLOB)", "1#1", "1", "invalid", "first"),
+        ("CAST('-2' AS BLOB)", "-2#2", "-2", "invalid", "last"),
+        ("CAST('+007' AS BLOB)", "+007#4", "7", "invalid", "invalid"),
+        ("CAST('-9007199254740991' AS BLOB)", "-9007199254740991#17", "-9007199254740991", "invalid", "invalid"),
+        ("CAST('9007199254740992' AS BLOB)", "9007199254740992#16", "invalid", "invalid", "invalid"),
+        ("CAST('99999999999999999999' AS BLOB)", "99999999999999999999#20", "invalid", "invalid", "invalid"),
+        ("CAST(' 5' AS BLOB)", " 5#2", "invalid", "invalid", "invalid"),
+        ("CAST('5.0' AS BLOB)", "5.0#3", "invalid", "invalid", "invalid"),
+        ("CAST('1_0' AS BLOB)", "1_0#3", "invalid", "invalid", "invalid"),
+        ("CAST('-' AS BLOB)", "-#1", "invalid", "invalid", "invalid"),
+        ("x''", "#0", "invalid", "invalid", "invalid"),
+        ("x'FF61'", "invalid", "invalid", "invalid", "invalid"),
+        ("NULL", "nil", "nil", "nil", "nil")]
+    (root / "src/main.trb").write_text(f"""import {{ DbResult, Model, belongs_to, enum_column, has_many }} from trb/orm
+
+enum Phase
+	Open
+	Closed
+end
+
+enum Rank
+	First = 1
+	Last = -2
+end
+
+class Cell < Model
+	enum_column(:phase, Phase)
+	enum_column(:rank, Rank)
+end
+
+class Tag < Model
+end
+
+class Team < Model
+	has_many(Member, foreign_key: :team_code, references: :code)
+end
+
+class Member < Model
+	belongs_to(Team, foreign_key: :team_code, references: :code)
+end
+{projections}
+# A key read as text would select the other row, whose key is text.
+def delete_tag(label: String): DbResult<String>
+	tag := try Tag.find_by(label: label)
+	if tag == nil
+		return DbResult<String>::Ok("missing")
+	end
+	deleted := try tag.delete()
+	return DbResult<String>::Ok(deleted.to_s())
+end
+
+def members(id: Integer): DbResult<String>
+	team := try Team.find(id)
+	if team == nil
+		return DbResult<String>::Ok("missing")
+	end
+	related := try team.members
+	return DbResult<String>::Ok(related.size().to_s())
+end
+
+def team(id: Integer): DbResult<String>
+	member := try Member.find(id)
+	if member == nil
+		return DbResult<String>::Ok("missing")
+	end
+	related := try member.team
+	return DbResult<String>::Ok((related != nil).to_s())
+end
+
+def show(result: DbResult<String>)
+	value := result catch |error|
+		error.message
+	end
+	puts(value)
+end
+
+def main()
+	show(delete_tag("blob"))
+	show(delete_tag("text"))
+	show(members(1))
+	show(team(1))
+	show(members(2))
+	show(team(2))
+	mut id := 1
+	while id <= {len(cells)}
+		puts([plain(id), number(id), phase(id), rank(id)].join("|"))
+		id += 1
+	end
+	cell := Cell.find({len(cells) + 1}) catch |error|
+		puts(error.message)
+		return
+	end
+	if cell != nil
+		words := cell.plain
+		count := cell.number
+		phase := cell.phase
+		rank := cell.rank
+		if words != nil && count != nil && phase != nil && rank != nil
+			puts([words, count.to_s(), (phase == Phase::Open).to_s(), (rank == Rank::Last).to_s()].join(","))
+		end
+	end
+	broken := Cell.find(1) catch |error|
+		puts(error.message)
+		return
+	end
+	puts(broken == nil)
+end
+""")
+    database = root / "data.sqlite"
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE cells(id INTEGER PRIMARY KEY, plain TEXT, number INTEGER, phase TEXT, rank INTEGER)")
+        for value, *_ in cells:
+            db.execute(f"INSERT INTO cells(plain, number, phase, rank) VALUES ({', '.join([value] * 4)})")
+        db.execute("INSERT INTO cells(plain, number, phase, rank) VALUES (CAST('open' AS BLOB), CAST('7' AS BLOB),"
+                   " CAST('open' AS BLOB), CAST('-2' AS BLOB))")
+        db.executescript("""
+            CREATE TABLE tags(name TEXT PRIMARY KEY, label TEXT);
+            INSERT INTO tags VALUES (x'41', 'blob'), ('A', 'text'), ('B', 'other');
+            CREATE TABLE teams(id INTEGER PRIMARY KEY, code TEXT UNIQUE);
+            INSERT INTO teams VALUES (1, x'41'), (2, 'A');
+            CREATE TABLE members(id INTEGER PRIMARY KEY, team_code TEXT REFERENCES teams(code));
+            INSERT INTO members VALUES (1, x'41'), (2, 'A'), (3, 'A');
+        """)
+        assert db.execute("SELECT DISTINCT typeof(number) FROM cells ORDER BY 1").fetchall() == [("blob",), ("null",)]
+    keys = "database row was invalid\ntrue\n" + "database row was invalid\n" * 2 + "2\ntrue\n"
+    expected = keys + "".join("|".join(row[1:]) + "\n" for row in cells) + "open,7,true,true\ndatabase row was invalid\n"
+    actual = run([cli, "run"], root, dict(os.environ, DATABASE_URL=str(database)))
+    assert actual == expected, (mode, actual)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT label FROM tags ORDER BY label").fetchall() == [("blob",), ("other",)]
+
+
 def check_model_writes(cli, root, mode, *, diagnostics=True):
     fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-writes"
     shutil.copytree(fixture, root)
@@ -1114,6 +1281,7 @@ def main():
                 check_model_keys(cli, Path(directory) / "keys", mode)
                 check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
                 check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
+                check_model_stored_bytes(cli, Path(directory) / "stored-bytes", mode)
         return
     if args.go_submission:
         with tempfile.TemporaryDirectory(prefix="trbn-go-reports-") as directory:
@@ -1124,6 +1292,7 @@ def main():
             check_model_keys(cli, Path(directory) / "keys", "go")
             check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
             check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
+            check_model_stored_bytes(cli, Path(directory) / "stored-bytes", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
         return
     with tempfile.TemporaryDirectory(prefix="trbn-orm-lock-") as directory:
@@ -1255,6 +1424,7 @@ end
         check_model_keys(cli, root / "keys", "trb")
         check_model_writes(cli, root / "writes", "trb")
         check_model_newtypes(cli, root / "newtypes", "trb")
+        check_model_stored_bytes(cli, root / "stored-bytes", "trb")
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
             check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)

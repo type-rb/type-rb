@@ -334,7 +334,7 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		if name == "::selection" || name == "::empty_selection" || name == "::filter" || name == "::ordered" || name == "::limited" || name == "::skipped" || name == "::read_statement" || name == "::read_rows"
 			return true
 		end
-		if name == "::time_text" || name == "::time_parameter" || name == "::boolean_value" || name == "::count_rows" || name == "::scope_id" || name == "::lookup" || name == "::delete_row" || name == "::insert_row" || name == "::update_row"
+		if name == "::time_text" || name == "::time_parameter" || name == "::boolean_value" || name == "::text_value" || name == "::integer_value" || name == "::count_rows" || name == "::scope_id" || name == "::lookup" || name == "::delete_row" || name == "::insert_row" || name == "::update_row"
 			return true
 		end
 		return false

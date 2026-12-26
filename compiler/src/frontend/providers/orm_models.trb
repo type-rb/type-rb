@@ -182,7 +182,13 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 			orm_association_plans(state, catalog, model, associations, caches)
 			if !has_diagnostic(state)
 				orm_count_method(state, index, table.name, database, environment)
-				orm_lookup_methods(state, index, table, database, environment, model.lease, caches)
+				mut keys: Array<String> := []
+				associations.each do |plan|
+					if plan.owner == index
+						keys.push(plan.source_key)
+					end
+				end
+				orm_lookup_methods(state, index, table, database, environment, model.lease, caches, keys)
 			end
 		end
 	end

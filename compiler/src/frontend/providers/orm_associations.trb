@@ -41,6 +41,8 @@ record OrmAssociation
 	# Preload source for a supported key type, or empty.
 	preload: String
 	enums: Array<Integer>
+	# Owner column whose value selects the related rows.
+	source_key: String
 end
 
 def orm_association_error(mut state: CompilerState, token: Integer, message: String)
@@ -422,7 +424,7 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	if web_route_has(["Boolean", "Float", "Integer", "String"], key_type)
 		preload = orm_preload_method(kind, name, cache, scope, key_type, owner_key, target_key)
 	end
-	plans.push(OrmAssociation.new(kind: kind, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, preload: preload, enums: orm_enum_owners(target_table)))
+	plans.push(OrmAssociation.new(kind: kind, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, preload: preload, enums: orm_enum_owners(target_table), source_key: owner_key.name))
 end
 
 def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, mut plans: Array<OrmAssociation>, mut caches: Array<String>)

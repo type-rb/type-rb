@@ -1,5 +1,5 @@
 import { sqlite_kind } from mir/model/sqlite_contract
-import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_callable_new, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_indirect_call, mir_op_integer_to_float, mir_op_literal_widen, mir_op_newtype_construct, mir_op_newtype_project, mir_op_object_convert, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
+import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_bytes_valid_utf8, mir_op_callable_new, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_indirect_call, mir_op_integer_to_float, mir_op_literal_widen, mir_op_newtype_construct, mir_op_newtype_project, mir_op_object_convert, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
 import { mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { script_array_operation, script_lexical_compare } from script_collections
 import { script_decimal } from script_decimal
@@ -200,6 +200,17 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			expression = a + ".pack('C*').force_encoding('UTF-8').scrub"
 		else
 			expression = "new TextDecoder('utf-8', {ignoreBOM: true}).decode(" + a + ")"
+		end
+	elsif kind == mir_op_bytes_valid_utf8()
+		if ruby
+			expression = a + ".pack('C*').force_encoding('UTF-8').valid_encoding?"
+		else
+			script_string_helper(functions.string_helpers, [
+					"function valid_utf8(value: Uint8Array): boolean {",
+					"  try { new TextDecoder('utf-8', {fatal: true}).decode(value); return true; } catch { return false; }",
+					"}",
+				].join("\n"))
+			expression = "valid_utf8(" + a + ")"
 		end
 	elsif kind == mir_op_string_to_bytes()
 		if ruby
