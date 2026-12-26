@@ -291,13 +291,14 @@ end
 
 # An existing guard owns this decision even when it proves nothing further, so
 # repeated optimization cannot clone its loop again.
-def mir_offset_guarded(native_module: MirModule, function: MirFunction, flow: MirFlow, origins: MirFlowAliases, header: Integer, bound: MirLoopBound, owner: Integer, base: Integer): Boolean
-	mir_array_offset_guards(native_module, function, flow, header).each do |index|
-		if mir_array_offset_guard(native_module, flow, origins, native_module.blocks[function.block_start + index], bound, owner, base) >= 0
-			return true
+def mir_offset_guarded(native_module: MirModule, function: MirFunction, flow: MirFlow, origins: MirFlowAliases, guards: Array<Integer>, bound: MirLoopBound, owner: Integer, base: Integer): Boolean
+	mut guarded := false
+	guards.each do |index|
+		if !guarded
+			guarded = mir_array_offset_guard(native_module, flow, origins, native_module.blocks[function.block_start + index], bound, owner, base) >= 0
 		end
 	end
-	return false
+	return guarded
 end
 
 def mir_array_offset_candidate(native_module: MirModule, function: MirFunction): MirArrayOffsetPlan
@@ -340,7 +341,9 @@ def mir_array_offset_candidate(native_module: MirModule, function: MirFunction):
 		preheader_index := mir_flow_block_index(flow, loop.preheader)
 		preheader := native_module.blocks[function.block_start + preheader_index]
 		members := mir_array_version_members(native_module, function, flow, header_index)
-		if members.size() == 0 || !mir_offset_innermost(function, flow, header_index, members) || mir_rewrite_confined_values(native_module, function, members).size() == 0
+		# Moved definitions must still dominate the loop, so every entry has to
+		# pass through this preheader.
+		if members.size() == 0 || !mir_flow_dominates(flow, preheader_index, header_index) || !mir_offset_innermost(function, flow, header_index, members) || mir_rewrite_confined_values(native_module, function, members).size() == 0
 			next
 		end
 		aliases := mir_flow_aliases(native_module, function, flow, header)
@@ -349,6 +352,7 @@ def mir_array_offset_candidate(native_module: MirModule, function: MirFunction):
 			next
 		end
 		body := mir_flow_block_index(flow, header.first_target)
+		guards := mir_array_offset_guards(native_module, function, flow, header_index)
 		mut plan := mir_empty_offset_plan(header_index, preheader_index, bound, members, mir_offset_leaf_limits()[0])
 		loop.headers.each do |candidate|
 			owner := mir_array_bound_identity(origins, candidate.owner)
@@ -359,7 +363,7 @@ def mir_array_offset_candidate(native_module: MirModule, function: MirFunction):
 						base := mir_loop_offset_base(native_module, flow, aliases, header, instruction.second)
 						if base >= 0 && mir_flow_dominates(flow, body, mir_flow_instruction_block(native_module, function, access))
 							identity := mir_loop_offset_identity(native_module, flow, aliases, origins, header, preheader, base)
-							if identity < 0 || !mir_offset_guarded(native_module, function, flow, origins, header_index, bound, owner, identity)
+							if identity < 0 || !mir_offset_guarded(native_module, function, flow, origins, guards, bound, owner, identity)
 								addition := native_module.instructions[mir_flow_position(flow, mir_flow_alias(aliases, instruction.second))]
 								plan = mir_offset_extend(native_module, function, flow, aliases, origins, plan, owner, base, addition.failure)
 							end

@@ -73,8 +73,6 @@ def optimize_verified_mir(mut native_module: MirModule)
 	# Rebuild from current SSA and call edges, never from a previous plan.
 	native_module.callable_plans[0] = mir_callable_plans(native_module)
 	if mir_version_array_loops(native_module)
-		# Offset guards gather operations from separate blocks into one.
-		mir_reuse_block_values(native_module)
 		native_module.callable_plans[0] = mir_callable_plans(native_module)
 	end
 	# Edge threading only replaces argument spans. Reuse these verified value

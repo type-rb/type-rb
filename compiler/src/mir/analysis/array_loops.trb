@@ -270,6 +270,44 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 	return MirArrayLoop.new(header: header.id, preheader: preheader, owner: owner, length: length_index, accesses: accesses, headers: reused, reserved_pushes: pushes, cached_values: [], peel_body: -1, peel_nonempty: false, copy_load: -1)
 end
 
+# Plans name accesses by instruction row. Independent MIR may let two blocks
+# share a row, where a fact proven in one block would also reach the other.
+# Ordinary rows ascend with their blocks and need only the first scan.
+def mir_function_shares_instructions(native_module: MirModule, function: MirFunction): Boolean
+	mut ascending := true
+	mut previous := 0
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		if block.instruction_count > 0
+			if block.instruction_start < previous
+				ascending = false
+			end
+			previous = block.instruction_start + block.instruction_count
+		end
+		index += 1
+	end
+	if ascending
+		return false
+	end
+	mut owned: Hash<String, Integer> := {}
+	index = function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			key := integer_string(position)
+			if owned.key?(key)
+				return true
+			end
+			owned[key] = index
+			position += 1
+		end
+		index += 1
+	end
+	return false
+end
+
 def mir_function_array_loops(native_module: MirModule, function: MirFunction, values: Array<MirValue>): Array<MirArrayLoop>
 	mut plans: Array<MirArrayLoop> := []
 	if function.kind != mir_function_control()
@@ -287,7 +325,7 @@ def mir_function_array_loops(native_module: MirModule, function: MirFunction, va
 		end
 		index += 1
 	end
-	if headers.size() == 0
+	if headers.size() == 0 || mir_function_shares_instructions(native_module, function)
 		return plans
 	end
 	flow := mir_build_flow_with_values(native_module, function, mir_flow_blocks(native_module, function), values)

@@ -7,6 +7,8 @@ import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue } from mir/m
 import { mir_block } from mir/build/blocks
 import { MirLoopBound, mir_array_bound_guard, mir_array_bound_identity, mir_array_guard_fallbacks, mir_loop_bound, mir_loop_bounded_index, mir_loop_successor_index } from mir/analysis/array_bounds
 import { mir_array_loop, mir_array_loop_candidate } from mir/analysis/array_loops
+import { mir_callable_plans } from mir/analysis/callables
+import { mir_reuse_block_values } from mir/passes/block_values
 import { MirArrayOffsetPlan, mir_array_offset_candidate, mir_array_version_members, mir_empty_offset_plan, mir_offset_room, mir_offset_screen } from mir/passes/array_loop_offsets
 import { MirArraySeparation, mir_array_value_separations } from mir/analysis/array_values
 import { mir_array_promotion_separations } from mir/analysis/array_promotions
@@ -339,6 +341,14 @@ def mir_version_array_loops(mut native_module: MirModule): Boolean
 				plan = MirArrayVersion.new(header: offsets.header, preheader: offsets.preheader, bound: offsets.bound, owners: [], strict_owners: [], members: offsets.members, separations: [])
 			end
 			mir_apply_array_version(native_module, index, plan, offsets)
+			if offsets.moved.size() > 0
+				# The guard gathers operations from separate blocks. Merge equal
+				# ones now: the next selection must already see one identity.
+				mir_reuse_block_values(native_module)
+				if native_module.callable_plans.size() == 1
+					native_module.callable_plans[0] = mir_callable_plans(native_module)
+				end
+			end
 			changed = true
 			count += 1
 		end
