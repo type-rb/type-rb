@@ -6,6 +6,7 @@ import { mir_terminator_branch } from mir/model/control
 import { mir_block } from mir/build/blocks
 import { mir_array_guard_exclusive } from mir/analysis/array_bounds
 import { mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_function_value_groups } from mir/analysis/flow
+import { mir_nonnegative_value, mir_nonnegative_values } from mir/analysis/ranges
 import { mir_function_array_loops, mir_function_shares_instructions } from mir/analysis/array_loops
 import { mir_scalar_inline_add } from mir/model/scalar_operators
 import { MirFunction, MirInstruction, mir_instruction_with_payload } from mir/model/module
@@ -302,11 +303,14 @@ describe("MIR Array offset loop versions") do
 		end
 		header := state.scalar_mir.blocks[function.block_start + loop]
 		parameter := state.scalar_mir.arguments[header.parameter_start]
+		induction := state.scalar_mir.arguments[header.parameter_start + 1]
 		# Start the function at its loop: one incoming value has no edge.
 		moved := MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: function.integer_guard, id: function.id, entry_block: header.id, source_id: function.source_id, line: function.line, parameter_start: function.parameter_start, parameter_count: function.parameter_count, block_start: function.block_start, block_count: function.block_count)
 		looped := mir_build_flow(state.scalar_mir, moved, mir_flow_blocks(state.scalar_mir, moved))
 		expect(looped.entry).to_equal(loop)
 		body := state.scalar_mir.blocks[function.block_start + mir_flow_block_index(flow, header.first_target)]
 		expect(mir_flow_alias(mir_flow_aliases(state.scalar_mir, moved, looped, body), parameter)).to_equal(parameter)
+		expect(mir_nonnegative_value(mir_nonnegative_values(state.scalar_mir, function, flow), induction)).to_be_true()
+		expect(mir_nonnegative_value(mir_nonnegative_values(state.scalar_mir, moved, looped), induction)).to_equal(false)
 	end
 end

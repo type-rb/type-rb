@@ -343,7 +343,7 @@ def mir_array_offset_candidate(native_module: MirModule, function: MirFunction):
 		members := mir_array_version_members(native_module, function, flow, header_index)
 		# Moved definitions must still dominate the loop, so every entry has to
 		# pass through this preheader.
-		if members.size() == 0 || !mir_flow_dominates(flow, preheader_index, header_index) || !mir_offset_innermost(function, flow, header_index, members) || mir_rewrite_confined_values(native_module, function, members).size() == 0
+		if members.size() == 0 || !mir_flow_dominates(flow, preheader_index, header_index) || !mir_offset_innermost(function, flow, header_index, members)
 			next
 		end
 		aliases := mir_flow_aliases(native_module, function, flow, header)
@@ -372,7 +372,7 @@ def mir_array_offset_candidate(native_module: MirModule, function: MirFunction):
 				end
 			end
 		end
-		if plan.offsets.size() > 0
+		if plan.offsets.size() > 0 && mir_rewrite_confined_values(native_module, function, members).size() > 0
 			plan.leaves.each do |leaf|
 				if !mir_nonnegative_value(nonnegative, leaf)
 					mir_live_add(plan.signed_leaves, leaf)
