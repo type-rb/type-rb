@@ -12,7 +12,7 @@ import { mir_effect_failure, mir_effect_none } from mir/model/effects
 import { mir_planned_instruction_effects } from mir/analysis/callables
 import { mir_array_reserved_pushes } from mir/analysis/array_appends
 import { integer_string } from support/literals
-import { mir_array_offset_proven, mir_loop_offset_base, mir_loop_offset_identity } from mir/analysis/array_offsets
+import { mir_array_offset_guards, mir_array_offset_proven, mir_loop_offset_base, mir_loop_offset_identity } from mir/analysis/array_offsets
 import { MirArrayHeader, MirArrayLoop, MirBlock, MirFunction, MirModule, MirValue } from mir/model/module
 import { MirNonnegative, mir_exact_integer_literal, mir_nonnegative_value, mir_nonnegative_values } from mir/analysis/ranges
 import { MirFlow, MirFlowAliases, mir_build_flow_with_values, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_flow_dominates, mir_flow_parameter_slot, mir_flow_position } from mir/analysis/flow
@@ -162,6 +162,11 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 		end
 	end
 	body := mir_flow_block_index(flow, header.first_target)
+	mut offset_guards: Array<Integer> := []
+	if bound.value >= 0 || bound.owner >= 0
+		offset_guards = mir_array_offset_guards(native_module, function, flow, header_index)
+	end
+	mut offset_proofs: Hash<String, Integer> := {}
 	members.each do |member|
 		block := native_module.blocks[function.block_start + member]
 		mut captured: Hash<String, Integer> := {}
@@ -219,11 +224,18 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 									guarded = mir_loop_successor_index(native_module, flow, aliases, header, instruction.second)
 								end
 							end
-							if !guarded
+							if !guarded && offset_guards.size() > 0
 								base := mir_loop_offset_base(native_module, flow, aliases, header, instruction.second)
 								if base >= 0
 									base_identity := mir_loop_offset_identity(native_module, flow, aliases, origins, header, preheader_block, base)
-									guarded = mir_array_offset_proven(native_module, function, flow, origins, header_index, bound, mir_array_bound_identity(origins, candidate.owner), base_identity)
+									key := integer_string(candidate.identity) + ":" + integer_string(base_identity)
+									if !offset_proofs.key?(key)
+										offset_proofs[key] = 0
+										if mir_array_offset_proven(native_module, function, flow, origins, offset_guards, bound, mir_array_bound_identity(origins, candidate.owner), base_identity)
+											offset_proofs[key] = 1
+										end
+									end
+									guarded = offset_proofs[key] == 1
 								end
 							end
 							if !guarded && captured.key?(integer_string(instruction.second))

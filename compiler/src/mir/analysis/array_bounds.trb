@@ -194,13 +194,14 @@ def mir_loop_successor_index(native_module: MirModule, flow: MirFlow, aliases: M
 end
 
 # Block dominance alone does not prove a branch predicate: the false path could
-# enter the same block, directly or through another edge.
+# enter the same block, directly or through another edge. The function entry has
+# one more incoming edge, which the predecessor list does not record.
 def mir_array_guard_exclusive(flow: MirFlow, guard: MirBlock): Boolean
 	if guard.terminator != mir_terminator_branch() || guard.first_target == guard.second_target
 		return false
 	end
 	first := mir_flow_block_index(flow, guard.first_target)
-	if flow.predecessors[first].size() != 1
+	if first == flow.entry || flow.predecessors[first].size() != 1
 		return false
 	end
 	return flow.predecessors[first][0] == mir_flow_block_index(flow, guard.id)

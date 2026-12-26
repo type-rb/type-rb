@@ -4,7 +4,7 @@ import { mir_scalar_inline_add } from mir/model/scalar_operators
 import { mir_op_array_size, mir_op_scalar_binary } from mir/model/instructions
 import { MirBlock, MirFunction, MirModule } from mir/model/module
 import { MirLoopBound, mir_array_bound_identity, mir_array_bound_match, mir_array_bound_region_stable, mir_array_guard_conditions, mir_array_guard_exclusive } from mir/analysis/array_bounds
-import { MirFlow, MirFlowAliases, mir_flow_alias, mir_flow_block_index, mir_flow_dominates, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
+import { MirFlow, MirFlowAliases, mir_flow_alias, mir_flow_block_index, mir_flow_definition_block, mir_flow_dominates, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_exact_integer_literal } from mir/analysis/ranges
 import { mir_live_add } from mir/analysis/liveness
 import { mir_loop_entry_operand } from mir/analysis/loops
@@ -84,29 +84,69 @@ def mir_array_offset_guard(native_module: MirModule, flow: MirFlow, aliases: Mir
 	return -1
 end
 
-def mir_array_offset_proven(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, header: Integer, bound: MirLoopBound, owner: Integer, base: Integer): Boolean
-	if native_module.functions.size() > 96 || owner < 0 || base < 0 || (bound.value < 0 && bound.owner < 0)
-		return false
+# Collect the dominating guards which compare something with a remaining room.
+# Walk the dominator chain once per loop, not once for every access.
+def mir_array_offset_guards(native_module: MirModule, function: MirFunction, flow: MirFlow, header: Integer): Array<Integer>
+	mut guards: Array<Integer> := []
+	if !mir_flow_dominates(flow, flow.entry, header)
+		return guards
 	end
-	mut index := 0
-	while index < function.block_count
+	mut index := header
+	while index != flow.entry
+		index = flow.dominators[index]
 		guard := native_module.blocks[function.block_start + index]
-		if !mir_flow_dominates(flow, header, index) && mir_flow_dominates(flow, index, header)
-			observation := mir_array_offset_guard(native_module, flow, aliases, guard, bound, owner, base)
-			if observation >= 0
-				first := mir_flow_block_index(flow, guard.first_target)
-				if mir_flow_dominates(flow, first, header) && mir_array_bound_region_stable(native_module, function, flow, index, observation)
-					return true
+		if mir_array_guard_exclusive(flow, guard) && mir_flow_dominates(flow, mir_flow_block_index(flow, guard.first_target), header)
+			mut room := false
+			mir_array_guard_conditions(native_module, flow, guard).each do |position|
+				condition := native_module.instructions[position]
+				if condition.kind == mir_op_scalar_binary() && condition.payload == binary_less_equal()
+					right := mir_flow_position(flow, condition.second)
+					if right >= guard.instruction_start && right < position && native_module.instructions[right].payload == binary_subtract()
+						room = true
+					end
 				end
 			end
+			if room
+				guards.push(index)
+			end
+		end
+	end
+	return guards
+end
+
+def mir_array_offset_proven(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, guards: Array<Integer>, bound: MirLoopBound, owner: Integer, base: Integer): Boolean
+	if owner < 0 || base < 0 || (bound.value < 0 && bound.owner < 0)
+		return false
+	end
+	mut proven := false
+	guards.each do |index|
+		if !proven
+			observation := mir_array_offset_guard(native_module, flow, aliases, native_module.blocks[function.block_start + index], bound, owner, base)
+			if observation >= 0
+				proven = mir_array_bound_region_stable(native_module, function, flow, index, observation)
+			end
+		end
+	end
+	return proven
+end
+
+# Return the function-relative block holding one instruction, or -1.
+def mir_flow_instruction_block(native_module: MirModule, function: MirFunction, position: Integer): Integer
+	mut index := 0
+	while index < function.block_count
+		block := native_module.blocks[function.block_start + index]
+		if position >= block.instruction_start && position < block.instruction_start + block.instruction_count
+			return index
 		end
 		index += 1
 	end
-	return false
+	return -1
 end
 
 # A bounded access proves that its mathematical index lies inside the Array.
-# The addition producing that index therefore stays in the portable range.
+# The addition producing that index therefore stays in the portable range, but
+# only where the same loop facts hold. An addition in another block could also
+# run before the loop condition, so accept only the block of the access.
 def mir_bounded_index_additions(native_module: MirModule, function_index: Integer, flow: MirFlow): Array<Integer>
 	mut additions: Array<Integer> := []
 	if function_index >= native_module.array_loops.size()
@@ -116,7 +156,7 @@ def mir_bounded_index_additions(native_module: MirModule, function_index: Intege
 		plan.headers.each do |header|
 			header.bounded_accesses.each do |access|
 				position := mir_flow_position(flow, native_module.instructions[access].second)
-				if position >= 0
+				if position >= 0 && mir_flow_definition_block(flow, native_module.instructions[access].second) == mir_flow_instruction_block(native_module, native_module.functions[function_index], access)
 					addition := native_module.instructions[position]
 					if addition.kind == mir_op_scalar_binary() && (addition.payload == binary_add() || addition.payload == mir_scalar_inline_add()) && addition.failure >= 0
 						mir_live_add(additions, position)

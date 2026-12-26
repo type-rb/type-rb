@@ -433,7 +433,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/checking/body/orm_values", "\"find\"", "\"find~\""],
 		["mir/passes/field_methods", "< 1", "< 2"],
 		["mir/passes/block_values", "\t\t\t\tmut matched := false\n", "\t\t\t\tmut matched := true\n"],
-		["mir/analysis/array_offsets", "> 96", "> 97"],
+		["mir/analysis/array_offsets", "\tmut nonnegative := false\n", "\tmut nonnegative := true\n"],
 		["mir/passes/array_loop_offsets", "\towner: Integer\n\tbase: Integer", "\tbase: Integer\n\towner: Integer"],
 	]
 end
