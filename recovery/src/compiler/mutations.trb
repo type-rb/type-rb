@@ -433,5 +433,13 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/checking/body/orm_values", "\"find\"", "\"find~\""],
 		["mir/passes/field_methods", "< 1", "< 2"],
 		["mir/passes/block_values", "\t\t\t\tmut matched := false\n", "\t\t\t\tmut matched := true\n"],
+		["project/official/web", "\\\"content-type\\\"", "\\\"content-type~\\\""],
+		["project/official/standard", "\\\"invalid percent escape in URL query component\\\"", "\\\"invalid percent escape in URL query component~\\\""],
+		["project/official/text", "\\\"invalid percent escape in URL component\\\"", "\\\"invalid percent escape in URL component~\\\""],
+		["project/official/jobs", "\\\"Native SQL Jobs requires the SQLite dialect\\\"", "\\\"Native SQL Jobs requires the SQLite dialect~\\\""],
+		["project/official/orm", "\\\"invalid SQLite change count\\\"", "\\\"invalid SQLite change count~\\\""],
+		["project/official/oidc", "\\\" response is too large\\\"", "\\\" response is too large~\\\""],
+		["project/official/time", "\\\"invalid Date: \\\"", "\\\"invalid Date: ~\\\""],
+		["project/official/json", "\\\"invalid character \\\"", "\\\"invalid character ~\\\""],
 	]
 end
