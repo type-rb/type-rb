@@ -1,0 +1,451 @@
+import { integer_string } from support/literals
+import { mir_type_boolean, mir_type_integer } from mir/model/type_ids
+import { binary_add, binary_less, binary_less_equal, binary_multiply, binary_subtract } from frontend/types/operators
+import { mir_scalar_boolean_and, mir_scalar_inline_add, mir_scalar_inline_multiply } from mir/model/scalar_operators
+import { mir_function_control } from mir/model/control
+import { mir_op_array_position, mir_op_array_size, mir_op_array_store, mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
+import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue } from mir/model/module
+import { MirLoopBound, mir_array_bound_identity, mir_array_guard_fallbacks, mir_loop_bound } from mir/analysis/array_bounds
+import { mir_array_loop, mir_array_loop_candidate } from mir/analysis/array_loops
+import { mir_array_offset_guard, mir_array_offset_guards, mir_flow_instruction_block, mir_loop_offset_base, mir_loop_offset_identity } from mir/analysis/array_offsets
+import { MirFlow, MirFlowAliases, mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_flow_definition_block, mir_flow_dominates, mir_flow_position, mir_flow_type, mir_value_available } from mir/analysis/flow
+import { mir_live_add, mir_managed_contains } from mir/analysis/liveness
+import { mir_planned_instruction_effects } from mir/analysis/callables
+import { mir_rewrite_confined_values } from mir/passes/rewrite
+import { mir_effect_failure, mir_effect_none } from mir/model/effects
+import { mir_nonnegative_value, mir_nonnegative_values, mir_scalar_literal } from mir/analysis/ranges
+
+# One access index "base + induction" in the fast copy of a loop.
+record MirArrayOffset
+	owner: Integer
+	base: Integer
+end
+
+# Everything a fast loop copy needs before its first iteration. "moved" holds
+# pure operations taken from the loop body, in dependency order and with
+# operands available on entry. They cannot fail once every leaf is a small
+# nonnegative Integer. "positions" are their original rows in the loop.
+record MirArrayOffsetPlan
+	header: Integer
+	preheader: Integer
+	bound: MirLoopBound
+	members: Array<Integer>
+	offsets: Array<MirArrayOffset>
+	leaves: Array<Integer>
+	signed_leaves: Array<Integer>
+	moved: Array<MirInstruction>
+	positions: Array<Integer>
+	failure: Integer
+	# Every leaf must be nonnegative and below this exclusive bound.
+	limit: Integer
+end
+
+# A complete natural loop is cloned, including nested loops and early exits.
+# Keep growth bounded, and reject effects which could invalidate a length guard.
+def mir_array_version_members(native_module: MirModule, function: MirFunction, flow: MirFlow, header: Integer): Array<Integer>
+	mut members: Array<Integer> := [header]
+	mut pending: Array<Integer> := []
+	flow.predecessors[header].each do |previous|
+		if mir_flow_dominates(flow, header, previous)
+			pending.push(previous)
+		end
+	end
+	mut cursor := 0
+	while cursor < pending.size()
+		member := pending[cursor]
+		cursor += 1
+		if !mir_managed_contains(members, member)
+			if !mir_flow_dominates(flow, header, member) || members.size() >= 16
+				return []
+			end
+			mir_live_add(members, member)
+			flow.predecessors[member].each do |previous|
+				pending.push(previous)
+			end
+		end
+	end
+	mut instructions := 0
+	members.each do |member|
+		block := native_module.blocks[function.block_start + member]
+		instructions += block.instruction_count
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[position]
+			effects := mir_planned_instruction_effects(native_module, instruction, position)
+			if instruction.kind != mir_op_array_store() && effects != mir_effect_none() && effects != mir_effect_failure()
+				return []
+			end
+			position += 1
+		end
+	end
+	if instructions > 256
+		return []
+	end
+	return members
+end
+
+def mir_empty_offset_plan(header: Integer, preheader: Integer, bound: MirLoopBound, members: Array<Integer>, limit: Integer): MirArrayOffsetPlan
+	return MirArrayOffsetPlan.new(header: header, preheader: preheader, bound: bound, members: members, offsets: [], leaves: [], signed_leaves: [], moved: [], positions: [], failure: -1, limit: limit)
+end
+
+# Leaf bounds from the widest to the narrowest. The first suits one product;
+# the others admit longer products without losing ordinary Array sizes.
+def mir_offset_leaf_limits(): Array<Integer>
+	return [67108864, 1048576, 65536]
+end
+
+# Every intermediate magnitude stays below 2^52, so adding two of them is safe
+# both in the program and here. No Array length can reach the remaining distance
+# to the portable maximum.
+def mir_offset_range_limit(): Integer
+	return 4503599627370495
+end
+
+# value is -1 when the expression cannot be evaluated on entry.
+record MirOffsetRange
+	value: Integer
+	low: Integer
+	high: Integer
+end
+
+def mir_offset_no_range(): MirOffsetRange
+	return MirOffsetRange.new(value: -1, low: 0, high: 0)
+end
+
+def mir_offset_range_result(value: Integer, low: Integer, high: Integer): MirOffsetRange
+	if low < -mir_offset_range_limit() || high > mir_offset_range_limit()
+		return mir_offset_no_range()
+	end
+	return MirOffsetRange.new(value: value, low: low, high: high)
+end
+
+def mir_offset_magnitude(range: MirOffsetRange): Integer
+	if -range.low > range.high
+		return -range.low
+	end
+	return range.high
+end
+
+def mir_offset_product(left: MirOffsetRange, right: MirOffsetRange, value: Integer): MirOffsetRange
+	factor := mir_offset_magnitude(right)
+	if factor > 0 && mir_offset_magnitude(left) > mir_offset_range_limit() / factor
+		return mir_offset_no_range()
+	end
+	mut low := left.low * right.low
+	mut high := low
+	[left.low * right.high, left.high * right.low, left.high * right.high].each do |corner|
+		if corner < low
+			low = corner
+		end
+		if corner > high
+			high = corner
+		end
+	end
+	return mir_offset_range_result(value, low, high)
+end
+
+# Collect a small expression whose leaves exist on entry. Intervals assume the
+# leaf bound tested by the guard, so none of the moved operations can fail.
+def mir_offset_expression(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, origins: MirFlowAliases, value: Integer, depth: Integer, mut plan: MirArrayOffsetPlan): MirOffsetRange
+	header := native_module.blocks[function.block_start + plan.header]
+	preheader := native_module.blocks[function.block_start + plan.preheader]
+	identity := mir_loop_offset_identity(native_module, flow, aliases, origins, header, preheader, value)
+	if identity >= 0
+		known := mir_flow_position(flow, identity)
+		if known >= 0 && native_module.instructions[known].kind == mir_op_scalar_literal()
+			literal := mir_scalar_literal(native_module.literal_texts[native_module.instructions[known].payload])
+			if literal >= 0
+				return mir_offset_range_result(identity, literal, literal)
+			end
+		end
+		mir_live_add(plan.leaves, identity)
+		return MirOffsetRange.new(value: identity, low: 0, high: plan.limit - 1)
+	end
+	resolved := mir_flow_alias(aliases, value)
+	position := mir_flow_position(flow, resolved)
+	if depth == 0 || position < 0 || mir_flow_type(flow, resolved) != mir_type_integer() || !mir_managed_contains(plan.members, mir_flow_definition_block(flow, resolved))
+		return mir_offset_no_range()
+	end
+	instruction := native_module.instructions[position]
+	if instruction.kind == mir_op_scalar_literal()
+		literal := mir_scalar_literal(native_module.literal_texts[instruction.payload])
+		if literal < 0
+			return mir_offset_no_range()
+		end
+		if !mir_managed_contains(plan.positions, position)
+			mir_live_add(plan.positions, position)
+			plan.moved.push(instruction)
+		end
+		return mir_offset_range_result(resolved, literal, literal)
+	end
+	if instruction.kind != mir_op_scalar_binary() || instruction.failure < 0
+		return mir_offset_no_range()
+	end
+	left := mir_offset_expression(native_module, function, flow, aliases, origins, instruction.first, depth - 1, plan)
+	if left.value < 0
+		return mir_offset_no_range()
+	end
+	right := mir_offset_expression(native_module, function, flow, aliases, origins, instruction.second, depth - 1, plan)
+	if right.value < 0
+		return mir_offset_no_range()
+	end
+	mut result := mir_offset_no_range()
+	if instruction.payload == binary_add() || instruction.payload == mir_scalar_inline_add()
+		result = mir_offset_range_result(resolved, left.low + right.low, left.high + right.high)
+	elsif instruction.payload == binary_subtract()
+		result = mir_offset_range_result(resolved, left.low - right.high, left.high - right.low)
+	elsif instruction.payload == binary_multiply() || instruction.payload == mir_scalar_inline_multiply()
+		result = mir_offset_product(left, right, resolved)
+	end
+	if result.value >= 0 && !mir_managed_contains(plan.positions, position)
+		mir_live_add(plan.positions, position)
+		plan.moved.push(MirInstruction.new(kind: instruction.kind, result: instruction.result, first: left.value, second: right.value, payload: instruction.payload, failure: instruction.failure, source_id: instruction.source_id, line: instruction.line))
+	end
+	return result
+end
+
+# Accept one more base only when its complete expression can move.
+def mir_offset_extend(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, origins: MirFlowAliases, plan: MirArrayOffsetPlan, owner: Integer, base: Integer, failure: Integer): MirArrayOffsetPlan
+	mut trial := mir_empty_offset_plan(plan.header, plan.preheader, plan.bound, plan.members, plan.limit)
+	mut range := mir_offset_no_range()
+	mir_offset_leaf_limits().each do |limit|
+		if range.value < 0
+			trial = mir_empty_offset_plan(plan.header, plan.preheader, plan.bound, plan.members, limit)
+			range = mir_offset_expression(native_module, function, flow, aliases, origins, base, 4, trial)
+		end
+	end
+	if range.value < 0
+		return plan
+	end
+	# A narrower bound also satisfies every expression accepted earlier.
+	mut limit := plan.limit
+	if trial.limit < limit
+		limit = trial.limit
+	end
+	mut result := MirArrayOffsetPlan.new(header: plan.header, preheader: plan.preheader, bound: plan.bound, members: plan.members, offsets: [], leaves: [], signed_leaves: [], moved: [], positions: [], failure: failure, limit: limit)
+	mut repeated := false
+	plan.offsets.each do |known|
+		result.offsets.push(known)
+		if known.owner == owner && known.base == range.value
+			repeated = true
+		end
+	end
+	if !repeated
+		result.offsets.push(MirArrayOffset.new(owner: owner, base: range.value))
+	end
+	[plan, trial].each do |source|
+		source.leaves.each do |leaf|
+			mir_live_add(result.leaves, leaf)
+		end
+		source.moved.each do |instruction|
+			position := mir_flow_position(flow, instruction.result)
+			if !mir_managed_contains(result.positions, position)
+				mir_live_add(result.positions, position)
+				result.moved.push(instruction)
+			end
+		end
+	end
+	if result.offsets.size() > 6 || result.leaves.size() > 8 || result.moved.size() > 16
+		return plan
+	end
+	return result
+end
+
+# A loop which visits a complete Array has no room for a positive base into it.
+# Its guard could only fail, so a fast copy would never run.
+def mir_offset_same_length(native_module: MirModule, flow: MirFlow, origins: MirFlowAliases, bound: MirLoopBound, owner: Integer): Boolean
+	if bound.owner >= 0
+		return bound.owner == owner
+	end
+	position := mir_flow_position(flow, bound.value)
+	if position < 0
+		return false
+	end
+	length := native_module.instructions[position]
+	if length.kind != mir_op_array_size()
+		return false
+	end
+	return mir_array_bound_identity(origins, length.first) == owner
+end
+
+# Clone only an innermost loop: its accesses repeat most, and an enclosing copy
+# would duplicate every nested loop for one additional access per visit.
+def mir_offset_innermost(function: MirFunction, flow: MirFlow, header: Integer, members: Array<Integer>): Boolean
+	mut index := 0
+	while index < function.block_count
+		if index != header && mir_managed_contains(members, index)
+			mut nested := false
+			flow.predecessors[index].each do |previous|
+				if mir_flow_dominates(flow, index, previous)
+					nested = true
+				end
+			end
+			if nested
+				return false
+			end
+		end
+		index += 1
+	end
+	return true
+end
+
+# An existing guard owns this decision even when it proves nothing further, so
+# repeated optimization cannot clone its loop again.
+def mir_offset_guarded(native_module: MirModule, function: MirFunction, flow: MirFlow, origins: MirFlowAliases, guards: Array<Integer>, bound: MirLoopBound, owner: Integer, base: Integer): Boolean
+	mut guarded := false
+	guards.each do |index|
+		if !guarded
+			guarded = mir_array_offset_guard(native_module, flow, origins, native_module.blocks[function.block_start + index], bound, owner, base) >= 0
+		end
+	end
+	return guarded
+end
+
+def mir_array_offset_candidate(native_module: MirModule, function: MirFunction): MirArrayOffsetPlan
+	mut none := mir_empty_offset_plan(-1, -1, MirLoopBound.new(value: -1, owner: -1), [], 0)
+	if function.kind != mir_function_control()
+		return none
+	end
+	mut headers: Array<Integer> := []
+	mut index := 0
+	while index < function.block_count
+		block := native_module.blocks[function.block_start + index]
+		if mir_array_loop_candidate(native_module, block)
+			mir_live_add(headers, block.id)
+		end
+		index += 1
+	end
+	if headers.size() == 0
+		return none
+	end
+	flow := mir_build_flow(native_module, function, mir_flow_blocks(native_module, function))
+	nonnegative := mir_nonnegative_values(native_module, function, flow)
+	origins := mir_flow_aliases(native_module, function, flow, native_module.blocks[function.block_start + flow.entry])
+	fallbacks := mir_array_guard_fallbacks(native_module, function, flow)
+	headers.each do |id|
+		header_index := mir_flow_block_index(flow, id)
+		mut cold := false
+		fallbacks.each do |fallback|
+			if mir_flow_dominates(flow, fallback, header_index)
+				cold = true
+			end
+		end
+		if cold
+			next
+		end
+		loop := mir_array_loop(native_module, function, flow, nonnegative, header_index)
+		if loop.header < 0
+			next
+		end
+		header := native_module.blocks[function.block_start + header_index]
+		preheader_index := mir_flow_block_index(flow, loop.preheader)
+		preheader := native_module.blocks[function.block_start + preheader_index]
+		members := mir_array_version_members(native_module, function, flow, header_index)
+		# Moved definitions must still dominate the loop, so every entry has to
+		# pass through this preheader.
+		if members.size() == 0 || !mir_flow_dominates(flow, preheader_index, header_index) || !mir_offset_innermost(function, flow, header_index, members)
+			next
+		end
+		aliases := mir_flow_aliases(native_module, function, flow, header)
+		bound := mir_loop_bound(native_module, flow, aliases, origins, header, preheader)
+		if bound.value < 0 && bound.owner < 0
+			next
+		end
+		body := mir_flow_block_index(flow, header.first_target)
+		guards := mir_array_offset_guards(native_module, function, flow, header_index)
+		mut plan := mir_empty_offset_plan(header_index, preheader_index, bound, members, mir_offset_leaf_limits()[0])
+		loop.headers.each do |candidate|
+			owner := mir_array_bound_identity(origins, candidate.owner)
+			if owner >= 0 && !mir_offset_same_length(native_module, flow, origins, bound, owner) && mir_value_available(flow, preheader, preheader.instruction_start + preheader.instruction_count, owner)
+				candidate.accesses.each do |access|
+					instruction := native_module.instructions[access]
+					if instruction.kind >= mir_op_array_position() && instruction.kind <= mir_op_array_store() && !mir_managed_contains(candidate.bounded_accesses, access)
+						base := mir_loop_offset_base(native_module, flow, aliases, header, instruction.second)
+						if base >= 0 && mir_flow_dominates(flow, body, mir_flow_instruction_block(native_module, function, access))
+							identity := mir_loop_offset_identity(native_module, flow, aliases, origins, header, preheader, base)
+							if identity < 0 || !mir_offset_guarded(native_module, function, flow, origins, guards, bound, owner, identity)
+								addition := native_module.instructions[mir_flow_position(flow, mir_flow_alias(aliases, instruction.second))]
+								plan = mir_offset_extend(native_module, function, flow, aliases, origins, plan, owner, base, addition.failure)
+							end
+						end
+					end
+				end
+			end
+		end
+		if plan.offsets.size() > 0 && mir_rewrite_confined_values(native_module, function, members).size() > 0
+			plan.leaves.each do |leaf|
+				if !mir_nonnegative_value(nonnegative, leaf)
+					mir_live_add(plan.signed_leaves, leaf)
+				end
+			end
+			return plan
+		end
+	end
+	return none
+end
+
+# Append one guard operation and return its fresh value.
+def mir_offset_operation(mut native_module: MirModule, function: MirFunction, origin: MirBlock, kind: Integer, type_id: Integer, mut next_value: Array<Integer>, first: Integer, second: Integer, payload: Integer, failure: Integer): Integer
+	result := next_value[0]
+	next_value[0] = result + 1
+	native_module.values.push(MirValue.new(function_id: function.id, id: result, type_id: type_id, source_id: origin.source_id, line: origin.line))
+	native_module.instructions.push(MirInstruction.new(kind: kind, result: result, first: first, second: second, payload: payload, failure: failure, source_id: origin.source_id, line: origin.line))
+	return result
+end
+
+def mir_offset_literal(mut native_module: MirModule, function: MirFunction, origin: MirBlock, mut next_value: Array<Integer>, text: String, small: Integer): Integer
+	payload := native_module.literal_texts.size()
+	native_module.literal_texts.push(text)
+	return mir_offset_operation(native_module, function, origin, mir_op_scalar_literal(), mir_type_integer(), next_value, small, -1, payload, -1)
+end
+
+def mir_offset_condition(mut native_module: MirModule, function: MirFunction, origin: MirBlock, mut next_value: Array<Integer>, combined: Integer, left: Integer, right: Integer, comparison: Integer): Integer
+	condition := mir_offset_operation(native_module, function, origin, mir_op_scalar_binary(), mir_type_boolean(), next_value, left, right, comparison, -1)
+	if combined < 0
+		return condition
+	end
+	return mir_offset_operation(native_module, function, origin, mir_op_scalar_binary(), mir_type_boolean(), next_value, combined, condition, mir_scalar_boolean_and(), -1)
+end
+
+# Nothing here can fail for any leaf value. The moved operations run only on
+# the true edge of the returned condition.
+def mir_offset_screen(mut native_module: MirModule, function: MirFunction, origin: MirBlock, mut next_value: Array<Integer>, plan: MirArrayOffsetPlan): Integer
+	mut combined := -1
+	if plan.signed_leaves.size() > 0
+		zero := mir_offset_literal(native_module, function, origin, next_value, "0", 1)
+		plan.signed_leaves.each do |leaf|
+			combined = mir_offset_condition(native_module, function, origin, next_value, combined, zero, leaf, binary_less_equal())
+		end
+	end
+	limit := mir_offset_literal(native_module, function, origin, next_value, integer_string(plan.limit), 0)
+	plan.leaves.each do |leaf|
+		combined = mir_offset_condition(native_module, function, origin, next_value, combined, leaf, limit, binary_less())
+	end
+	return combined
+end
+
+# Compare the loop bound with the room left after each base. The subtraction
+# cannot fail: a base lies within 2^52 of zero, far from the portable limits
+# for any length which fits in memory.
+def mir_offset_room(mut native_module: MirModule, function: MirFunction, origin: MirBlock, mut next_value: Array<Integer>, plan: MirArrayOffsetPlan): Integer
+	plan.moved.each do |instruction|
+		native_module.instructions.push(instruction)
+	end
+	mut bound := plan.bound.value
+	if plan.bound.owner >= 0
+		bound = mir_offset_operation(native_module, function, origin, mir_op_array_size(), mir_type_integer(), next_value, plan.bound.owner, -1, 0, -1)
+	end
+	zero := mir_offset_literal(native_module, function, origin, next_value, "0", 1)
+	mut combined := -1
+	mut bases: Array<Integer> := []
+	plan.offsets.each do |offset|
+		if !mir_managed_contains(bases, offset.base)
+			mir_live_add(bases, offset.base)
+			combined = mir_offset_condition(native_module, function, origin, next_value, combined, zero, offset.base, binary_less_equal())
+		end
+		length := mir_offset_operation(native_module, function, origin, mir_op_array_size(), mir_type_integer(), next_value, offset.owner, -1, 0, -1)
+		room := mir_offset_operation(native_module, function, origin, mir_op_scalar_binary(), mir_type_integer(), next_value, length, offset.base, binary_subtract(), plan.failure)
+		combined = mir_offset_condition(native_module, function, origin, next_value, combined, bound, room, binary_less_equal())
+	end
+	return combined
+end

@@ -467,7 +467,8 @@ def mir_flow_alias_store(mut aliases: MirFlowAliases, value: Integer, identity: 
 end
 
 # Hold the candidate header's parameters fixed while forwarding identities
-# through other block parameters. Bottom (-2), one value, and conflict (-1)
+# through other block parameters. The function entry also receives a value which
+# no edge records, so its parameters stay fixed. Bottom (-2), one value, and conflict (-1)
 # form a finite lattice; cycles with no incoming definition remain unknown.
 def mir_flow_aliases(native_module: MirModule, function: MirFunction, flow: MirFlow, header: MirBlock): MirFlowAliases
 	mut aliases := mir_flow_alias_table(flow)
@@ -477,11 +478,13 @@ def mir_flow_aliases(native_module: MirModule, function: MirFunction, flow: MirF
 		mir_flow_alias_store(aliases, value, value)
 		index += 1
 	end
-	index = header.parameter_start
-	while index < header.parameter_start + header.parameter_count
-		value := native_module.arguments[index]
-		mir_flow_alias_store(aliases, value, value)
-		index += 1
+	[header, native_module.blocks[function.block_start + flow.entry]].each do |fixed|
+		mut slot := fixed.parameter_start
+		while slot < fixed.parameter_start + fixed.parameter_count
+			value := native_module.arguments[slot]
+			mir_flow_alias_store(aliases, value, value)
+			slot += 1
+		end
 	end
 	index = function.block_start
 	while index < function.block_start + function.block_count
@@ -502,7 +505,7 @@ def mir_flow_aliases(native_module: MirModule, function: MirFunction, flow: MirF
 		index = function.block_start
 		while index < function.block_start + function.block_count
 			block := native_module.blocks[index]
-			if block.id != header.id
+			if block.id != header.id && index - function.block_start != flow.entry
 				mut slot := 0
 				while slot < block.parameter_count
 					value := native_module.arguments[block.parameter_start + slot]

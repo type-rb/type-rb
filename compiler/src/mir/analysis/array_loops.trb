@@ -3,7 +3,7 @@ import { mir_array_copy_load } from mir/analysis/array_copy_groups
 import { mir_array_header_loop, mir_array_header_matches, mir_array_headers_across_pushes, mir_array_stable_headers } from mir/analysis/array_headers
 import { mir_array_cached_values_equal, mir_array_promoted_loops } from mir/analysis/array_promotions
 import { mir_array_loop_peels } from mir/analysis/array_peeling
-import { mir_array_bound_identity, mir_array_bound_proven, mir_loop_bound, mir_loop_bounded_index, mir_loop_successor_index } from mir/analysis/array_bounds
+import { MirLoopBound, mir_array_bound_identity, mir_array_bound_proven, mir_loop_bound, mir_loop_bounded_index, mir_loop_successor_index } from mir/analysis/array_bounds
 import { mir_scalar_inline_add } from mir/model/scalar_operators
 import { binary_add, binary_less } from frontend/types/operators
 import { mir_function_control, mir_terminator_branch, mir_terminator_jump } from mir/model/control
@@ -12,6 +12,7 @@ import { mir_effect_failure, mir_effect_none } from mir/model/effects
 import { mir_planned_instruction_effects } from mir/analysis/callables
 import { mir_array_reserved_pushes } from mir/analysis/array_appends
 import { integer_string } from support/literals
+import { mir_array_offset_guards, mir_array_offset_proven, mir_loop_offset_base, mir_loop_offset_identity } from mir/analysis/array_offsets
 import { MirArrayHeader, MirArrayLoop, MirBlock, MirFunction, MirModule, MirValue } from mir/model/module
 import { MirNonnegative, mir_exact_integer_literal, mir_nonnegative_value, mir_nonnegative_values } from mir/analysis/ranges
 import { MirFlow, MirFlowAliases, mir_build_flow_with_values, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_flow_dominates, mir_flow_parameter_slot, mir_flow_position } from mir/analysis/flow
@@ -146,9 +147,10 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 	mut bounded: Array<Integer> := []
 	mut successors: Array<Integer> := []
 	mut origins := MirFlowAliases.new(dense: [], sparse: {})
+	mut bound := MirLoopBound.new(value: -1, owner: -1)
 	if native_module.functions.size() <= 96
 		origins = mir_flow_aliases(native_module, function, flow, native_module.blocks[function.block_start + flow.entry])
-		bound := mir_loop_bound(native_module, flow, aliases, origins, header, preheader_block)
+		bound = mir_loop_bound(native_module, flow, aliases, origins, header, preheader_block)
 		headers.each do |candidate|
 			entry_owner := mir_array_bound_identity(origins, candidate.owner)
 			if mir_array_bound_proven(native_module, function, flow, origins, header_index, bound, entry_owner, false)
@@ -160,6 +162,11 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 		end
 	end
 	body := mir_flow_block_index(flow, header.first_target)
+	mut offset_guards: Array<Integer> := []
+	if bound.value >= 0 || bound.owner >= 0
+		offset_guards = mir_array_offset_guards(native_module, function, flow, header_index)
+	end
+	mut offset_proofs: Hash<String, Integer> := {}
 	members.each do |member|
 		block := native_module.blocks[function.block_start + member]
 		mut captured: Hash<String, Integer> := {}
@@ -209,15 +216,32 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 				headers.each do |candidate|
 					if mir_array_header_matches(candidate, aliases, identity) && !covered
 						mir_live_add(candidate.accesses, instruction_index)
-						if mir_managed_contains(bounded, candidate.identity) && mir_flow_dominates(flow, body, member)
-							mut guarded := mir_loop_bounded_index(native_module, flow, aliases, origins, header, preheader_block, instruction.second)
-							if !guarded && mir_managed_contains(successors, candidate.identity)
-								guarded = mir_loop_successor_index(native_module, flow, aliases, header, instruction.second)
+						if instruction.kind >= mir_op_array_position() && native_module.functions.size() <= 96 && mir_flow_dominates(flow, body, member)
+							mut guarded := false
+							if mir_managed_contains(bounded, candidate.identity)
+								guarded = mir_loop_bounded_index(native_module, flow, aliases, origins, header, preheader_block, instruction.second)
+								if !guarded && mir_managed_contains(successors, candidate.identity)
+									guarded = mir_loop_successor_index(native_module, flow, aliases, header, instruction.second)
+								end
+							end
+							if !guarded && offset_guards.size() > 0
+								base := mir_loop_offset_base(native_module, flow, aliases, header, instruction.second)
+								if base >= 0
+									base_identity := mir_loop_offset_identity(native_module, flow, aliases, origins, header, preheader_block, base)
+									key := integer_string(candidate.identity) + ":" + integer_string(base_identity)
+									if !offset_proofs.key?(key)
+										offset_proofs[key] = 0
+										if mir_array_offset_proven(native_module, function, flow, origins, offset_guards, bound, mir_array_bound_identity(origins, candidate.owner), base_identity)
+											offset_proofs[key] = 1
+										end
+									end
+									guarded = offset_proofs[key] == 1
+								end
 							end
 							if !guarded && captured.key?(integer_string(instruction.second))
 								guarded = captured[integer_string(instruction.second)] == candidate.identity
 							end
-							if guarded && instruction.kind >= mir_op_array_position()
+							if guarded
 								mir_live_add(candidate.bounded_accesses, instruction_index)
 								if instruction.kind == mir_op_array_position()
 									captured[integer_string(instruction.result)] = candidate.identity
@@ -246,6 +270,44 @@ def mir_array_loop(native_module: MirModule, function: MirFunction, flow: MirFlo
 	return MirArrayLoop.new(header: header.id, preheader: preheader, owner: owner, length: length_index, accesses: accesses, headers: reused, reserved_pushes: pushes, cached_values: [], peel_body: -1, peel_nonempty: false, copy_load: -1)
 end
 
+# Plans name accesses by instruction row. Independent MIR may let two blocks
+# share a row, where a fact proven in one block would also reach the other.
+# Ordinary rows ascend with their blocks and need only the first scan.
+def mir_function_shares_instructions(native_module: MirModule, function: MirFunction): Boolean
+	mut ascending := true
+	mut previous := 0
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		if block.instruction_count > 0
+			if block.instruction_start < previous
+				ascending = false
+			end
+			previous = block.instruction_start + block.instruction_count
+		end
+		index += 1
+	end
+	if ascending
+		return false
+	end
+	mut owned: Hash<String, Integer> := {}
+	index = function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			key := integer_string(position)
+			if owned.key?(key)
+				return true
+			end
+			owned[key] = index
+			position += 1
+		end
+		index += 1
+	end
+	return false
+end
+
 def mir_function_array_loops(native_module: MirModule, function: MirFunction, values: Array<MirValue>): Array<MirArrayLoop>
 	mut plans: Array<MirArrayLoop> := []
 	if function.kind != mir_function_control()
@@ -263,7 +325,7 @@ def mir_function_array_loops(native_module: MirModule, function: MirFunction, va
 		end
 		index += 1
 	end
-	if headers.size() == 0
+	if headers.size() == 0 || mir_function_shares_instructions(native_module, function)
 		return plans
 	end
 	flow := mir_build_flow_with_values(native_module, function, mir_flow_blocks(native_module, function), values)

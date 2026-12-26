@@ -1,0 +1,316 @@
+import { emit_qbe } from compiler
+import { CompilerState } from state/state
+import { binary_less, binary_less_equal, binary_subtract } from frontend/types/operators
+import { mir_op_scalar_binary } from mir/model/instructions
+import { mir_terminator_branch } from mir/model/control
+import { mir_block } from mir/build/blocks
+import { mir_array_guard_exclusive } from mir/analysis/array_bounds
+import { mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_block_index, mir_flow_blocks, mir_function_value_groups } from mir/analysis/flow
+import { mir_nonnegative_value, mir_nonnegative_values } from mir/analysis/ranges
+import { mir_function_array_loops, mir_function_shares_instructions } from mir/analysis/array_loops
+import { mir_scalar_inline_add } from mir/model/scalar_operators
+import { MirFunction, MirInstruction, mir_instruction_with_payload } from mir/model/module
+import { mir_numeric_proven_arithmetic_mode } from mir/model/numeric_modes
+import { optimize_verified_mir } from mir/passes/optimize
+import { mir_array_version_count } from mir/passes/array_loop_versions
+import { verify_mir } from mir/verify/module
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def offset_bounded_count(state: CompilerState): Integer
+	mut count := 0
+	state.scalar_mir.array_loops.each do |plans|
+		plans.each do |plan|
+			plan.headers.each do |header|
+				count += header.bounded_accesses.size()
+			end
+		end
+	end
+	return count
+end
+
+def offset_proven_count(state: CompilerState): Integer
+	mut count := 0
+	state.scalar_mir.numeric_plans[0].each do |plan|
+		plan.operations.each do |operation|
+			if operation.mode == mir_numeric_proven_arithmetic_mode()
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+# Count bounded accesses whose index addition also lost its range check.
+def offset_proven_indexes(state: CompilerState): Integer
+	mut count := 0
+	state.scalar_mir.array_loops.each do |plans|
+		plans.each do |plan|
+			plan.headers.each do |header|
+				header.bounded_accesses.each do |access|
+					index := state.scalar_mir.instructions[access].second
+					state.scalar_mir.numeric_plans[0].each do |numeric|
+						numeric.operations.each do |operation|
+							if operation.mode == mir_numeric_proven_arithmetic_mode() && state.scalar_mir.instructions[operation.instruction].result == index
+								count += 1
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return count
+end
+
+def offset_run(state: CompilerState, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
+		when Result::Ok(actual)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+def offset_fail(state: CompilerState, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, control_test_output(emit_qbe(state)), 2)
+		when Result::Ok(_actual)
+			expect(false).to_be_true()
+		when Result::Err(error)
+			expect(error).to_equal(expected)
+		end
+	end
+end
+
+def offset_sum(index: String, main: String): CompilerState
+	return array_loop_mir_check("def sum(cells: Array<Integer>, row: Integer, width: Integer): Integer\nmut total := 0\nmut column := 0\nwhile column < width\ntotal += cells[" + index + "]\ncolumn += 1\nend\nreturn total\nend\ndef main()\n" + main + "end\n")
+end
+
+describe("MIR Array offset loop versions") do
+	test("moves invariant products before both peer accesses") do
+		mut state := array_loop_mir_check("def scale(mut out: Array<Integer>, cells: Array<Integer>, row: Integer, width: Integer, factor: Integer)\nmut column := 0\nwhile column < width\nout[row * width + column] = out[row * width + column] + factor * cells[column + row * width]\ncolumn += 1\nend\nend\ndef main()\nmut out := [1, 2, 3, 4]\nscale(out, [10, 20, 30, 40], 1, 2, 3)\nputs(out[0])\nputs(out[2])\nputs(out[3])\nscale(out, out, 0, 2, 1)\nputs(out[1])\nend\n")
+		expect(mir_array_version_count(state.scalar_mir, state.scalar_mir.functions[0])).to_equal(1)
+		expect(offset_bounded_count(state) >= 3).to_be_true()
+		expect(offset_proven_count(state) >= 3).to_be_true()
+		before := control_test_output(emit_qbe(state))
+		blocks := state.scalar_mir.blocks.size()
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(state.scalar_mir.blocks.size()).to_equal(blocks)
+		expect(control_test_output(emit_qbe(state))).to_equal(before)
+		offset_run(state, "1\n93\n124\n4\n")
+	end
+
+	test("accepts small expressions, literals and values computed before the loop") do
+		main := "puts(sum([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 1, 2))\n"
+		cases := [
+			["(row - 1) * width + column", "3\n"],
+			["(row + 1) * width + column", "11\n"],
+			["row * width * 2 + column", "11\n"],
+			["(row * width + 1) * 2 + column", "15\n"],
+			["row + column", "5\n"],
+			["3 + column", "9\n"],
+			["row * width - 1 + column", "5\n"],
+		]
+		cases.each do |entry|
+			state := offset_sum(entry[0], main)
+			expect(mir_array_version_count(state.scalar_mir, state.scalar_mir.functions[0])).to_equal(1)
+			expect(offset_bounded_count(state)).to_equal(1)
+			offset_run(state, entry[1])
+		end
+	end
+
+	test("keeps negative indexes, zero visits and large operands on the checked path") do
+		state := offset_sum("row * width + column", "puts(sum([1, 2, 3, 4], -1, 2))\nputs(sum([1, 2, 3, 4], -2, 2))\nputs(sum([1], 9007199254740991, 0))\nputs(sum([1], 9007199254740991, -5))\nputs(sum([7, 8], 0, 2))\nputs(sum([7, 8], 67108864, 0))\n")
+		expect(offset_bounded_count(state)).to_equal(1)
+		offset_run(state, "7\n3\n0\n0\n15\n0\n")
+	end
+
+	test("reports the original failure after the original work") do
+		short := offset_sum("row * width + column", "puts(sum([1, 2, 3], 1, 2))\n")
+		offset_fail(short, "panic: index is out of bounds\n")
+		wide := offset_sum("row * width + column", "puts(sum([1, 2, 3], 9007199254740991, 2))\n")
+		offset_fail(wide, "panic: Integer is outside the portable range\n")
+		added := offset_sum("row + column", "puts(sum([1, 2, 3], 9007199254740991, 2))\n")
+		offset_fail(added, "panic: index is out of bounds\n")
+	end
+
+	test("rejects changing bases, resized arrays and enclosing loops") do
+		changing := array_loop_mir_check("def sum(cells: Array<Integer>, width: Integer): Integer\nmut total := 0\nmut base := 0\nmut column := 0\nwhile column < width\ntotal += cells[base + column]\nbase += 1\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3, 4, 5], 3))\nend\n")
+		expect(offset_bounded_count(changing)).to_equal(0)
+		offset_run(changing, "9\n")
+		resized := array_loop_mir_check("def sum(mut cells: Array<Integer>, row: Integer, width: Integer): Integer\nmut total := 0\nmut column := 0\nwhile column < width\ntotal += cells[row * width + column]\ncells.push(1)\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2], 1, 2))\nend\n")
+		expect(offset_bounded_count(resized)).to_equal(0)
+		nested := array_loop_mir_check("def sum(cells: Array<Integer>, rows: Integer, width: Integer): Integer\nmut total := 0\nmut row := 0\nwhile row < rows\ntotal += cells[width + row]\nmut column := 0\nwhile column < width\ntotal += cells[row * width + column]\ncolumn += 1\nend\nrow += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3, 4], 2, 2))\nend\n")
+		expect(mir_array_version_count(nested.scalar_mir, nested.scalar_mir.functions[0])).to_equal(1)
+		expect(offset_bounded_count(nested)).to_equal(1)
+		offset_run(nested, "17\n")
+	end
+
+	test("requires both guard facts during verification") do
+		source := "row * width + column"
+		mut nonnegative := offset_sum(source, "puts(sum([1, 2], 0, 2))\n")
+		mut room := offset_sum(source, "puts(sum([1, 2], 0, 2))\n")
+		mut weakened := 0
+		mut index := nonnegative.scalar_mir.functions[0].block_start
+		finish := index + nonnegative.scalar_mir.functions[0].block_count
+		while index < finish
+			block := nonnegative.scalar_mir.blocks[index]
+			mut subtraction := -1
+			mut position := block.instruction_start
+			while position < block.instruction_start + block.instruction_count
+				instruction := nonnegative.scalar_mir.instructions[position]
+				if instruction.kind == mir_op_scalar_binary() && instruction.payload == binary_subtract()
+					subtraction = position
+				end
+				position += 1
+			end
+			if subtraction >= 0
+				position = block.instruction_start
+				while position < block.instruction_start + block.instruction_count
+					instruction := nonnegative.scalar_mir.instructions[position]
+					if instruction.kind == mir_op_scalar_binary() && instruction.payload == binary_less_equal()
+						if position < subtraction
+							# "0 < base" is not the recorded lower bound.
+							nonnegative.scalar_mir.instructions[position] = mir_instruction_with_payload(instruction, binary_less())
+						else
+							room.scalar_mir.instructions[position] = mir_instruction_with_payload(instruction, binary_less())
+						end
+						weakened += 1
+					end
+					position += 1
+				end
+			end
+			index += 1
+		end
+		expect(weakened).to_equal(2)
+		expect(verify_mir(nonnegative.scalar_mir, true)).to_equal("MIR Array-loop plan differs")
+		expect(verify_mir(room.scalar_mir, true)).to_equal("MIR Array-loop plan differs")
+	end
+
+	test("plans wide literals without leaving the portable range itself") do
+		state := array_loop_mir_check("def sum(cells: Array<Integer>, width: Integer, shift: Integer): Integer\nlarge := 4503599627370496\nmut total := 0\nmut column := 0\nwhile column < width\nrest := large - shift\ntotal += cells[rest + rest + column]\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([7], 1, 4503599627370496))\nend\n")
+		offset_run(state, "7\n")
+		near := array_loop_mir_check("def sum(cells: Array<Integer>, width: Integer, shift: Integer): Integer\nlarge := 4503599627370495\nmut total := 0\nmut column := 0\nwhile column < width\ntotal += cells[large - shift + large - 4503599627370495 + column]\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([7], 1, 4503599627370495))\nend\n")
+		offset_run(near, "7\n")
+	end
+
+	test("merges equal bases from separate branches in one pass") do
+		mut state := array_loop_mir_check("def sum(cells: Array<Integer>, row: Integer, pad: Integer, width: Integer, flag: Boolean): Integer\nmut total := 0\nmut column := 0\nwhile column < width\nif flag\ntotal += cells[row - pad + column]\nelse\ntotal -= cells[row - pad + column]\nend\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3], 2, 1, 2, true))\nputs(sum([1, 2, 3], 2, 1, 2, false))\nend\n")
+		expect(mir_array_version_count(state.scalar_mir, state.scalar_mir.functions[0])).to_equal(1)
+		expect(offset_bounded_count(state)).to_equal(2)
+		before := control_test_output(emit_qbe(state))
+		instructions := state.scalar_mir.instructions.size()
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(state.scalar_mir.instructions.size()).to_equal(instructions)
+		expect(control_test_output(emit_qbe(state))).to_equal(before)
+		offset_run(state, "5\n-5\n")
+	end
+
+	test("keeps the range check of an addition outside the access block") do
+		same := offset_sum("row + column", "puts(sum([1, 2, 3], 1, 2))\n")
+		mut apart := array_loop_mir_check("def sum(cells: Array<Integer>, row: Integer, width: Integer): Integer\nmut total := 0\nmut column := 0\nwhile column < width\nindex := row + column\nif total < 100\ntotal += cells[index]\nend\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3], 1, 2))\nend\n")
+		expect(offset_bounded_count(same)).to_equal(1)
+		# Name the dominating addition directly instead of through a block argument.
+		access := apart.scalar_mir.array_loops[0][0].headers[0].bounded_accesses[0]
+		mut addition := access
+		while apart.scalar_mir.instructions[addition].kind != mir_op_scalar_binary() || apart.scalar_mir.instructions[addition].payload != mir_scalar_inline_add()
+			addition -= 1
+		end
+		load := apart.scalar_mir.instructions[access]
+		apart.scalar_mir.instructions[access] = MirInstruction.new(kind: load.kind, result: load.result, first: load.first, second: apart.scalar_mir.instructions[addition].result, payload: load.payload, failure: load.failure, source_id: load.source_id, line: load.line)
+		intrinsic_mir_erase(apart)
+		optimize_verified_mir(apart.scalar_mir)
+		expect(verify_mir(apart.scalar_mir, true)).to_equal("")
+		expect(offset_bounded_count(apart)).to_equal(1)
+		expect(offset_proven_indexes(same)).to_equal(1)
+		expect(offset_proven_indexes(apart)).to_equal(0)
+		offset_run(apart, "5\n")
+	end
+
+	test("does not treat the function entry as a branch successor") do
+		state := array_loop_mir_check("def wait(limit: Integer): Integer\nmut index := 0\nwhile index < limit\nindex += 1\nend\nreturn index\nend\ndef main()\nputs(wait(3))\nend\n")
+		function := state.scalar_mir.functions[0]
+		mut flow := mir_build_flow(state.scalar_mir, function, mir_flow_blocks(state.scalar_mir, function))
+		entry := state.scalar_mir.blocks[function.block_start + flow.entry]
+		mut branches := 0
+		mut index := function.block_start
+		while index < function.block_start + function.block_count
+			block := state.scalar_mir.blocks[index]
+			if block.terminator == mir_terminator_branch()
+				branches += 1
+				expect(mir_array_guard_exclusive(flow, block)).to_be_true()
+				flow.predecessors[flow.entry].push(index - function.block_start)
+				back := mir_block(block.id, block.source_id, block.line, block.parameter_start, block.parameter_count, block.instruction_start, block.instruction_count, block.terminator, block.condition, entry.id, block.second_target, 0, 0, block.second_argument_start, block.second_argument_count, block.return_value)
+				expect(mir_array_guard_exclusive(flow, back)).to_equal(false)
+			end
+			index += 1
+		end
+		expect(branches).to_equal(1)
+	end
+
+	test("sees a base merged from both branches when it selects the next version") do
+		mut state := array_loop_mir_check("def sum(cells: Array<Integer>, others: Array<Integer>, row: Integer, pad: Integer, width: Integer, flag: Boolean): Integer\nmut total := 0\nmut column := 0\nwhile column < width\nmut base := 0\nif flag\nbase = row - pad\ntotal += cells[base + column]\nelse\nbase = row - pad\ntotal -= cells[base + column]\nend\ntotal += others[base + column]\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3], [10, 20, 30], 2, 1, 2, true))\nputs(sum([1, 2, 3], [10, 20, 30], 2, 1, 2, false))\nend\n")
+		blocks := state.scalar_mir.functions[0].block_count
+		before := control_test_output(emit_qbe(state))
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(state.scalar_mir.functions[0].block_count).to_equal(blocks)
+		expect(control_test_output(emit_qbe(state))).to_equal(before)
+		offset_run(state, "55\n45\n")
+	end
+
+	test("plans nothing when two blocks share an instruction row") do
+		mut state := offset_sum("row + column", "puts(sum([1, 2, 3], 1, 2))\n")
+		function := state.scalar_mir.functions[0]
+		expect(mir_function_shares_instructions(state.scalar_mir, function)).to_equal(false)
+		expect(mir_function_array_loops(state.scalar_mir, function, mir_function_value_groups(state.scalar_mir)[0]).size() > 0).to_be_true()
+		# Point one block at the first row of the function.
+		last := function.block_start + function.block_count - 1
+		start := state.scalar_mir.blocks[function.block_start].instruction_start
+		block := state.scalar_mir.blocks[last]
+		state.scalar_mir.blocks[last] = mir_block(block.id, block.source_id, block.line, block.parameter_start, block.parameter_count, start, 1, block.terminator, block.condition, block.first_target, block.second_target, block.first_argument_start, block.first_argument_count, block.second_argument_start, block.second_argument_count, block.return_value)
+		expect(mir_function_shares_instructions(state.scalar_mir, function)).to_be_true()
+		expect(mir_function_array_loops(state.scalar_mir, function, mir_function_value_groups(state.scalar_mir)[0]).size()).to_equal(0)
+	end
+
+	test("keeps an entry parameter distinct from the value a backedge supplies") do
+		mut state := array_loop_mir_check("def wait(limit: Integer): Integer\nmut index := 0\nwhile index < limit\nindex += 1\nend\nreturn index\nend\ndef main()\nputs(wait(3))\nend\n")
+		function := state.scalar_mir.functions[0]
+		flow := mir_build_flow(state.scalar_mir, function, mir_flow_blocks(state.scalar_mir, function))
+		mut loop := -1
+		mut index := 0
+		while index < function.block_count
+			if state.scalar_mir.blocks[function.block_start + index].terminator == mir_terminator_branch()
+				loop = index
+			end
+			index += 1
+		end
+		header := state.scalar_mir.blocks[function.block_start + loop]
+		parameter := state.scalar_mir.arguments[header.parameter_start]
+		induction := state.scalar_mir.arguments[header.parameter_start + 1]
+		# Start the function at its loop: one incoming value has no edge.
+		moved := MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: function.integer_guard, id: function.id, entry_block: header.id, source_id: function.source_id, line: function.line, parameter_start: function.parameter_start, parameter_count: function.parameter_count, block_start: function.block_start, block_count: function.block_count)
+		looped := mir_build_flow(state.scalar_mir, moved, mir_flow_blocks(state.scalar_mir, moved))
+		expect(looped.entry).to_equal(loop)
+		body := state.scalar_mir.blocks[function.block_start + mir_flow_block_index(flow, header.first_target)]
+		expect(mir_flow_alias(mir_flow_aliases(state.scalar_mir, moved, looped, body), parameter)).to_equal(parameter)
+		expect(mir_nonnegative_value(mir_nonnegative_values(state.scalar_mir, function, flow), induction)).to_be_true()
+		expect(mir_nonnegative_value(mir_nonnegative_values(state.scalar_mir, moved, looped), induction)).to_equal(false)
+	end
+end

@@ -112,7 +112,8 @@ end
 
 def mir_nonnegative_block_parameter(native_module: MirModule, function: MirFunction, flow: MirFlow, value: Integer, values: MirNonnegative): Boolean
 	owner := mir_flow_definition_block(flow, value)
-	if owner < 0 || owner >= function.block_count || flow.ranks[owner] < 0 || flow.predecessors[owner].size() == 0
+	# The function entry also receives a value which no edge records.
+	if owner < 0 || owner >= function.block_count || owner == flow.entry || flow.ranks[owner] < 0 || flow.predecessors[owner].size() == 0
 		return false
 	end
 	block := native_module.blocks[function.block_start + owner]
