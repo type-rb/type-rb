@@ -1906,5 +1906,306 @@
       "contracts/models.trb": "module Models\nalias Item = Integer\nend\n"
     },
     "success": false
+  },
+  {
+    "id": "web-endpoint-newtype-inputs",
+    "files": {
+      "routes/items/[id].trb": "import { Context, Response, Endpoint, handles, input, response } from trb/web\n\nnewtype ItemId = Integer\nnewtype Rate = Float\nnewtype Flag = Boolean\nrecord Params\nid: ItemId\nend\nrecord Query\npage: ItemId?\nrate: Rate\nflag: Flag\nend\nrecord Payload\ntitle: String\nend\nrecord Input\nparams: Params\nquery: Query\nbody: Payload\nend\n\ndef get(_context: Context): Response\nreturn Response.text(\"ok\")\nend\n\nclass ItemsEndpoint < Endpoint\nhandles(get)\ninput<Input>()\nresponse<String>(status: 200)\nend\n",
+      "main.trb": "def main()\nputs(\"ready\")\nend\n"
+    },
+    "success": true,
+    "document": {
+      "openapi": "3.1.0",
+      "info": {
+        "title": "sample-api",
+        "version": "1.2.3"
+      },
+      "paths": {
+        "/items/{id}": {
+          "get": {
+            "operationId": "ItemsEndpoint",
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "$ref": "#/components/schemas/ItemId"
+                }
+              },
+              {
+                "name": "page",
+                "in": "query",
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ItemId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "rate",
+                "in": "query",
+                "required": true,
+                "schema": {
+                  "$ref": "#/components/schemas/Rate"
+                }
+              },
+              {
+                "name": "flag",
+                "in": "query",
+                "required": true,
+                "schema": {
+                  "$ref": "#/components/schemas/Flag"
+                }
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Payload"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "OK",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "Flag": {
+            "type": "boolean"
+          },
+          "ItemId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "Payload": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "Rate": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "web-endpoint-newtype-nested-inputs",
+    "files": {
+      "routes/items/[id].trb": "import { Context, Response, Endpoint, handles, input, response } from trb/web\n\nnewtype Base = Integer\nnewtype ItemId = Base\nnewtype Ids = Array<Integer>\nrecord Params\nid: ItemId\nend\nrecord Query\npage: Ids\nend\nrecord Payload\ntitle: String\nend\nrecord Input\nparams: Params\nquery: Query\nbody: Payload\nend\n\ndef get(_context: Context): Response\nreturn Response.text(\"ok\")\nend\n\nclass ItemsEndpoint < Endpoint\nhandles(get)\ninput<Input>()\nresponse<String>(status: 200)\nend\n",
+      "main.trb": "def main()\nputs(\"ready\")\nend\n"
+    },
+    "success": true,
+    "document": {
+      "openapi": "3.1.0",
+      "info": {
+        "title": "sample-api",
+        "version": "1.2.3"
+      },
+      "paths": {
+        "/items/{id}": {
+          "get": {
+            "operationId": "ItemsEndpoint",
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "$ref": "#/components/schemas/ItemId"
+                }
+              },
+              {
+                "name": "page",
+                "in": "query",
+                "schema": {
+                  "$ref": "#/components/schemas/Ids"
+                }
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Payload"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "OK",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "Base": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "Ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "ItemId": {
+            "$ref": "#/components/schemas/Base"
+          },
+          "Payload": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "web-endpoint-closed-newtype-input",
+    "files": {
+      "routes/items/[id].trb": "import { Context, Response, Endpoint, handles, input, response } from trb/web\n\nnewtype ItemId = Integer do\nprivate new\ndef self.make(): ItemId\nreturn self.new(1)\nend\nend\nrecord Params\nid: ItemId\nend\nrecord Query\npage: Integer?\nend\nrecord Payload\ntitle: String\nend\nrecord Input\nparams: Params\nquery: Query\nbody: Payload\nend\n\ndef get(_context: Context): Response\nreturn Response.text(\"ok\")\nend\n\nclass ItemsEndpoint < Endpoint\nhandles(get)\ninput<Input>()\nresponse<String>(status: 200)\nend\n",
+      "main.trb": "def main()\nputs(\"ready\")\nend\n"
+    },
+    "success": true,
+    "document": {
+      "openapi": "3.1.0",
+      "info": {
+        "title": "sample-api",
+        "version": "1.2.3"
+      },
+      "paths": {
+        "/items/{id}": {
+          "get": {
+            "operationId": "ItemsEndpoint",
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "$ref": "#/components/schemas/ItemId"
+                }
+              },
+              {
+                "name": "page",
+                "in": "query",
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Payload"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "OK",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "ItemId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "Payload": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "web-endpoint-newtype-array-path",
+    "files": {
+      "routes/items/[id].trb": "import { Context, Response, Endpoint, handles, input, response } from trb/web\n\nnewtype Ids = Array<Integer>\nrecord Params\nid: Ids\nend\nrecord Query\npage: Integer?\nend\nrecord Payload\ntitle: String\nend\nrecord Input\nparams: Params\nquery: Query\nbody: Payload\nend\n\ndef get(_context: Context): Response\nreturn Response.text(\"ok\")\nend\n\nclass ItemsEndpoint < Endpoint\nhandles(get)\ninput<Input>()\nresponse<String>(status: 200)\nend\n",
+      "main.trb": "def main()\nputs(\"ready\")\nend\n"
+    },
+    "success": false
   }
 ]
