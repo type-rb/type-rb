@@ -283,7 +283,10 @@ def check_primary(
 		end
 		standard_package := standard_package_import(state, state.module_graph.active_module[0], name)
 		if standard_package < -1
-			category := standard_package == standard_package_io() ? checked_category_io() : checked_category_math()
+			mut category := checked_category_math()
+			if standard_package == standard_package_io()
+				category = checked_category_io()
+			end
 			return checked_value(standard_package_root(standard_package), category, origin, 0)
 		end
 		if token_is(state, position[0], "(") && sparse_integer_at(state.callables.checked[0].generic_calls, position[0]) > 0

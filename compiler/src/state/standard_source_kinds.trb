@@ -465,7 +465,10 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		return name == "::bytes"
 	end
 	if kind == standard_source_random()
-		return name == "::float" || name == "::integer"
+		if name == "::float" || name == "::integer"
+			return true
+		end
+		return false
 	end
 	if kind == standard_source_entropy()
 		return name == "::read"
