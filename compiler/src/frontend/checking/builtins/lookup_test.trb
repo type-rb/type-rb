@@ -4,7 +4,7 @@ import { check, emit_qbe } from compiler
 import { control_test_output } from testing/mir/control
 import { intrinsic_mir_erase } from testing/mir/intrinsics
 import { logical_checked_source } from testing/pipeline
-import { logical_run_qbe } from testing/qbe_runner
+import { logical_run_qbe, qbe_force_collections } from testing/qbe_runner
 import { lex } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
 import { resolve } from frontend/checking/program/resolution
@@ -83,20 +83,7 @@ describe("MIR builtin values") do
 				reordered := control_test_output(emit_qbe(state))
 				qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 				if qbe != nil
-					mut forced := ""
-					mut ordinary := false
-					reordered.split("\n").each do |line|
-						if line.start_with?("function ")
-							ordinary = line.include?("$trbnf")
-						end
-						if line == "}"
-							ordinary = false
-						end
-						if ordinary && (line.include?("call $trbn_gc_alloc(") || line.include?("call $trbnf") || line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_copy(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_string_concat(") || line.include?("call $trbn_string_slice("))
-							forced += "\tcall $trbn_gc_collect(w 0)\n"
-						end
-						forced += line + "\n"
-					end
+					forced := qbe_force_collections(reordered)
 					case logical_run_qbe(qbe, forced)
 					when Result::Ok(stdout)
 						expect(stdout).to_equal(outputs[index])

@@ -6,10 +6,9 @@ import { control_test_output } from testing/mir/control
 import { array_mir_test_read } from testing/mir/arrays
 import { mir_hash_operation } from mir/model/hashes
 import { expect_compiler_phase, logical_checked_source } from testing/pipeline
-import { logical_run_qbe } from testing/qbe_runner
+import { logical_run_qbe, qbe_force_collections, qbe_forced_collections } from testing/qbe_runner
 import { verify_mir } from mir/verify/module
 import { optimize_verified_mir } from mir/passes/optimize
-import { string_starts_with } from support/path
 import { CompilerState, has_diagnostic } from state/state
 import { load_string, store_integer, store_string } from support/storage
 import { expect } from trb/std/test
@@ -116,23 +115,8 @@ def managed_mir_test_fixture(name: String, minimum_hooks: Integer)
 			reordered := control_test_output(emit_qbe(state))
 			expect(control_test_output(emit_qbe(state))).to_equal(reordered)
 			expect(has_diagnostic(state)).to_be_false()
-			mut forced := ""
-			mut ordinary := false
-			mut hooks := 0
-			reordered.split("\n").each do |line|
-				if string_starts_with(line, "function ")
-					ordinary = line.include?("$trbnf")
-				end
-				if line == "}"
-					ordinary = false
-				end
-				allocates := line.include?("call $trbn_bytes_to_string(") || line.include?("call $trbn_hash_new(") || line.include?("call $trbn_hash_set") || line.include?("call $trbn_hash_copy(") || line.include?("call $trbn_hash_update(") || line.include?("call $trbn_hash_delete(") || line.include?("call $trbn_hash_entries(") || line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_new_reserved(") || line.include?("call $trbn_array_copy(") || line.include?("call $trbn_array_join(") || line.include?("call $trbn_string_join(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_array_grow_paced(") || line.include?("call $trbn_string_concat(") || line.include?("call $trbn_string_sequence(") || line.include?("call $trbn_string_reverse(") || line.include?("call $trbn_string_slice(") || line.include?("call $trbn_string_trim(") || line.include?("call $trbn_string_split(") || line.include?("call $trbn_string_replace(") || line.include?("call $trbn_string_case(") || line.include?("call $trbn_float_to_string(") || line.include?("call $trbn_integer_to_string(") || line.include?("call $trbnf")
-				if ordinary && (allocates || line.include?("call $trbn_array_unshift("))
-					forced += "\tcall $trbn_gc_collect(w 0)\n"
-					hooks += 1
-				end
-				forced += line + "\n"
-			end
+			forced := qbe_force_collections(reordered)
+			hooks := qbe_forced_collections(reordered, forced)
 			puts(name + ": forced collection hooks " + hooks.to_s())
 			expect(hooks >= minimum_hooks).to_be_true()
 			case logical_run_qbe(qbe, forced)

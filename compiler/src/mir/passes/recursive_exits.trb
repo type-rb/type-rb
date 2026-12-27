@@ -1,0 +1,167 @@
+import { mir_block } from mir/build/blocks
+import { mir_function_value_groups } from mir/analysis/flow
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_function_control, mir_terminator_branch, mir_terminator_return } from mir/model/control
+import { mir_op_direct_call, mir_op_object_store } from mir/model/instructions
+import { MirBlock, MirCall, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index } from mir/model/module
+import { mir_field_method_next_value } from mir/passes/field_methods
+import { mir_rewrite_has_block_room, mir_rewrite_next_block } from mir/passes/rewrite
+import { MirSmallCalls, mir_expand_calls, mir_small_call_operation } from mir/passes/small_calls
+import { integer_string } from support/literals
+
+def mir_recursive_exit_limit(): Integer
+	return 6
+end
+
+# These operations have no effect, so a caller may run them before the call that
+# repeats them. A failure edge would need a block outside the copied prefix.
+def mir_recursive_exit_block(native_module: MirModule, block: MirBlock): Boolean
+	mut index := block.instruction_start
+	while index < block.instruction_start + block.instruction_count
+		instruction := native_module.instructions[index]
+		if instruction.kind == mir_op_object_store() || instruction.failure >= 0 || !mir_small_call_operation(instruction)
+			return false
+		end
+		index += 1
+	end
+	return block.instruction_count <= mir_recursive_exit_limit()
+end
+
+def mir_recursive_exit_return(native_module: MirModule, function: MirFunction, target: Integer): Integer
+	position := mir_block_index(native_module, function, target)
+	if position < 0
+		return -1
+	end
+	block := native_module.blocks[position]
+	if block.terminator != mir_terminator_return() || !mir_recursive_exit_block(native_module, block)
+		return -1
+	end
+	return position
+end
+
+def mir_recursive_self_call(native_module: MirModule, function: MirFunction): Integer
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[position]
+			if instruction.kind == mir_op_direct_call()
+				if native_module.calls[instruction.payload].callee == function.id
+					return instruction.payload
+				end
+			end
+			position += 1
+		end
+		index += 1
+	end
+	return -1
+end
+
+def mir_recursive_exit_defines(native_module: MirModule, function: MirFunction, blocks: Array<MirBlock>, value: Integer): Boolean
+	mut index := 0
+	while index < function.parameter_count
+		if native_module.arguments[function.parameter_start + index] == value
+			return true
+		end
+		index += 1
+	end
+	blocks.each do |block|
+		index = 0
+		while index < block.parameter_count
+			if native_module.arguments[block.parameter_start + index] == value
+				return true
+			end
+			index += 1
+		end
+		index = block.instruction_start
+		while index < block.instruction_start + block.instruction_count
+			if native_module.instructions[index].result == value
+				return true
+			end
+			index += 1
+		end
+	end
+	return false
+end
+
+# Describe a self-recursive function by its first test, its immediate return and
+# an ordinary call for every other input. Most calls of a recursion end at that
+# return, and expanding the description there saves them a complete frame.
+def mir_add_recursive_exit(mut native_module: MirModule, function: MirFunction, rows: Array<MirValue>, mut calls: MirSmallCalls)
+	if function.kind != mir_function_control() || function.id < 0 || function.id >= native_module.signatures.size()
+		return
+	end
+	if native_module.signatures[function.id].kind != mir_signature_ordinary()
+		return
+	end
+	entry_index := mir_block_index(native_module, function, function.entry_block)
+	if entry_index < 0
+		return
+	end
+	entry := native_module.blocks[entry_index]
+	if entry.terminator != mir_terminator_branch() || entry.parameter_count != 0 || !mir_recursive_exit_block(native_module, entry)
+		return
+	end
+	recursion := mir_recursive_self_call(native_module, function)
+	result := mir_field_method_next_value(rows)
+	if recursion < 0 || result < 0 || !mir_rewrite_has_block_room(native_module, function)
+		return
+	end
+	other := mir_rewrite_next_block(native_module, function)
+	mut first := true
+	mut position := mir_recursive_exit_return(native_module, function, entry.first_target)
+	if position < 0
+		first = false
+		position = mir_recursive_exit_return(native_module, function, entry.second_target)
+	end
+	if position < 0
+		return
+	end
+	exit := native_module.blocks[position]
+	mut values: Array<MirValue> := []
+	rows.each do |row|
+		if mir_recursive_exit_defines(native_module, function, [entry, exit], row.id)
+			values.push(row)
+		end
+	end
+	mut returned := -1
+	if exit.return_value >= 0
+		returned = result
+		mut type_id := -1
+		rows.each do |row|
+			if row.id == exit.return_value
+				type_id = row.type_id
+			end
+		end
+		values.push(MirValue.new(function_id: function.id, id: result, type_id: type_id, source_id: function.source_id, line: function.line))
+	end
+	start := native_module.blocks.size()
+	if first
+		native_module.blocks.push(mir_block(entry.id, entry.source_id, entry.line, 0, 0, entry.instruction_start, entry.instruction_count, entry.terminator, entry.condition, exit.id, other, entry.first_argument_start, entry.first_argument_count, 0, 0, -1))
+	else
+		native_module.blocks.push(mir_block(entry.id, entry.source_id, entry.line, 0, 0, entry.instruction_start, entry.instruction_count, entry.terminator, entry.condition, other, exit.id, 0, 0, entry.second_argument_start, entry.second_argument_count, -1))
+	end
+	native_module.blocks.push(exit)
+	native_module.blocks.push(mir_block(other, function.source_id, function.line, 0, 0, native_module.instructions.size(), 1, mir_terminator_return(), -1, -1, -1, 0, 0, 0, 0, returned))
+	native_module.instructions.push(MirInstruction.new(kind: mir_op_direct_call(), result: returned, first: -1, second: -1, payload: native_module.calls.size(), failure: -1, source_id: function.source_id, line: function.line))
+	native_module.calls.push(MirCall.new(callee: function.id, argument_start: function.parameter_start, argument_count: function.parameter_count, effects: native_module.calls[recursion].effects))
+	calls.selected[integer_string(function.id)] = calls.bodies.size()
+	calls.bodies.push(MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: 0, id: function.id, entry_block: function.entry_block, source_id: function.source_id, line: function.line, parameter_start: function.parameter_start, parameter_count: function.parameter_count, block_start: start, block_count: 3))
+	calls.values.push(values)
+end
+
+# Expansion visits only calls of the original bodies, so the copied call remains.
+def mir_expand_recursive_exits(mut native_module: MirModule)
+	callers := mir_function_value_groups(native_module)
+	mut calls := MirSmallCalls.new(selected: {}, bodies: [], values: [], callers: callers)
+	count := native_module.functions.size()
+	mut position := 0
+	while position < count
+		mir_add_recursive_exit(native_module, native_module.functions[position], callers[position], calls)
+		position += 1
+	end
+	if calls.bodies.size() > 0
+		mir_expand_calls(native_module, calls)
+	end
+end

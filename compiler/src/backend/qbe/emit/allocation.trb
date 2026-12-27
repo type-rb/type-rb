@@ -1,0 +1,14 @@
+import { managed_storage_max_payload } from backend/qbe/runtime/managed_storage
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { integer_string } from support/literals
+
+# Allocate one fixed-layout object for compiled code. The caller stores every
+# field before the next operation that can collect, so the payload can start with
+# old contents. MIR root plans publish the object where it has to survive.
+def emit_fixed_allocation(result: String, descriptor: String, payload: Integer, mut output: QbeOutput)
+	if payload > managed_storage_max_payload()
+		qbe_output_line(output, "\t" + result + " =l call $trbn_gc_alloc(l " + descriptor + ", l " + integer_string(payload) + ", l 0)")
+		return
+	end
+	qbe_output_line(output, "\t" + result + " =l call $trbn_gc_cell(l " + descriptor + ", l " + integer_string(payload) + ")")
+end

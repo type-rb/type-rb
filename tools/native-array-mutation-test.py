@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import sys
 
+from native_collections import collect_at_allocations
+
 parser = argparse.ArgumentParser()
 parser.add_argument('binary', type=Path)
 binary = parser.parse_args().binary.resolve()
@@ -83,8 +85,7 @@ puts(view[0])
     run([binary, 'build', '--compile', '--outfile', program, source])
     assert run([program], stats=True).stdout == expected
     emitted = run([binary, '--internal-driver', 'emit-qbe', source])
-    forced = emitted.stdout.replace('call $trbn_gc_maybe_collect(l %projected)',
-                                    'call $trbn_gc_collect(w 0)')
+    forced = collect_at_allocations(emitted.stdout)
     forced = forced.replace('call $trbn_gc_maybe_collect(l %growth)',
                             'call $trbn_gc_collect(w 0)')
     assert forced != emitted.stdout

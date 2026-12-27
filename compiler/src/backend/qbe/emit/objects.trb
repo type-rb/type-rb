@@ -3,6 +3,7 @@ import { integer_string } from support/literals
 import { MirInstruction } from mir/model/module
 import { mir_managed_type, mir_operand_type, mir_storage_type_name } from mir/model/types
 import { mir_object_id } from mir/model/objects
+import { emit_fixed_allocation } from backend/qbe/emit/allocation
 import { QbeEmitContext, QbeValue, emit_address, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
@@ -12,7 +13,14 @@ def emit_mir_object_instruction(state: CompilerState, value_types: Array<Integer
 	result := emit_temporary(context)
 	if instruction.kind == mir_op_object_new()
 		definition := state.scalar_mir.objects[instruction.payload]
-		qbe_output_line(output, "\t" + result + " =l call $trbn_gc_alloc(l $trbn_desc_object" + integer_string(instruction.payload) + ", l " + integer_string(definition.fields.size() * 8) + ", l 0)")
+		emit_fixed_allocation(result, "$trbn_desc_object" + integer_string(instruction.payload), definition.fields.size() * 8, output)
+		# The initializer can collect before it has assigned every field.
+		mut field := 0
+		while field < definition.fields.size()
+			address := emit_address(context, output, result, 8 + field * 8)
+			qbe_output_line(output, "\tstorel 0, " + address)
+			field += 1
+		end
 		return emitted_value(result, "Address")
 	end
 	owner := mir_object_id(state.scalar_mir, mir_operand_type(value_types, instruction.first))
@@ -22,7 +30,7 @@ def emit_mir_object_instruction(state: CompilerState, value_types: Array<Integer
 	end
 	if instruction.kind == mir_op_object_copy()
 		definition := state.scalar_mir.objects[owner]
-		qbe_output_line(output, "\t" + result + " =l call $trbn_gc_alloc(l $trbn_desc_object" + integer_string(owner) + ", l " + integer_string(definition.fields.size() * 8) + ", l 0)")
+		emit_fixed_allocation(result, "$trbn_desc_object" + integer_string(owner), definition.fields.size() * 8, output)
 		mut slot := 0
 		while slot < definition.fields.size()
 			field_type := mir_storage_type_name(state.scalar_mir, definition.fields[slot].type_id)

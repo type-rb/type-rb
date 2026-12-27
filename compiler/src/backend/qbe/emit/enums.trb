@@ -5,6 +5,7 @@ import { mir_enum_stack_local_safe } from mir/analysis/enum_stack
 import { mir_managed_add } from mir/analysis/liveness
 import { MirBlock, MirFunction, MirInstruction, mir_function_index } from mir/model/module
 import { mir_managed_type, mir_operand_type, mir_storage_type_name } from mir/model/types
+import { emit_fixed_allocation } from backend/qbe/emit/allocation
 import { QbeEmitContext, QbeValue, emit_address, emit_label, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
@@ -59,7 +60,7 @@ def emit_mir_enum_instruction(state: CompilerState, function: MirFunction, block
 		if stack_slot
 			qbe_output_line(output, "\t" + result + " =l copy %enum_slot" + integer_string(instruction.result))
 		else
-			qbe_output_line(output, "\t" + result + " =l call $trbn_gc_alloc(l $trbn_desc_enum" + integer_string(variant) + ", l " + integer_string(8 + row.field_count * 8) + ", l 0)")
+			emit_fixed_allocation(result, "$trbn_desc_enum" + integer_string(variant), 8 + row.field_count * 8, output)
 		end
 		tag := emit_address(context, output, result, 8)
 		qbe_output_line(output, "\tstorel " + integer_string(variant) + ", " + tag)

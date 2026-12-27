@@ -511,7 +511,7 @@ def main():
                     raw = '$net_' in line or '$trbn_network_' in line
                 if line == '}':
                     managed = raw = False
-                if managed and any(marker in line for marker in ('call $trbn_array_new(', 'call $trbn_array_new_reserved(', 'call $trbn_array_push_', 'call $trbn_array_grow_paced(', 'call $trbn_gc_alloc(', 'call $trbn_string_concat(')):
+                if managed and any(marker in line for marker in ('call $trbn_array_new(', 'call $trbn_array_new_reserved(', 'call $trbn_array_push_', 'call $trbn_array_grow_paced(', 'call $trbn_gc_alloc(', 'call $trbn_gc_cell(', 'call $trbn_string_concat(')):
                     lines.append(' call $trbn_gc_collect(w 0)')
                     hooks += 1
                 if raw:

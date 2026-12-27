@@ -8,7 +8,7 @@ import { QbeOutput, qbe_output_line } from backend/qbe/output
 def emit_mir_global_read(native_module: MirModule, instruction: MirInstruction, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
 	row := native_module.globals[mir_global_index(native_module, instruction.payload)]
 	suffix := integer_string(row.id)
-	emit_mir_global_ready(suffix, context, output)
+	emit_mir_global_ready(suffix, row.runtime, context, output)
 	result := emit_temporary(context)
 	type_name := mir_storage_type_name(native_module, row.type_id)
 	emit_typed_load(output, result, type_name, "$trbn_global" + suffix)
@@ -18,11 +18,16 @@ end
 def emit_mir_global_write(native_module: MirModule, instruction: MirInstruction, operand: String, mut context: QbeEmitContext, mut output: QbeOutput)
 	row := native_module.globals[mir_global_index(native_module, instruction.payload)]
 	suffix := integer_string(row.id)
-	emit_mir_global_ready(suffix, context, output)
+	emit_mir_global_ready(suffix, row.runtime, context, output)
 	emit_typed_store(output, mir_storage_type_name(native_module, row.type_id), operand, "$trbn_global" + suffix)
 end
 
-def emit_mir_global_ready(suffix: String, mut context: QbeEmitContext, mut output: QbeOutput)
+# Code that starts after initialization finds every active constant ready. An
+# inactive one never becomes ready, so reading it must still fail.
+def emit_mir_global_ready(suffix: String, active: Boolean, mut context: QbeEmitContext, mut output: QbeOutput)
+	if active && !context.global_checks[0]
+		return
+	end
 	status := emit_temporary(context)
 	ready := emit_temporary(context)
 	valid := emit_label(context)

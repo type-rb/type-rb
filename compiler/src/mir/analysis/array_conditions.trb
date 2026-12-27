@@ -1,0 +1,169 @@
+import { binary_greater, binary_greater_equal, binary_less, binary_less_equal } from frontend/types/operators
+import { mir_instruction_effects } from mir/analysis/call_effects
+import { MirFlow, MirFlowAliases, mir_build_flow_with_values, mir_flow_alias, mir_flow_aliases, mir_flow_blocks, mir_flow_position } from mir/analysis/flow
+import { mir_live_add } from mir/analysis/liveness
+import { mir_nonnegative_value, mir_nonnegative_values } from mir/analysis/ranges
+import { mir_terminator_branch } from mir/model/control
+import { mir_effect_allocation, mir_effect_allocation_failure, mir_effect_failure, mir_effect_none } from mir/model/effects
+import { mir_op_array_position, mir_op_array_size, mir_op_array_store, mir_op_object_store, mir_op_scalar_binary } from mir/model/instructions
+import { MirBlock, MirFunction, MirModule, MirValue } from mir/model/module
+
+def mir_array_condition_steps(): Integer
+	return 8
+end
+
+# Element and field stores keep every container length. Any other mutation,
+# including an unknown call, ends the backward search.
+def mir_array_length_stable(native_module: MirModule, start: Integer, finish: Integer): Boolean
+	mut index := start
+	while index < finish
+		instruction := native_module.instructions[index]
+		if instruction.kind != mir_op_array_store() && instruction.kind != mir_op_object_store()
+			effects := mir_instruction_effects(native_module, instruction)
+			if effects != mir_effect_none() && effects != mir_effect_failure() && effects != mir_effect_allocation() && effects != mir_effect_allocation_failure()
+				return false
+			end
+		end
+		index += 1
+	end
+	return true
+end
+
+# A value joined from different sources has no common identity. It still equals
+# itself, so it stands for itself instead of matching other such values.
+def mir_array_condition_identity(aliases: MirFlowAliases, value: Integer): Integer
+	identity := mir_flow_alias(aliases, value)
+	if identity < 0
+		return value
+	end
+	return identity
+end
+
+# Return the length read which one branch edge proves greater than the index, or
+# -1. Swapping operands and leaving through the false edge both reverse a test.
+def mir_array_condition_length(native_module: MirModule, flow: MirFlow, aliases: MirFlowAliases, guard: MirBlock, taken: Boolean, owner: Integer, index: Integer): Integer
+	position := mir_flow_position(flow, guard.condition)
+	if position < 0
+		return -1
+	end
+	comparison := native_module.instructions[position]
+	if comparison.kind != mir_op_scalar_binary()
+		return -1
+	end
+	mut length := -1
+	if (taken && comparison.payload == binary_less()) || (!taken && comparison.payload == binary_greater_equal())
+		if mir_array_condition_identity(aliases, comparison.first) == index
+			length = comparison.second
+		end
+	elsif(taken && comparison.payload == binary_greater()) || (!taken && comparison.payload == binary_less_equal())
+		if mir_array_condition_identity(aliases, comparison.second) == index
+			length = comparison.first
+		end
+	end
+	if length < 0
+		return -1
+	end
+	read := mir_flow_position(flow, length)
+	# The read belongs to the branch block, so later code there is the only
+	# place besides the searched path where the length could change.
+	if read < guard.instruction_start || read >= guard.instruction_start + guard.instruction_count
+		return -1
+	end
+	size := native_module.instructions[read]
+	if size.kind != mir_op_array_size() || mir_array_condition_identity(aliases, size.first) != owner
+		return -1
+	end
+	return read
+end
+
+# Follow blocks with one incoming edge back from an access. Every block on that
+# path always runs before the access, so a passed length test still holds.
+def mir_array_condition_proven(native_module: MirModule, function: MirFunction, flow: MirFlow, aliases: MirFlowAliases, start: Integer, access: Integer): Boolean
+	instruction := native_module.instructions[access]
+	owner := mir_array_condition_identity(aliases, instruction.first)
+	index := mir_array_condition_identity(aliases, instruction.second)
+	mut current := start
+	mut finish := access
+	mut step := 0
+	while step < mir_array_condition_steps()
+		block := native_module.blocks[function.block_start + current]
+		if !mir_array_length_stable(native_module, block.instruction_start, finish)
+			return false
+		end
+		if current == flow.entry || flow.predecessors[current].size() != 1
+			return false
+		end
+		previous := flow.predecessors[current][0]
+		guard := native_module.blocks[function.block_start + previous]
+		finish = guard.instruction_start + guard.instruction_count
+		if guard.terminator == mir_terminator_branch() && guard.first_target != guard.second_target
+			read := mir_array_condition_length(native_module, flow, aliases, guard, guard.first_target == block.id, owner, index)
+			if read >= 0 && mir_array_length_stable(native_module, read, finish)
+				return true
+			end
+		end
+		current = previous
+		step += 1
+	end
+	return false
+end
+
+def mir_array_condition_candidate(native_module: MirModule, function: MirFunction): Boolean
+	mut size := false
+	mut access := false
+	mut block_index := function.block_start
+	while block_index < function.block_start + function.block_count
+		block := native_module.blocks[block_index]
+		mut index := block.instruction_start
+		while index < block.instruction_start + block.instruction_count
+			kind := native_module.instructions[index].kind
+			if kind == mir_op_array_size()
+				size = true
+			elsif kind >= mir_op_array_position() && kind <= mir_op_array_store()
+				access = true
+			end
+			index += 1
+		end
+		block_index += 1
+	end
+	if size
+		return access
+	end
+	return false
+end
+
+# Add accesses whose index an earlier branch compared with the same Array's
+# length. The index must also be nonnegative, since negative ones count back
+# from the end. Array and index identities follow unanimous block parameters.
+def mir_array_condition_checks(native_module: MirModule, function: MirFunction, values: Array<MirValue>, mut checks: Array<Integer>)
+	if !mir_array_condition_candidate(native_module, function)
+		return
+	end
+	flow := mir_build_flow_with_values(native_module, function, mir_flow_blocks(native_module, function), values)
+	aliases := mir_flow_aliases(native_module, function, flow, native_module.blocks[function.block_start + flow.entry])
+	mut proven: Array<Integer> := []
+	mut current := 0
+	while current < function.block_count
+		block := native_module.blocks[function.block_start + current]
+		mut index := block.instruction_start
+		while index < block.instruction_start + block.instruction_count
+			kind := native_module.instructions[index].kind
+			if kind >= mir_op_array_position() && kind <= mir_op_array_store()
+				if mir_array_condition_proven(native_module, function, flow, aliases, current, index)
+					proven.push(index)
+				end
+			end
+			index += 1
+		end
+		current += 1
+	end
+	if proven.size() == 0
+		return
+	end
+	nonnegative := mir_nonnegative_values(native_module, function, flow)
+	proven.each do |index|
+		if mir_nonnegative_value(nonnegative, native_module.instructions[index].second)
+			mir_live_add(checks, index)
+		end
+	end
+end

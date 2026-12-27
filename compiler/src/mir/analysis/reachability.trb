@@ -1,4 +1,4 @@
-import { mir_op_callable_new, mir_op_direct_call } from mir/model/instructions
+import { mir_op_callable_new, mir_op_direct_call, mir_op_file_scope, mir_op_indirect_call } from mir/model/instructions
 import { MirFunction, MirModule } from mir/model/module
 
 def mir_reach_function(mut reached: Array<Integer>, mut pending: Array<Integer>, function: Integer)
@@ -42,6 +42,12 @@ def mir_reachable_functions(native_module: MirModule): Array<Integer>
 	native_module.globals.each do |row|
 		mir_reach_function(reached, pending, row.initializer)
 	end
+	mir_reach_indirect(native_module, reached, pending)
+	mir_reach_pending(native_module, storage, reached, pending)
+	return reached
+end
+
+def mir_reach_indirect(native_module: MirModule, mut reached: Array<Integer>, mut pending: Array<Integer>)
 	# A witness table names one implementation per contract method. Methods of
 	# other classes are ordinary functions that need a direct call.
 	native_module.object_witnesses.each do |witness|
@@ -58,6 +64,9 @@ def mir_reachable_functions(native_module: MirModule): Array<Integer>
 			mir_reach_function(reached, pending, instruction.payload)
 		end
 	end
+end
+
+def mir_reach_pending(native_module: MirModule, storage: Array<Integer>, mut reached: Array<Integer>, mut pending: Array<Integer>)
 	mut next_index := 0
 	while next_index < pending.size()
 		position := storage[pending[next_index]]
@@ -66,7 +75,72 @@ def mir_reachable_functions(native_module: MirModule): Array<Integer>
 		end
 		next_index += 1
 	end
+end
+
+# Mark every declaration that can run while module constants are initialized.
+# All other code starts afterwards and never observes an uninitialized constant.
+# Direct calls are followed exactly. One indirect, host or scoped call can enter
+# any callable value, interface method or file scope body, so it adds them all.
+def mir_initialization_functions(native_module: MirModule): Array<Integer>
+	mut reached: Array<Integer> := []
+	mut storage: Array<Integer> := []
+	native_module.signatures.each do |_signature|
+		reached.push(0)
+		storage.push(-1)
+	end
+	native_module.functions.each.with_index do |function, index|
+		if function.id >= 0 && function.id < storage.size()
+			storage[function.id] = index
+		end
+	end
+	mut pending: Array<Integer> := []
+	native_module.globals.each do |row|
+		mir_reach_function(reached, pending, row.initializer)
+	end
+	mir_reach_pending(native_module, storage, reached, pending)
+	mut opaque := false
+	pending.each do |identity|
+		if storage[identity] < 0 || mir_calls_indirectly(native_module, native_module.functions[storage[identity]])
+			opaque = true
+		end
+	end
+	if opaque
+		mir_reach_indirect(native_module, reached, pending)
+		mir_reach_pending(native_module, storage, reached, pending)
+	end
 	return reached
+end
+
+# Mark every declaration that some instruction or table can call. An initializer
+# outside this set runs once, in its own place in the initialization order.
+def mir_called_functions(native_module: MirModule): Array<Integer>
+	mut reached: Array<Integer> := []
+	mut pending: Array<Integer> := []
+	native_module.signatures.each do |_signature|
+		reached.push(0)
+	end
+	native_module.calls.each do |call|
+		mir_reach_function(reached, pending, call.callee)
+	end
+	mir_reach_indirect(native_module, reached, pending)
+	return reached
+end
+
+def mir_calls_indirectly(native_module: MirModule, function: MirFunction): Boolean
+	mut block_index := function.block_start
+	while block_index < function.block_start + function.block_count
+		block := native_module.blocks[block_index]
+		mut index := block.instruction_start
+		while index < block.instruction_start + block.instruction_count
+			kind := native_module.instructions[index].kind
+			if kind == mir_op_indirect_call() || kind == mir_op_file_scope()
+				return true
+			end
+			index += 1
+		end
+		block_index += 1
+	end
+	return false
 end
 
 def mir_reach_calls(native_module: MirModule, function: MirFunction, mut reached: Array<Integer>, mut pending: Array<Integer>)

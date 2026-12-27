@@ -205,6 +205,15 @@ end
 
 # nil
 
+# A boxed injection allocates its payload cell; a direct one reuses the reference.
+def mir_nullable_inject_boxed(): Integer
+	return 0
+end
+
+def mir_nullable_inject_direct(): Integer
+	return 1
+end
+
 def mir_nil_test_equal(): Integer
 	return 0
 end

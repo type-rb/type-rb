@@ -7,7 +7,7 @@ import { mir_enum_stack_definition, mir_enum_stack_result_type, mir_enum_stack_s
 import { mir_refine_call_effects } from mir/analysis/call_effects
 import { mir_managed_add, mir_managed_contains } from mir/analysis/liveness
 import { mir_enum_component_fields, mir_scalarize_enum_components } from mir/passes/enum_components
-import { mir_rewrite_commit, mir_rewrite_fork } from mir/passes/rewrite
+import { mir_rewrite_commit, mir_rewrite_fork, mir_rewrite_has_room } from mir/passes/rewrite
 import { mir_function_body_size, mir_inline_call } from mir/passes/inline_calls
 
 # Topological elimination includes unreachable blocks. A recursive call edge is
@@ -153,7 +153,7 @@ def mir_expand_enum_calls(mut native_module: MirModule)
 		original_size := mir_function_body_size(native_module, function)
 		if function.kind == mir_function_control() && function.block_count <= 64 && original_size <= 256 && mir_enum_id(native_module, mir_enum_stack_result_type(native_module, function.id)) < 0
 			mut candidate := mir_enum_call_candidate(native_module, function, eligible)
-			if candidate.size() > 0
+			if candidate.size() > 0 && mir_rewrite_has_room(native_module, function)
 				mut rewritten := mir_rewrite_fork(native_module)
 				mut expanded := 0
 				mut growth := 0

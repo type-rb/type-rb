@@ -7,7 +7,7 @@ import { mir_enum_id } from mir/model/types
 import { mir_enum_stack_definition } from mir/analysis/enum_stack
 import { mir_live_before, mir_managed_add, mir_managed_contains } from mir/analysis/liveness
 import { mir_block } from mir/build/blocks
-import { mir_rewrite_function, mir_rewrite_instruction, mir_rewrite_next_block, mir_rewrite_next_value, mir_rewrite_value } from mir/passes/rewrite
+import { mir_rewrite_function, mir_rewrite_has_room, mir_rewrite_instruction, mir_rewrite_next_block, mir_rewrite_next_value, mir_rewrite_value } from mir/passes/rewrite
 
 record MirEnumComponents
 	indexes: Hash<String, Integer>
@@ -217,7 +217,7 @@ def mir_scalarize_enum_components(mut native_module: MirModule, function_index: 
 	if enums.size() == 0
 		return false
 	end
-	if !mir_enum_components_closed(native_module, function, enums)
+	if !mir_enum_components_closed(native_module, function, enums) || !mir_rewrite_has_room(native_module, function)
 		return false
 	end
 	mut components := MirEnumComponents.new(indexes: {}, rows: [])

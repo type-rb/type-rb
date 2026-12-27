@@ -1,0 +1,64 @@
+import { mir_refine_call_effects } from mir/analysis/call_effects
+import { mir_function_value_groups } from mir/analysis/flow
+import { mir_op_nullable_inject } from mir/model/instructions
+import { MirModule, mir_instruction_with_payload } from mir/model/module
+import { mir_nullable_inject_direct } from mir/model/operation_modes
+import { mir_nullable_direct } from mir/model/types
+import { integer_string } from support/literals
+
+# An optional whose payload is already a managed reference shares its address.
+# Record that on the instruction, where effect summaries and root plans can see
+# that nothing is allocated. Independent MIR can share instruction rows between
+# functions; a row changes only when every owner injects such a payload.
+def mir_mark_direct_nullables(mut native_module: MirModule)
+	mut candidates := 0
+	native_module.instructions.each do |instruction|
+		if instruction.kind == mir_op_nullable_inject() && instruction.payload != mir_nullable_inject_direct()
+			candidates += 1
+		end
+	end
+	if candidates == 0
+		return
+	end
+	groups := mir_function_value_groups(native_module)
+	mut boxed: Hash<String, Integer> := {}
+	mut direct: Array<Integer> := []
+	native_module.functions.each.with_index do |function, index|
+		mut positions: Array<Integer> := []
+		mut block_index := function.block_start
+		while block_index < function.block_start + function.block_count
+			block := native_module.blocks[block_index]
+			mut position := block.instruction_start
+			while position < block.instruction_start + block.instruction_count
+				if native_module.instructions[position].kind == mir_op_nullable_inject()
+					positions.push(position)
+				end
+				position += 1
+			end
+			block_index += 1
+		end
+		if positions.size() > 0
+			mut types: Hash<String, Integer> := {}
+			groups[index].each do |value|
+				types[integer_string(value.id)] = value.type_id
+			end
+			positions.each do |position|
+				if mir_nullable_direct(native_module, types[integer_string(native_module.instructions[position].result)])
+					direct.push(position)
+				else
+					boxed[integer_string(position)] = 1
+				end
+			end
+		end
+	end
+	mut changed := false
+	direct.each do |position|
+		if !boxed.key?(integer_string(position))
+			native_module.instructions[position] = mir_instruction_with_payload(native_module.instructions[position], mir_nullable_inject_direct())
+			changed = true
+		end
+	end
+	if changed
+		mir_refine_call_effects(native_module)
+	end
+end

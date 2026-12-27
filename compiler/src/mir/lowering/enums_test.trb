@@ -6,12 +6,11 @@ import { resolve } from frontend/checking/program/resolution
 import { compiler_new } from state/state
 import { load_string } from support/storage
 import { intrinsic_mir_erase } from testing/mir/intrinsics
-import { logical_run_qbe } from testing/qbe_runner
+import { logical_run_qbe, qbe_force_collections } from testing/qbe_runner
 import { control_test_output } from testing/mir/control
 import { compiler_test_instruction_with_cell } from testing/compiler
 import { verify_mir } from mir/verify/module
 import { MirField, MirType } from mir/model/module
-import { string_starts_with } from support/path
 import { describe, expect, test } from trb/std/test
 import trb/std/process
 import trb/std/result
@@ -44,11 +43,11 @@ describe("MIR enum values") do
 				if index == 0
 					expect(before.include?("data $trbn_static_enum0 = align 8 { l 0, l 0 }")).to_be_true()
 					expect(before.include?("data $trbn_static_enum1 = align 8 { l 0, l 1 }")).to_be_true()
-					expect(before.include?("call $trbn_gc_alloc(l $trbn_desc_enum")).to_be_false()
+					expect(before.include?("call $trbn_gc_cell(l $trbn_desc_enum")).to_be_false()
 				end
 				if index == 1
 					expect(before.include?("data $trbn_static_enum2 = align 8 { l 0, l 2 }")).to_be_true()
-					expect(before.include?("call $trbn_gc_alloc(l $trbn_desc_enum0")).to_be_true()
+					expect(before.include?("call $trbn_gc_cell(l $trbn_desc_enum0")).to_be_true()
 				end
 				intrinsic_mir_erase(state)
 				mut row := 0
@@ -90,20 +89,7 @@ describe("MIR enum values") do
 				expect(verify_mir(state.scalar_mir, true)).to_equal("")
 				qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 				if qbe != nil
-					mut forced := ""
-					mut ordinary := false
-					control_test_output(emit_qbe(state)).split("\n").each do |line|
-						if string_starts_with(line, "function ")
-							ordinary = line.include?("$trbnf")
-						end
-						if line == "}"
-							ordinary = false
-						end
-						if ordinary && (line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_string_concat(") || line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_hash_") || line.include?("call $trbnf"))
-							forced += "\tcall $trbn_gc_collect(w 0)\n"
-						end
-						forced += line + "\n"
-					end
+					forced := qbe_force_collections(control_test_output(emit_qbe(state)))
 					case logical_run_qbe(qbe, forced)
 					when Result::Ok(actual)
 						expect(actual).to_equal(outputs[index])

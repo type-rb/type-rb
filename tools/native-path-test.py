@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from native_collections import collect_in_authored_code
+
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=Path)
 binary = parser.parse_args().binary.resolve()
@@ -32,22 +34,10 @@ with tempfile.TemporaryDirectory(prefix="native-path-values-") as temporary:
         source.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
         emitted = run([binary, "--internal-driver", "emit-qbe", source])
         assert not emitted.stderr, emitted.stderr
-        forced, ordinary, hooks = [], False, 0
-        for line in emitted.stdout.splitlines():
-            if line.startswith("function "):
-                ordinary = "$trbnf" in line
-            if line == "}":
-                ordinary = False
-            if ordinary and any(marker in line for marker in (
-                    "call $trbn_array_new", "call $trbn_array_push_",
-                    "call $trbn_array_grow_paced(", "call $trbn_gc_alloc(",
-                    "call $trbn_string_concat", "call $trbn_hash_", "call $trbnf")):
-                forced.append("\tcall $trbn_gc_collect(w 0)")
-                hooks += 1
-            forced.append(line)
+        forced, hooks = collect_in_authored_code(emitted.stdout)
         assert hooks >= 8, (case["id"], hooks)
         il, assembly, program = [root / name for name in ("program.ssa", "program.s", "program")]
-        il.write_text("\n".join(forced) + "\n")
+        il.write_text(forced)
         run([binary.with_name("qbe"), "-o", assembly, il])
         run(["/usr/bin/cc", assembly, "-lm", "-o", program])
         result = run([program], statistics=True)

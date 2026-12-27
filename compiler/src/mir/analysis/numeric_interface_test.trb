@@ -63,7 +63,7 @@ describe("MIR guarded interface expansion") do
 			end
 			# These actual allocation sites cover both an unselected witness
 			# and the allocation immediately following a selected scalar body.
-			if ordinary && (line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_paced(") || line.include?("call $trbn_integer_to_string("))
+			if ordinary && (line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_gc_cell(") || line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_paced(") || line.include?("call $trbn_integer_to_string("))
 				forced += "\tcall $trbn_gc_collect(w 0)\n"
 				hooks += 1
 			end

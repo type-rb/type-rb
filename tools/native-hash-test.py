@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
+from native_collections import collect_in_authored_code
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -93,26 +95,10 @@ end
             source = root / (name + '.trb')
             emitted = run('--internal-driver', 'emit-qbe', source)
             assert 'call $trbn_hash_existing_slot_string(' in emitted.stdout, name
-            forced, ordinary, hooks = [], False, 0
-            for line in emitted.stdout.splitlines():
-                if line.startswith('function '):
-                    ordinary = '$trbnf' in line
-                if line == '}':
-                    ordinary = False
-                if ordinary and any(marker in line for marker in (
-                        'call $trbn_array_new(', 'call $trbn_array_new_reserved(',
-                        'call $trbn_array_push_', 'call $trbn_array_grow_paced(',
-                        'call $trbn_gc_alloc(', 'call $trbn_string_concat',
-                        'call $trbn_integer_to_string(', 'call $trbn_puts_integer(',
-                        'call $trbn_hash_new(',
-                        'call $trbn_hash_set', 'call $trbn_hash_delete(',
-                        'call $trbn_hash_update(', 'call $trbnf')):
-                    forced.append('\tcall $trbn_gc_collect(w 0)')
-                    hooks += 1
-                forced.append(line)
+            forced, hooks = collect_in_authored_code(emitted.stdout)
             assert hooks >= 4, (name, hooks)
             il, assembly, program = [root / (name + suffix) for suffix in ('.ssa', '.s', '-forced')]
-            il.write_text('\n'.join(forced) + '\n')
+            il.write_text(forced)
             subprocess.run([binary.with_name('qbe'), '-o', assembly, il], check=True, timeout=60)
             subprocess.run(['/usr/bin/cc', assembly, '-lm', '-o', program], check=True, timeout=60)
             result = subprocess.run([program], capture_output=True, text=True,

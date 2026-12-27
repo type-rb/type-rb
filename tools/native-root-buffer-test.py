@@ -26,11 +26,11 @@ extern void *trbn_string_from_bytes(const void *, int64_t);
 extern void trbn_gc_collect(int);
 void **trbn_gc_temp_data;
 int64_t trbn_gc_temp_count, trbn_gc_temp_capacity;
-void *trbn_gc_heap, *trbn_gc_global_roots[12];
-int64_t trbn_gc_heap_bytes, trbn_gc_allocated_bytes, trbn_gc_reclaimed_bytes;
-int64_t trbn_gc_peak_heap_bytes, trbn_gc_heap_target;
+void *trbn_gc_global_roots[12];
+int64_t trbn_gc_heap_bytes, trbn_gc_reclaimed_bytes;
+int64_t trbn_gc_peak_heap_bytes, trbn_gc_heap_target = INT64_MAX;
 int64_t trbn_gc_collection_count, trbn_gc_automatic_collection_count;
-uintptr_t trbn_desc_string[] = {0};
+uintptr_t trbn_desc_string[] = {0, 0};
 static uintptr_t record_descriptor[] = {1, 0, 8};
 static uintptr_t values[300][2], literal[] = {0, 0, 0};
 static void *expected[600];
@@ -66,10 +66,7 @@ void *observe_realloc(void *old, size_t bytes) {
     assert(bytes >= 512 && bytes > active_bytes);
     check_buffers();
     if (check_fresh_failure) {
-        assert(trbn_gc_heap && trbn_gc_heap_bytes == 24);
-        assert(trbn_gc_allocated_bytes == 24 && trbn_gc_peak_heap_bytes == 24);
-        uintptr_t *base = trbn_gc_heap;
-        assert(base[0] == 0 && base[1] == (uintptr_t)record_descriptor && base[2] == 0);
+        assert(trbn_gc_heap_bytes == 24);
         assert(trbn_gc_temp_count == 64 && trbn_gc_temp_capacity == 64);
     }
     if (fail_realloc) return NULL;
@@ -95,19 +92,18 @@ void trbn_fatal(const void *message, int64_t bytes) {
 }
 void trbn_gc_mark_constants(void) { /* The synthetic C fixture owns no constants. */ }
 void trbn_gc_trace(int automatic, int64_t collection) { (void)automatic; (void)collection; }
-void trbn_gc_maybe_collect(int64_t projected) {
-    assert(projected >= 24);
-    if (collect_before) trbn_gc_collect(0);
-}
+/* A collection chooses its next target, so request each one separately. */
+static void pace(void) { trbn_gc_heap_target = collect_before ? 0 : INT64_MAX; }
 static void reset(void) {
-    assert(!trbn_gc_heap && trbn_gc_heap_bytes == 0);
+    assert(trbn_gc_heap_bytes == 0);
     check_buffers();
     free(active);
     for (size_t i = 0; i < retired_count; ++i) free(retired[i]);
     active = NULL; active_bytes = retired_count = 0;
     trbn_gc_temp_data = NULL; trbn_gc_temp_count = trbn_gc_temp_capacity = 0;
-    trbn_gc_allocated_bytes = trbn_gc_reclaimed_bytes = trbn_gc_peak_heap_bytes = 0;
+    trbn_gc_reclaimed_bytes = trbn_gc_peak_heap_bytes = 0;
     realloc_calls = fail_realloc = expected_failure = check_fresh_failure = collect_before = 0;
+    pace();
 }
 static void fill(int64_t count) {
     for (int64_t i = 0; i < count; ++i) {
@@ -160,9 +156,9 @@ int main(void) {
     fill(64); fail_realloc = expected_failure = check_fresh_failure = 1;
     if (!setjmp(failure)) { trbn_gc_alloc(record_descriptor, 8, 0); assert(0); }
     roots(64); assert(failures == 3 && trbn_gc_temp_capacity == 64);
-    assert(trbn_gc_heap_bytes == 24 && trbn_gc_allocated_bytes == 24);
+    assert(trbn_gc_heap_bytes == 24);
     trbn_gc_temp_count = 0; trbn_gc_collect(0);
-    assert(!trbn_gc_heap && trbn_gc_heap_bytes == 0 && trbn_gc_reclaimed_bytes == 24);
+    assert(trbn_gc_heap_bytes == 0 && trbn_gc_reclaimed_bytes == 24);
     reset();
 
     /* Spare-capacity fresh publication cannot accidentally call realloc. */
@@ -174,11 +170,13 @@ int main(void) {
     /* Moving roots retain real objects across collection; then release all of them. */
     collect_before = 1;
     for (int i = 0; i < 130; ++i) {
-        uintptr_t *object = trbn_gc_alloc(record_descriptor, 8, 0);
+        int64_t before = trbn_gc_automatic_collection_count;
+        pace(); uintptr_t *object = trbn_gc_alloc(record_descriptor, 8, 0);
         assert(object[0] == (uintptr_t)record_descriptor && object[1] == 0);
         object[1] = (uintptr_t)i;
         expected[2 * i] = object; roots(2 * i + 1);
-        expected[2 * i + 1] = trbn_string_from_bytes("ok", 2); roots(2 * i + 2);
+        pace(); expected[2 * i + 1] = trbn_string_from_bytes("ok", 2); roots(2 * i + 2);
+        assert(trbn_gc_automatic_collection_count == before + 2);
         trbn_gc_collect(0);
         for (int j = 0; j <= i; ++j) {
             uintptr_t *record = expected[2 * j], *string = expected[2 * j + 1];
@@ -190,8 +188,7 @@ int main(void) {
     assert(trbn_gc_heap_bytes == 130 * (24 + 35));
     assert(trbn_gc_reclaimed_bytes == 0);
     trbn_gc_temp_count = 0; trbn_gc_collect(0);
-    assert(!trbn_gc_heap && trbn_gc_heap_bytes == 0);
-    assert(trbn_gc_allocated_bytes == trbn_gc_reclaimed_bytes);
+    assert(trbn_gc_heap_bytes == 0 && trbn_gc_reclaimed_bytes == 130 * (24 + 35));
     reset();
     puts("Temporary roots, moving growth, failure ordering and collection passed");
     return 0;
@@ -209,7 +206,8 @@ with tempfile.TemporaryDirectory(prefix='native-root-buffer-') as temporary:
     names = ['trbn_gc_temp_push', 'trbn_gc_temp_grow', 'trbn_gc_temp_reserve',
              'trbn_gc_alloc', 'trbn_gc_update_peak', 'trbn_gc_collect', 'trbn_gc_mark_roots',
              'trbn_gc_mark', 'trbn_gc_enqueue', 'trbn_gc_mark_grow', 'trbn_gc_scan_fixed', 'trbn_gc_scan_array', 'trbn_gc_sweep',
-             'trbn_storage_alloc', 'trbn_storage_free', 'trbn_storage_insert', 'trbn_storage_unlink',
+             'trbn_heap_page', 'trbn_heap_refill', 'trbn_heap_large_new', 'trbn_heap_release',
+             'trbn_heap_sweep_page', 'trbn_heap_sweep_class', 'trbn_heap_sweep_large', 'trbn_heap_trim',
              'trbn_array_backing_release',
              'trbn_string_alloc', 'trbn_string_from_bytes', 'trbn_utf8_count', 'trbn_utf8_width']
     bodies = []
@@ -220,7 +218,7 @@ with tempfile.TemporaryDirectory(prefix='native-root-buffer-') as temporary:
         if name != 'trbn_gc_mark_grow':
             body = body.replace('call $realloc(', 'call $observe_realloc(')
         bodies.append('export ' + body)
-    for name in ('trbn_allocation_error', 'trbn_storage_available', 'trbn_array_backing_cache'):
+    for name in ('trbn_allocation_error', 'trbn_heap_free', 'trbn_heap_ready', 'trbn_heap_pages', 'trbn_heap_spare', 'trbn_heap_large', 'trbn_array_backing_cache'):
         matches = re.findall(r'^data \$' + name + r' = [^\n]+', text, re.M)
         assert len(matches) == 1, name
         bodies.append(matches[0])

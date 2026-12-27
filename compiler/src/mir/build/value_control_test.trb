@@ -3,12 +3,11 @@ import { lex } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
 import { resolve } from frontend/checking/program/resolution
 import { compiler_new } from state/state
-import { logical_run_qbe } from testing/qbe_runner
+import { logical_run_qbe, qbe_force_collections } from testing/qbe_runner
 import { control_test_output } from testing/mir/control
 import { load_string, store_integer } from support/storage
 import { intrinsic_mir_erase } from testing/mir/intrinsics
 import { logical_checked_source } from testing/pipeline
-import { string_starts_with } from support/path
 import { verify_mir } from mir/verify/module
 import { describe, expect, test } from trb/std/test
 import trb/std/process
@@ -74,20 +73,7 @@ describe("MIR value control") do
 						end
 					end
 					expect(verify_mir(state.scalar_mir, true)).to_equal("")
-					mut forced := ""
-					mut ordinary := false
-					control_test_output(emit_qbe(state)).split("\n").each do |line|
-						if string_starts_with(line, "function ")
-							ordinary = line.include?("$trbnf")
-						end
-						if line == "}"
-							ordinary = false
-						end
-						if ordinary && (line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_string_concat(") || line.include?("call $trbn_gc_alloc(") || line.include?("call $trbnf"))
-							forced += "\tcall $trbn_gc_collect(w 0)\n"
-						end
-						forced += line + "\n"
-					end
+					forced := qbe_force_collections(control_test_output(emit_qbe(state)))
 					case logical_run_qbe(qbe, forced)
 					when Result::Ok(actual)
 						expect(actual).to_equal(outputs[index])

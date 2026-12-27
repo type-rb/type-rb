@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from native_collections import collect_at_allocations
+
 parser = argparse.ArgumentParser()
 parser.add_argument('binary', type=Path)
 binary = parser.parse_args().binary.resolve()
@@ -66,9 +68,7 @@ with tempfile.TemporaryDirectory(prefix='native-array-join-') as temporary:
     # empty fragments; decoded counts must describe the completed bytes.
     literals = repository / 'compiler/conformance/valid/array-join-literal-storage'
     emitted = run([binary, '--internal-driver', 'emit-qbe', literals.with_suffix('.trb')])
-    collector = '\tcall $trbn_gc_maybe_collect(l %projected)'
-    assert emitted.stdout.count(collector) == 1
-    program = compile_il(emitted.stdout.replace(collector, '\tcall $trbn_gc_collect(w 0)'))
+    program = compile_il(collect_at_allocations(emitted.stdout))
     result = run([program], stats=True)
     assert result.stdout == literals.with_suffix('.out').read_text(), result
     assert statistics(result)['collections'] > 0
@@ -115,8 +115,7 @@ puts(joined(["", "", ""], ""))
 end
 ''')
     emitted = run([binary, '--internal-driver', 'emit-qbe', source])
-    assert emitted.stdout.count(collector) == 1
-    program = compile_il(emitted.stdout.replace(collector, '\tcall $trbn_gc_collect(w 0)'))
+    program = compile_il(collect_at_allocations(emitted.stdout))
     # Arbitrary bytes cannot be decoded by the text-mode helper above.
     raw = subprocess.run([program], capture_output=True,
                          env=dict(env, TYPE_RB_NATIVE_RUNTIME_STATS='1'), timeout=60)
@@ -287,8 +286,7 @@ end
     emitted = run([binary, '--internal-driver', 'emit-qbe', source]).stdout
     assert emitted.count('call $trbnf0(') == 2
     assert emitted.count('call $trbnf1(') == 1
-    assert emitted.count(collector) == 1
-    program = compile_il(emitted.replace(collector, '\tcall $trbn_gc_collect(w 0)'))
+    program = compile_il(collect_at_allocations(emitted))
     result = run([program, '3'], stats=True)
     assert result.stdout == '\nβx\n128\n130\nβxβxβx\n4\n3 held\n', result
     assert statistics(result)['collections'] > 0

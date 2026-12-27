@@ -1,0 +1,185 @@
+import { binary_add, binary_divide, binary_multiply, binary_remainder, binary_subtract } from frontend/types/operators
+import { mir_refine_call_effects } from mir/analysis/call_effects
+import { mir_called_functions, mir_initialization_functions } from mir/analysis/reachability
+import { mir_scalar_literal } from mir/analysis/ranges
+import { mir_terminator_return } from mir/model/control
+import { mir_op_global_read, mir_op_scalar_binary, mir_op_scalar_literal, mir_op_string_literal } from mir/model/instructions
+import { MirInstruction, MirModule, mir_block_index, mir_function_index } from mir/model/module
+import { integer_string, small_nonnegative_integer_operand } from support/literals
+
+# Negative results have no literal form, and a failing operation keeps its
+# ordinary initializer. Both are reported as -1.
+def mir_constant_integer(left: Integer, right: Integer, operator: Integer): Integer
+	if left < 0 || right < 0
+		return -1
+	end
+	if operator == binary_add()
+		if left > 9007199254740991 - right
+			return -1
+		end
+		return left + right
+	end
+	if operator == binary_subtract()
+		if left < right
+			return -1
+		end
+		return left - right
+	end
+	if operator == binary_multiply()
+		if right > 0 && left > 9007199254740991 / right
+			return -1
+		end
+		return left * right
+	end
+	if right == 0
+		return -1
+	end
+	if operator == binary_divide()
+		return left / right
+	end
+	if operator == binary_remainder()
+		return left % right
+	end
+	return -1
+end
+
+# Return the row of the literal which one straight-line initializer produces, or
+# -1. Reads of earlier constants already use their literals at this point.
+def mir_constant_initializer(mut native_module: MirModule, initializer: Integer): Integer
+	position := mir_function_index(native_module, initializer)
+	if position < 0
+		return -1
+	end
+	function := native_module.functions[position]
+	entry := mir_block_index(native_module, function, function.entry_block)
+	if entry < 0
+		return -1
+	end
+	block := native_module.blocks[entry]
+	if block.terminator != mir_terminator_return() || block.parameter_count != 0
+		return -1
+	end
+	mut literals: Hash<String, Integer> := {}
+	mut index := block.instruction_start
+	while index < block.instruction_start + block.instruction_count
+		instruction := native_module.instructions[index]
+		if instruction.kind == mir_op_scalar_literal() || instruction.kind == mir_op_string_literal()
+			literals[integer_string(instruction.result)] = index
+		elsif instruction.kind == mir_op_scalar_binary()
+			first := integer_string(instruction.first)
+			second := integer_string(instruction.second)
+			if !literals.key?(first) || !literals.key?(second)
+				return -1
+			end
+			# Float and Boolean spellings are not decimal, so they stop here.
+			left := mir_scalar_literal(native_module.literal_texts[native_module.instructions[literals[first]].payload])
+			right := mir_scalar_literal(native_module.literal_texts[native_module.instructions[literals[second]].payload])
+			value := mir_constant_integer(left, right, instruction.payload)
+			if value < 0
+				return -1
+			end
+			text := integer_string(value)
+			mut fact := 0
+			if small_nonnegative_integer_operand(text)
+				fact = 1
+			end
+			literals[integer_string(instruction.result)] = native_module.instructions.size()
+			native_module.instructions.push(MirInstruction.new(kind: mir_op_scalar_literal(), result: instruction.result, first: fact, second: -1, payload: native_module.literal_texts.size(), failure: -1, source_id: instruction.source_id, line: instruction.line))
+			native_module.literal_texts.push(text)
+		else
+			return -1
+		end
+		index += 1
+	end
+	key := integer_string(block.return_value)
+	if !literals.key?(key)
+		return -1
+	end
+	return literals[key]
+end
+
+# Count the functions running during initialization that own each instruction.
+# Independent MIR can share rows between functions, or call an initializer again
+# from other code, which counts as another owner.
+def mir_initialization_rows(native_module: MirModule): Array<Integer>
+	mut owners: Array<Integer> := []
+	native_module.instructions.each do |_instruction|
+		owners.push(0)
+	end
+	initializing := mir_initialization_functions(native_module)
+	called := mir_called_functions(native_module)
+	native_module.functions.each do |function|
+		if function.id < 0 || function.id >= initializing.size() || initializing[function.id] != 0
+			mut weight := 1
+			if function.id < 0 || function.id >= called.size() || called[function.id] != 0
+				weight = 2
+			end
+			mut block_index := function.block_start
+			while block_index < function.block_start + function.block_count
+				block := native_module.blocks[block_index]
+				mut index := block.instruction_start
+				while index < block.instruction_start + block.instruction_count
+					owners[index] += weight
+					index += 1
+				end
+				block_index += 1
+			end
+		end
+	end
+	return owners
+end
+
+def mir_replace_constant_reads(mut native_module: MirModule, start: Integer, count: Integer, literals: Hash<String, Integer>, owners: Array<Integer>, allowed: Integer): Boolean
+	mut changed := false
+	mut index := start
+	while index < start + count
+		instruction := native_module.instructions[index]
+		if instruction.kind == mir_op_global_read() && index < owners.size() && owners[index] <= allowed
+			key := integer_string(instruction.payload)
+			if literals.key?(key)
+				literal := native_module.instructions[literals[key]]
+				native_module.instructions[index] = MirInstruction.new(kind: literal.kind, result: instruction.result, first: literal.first, second: literal.second, payload: literal.payload, failure: -1, source_id: instruction.source_id, line: instruction.line)
+				changed = true
+			end
+		end
+		index += 1
+	end
+	return changed
+end
+
+# Replace reads of immutable module constants whose value is one literal. The
+# verified order initializes a constant before later initializers read it, so
+# those can fold in turn. Other code that can run during initialization might
+# read a constant too early through a callback and keeps its checked reads.
+# Initializers still run and keep their ordinary storage.
+def mir_fold_constant_globals(mut native_module: MirModule)
+	mut literals: Hash<String, Integer> := {}
+	mut found := false
+	owners := mir_initialization_rows(native_module)
+	native_module.global_initialization.each do |identity|
+		native_module.globals.each do |row|
+			if row.id == identity && row.runtime && !row.mutable
+				position := mir_function_index(native_module, row.initializer)
+				if position >= 0
+					function := native_module.functions[position]
+					entry := mir_block_index(native_module, function, function.entry_block)
+					if entry >= 0
+						block := native_module.blocks[entry]
+						mir_replace_constant_reads(native_module, block.instruction_start, block.instruction_count, literals, owners, 1)
+					end
+				end
+				literal := mir_constant_initializer(native_module, row.initializer)
+				if literal >= 0
+					literals[integer_string(identity)] = literal
+					found = true
+				end
+			end
+		end
+	end
+	if !found
+		return
+	end
+	if mir_replace_constant_reads(native_module, 0, native_module.instructions.size(), literals, owners, 0)
+		mir_refine_call_effects(native_module)
+	end
+end

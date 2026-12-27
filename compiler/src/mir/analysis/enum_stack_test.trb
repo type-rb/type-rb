@@ -7,9 +7,8 @@ import { compiler_new, has_diagnostic } from state/state
 import { optimize_verified_mir } from mir/passes/optimize
 import { object_execution_state } from testing/objects
 import { store_string } from support/storage
-import { string_starts_with } from support/path
 import { logical_checked_source } from testing/pipeline
-import { logical_run_qbe } from testing/qbe_runner
+import { logical_run_qbe, qbe_force_collections, qbe_forced_collections } from testing/qbe_runner
 import { control_test_output } from testing/mir/control
 import { verify_mir } from mir/verify/module
 import { describe, expect, test } from trb/std/test
@@ -23,7 +22,7 @@ describe("MIR local scalar enum slots") do
 		output := control_test_output(emit_qbe(state))
 		body := output.split("function $trbnf0(")[1].split("\n}\n")[0]
 		expect(body.split("=l copy %enum_slot").size()).to_equal(2)
-		expect(body.split("call $trbn_gc_alloc(l $trbn_desc_enum").size()).to_equal(3)
+		expect(body.split("call $trbn_gc_cell(l $trbn_desc_enum").size()).to_equal(3)
 		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe != nil
 			case logical_run_qbe(qbe, output)
@@ -44,7 +43,7 @@ describe("MIR local scalar enum slots") do
 			output := control_test_output(emit_qbe(state))
 			body := output.split(headers[index])[1].split("\n}\n")[0]
 			expect(body.include?("=l copy %enum_slot")).to_be_false()
-			expect(body.include?("call $trbn_gc_alloc(l $trbn_desc_enum")).to_be_true()
+			expect(body.include?("call $trbn_gc_cell(l $trbn_desc_enum")).to_be_true()
 		end
 	end
 end
@@ -251,27 +250,11 @@ def interface_enum_return_control(source: String, expected: String, minimum_hook
 	expect(has_diagnostic(state)).to_be_false()
 	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 	if qbe != nil
-		mut forced := ""
-		mut ordinary := false
-		mut hooks := 0
-		mut indirect := 0
-		emitted.split("\n").each do |line|
-			if string_starts_with(line, "function ")
-				ordinary = line.include?("$trbnf")
-			end
-			if line == "}"
-				ordinary = false
-			end
-			allocates := line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_string_concat(") || line.include?("call $trbnf")
-			if ordinary && (allocates || line.include?("call %"))
-				forced += "\tcall $trbn_gc_collect(w 0)\n"
-				hooks += 1
-				if line.include?("call %")
-					indirect += 1
-				end
-			end
-			forced += line + "\n"
-		end
+		forced := qbe_force_collections(emitted)
+		hooks := qbe_forced_collections(emitted, forced)
+		indirect := forced.split("\tcall $trbn_gc_collect(w 0)\n").select do |part|
+			part.split("\n")[0].include?("call %")
+		end.size()
 		expect(hooks >= minimum_hooks).to_be_true()
 		expect(indirect > 0).to_be_true()
 		puts("interface Enum collection hooks: " + hooks.to_s())

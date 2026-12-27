@@ -1,0 +1,71 @@
+import { mir_rewrite_block, mir_rewrite_has_room } from mir/passes/rewrite
+import { mir_terminator_trap } from mir/model/control
+import { mir_block } from mir/build/blocks
+import { emit_qbe } from compiler
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { optimize_verified_mir } from mir/passes/optimize
+import { verify_mir } from mir/verify/module
+import { logical_run_qbe, qbe_force_collections } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def small_calls_run(output: String, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, output)
+		when Result::Ok(actual)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+describe("MIR small calls") do
+	test("copies branching field reads into their callers") do
+		mut state := array_loop_mir_check("class Node\n@value: Integer\n@following: Node?\ndef initialize(value: Integer, following: Node?)\n@value = value\n@following = following\nend\ndef following(): Node?\nreturn @following\nend\ndef value_or(limit: Integer): Integer\nif @value < limit\nreturn @value\nend\nreturn limit\nend\nend\ndef total(mut first: Node?): Integer\nmut current := first\nmut sum := 0\nwhile current != nil\nsum += current.value_or(50)\ncurrent = current.following()\nend\nreturn sum\nend\ndef main()\nmut head: Node? := nil\n[10, 20, 90].each do |value|\nhead = Node.new(value, head)\nend\nputs(total(head))\nputs(total(nil))\nend\n")
+		output := control_test_output(emit_qbe(state))
+		# Neither short method is called from any function.
+		state.scalar_mir.signatures.each.with_index do |signature, index|
+			if signature.name.include?("value_or") || signature.name.include?("following")
+				expect(output.include?("call $trbnf" + index.to_s() + "(")).to_be_false()
+			end
+		end
+		small_calls_run(qbe_force_collections(output), "80\n0\n")
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(control_test_output(emit_qbe(state))).to_equal(output)
+	end
+
+	test("keeps loops allocations and nested calls as calls") do
+		["mut index := 0\nwhile index < cell.value\nindex += 1\nend\nreturn index", "if cell.value > 1\nreturn [cell.value].size()\nend\nreturn 0", "if cell.value > 1\nreturn helper(cell.value)\nend\nreturn 0"].each do |body|
+			state := array_loop_mir_check("record Cell\nvalue: Integer\nend\ndef helper(value: Integer): Integer\nputs(value)\nreturn value\nend\ndef measure(cell: Cell): Integer\n" + body + "\nend\ndef main()\nputs(measure(Cell.new(value: 3)))\nend\n")
+			expect(control_test_output(emit_qbe(state)).include?("call $trbnf1(")).to_be_true()
+		end
+	end
+
+	test("evaluates arguments once and keeps stores ordered") do
+		state := array_loop_mir_check("class Counter\n@value: Integer\ndef initialize()\n@value = 0\nend\ndef value(): Integer\nreturn @value\nend\ndef raise_to(limit: Integer): Boolean\nif @value < limit\n@value = limit\nreturn true\nend\nreturn false\nend\nend\ndef next_limit(value: Integer): Integer\nputs(value)\nreturn value * 2\nend\ndef main()\nmut counter := Counter.new()\nputs(counter.raise_to(next_limit(4)))\nputs(counter.raise_to(next_limit(3)))\nputs(counter.raise_to(counter.value() + 1))\nputs(counter.value())\nend\n")
+		small_calls_run(control_test_output(emit_qbe(state)), "4\ntrue\n3\nfalse\ntrue\n9\n")
+	end
+
+	test("keeps parameters of a failure block and leaves room for sparse blocks") do
+		mut state := array_loop_mir_check("def main()\nputs(1)\nend\n")
+		start := state.scalar_mir.arguments.size()
+		state.scalar_mir.arguments.push(3)
+		trap := mir_rewrite_block(state.scalar_mir, mir_block(2, 0, 1, start, 1, 0, 0, mir_terminator_trap(), -1, -1, -1, 0, 0, 0, 0, -1), { "3" => 9 }, { "2" => 5 }, 0, 0)
+		expect(trap.id).to_equal(5)
+		expect(trap.parameter_count).to_equal(1)
+		expect(state.scalar_mir.arguments[trap.parameter_start]).to_equal(9)
+
+		function := state.scalar_mir.functions[0]
+		expect(mir_rewrite_has_room(state.scalar_mir, function)).to_be_true()
+		state.scalar_mir.blocks[function.block_start] = mir_block(9007199254740991, 0, 1, 0, 0, 0, 0, mir_terminator_trap(), -1, -1, -1, 0, 0, 0, 0, -1)
+		expect(mir_rewrite_has_room(state.scalar_mir, function)).to_be_false()
+	end
+end
