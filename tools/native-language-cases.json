@@ -139528,7 +139528,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: random.integer upper bound must be greater than zero\n\ngoroutine 1 [running]:\ntrb.local/standalone/trb/application.TrbMain.func1(...)\n\t/var/folders/8n/35jgk3ws0bd7y1b_7fy1l4040000gp/T/trb-file-root-build-4161301174/trb/application/module_0d6e4079e36703ebd37c00722f5891d2.go:9\ntrb.local/standalone/trb/application.TrbMain()\n\t/var/folders/8n/35jgk3ws0bd7y1b_7fy1l4040000gp/T/trb-file-root-build-4161301174/trb/application/module_0d6e4079e36703ebd37c00722f5891d2.go:12 +0x30\nmain.main()\n\t/var/folders/8n/35jgk3ws0bd7y1b_7fy1l4040000gp/T/trb-file-root-build-4161301174/trb/entry/0d6e4079e36703ebd37c00722f5891d2/main.go:9 +0x1c\n"
+          "stderrFirstLine": "panic: random.integer upper bound must be greater than zero"
         },
         "repl": {
           "code": 0,
@@ -139579,7 +139579,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: random.integer upper bound must be greater than zero\n\ngoroutine 1 [running]:\ntrb.local/standalone/trb/application.TrbMain.func1(...)\n\t/var/folders/8n/35jgk3ws0bd7y1b_7fy1l4040000gp/T/trb-file-root-build-379287650/trb/application/module_0d6e4079e36703ebd37c00722f5891d2.go:9\ntrb.local/standalone/trb/application.TrbMain()\n\t/var/folders/8n/35jgk3ws0bd7y1b_7fy1l4040000gp/T/trb-file-root-build-379287650/trb/application/module_0d6e4079e36703ebd37c00722f5891d2.go:12 +0x30\nmain.main()\n\t/var/folders/8n/35jgk3ws0bd7y1b_7fy1l4040000gp/T/trb-file-root-build-379287650/trb/entry/0d6e4079e36703ebd37c00722f5891d2/main.go:9 +0x1c\n"
+          "stderrFirstLine": "panic: random.integer upper bound must be greater than zero"
         },
         "repl": {
           "code": 0,
