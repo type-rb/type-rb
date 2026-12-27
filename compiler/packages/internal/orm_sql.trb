@@ -54,24 +54,239 @@ def insert_row(database: String, environment: String, table: String, columns: Ar
 	source := _orm_database(database, environment, scope) catch |error|
 		return Result<Array<SQLite::Parameter>, DbError>::Err(error)
 	end
-	mut statement := "INSERT INTO " + table
-	if columns.size() == 0
-		statement += _default_values()
-	else
-		mut parameters: Array<String> := []
-		columns.each do |_column|
-			parameters.push("?")
+	statement := _insert_statement(table, columns, 1)
+	return _returning(source, statement, values, width, false, scope, projection, table, predicate, _column_index(columns, predicate))
+end
+
+def _insert_statement(table: String, columns: Array<String>, rows: Integer): String
+	if columns.empty?()
+		return "INSERT INTO " + table + _default_values()
+	end
+	group := "(" + columns.map { |_column| "?" }.join(", ") + ")"
+	mut groups: Array<String> := []
+	while groups.size() < rows
+		groups.push(group)
+	end
+	return "INSERT INTO " + table + " (" + columns.join(", ") + ") VALUES " + groups.join(", ")
+end
+
+def _column_index(columns: Array<String>, column: String): Integer
+	mut index := 0
+	while index < columns.size()
+		if columns[index] == column
+			return index
 		end
-		statement += " (" + columns.join(", ") + ") VALUES (" + parameters.join(", ") + ")"
+		index += 1
 	end
-	mut key_index := 0
-	while key_index < columns.size() && columns[key_index] != predicate
-		key_index += 1
+	return -1
+end
+
+# A draft keeps the columns that its application supplied, so an omitted column
+# still differs from an explicit NULL. It is written in the scope that built it.
+module OrmSql
+	record Draft
+		scope: Integer
+		columns: Array<String>
+		values: Array<SQLite::Parameter>
 	end
-	if key_index == columns.size()
-		key_index = -1
+end
+
+def _write_failure(code: Integer, message: String): DbError
+	if code == -1
+		return _closed_transaction()
+	elsif code == 14
+		return DbError.new(kind: DbErrorKind::Connection, message: "database connection failed")
 	end
-	return _returning(source, statement, values, width, false, scope, projection, table, predicate, key_index)
+	return DbError.new(kind: DbErrorKind::Constraint, message: message)
+end
+
+def _invalid_draft(message: String): DbError
+	return DbError.new(kind: DbErrorKind::InvalidData, message: message)
+end
+
+# The selected columns arrive as one compiler-generated list.
+def _draft_values(draft: OrmSql::Draft, selected: String): Array<SQLite::Parameter>
+	mut values: Array<SQLite::Parameter> := []
+	selected.split(",").each do |column|
+		index := _column_index(draft.columns, column)
+		if index >= 0
+			values.push(draft.values[index])
+		end
+	end
+	return values
+end
+
+# An omitted column has no value to compare or copy, and its database default
+# must not replace a stored value.
+def _draft_conflict(draft: OrmSql::Draft, unique: String, update: String): DbError?
+	if _draft_values(draft, unique).size() < unique.split(",").size()
+		return _invalid_draft("unique_by columns must be present in the draft")
+	elsif update == ""
+		return nil
+	end
+	updated := update.split(",")
+	if _draft_values(draft, update).size() < updated.size()
+		return _invalid_draft("upsert update columns must be present in the draft")
+	end
+	keys := unique.split(",")
+	if updated.any? { |column| keys.include?(column) }
+		return _invalid_draft("upsert cannot update unique_by columns")
+	end
+	return nil
+end
+
+def _drafts_scope(drafts: Array<OrmSql::Draft>): Result<Integer, DbError>
+	scope := drafts[0].scope
+	if drafts.any? { |draft| draft.scope != scope }
+		return Result<Integer, DbError>::Err(_invalid_draft("ORM drafts must use the same transaction scope"))
+	end
+	return Result<Integer, DbError>::Ok(scope)
+end
+
+def _write_retries(): Integer
+	return 9
+end
+
+# Run several statements as one change, inside the caller's transaction if any.
+def _write_together(database: String, environment: String, scope: Integer, action: (Transaction) -> Result<Integer, DbError>): Result<Integer, DbError>
+	mut parent: Transaction? := nil
+	if scope != 0
+		parent = Transaction.new(OrmSql::Lease.new(id: scope))
+	end
+	return _transact<Integer>(parent, database, environment, action, _write_retries())
+end
+
+# Find the drafts that one statement can insert. SQLite and MySQL bound the
+# number of values, and SQLite inserts one row of defaults at a time.
+def _draft_batch(drafts: Array<OrmSql::Draft>, start: Integer): Integer
+	columns := drafts[start].columns
+	mut finish := start + 1
+	if columns.empty?()
+		return finish
+	end
+	maximum := 32766 / columns.size()
+	names := columns.join(",")
+	while finish < drafts.size() && finish - start < maximum && drafts[finish].columns.join(",") == names
+		finish += 1
+	end
+	return finish
+end
+
+def _insert_batch(source: String, table: String, drafts: Array<OrmSql::Draft>, start: Integer, finish: Integer, scope: Integer): Result<Integer, DbError>
+	mut values: Array<SQLite::Parameter> := []
+	mut index := start
+	while index < finish
+		drafts[index].values.each { |value| values.push(value) }
+		index += 1
+	end
+	case _driver_change(source, _insert_statement(table, drafts[start].columns, finish - start), values, scope)
+	when Result::Ok(count)
+		return Result<Integer, DbError>::Ok(count)
+	when Result::Err(error)
+		return Result<Integer, DbError>::Err(_write_failure(error.code, "database bulk insert failed"))
+	end
+end
+
+def insert_rows(database: String, environment: String, table: String, drafts: Array<OrmSql::Draft>): Result<Integer, DbError>
+	if drafts.empty?()
+		return Result<Integer, DbError>::Ok(0)
+	end
+	scope := try _drafts_scope(drafts)
+	# A trigger can keep the first rows of a failed statement in an open transaction.
+	if scope == 0 && _draft_batch(drafts, 0) == drafts.size()
+		source := try _orm_database(database, environment, scope)
+		return _insert_batch(source, table, drafts, 0, drafts.size(), scope)
+	end
+	return _write_together(database, environment, scope, fn(tx: Transaction): Result<Integer, DbError>
+		mut count := 0
+		mut start := 0
+		while start < drafts.size()
+			finish := _draft_batch(drafts, start)
+			count += try _insert_batch("", table, drafts, start, finish, scope_id(tx))
+			start = finish
+		end
+		return Result<Integer, DbError>::Ok(count)
+	end)
+end
+
+def insert_absent(database: String, environment: String, table: String, draft: OrmSql::Draft, unique: String): Result<Boolean, DbError>
+	invalid := _draft_conflict(draft, unique, "")
+	if invalid != nil
+		return Result<Boolean, DbError>::Err(invalid)
+	end
+	if draft.scope == 0 && _conflict_transaction()
+		inserted := try _transact<Integer>(nil, database, environment, fn(tx: Transaction): Result<Integer, DbError>
+			return _inserted_absent("", table, _draft_in(draft, tx), unique)
+		end, _write_retries())
+		return Result<Boolean, DbError>::Ok(inserted > 0)
+	end
+	source := try _orm_database(database, environment, draft.scope)
+	added := try _inserted_absent(source, table, draft, unique)
+	return Result<Boolean, DbError>::Ok(added > 0)
+end
+
+def _inserted_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, DbError>
+	case _driver_insert_absent(source, table, draft, unique)
+	when Result::Ok(count)
+		return Result<Integer, DbError>::Ok(count)
+	when Result::Err(error)
+		return Result<Integer, DbError>::Err(_write_failure(error.code, "database insert failed"))
+	end
+end
+
+def upsert_row(database: String, environment: String, table: String, draft: OrmSql::Draft, unique: String, update: String, key: String, projection: String, width: Integer): Result<Array<SQLite::Parameter>, DbError>
+	invalid := _draft_conflict(draft, unique, update)
+	if invalid != nil
+		return Result<Array<SQLite::Parameter>, DbError>::Err(invalid)
+	end
+	if draft.scope == 0 && _conflict_transaction()
+		return _transact<Array<SQLite::Parameter>>(nil, database, environment, fn(tx: Transaction): Result<Array<SQLite::Parameter>, DbError>
+			return _upserted("", table, _draft_in(draft, tx), unique, update, key, projection, width, "database upsert failed")
+		end, _write_retries())
+	end
+	source := try _orm_database(database, environment, draft.scope)
+	return _upserted(source, table, draft, unique, update, key, projection, width, "database upsert failed")
+end
+
+def _draft_in(draft: OrmSql::Draft, tx: Transaction): OrmSql::Draft
+	return OrmSql::Draft.new(scope: scope_id(tx), columns: draft.columns, values: draft.values)
+end
+
+def _upserted(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, key: String, projection: String, width: Integer, message: String): Result<Array<SQLite::Parameter>, DbError>
+	case _driver_upsert(source, table, draft, unique, update, key, projection, width)
+	when Result::Ok(row)
+		if row != nil
+			return Result<Array<SQLite::Parameter>, DbError>::Ok(row)
+		end
+		return Result<Array<SQLite::Parameter>, DbError>::Err(_write_failure(0, message))
+	when Result::Err(error)
+		return Result<Array<SQLite::Parameter>, DbError>::Err(_write_failure(error.code, message))
+	end
+end
+
+# Apply the drafts in order. A later draft can update a row that an earlier one
+# inserted, so the count is the number of drafts rather than of distinct rows.
+def upsert_rows(database: String, environment: String, table: String, drafts: Array<OrmSql::Draft>, unique: String, update: String, key: String, projection: String, width: Integer): Result<Integer, DbError>
+	if drafts.empty?()
+		return Result<Integer, DbError>::Ok(0)
+	end
+	scope := try _drafts_scope(drafts)
+	mut index := 0
+	while index < drafts.size()
+		invalid := _draft_conflict(drafts[index], unique, update)
+		if invalid != nil
+			return Result<Integer, DbError>::Err(invalid)
+		end
+		index += 1
+	end
+	return _write_together(database, environment, scope, fn(tx: Transaction): Result<Integer, DbError>
+		mut written := 0
+		while written < drafts.size()
+			_row := try _upserted("", table, _draft_in(drafts[written], tx), unique, update, key, projection, width, "database bulk upsert failed")
+			written += 1
+		end
+		return Result<Integer, DbError>::Ok(written)
+	end)
 end
 
 def update_row(database: String, environment: String, table: String, columns: Array<String>, values: Array<SQLite::Parameter>, predicate: String, key: SQLite::Parameter, projection: String, width: Integer, scope: Integer): Result<Array<SQLite::Parameter>, DbError>
@@ -496,7 +711,9 @@ def _orm_nested<T>(parent: Transaction, action: (Transaction) -> Result<T, DbErr
 	return _transact<T>(parent, "", "", action)
 end
 
-def _transact<T>(parent: Transaction?, database: String, environment: String, action: (Transaction) -> Result<T, DbError>): Result<T, DbError>
+# MySQL can end one of several competing transactions. The ORM's own writes read
+# nothing from their caller, so they can start again. An application's cannot.
+def _transact<T>(parent: Transaction?, database: String, environment: String, action: (Transaction) -> Result<T, DbError>, retries: Integer = 0): Result<T, DbError>
 	mut scope := 0
 	mut name := "database transaction"
 	if parent == nil
@@ -524,7 +741,10 @@ def _transact<T>(parent: Transaction?, database: String, environment: String, ac
 			return Result<T, DbError>::Err(DbError.new(kind: DbErrorKind::Query, message: name + " failed to commit"))
 		end
 	when Result::Err(_error)
-		if transaction(3, "", scope) != 0
+		rolled_back := transaction(3, "", scope)
+		if rolled_back == 1 && retries > 0
+			return _transact<T>(parent, database, environment, action, retries - 1)
+		elsif rolled_back < 0
 			return Result<T, DbError>::Err(DbError.new(kind: DbErrorKind::Query, message: name + " failed to roll back"))
 		end
 	end

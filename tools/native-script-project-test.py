@@ -21,6 +21,8 @@ corpus_cases = [by_id[name] for name in (
     "string-trimming-interior-and-nul", "string-trimming-invalid-bytes",
     "string-query-unicode", "string-query-boundaries", "string-transform-replace-literal",
     "string-slice-success", "string-slice-range-values", "string-slice-transfer",
+    *(f"string-transform-split-{name}" for name in (
+        "empty", "missing", "edges", "overlap", "wide-pattern", "unicode", "combining", "literal", "space", "nul")),
     "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
     "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
@@ -309,6 +311,7 @@ end
         if runtime != "browser":
             for expression, message in [
                 ('"words".replace_all("", "!")', "String replacement pattern is empty"),
+                ('"words".split("").size()', "String split separator is empty"),
                 ('"1\\n".to_i()', "invalid Integer"),
                 ('"9007199254740992".to_i()', "Integer is outside the portable range"),
                 ('"ab".slice(-1...1)', "String slice range is out of bounds"),

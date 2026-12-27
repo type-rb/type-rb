@@ -79,3 +79,62 @@ def _driver_change(source: String, statement: String, parameters: Array<SQLite::
 	rows := try _mysql_rows(source, statement, parameters, 1, scope, 4, "", -1)
 	return SQLite.change_count(rows)
 end
+
+def _unique_filter(unique: String): String
+	return " WHERE " + unique.split(",").map { |column| column + " = ?" }.join(" AND ")
+end
+
+# MySQL's own conflict clause also changes a row that matches another unique
+# constraint. Insert first, then look only for the row the caller named. A
+# locking read also sees rows committed after the transaction's snapshot.
+def _mysql_existing(source: String, table: String, draft: OrmSql::Draft, unique: String, projection: String, width: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	return _driver_rows(source, "SELECT " + projection + " FROM " + table + _unique_filter(unique) + " LIMIT 1 FOR UPDATE", _draft_values(draft, unique), width, draft.scope)
+end
+
+def _duplicate_key(error: SQLite::Error): Boolean
+	return error.code == 19
+end
+
+def _driver_insert_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, SQLite::Error>
+	inserted := _driver_change(source, _insert_statement(table, draft.columns, 1), draft.values, draft.scope)
+	case inserted
+	when Result::Ok(_count)
+		return inserted
+	when Result::Err(error)
+		if !_duplicate_key(error)
+			return inserted
+		end
+	end
+	found := try _mysql_existing(source, table, draft, unique, "1", 1)
+	return found.empty?() ? inserted : Result<Integer, SQLite::Error>::Ok(0)
+end
+
+# The duplicate insert's lock must last until the found row has been handled.
+def _conflict_transaction(): Boolean
+	return true
+end
+
+def _driver_upsert(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, key: String, projection: String, width: Integer): Result<Array<SQLite::Parameter>?, SQLite::Error>
+	inserted := _driver_one(source, _insert_statement(table, draft.columns, 1), draft.values, _row_shape(width), draft.scope, 1, projection, table, key, _column_index(draft.columns, key))
+	case inserted
+	when Result::Ok(_row)
+		return inserted
+	when Result::Err(error)
+		if !_duplicate_key(error)
+			return inserted
+		end
+	end
+	found := try _mysql_existing(source, table, draft, unique, "1", 1)
+	if found.empty?()
+		return inserted
+	end
+	assignments := update.split(",").map { |column| column + " = ?" }.join(", ")
+	mut values := _draft_values(draft, update)
+	_draft_values(draft, unique).each { |value| values.push(value) }
+	_changed := try _driver_change(source, "UPDATE " + table + " SET " + assignments + _unique_filter(unique), values, draft.scope)
+	rows := try _mysql_existing(source, table, draft, unique, projection, width)
+	if rows.empty?()
+		return inserted
+	end
+	return Result<Array<SQLite::Parameter>?, SQLite::Error>::Ok(rows[0])
+end

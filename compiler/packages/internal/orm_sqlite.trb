@@ -31,3 +31,18 @@ end
 def _driver_change(source: String, statement: String, parameters: Array<SQLite::Parameter>, scope: Integer): Result<Integer, SQLite::Error>
 	return SQLite.change(source, statement, parameters, 0, scope)
 end
+
+# SQLite resolves only the named constraint and reports any other violation.
+def _driver_insert_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, SQLite::Error>
+	return _driver_change(source, _insert_statement(table, draft.columns, 1) + " ON CONFLICT (" + unique + ") DO NOTHING", draft.values, draft.scope)
+end
+
+def _conflict_transaction(): Boolean
+	return false
+end
+
+def _driver_upsert(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, _key: String, projection: String, width: Integer): Result<Array<SQLite::Parameter>?, SQLite::Error>
+	assignments := update.split(",").map { |column| column + " = excluded." + column }.join(", ")
+	statement := _insert_statement(table, draft.columns, 1) + " ON CONFLICT (" + unique + ") DO UPDATE SET " + assignments
+	return _driver_one(source, statement, draft.values, _row_shape(width), draft.scope, 1, projection)
+end

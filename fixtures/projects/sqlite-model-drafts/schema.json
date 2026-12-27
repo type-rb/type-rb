@@ -1,0 +1,112 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "items": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "name": {
+          "type": "String"
+        },
+        "email": {
+          "type": "String",
+          "nullable": true
+        },
+        "score": {
+          "type": "Integer"
+        },
+        "note": {
+          "type": "String",
+          "nullable": true
+        },
+        "active": {
+          "type": "Boolean",
+          "hasDefault": true
+        },
+        "doubled": {
+          "type": "Integer",
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:email": {
+          "columns": [
+            "email"
+          ]
+        },
+        "unique:name": {
+          "columns": [
+            "name"
+          ]
+        }
+      }
+    },
+    "seats": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "number": {
+          "type": "Integer"
+        },
+        "row": {
+          "type": "String"
+        },
+        "state": {
+          "type": "String"
+        },
+        "held_on": {
+          "type": "Date",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:number,row": {
+          "columns": [
+            "number",
+            "row"
+          ]
+        }
+      }
+    },
+    "notes": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "label": {
+          "type": "String",
+          "hasDefault": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    }
+  }
+}

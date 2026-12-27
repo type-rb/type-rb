@@ -1,0 +1,148 @@
+import { Entry } from models/entry
+import { Database, DbErrorKind, DbResult } from trb/orm
+import trb/std/process
+
+def text(name: String, result: DbResult<String>)
+	value := result catch |error|
+		(error.kind == DbErrorKind::Constraint ? "constraint: " : "other: ") + error.message
+	end
+	puts(name + " = " + value)
+end
+
+def show(entry: Entry): String
+	email := entry.email
+	return entry.code + ":" + (email == nil ? "-" : email) + ":" + entry.score.to_s() + ":" + entry.label
+end
+
+def flag(name: String, result: DbResult<Boolean>)
+	case result
+	when DbResult::Ok(value)
+		text(name, DbResult<String>::Ok(value ? "true" : "false"))
+	when DbResult::Err(error)
+		text(name, DbResult<String>::Err(error))
+	end
+end
+
+def count(name: String, result: DbResult<Integer>)
+	case result
+	when DbResult::Ok(value)
+		text(name, DbResult<String>::Ok(value.to_s()))
+	when DbResult::Err(error)
+		text(name, DbResult<String>::Err(error))
+	end
+end
+
+def entry(name: String, result: DbResult<Entry>)
+	case result
+	when DbResult::Ok(value)
+		text(name, DbResult<String>::Ok(show(value)))
+	when DbResult::Err(error)
+		text(name, DbResult<String>::Err(error))
+	end
+end
+
+def rows(): DbResult<String>
+	return DbResult<String>::Ok((try Entry.order(id: :asc).all()).map { |value| show(value) }.join(" "))
+end
+
+# The transaction's snapshot does not contain the row that conflicts.
+def committed_later(): DbResult<String>
+	return Database.transaction() do |tx|
+		entries := Entry.using(tx)
+		_snapshot := try entries.count()
+		_other := try Entry.build(code: "late", score: 1).save()
+		hidden := try entries.where(code: "late").count()
+		added := try Entry.insert_if_absent(entries.build(code: "late", score: 2), unique_by: [:code])
+		same := try entries.build(code: "late", score: 1).upsert(unique_by: [:code], update: [:score])
+		changed := try same.update(score: 3)
+		hidden.to_s() + " " + (added ? "true" : "false") + " " + show(same) + " " + show(changed)
+	end
+end
+
+def batch(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		entries := Entry.using(tx)
+		_kept := try entries.build(code: "kept", score: 1).save()
+		count("batch", Entry.insert_all([entries.build(code: "x", score: 1), entries.build(code: "a", score: 1, label: "y")]))
+		count("batch upsert", Entry.upsert_all([entries.build(code: "a", score: 90), entries.build(code: "y", email: "b@x", score: 1)], unique_by: [:code], update: [:score]))
+		try entries.count()
+	end
+end
+
+def contend()
+	mut index := 0
+	while index < 25
+		_result := Entry.build(code: "shared", score: index).upsert(unique_by: [:code], update: [:score]) catch |error|
+			puts(error.message)
+			return
+		end
+		index += 1
+	end
+	puts("done")
+end
+
+def wrote(result: DbResult<Entry>): Boolean
+	case result
+	when DbResult::Ok(_entry)
+		return true
+	when DbResult::Err(_error)
+		return false
+	end
+end
+
+# Hide every write failure from the transaction. A lost one must still not
+# commit the other half of the pair.
+def swallow(first: String, second: String, start: Integer)
+	mut commits := 0
+	mut index := start
+	while index < start + 25
+		committed := Database.transaction() do |tx|
+			entries := Entry.using(tx)
+			one := wrote(entries.build(code: first, score: index).upsert(unique_by: [:code], update: [:score]))
+			two := wrote(entries.build(code: second, score: index).upsert(unique_by: [:code], update: [:score]))
+			one && two
+		end
+		complete := committed catch |_error|
+			false
+		end
+		if complete
+			commits += 1
+		end
+		index += 1
+	end
+	puts(commits > 0 ? "some" : "none")
+end
+
+def main()
+	operation := Process.environment("DRAFT_OPERATION")
+	if operation != nil && operation == "contend"
+		contend()
+		return
+	elsif operation != nil && operation == "swallow"
+		swallow("left", "right", 100)
+		return
+	elsif operation != nil && operation == "reverse"
+		swallow("right", "left", 200)
+		return
+	end
+	entry("save", Entry.build(code: "a", score: 1).save())
+	entry("nil", Entry.build(code: "b", email: "b@x", score: 2, label: "own").save())
+	flag("absent new", Entry.insert_if_absent(Entry.build(code: "c", email: nil, score: 3), unique_by: [:email]))
+	flag("absent same", Entry.insert_if_absent(Entry.build(code: "a", score: 9), unique_by: [:code]))
+	flag("absent both", Entry.insert_if_absent(Entry.build(code: "a", email: "b@x", score: 9), unique_by: [:code]))
+	flag("absent other", Entry.insert_if_absent(Entry.build(code: "z", email: "b@x", score: 9), unique_by: [:code]))
+	flag("absent null", Entry.insert_if_absent(Entry.build(code: "a", email: nil, score: 9), unique_by: [:email]))
+	flag("absent check", Entry.insert_if_absent(Entry.build(code: "a", score: -1), unique_by: [:code]))
+	entry("upsert new", Entry.build(code: "d", score: 4).upsert(unique_by: [:code], update: [:score]))
+	entry("upsert both", Entry.build(code: "a", email: "b@x", score: 5).upsert(unique_by: [:code], update: [:score]))
+	entry("upsert equal", Entry.build(code: "a", score: 5).upsert(unique_by: [:code], update: [:score]))
+	entry("upsert other", Entry.build(code: "z", email: "b@x", score: 6).upsert(unique_by: [:code], update: [:score]))
+	entry("upsert taken", Entry.build(code: "a", email: "b@x", score: 6).upsert(unique_by: [:code], update: [:email]))
+	entry("upsert check", Entry.build(code: "a", score: -1).upsert(unique_by: [:code], update: [:score]))
+	count("insert all", Entry.insert_all([Entry.build(code: "e", score: 1), Entry.build(code: "f", score: 1), Entry.build(code: "g", score: 1, label: "own")]))
+	count("insert failed", Entry.insert_all([Entry.build(code: "h", score: 1), Entry.build(code: "a", score: 1)]))
+	count("upsert all", Entry.upsert_all([Entry.build(code: "e", score: 1), Entry.build(code: "i", score: 1), Entry.build(code: "i", score: 2)], unique_by: [:code], update: [:score]))
+	text("later", committed_later())
+	count("kept", batch())
+	text("rows", rows())
+end

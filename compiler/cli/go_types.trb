@@ -12,6 +12,12 @@ def go_source_type(native_module: MirModule, name: String, mut layouts: Array<In
 	return go_type_name(native_module, name, layouts, false, {})
 end
 
+# An interface value could satisfy another alternative's type assertion.
+def go_class_layout(native_module: MirModule, id: Integer): Boolean
+	owner := mir_object_id(native_module, id)
+	return owner >= 0 && native_module.objects[owner].resource_kind == 0 && !native_module.objects[owner].interface_type
+end
+
 # Public signatures use Go's int and the actual names of exported records.
 # Containers and callbacks recursively use the same representation as method bodies.
 def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Integer>, public_api: Boolean, records: Hash<Integer, String>): String
@@ -84,11 +90,16 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 	# unions have distinct Go dynamic types for every alternative.
 	union := mir_union_id(native_module, id)
 	if union >= 0 && !public_api
-		mut has_record := false
+		mut nominal := false
 		native_module.unions[union].alternatives.each do |alternative|
 			t := mir_semantic_type_name(native_module, alternative)
 			if mir_record_id(native_module, alternative) >= 0
-				has_record = true
+				nominal = true
+			elsif go_class_layout(native_module, alternative)
+				nominal = true
+				if !layouts.include?(alternative)
+					layouts.push(alternative)
+				end
 			elsif mir_enum_id(native_module, alternative) >= 0
 				if !layouts.include?(alternative)
 					layouts.push(alternative)
@@ -97,7 +108,7 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 				return ""
 			end
 		end
-		if has_record
+		if nominal
 			return "any"
 		end
 	end

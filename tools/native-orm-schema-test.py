@@ -1261,6 +1261,131 @@ def check_model_writes(cli, root, mode, *, diagnostics=True):
         assert db.execute("SELECT count(*) FROM logs").fetchall() == [(0,)]
 
 
+DRAFT_OUTPUT = """saving = 0 a:-:1:-:t:2 b:b@x:2:n:f:4 c:-:3:-:t:6
+again = constraint: database insert failed
+seats = 1 held - 2
+absent new = true
+absent same = false
+absent both = false
+absent other = constraint: database insert failed
+absent null = true
+absent null other = constraint: database insert failed
+absent check = constraint: database insert failed
+absent missing = invalid: unique_by columns must be present in the draft
+upsert new = g:-:6:-:t:12
+upsert same = g:-:7:new:t:14
+upsert both = g:-:8:new:t:16
+upsert other = constraint: database upsert failed
+upsert taken = constraint: database upsert failed
+upsert missing = invalid: upsert update columns must be present in the draft
+upsert key = invalid: upsert cannot update unique_by columns
+upsert id = A:-:10:-:t:20
+rows = A:-:10:-:t:20 b:b@x:2:n:f:4 c:-:3:-:t:6 d:-:4:-:t:8 e:-:5:-:t:10 g:-:8:new:t:16
+insert none = 0
+insert same = 2
+insert mixed = 3
+insert failed = constraint: database bulk insert failed
+insert repeated = constraint: database bulk insert failed
+insert defaults = 3
+insert many = 12000
+upsert none = 0
+upsert all = 3
+upsert failed = constraint: database bulk upsert failed
+upsert absent = invalid: upsert update columns must be present in the draft
+in scope = false
+same row = true
+batch = database bulk insert failed
+partial = constraint: database bulk insert failed
+notes = 3
+mixed scopes = invalid: ORM drafts must use the same transaction scope
+updated = s:-:3:again:t:6
+scoped = 0
+abandoned = constraint: database insert failed
+closed insert = invalid: database transaction is closed
+closed absent = invalid: database transaction is closed
+closed upsert = invalid: database transaction is closed
+closed upsert one = invalid: database transaction is closed
+closed = invalid: database transaction is closed
+rows = A:-:10:-:t:20 b:b@x:2:n:f:4 c:-:3:-:t:6 d:-:4:-:t:8 e:-:5:-:t:10 g:-:8:new:t:16 h:-:5:-:t:10 i:-:2:-:t:4 j:-:1:-:t:2 k:-:2:-:f:4 l:-:3:-:t:6 o:-:7:first:t:14 s:-:4:again:t:8 w:-:5:-:t:10
+seats = 12002
+"""
+
+
+def check_model_drafts(cli, root, mode, *, diagnostics=True):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-drafts"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/drafts"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/main.trb"
+    original = source.read_text()
+    build = 'Item.build(name: "a", score: 1).save()'
+    absent = 'Item.insert_if_absent(Item.build(name: "f", score: 5), unique_by: [:email])'
+    single = 'Item.build(name: "g", score: 6).upsert(unique_by: [:name], update: [:score])'
+    every = "Item.upsert_all([], unique_by: [:name], update: [:score])"
+    choices = "unique_by must be one of [:id], [:email], [:name]"
+    columns = "update must list distinct columns from [:active, :email, :name, :note, :score]"
+    rejected = [
+        (build, 'Item.build(name: "a").save()', "missing"),
+        (build, 'Item.build(name: "a", score: 1, doubled: 2).save()', ""),
+        (build, 'Item.build(name: "a", score: 1, other: 2).save()', "unknown named argument other"),
+        (build, 'Item.build(name: "a", score: nil).save()', "found Nil"),
+        (build, 'Item.build("a", 1).save()', "must be supplied by name"),
+        (absent, absent.replace("[:email]", "[:score]"), choices),
+        (absent, absent.replace("[:email]", "[:email, :name]"), choices),
+        (absent, absent.replace("[:email]", "[]"), choices),
+        (absent, absent.replace("[:email]", 'text("x", rows())'), choices),
+        (absent, absent.replace("[:email]", "[:email], update: [:score]"), "unknown named argument update"),
+        (absent, absent.replace(", unique_by: [:email]", ""), "insert_if_absent requires unique_by"),
+        (absent, "Item.insert_if_absent(unique_by: [:email])", "insert_if_absent expects one draft first"),
+        (absent, "Item.insert_if_absent(Note.build(), unique_by: [:email])", "expected"),
+        (absent, absent.replace("Item.insert", "Item.where(score: 1).insert"), "unknown class method insert_if_absent"),
+        (single, single.replace("[:score]", "[]"), columns),
+        (single, single.replace("[:score]", "[:id]"), columns),
+        (single, single.replace("[:score]", "[:doubled]"), columns),
+        (single, single.replace("[:score]", "[:score, :score]"), columns),
+        (single, single.replace(", update: [:score]", ""), "upsert requires update"),
+        (single, single.replace("unique_by: [:name]", "[:name]"), "upsert options must be supplied by name"),
+        (every, every.replace("[:name]", "[:name], unique_by: [:id]"), "duplicate upsert_all argument unique_by"),
+        (every, "Item.upsert_all(unique_by: [:name], update: [:score])", "upsert_all expects an Array of drafts first"),
+        (every, every.replace("[]", '[Note.build(label: "x")]'), "expected"),
+        ("Seat.build(number: number,", 'Seat.build(number: "1",', "found String")]
+    for old, replacement, expected in rejected if diagnostics else []:
+        assert old in original, old
+        source.write_text(original.replace(old, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "write-drafts"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, email TEXT UNIQUE,
+                               score INTEGER NOT NULL CHECK(score >= 0), note TEXT, active BOOLEAN NOT NULL DEFAULT 1,
+                               doubled INTEGER GENERATED ALWAYS AS (score * 2));
+            CREATE TABLE seats(id INTEGER PRIMARY KEY, number INTEGER NOT NULL, row TEXT NOT NULL, state TEXT NOT NULL,
+                               held_on DATE, UNIQUE(number, row));
+            CREATE TABLE notes(id INTEGER PRIMARY KEY, label TEXT NOT NULL DEFAULT 'none');
+            CREATE TRIGGER keep_partial BEFORE INSERT ON notes WHEN new.label = 'fail' BEGIN
+                SELECT RAISE(FAIL, 'keeps the rows before this one');
+            END;
+        """)
+    expect_output(binary, root, environment, DRAFT_OUTPUT)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT label, count(*) FROM notes GROUP BY label").fetchall() == [("none", 2), ("own", 1)]
+        assert db.execute("SELECT count(*), count(DISTINCT number) FROM seats WHERE row = 'z'").fetchall() == [(12000, 12000)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -1280,6 +1405,7 @@ def main():
                 check_model_preloads(cli, Path(directory) / "preloads", mode, diagnostics=False)
                 check_model_keys(cli, Path(directory) / "keys", mode)
                 check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
+                check_model_drafts(cli, Path(directory) / "drafts", mode, diagnostics=False)
                 check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
                 check_model_stored_bytes(cli, Path(directory) / "stored-bytes", mode)
         return
@@ -1291,6 +1417,7 @@ def main():
             check_model_preloads(cli, Path(directory) / "preloads", "go", diagnostics=False)
             check_model_keys(cli, Path(directory) / "keys", "go")
             check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
+            check_model_drafts(cli, Path(directory) / "drafts", "go", diagnostics=False)
             check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
             check_model_stored_bytes(cli, Path(directory) / "stored-bytes", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
@@ -1423,6 +1550,7 @@ end
         check_model_preloads(cli, root / "preloads", "trb")
         check_model_keys(cli, root / "keys", "trb")
         check_model_writes(cli, root / "writes", "trb")
+        check_model_drafts(cli, root / "drafts", "trb")
         check_model_newtypes(cli, root / "newtypes", "trb")
         check_model_stored_bytes(cli, root / "stored-bytes", "trb")
         if reference:
