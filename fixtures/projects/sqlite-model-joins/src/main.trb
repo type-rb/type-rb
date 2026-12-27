@@ -1,0 +1,149 @@
+import { Author, Book, Review } from models/library
+import { Database, DbError, DbErrorKind, DbResult } from trb/orm
+import trb/std/process
+
+def failure(error: DbError): String
+	return (error.kind == DbErrorKind::InvalidData ? "invalid: " : "other: ") + error.message
+end
+
+def ids(name: String, result: DbResult<Array<Integer>>)
+	values := result catch |error|
+		puts(name + " = " + failure(error))
+		return
+	end
+	puts(name + " = " + values.map { |id| id.to_s() }.join(","))
+end
+
+def count(name: String, result: DbResult<Integer>)
+	value := result catch |error|
+		puts(name + " = " + failure(error))
+		return
+	end
+	puts(name + " = " + value.to_s())
+end
+
+def joins()
+	ids("join", Author.join(:books).order(id: :asc).ids())
+	ids("join predicate", Author.join(:books, Book.where(active: true)).order(id: :asc).ids())
+	ids("join base", Author.where(name: "ann").join(:books, Book.where("price", ">", 10)).where("id", "<", 9).ids())
+	ids("left join", Author.left_join(:books).order(id: :asc).ids())
+	ids("left predicate", Author.left_join(:books, Book.where(title: "none")).order(id: :asc).ids())
+	ids("several", Book.join(:author, Author.where(name: "ann")).join(:reviews, Review.where("stars", ">=", 3)).where(active: true).order(id: :asc).ids())
+	ids("belongs to", Book.join(:author).order(id: :asc).ids())
+	ids("scope", Author.join(:active_books).order(id: :asc).ids())
+	ids("scope predicate", Author.join(:active_books, Book.where("price", ">", 10)).order(id: :asc).ids())
+	ids("distinct", Author.join(:books).distinct().order(id: :asc).ids())
+	ids("page", Author.join(:books).order(id: :asc).offset(1).limit(2).ids())
+	ids("mentor", Author.join(:mentor, Author.where(name: "ann")).order(id: :asc).ids())
+	ids("students", Author.join(:students).distinct().order(id: :asc).ids())
+	ids("subquery", Review.where(book_id: Book.join(:author, Author.where(name: "bob")).select(:id)).order(id: :asc).ids())
+	ids("nested predicate", Author.join(:books, Book.where(id: Review.where(stars: 5).select(:book_id))).order(id: :asc).ids())
+end
+
+def existence()
+	ids("exists", Author.where_exists(:books).order(id: :asc).ids())
+	ids("exists predicate", Author.where_exists(:books, Book.where(active: true).or(Book.where(price: 5))).order(id: :asc).ids())
+	ids("missing", Author.where_not_exists(:books).order(id: :asc).ids())
+	ids("missing predicate", Author.where_not_exists(:books, Book.where(active: true)).order(id: :asc).ids())
+	ids("missing owner", Book.where_not_exists(:author).order(id: :asc).ids())
+	ids("scoped exists", Author.where_exists(:active_books).order(id: :asc).ids())
+	ids("combined", Author.where_exists(:books).or(Author.where(name: "dee")).order(id: :asc).ids())
+	ids("both", Author.where("id", ">", 1).where_exists(:books).where(name: "bob").ids())
+	ids("not", Book.not(active: true).order(id: :asc).ids())
+	ids("not text", Book.where(active: true).not(title: "a1").order(id: :asc).ids())
+	ids("not nil", Book.not(author_id: nil).order(id: :asc).ids())
+	ids("not range", Book.not(id: 2..4).order(id: :asc).ids())
+	ids("not many", Book.not(id: [1, 5]).order(id: :asc).ids())
+	ids("not subquery", Book.not(id: Review.select(:book_id)).order(id: :asc).ids())
+	ids("not null key", Book.not(author_id: 1).order(id: :asc).ids())
+end
+
+def values(): DbResult<Integer>
+	joined := Author.join(:books)
+	puts("count = " + (try joined.count()).to_s() + " " + (try joined.distinct().count()).to_s())
+	puts("any = " + ((try joined.exists?()) ? "true" : "false") + " " + ((try joined.where(name: "none").exists?()) ? "true" : "false"))
+	puts("sum = " + (try Book.join(:reviews).sum(:price)).to_s() + " " + (try Book.join(:reviews).distinct().sum(:price)).to_s())
+	puts("names = " + (try joined.order(name: :asc).pluck(:name)).join(","))
+	first := try joined.order(id: :desc).first()
+	puts("first = " + (first == nil ? "-" : first.name))
+	authors := try Author.join(:books, Book.where(active: true)).distinct().order(id: :asc).preload(:books, Book.join(:reviews).distinct().order(id: :asc)).all()
+	authors.each do |author|
+		books := author.books.load() catch |error|
+			puts(failure(error))
+			next
+		end
+		puts("loaded = " + author.name + " " + books.map { |book| book.title }.join(","))
+	end
+	author := try Author.find(1)
+	if author != nil
+		puts("association = " + (try author.books_query().join(:reviews).count()).to_s())
+	end
+	return Database.transaction() do |tx|
+		scoped := Author.using(tx).join(:books, Book.where(active: false))
+		excluded := try Author.using(tx).not(name: "ann").where_exists(:books).count()
+		puts("transaction = " + excluded.to_s())
+		try scoped.count()
+	end
+end
+
+def changes()
+	count("joined delete", Author.join(:books).delete_all())
+	count("joined update", Author.left_join(:books).update_all(name: "x"))
+	count("reviewed", Book.where_exists(:reviews, Review.where(stars: 1)).update_all(price: 0))
+	count("unreviewed", Book.where_not_exists(:reviews).delete_all())
+	ids("books", Book.order(id: :asc).ids())
+	count("joined destroy", Book.where(id: 1).join(:reviews).destroy_all())
+	count("distinct destroy", Review.join(:book).left_join(:book).distinct().order(stars: :desc).limit(1).destroy_all())
+	ids("reviews", Review.order(id: :asc).ids())
+end
+
+# The related rows come from the table of the query itself.
+def people()
+	ids("with students", Author.where_exists(:students).order(id: :asc).ids())
+	ids("without students", Author.where_not_exists(:students).order(id: :asc).ids())
+	ids("with mentor", Author.where_exists(:mentor, Author.where(name: "ann")).order(id: :asc).ids())
+	ids("mentor of", Author.where(id: Author.where_exists(:mentor).select(:mentor_id)).order(id: :asc).ids())
+	count("renamed", Author.where_exists(:students).update_all(name: "mentor"))
+	ids("mentors", Author.where(name: "mentor").order(id: :asc).ids())
+end
+
+def other_scope(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		try Author.join(:books, Book.using(tx).where(active: true)).count()
+	end
+end
+
+def rejected(operation: String)
+	if operation == "scope"
+		count("unreachable", other_scope())
+	elsif operation == "order"
+		count("unreachable", Author.join(:books, Book.order(id: :asc)).count())
+	elsif operation == "limit"
+		count("unreachable", Author.where_exists(:books, Book.limit(1)).count())
+	elsif operation == "distinct"
+		count("unreachable", Author.left_join(:books, Book.distinct()).count())
+	elsif operation == "preload"
+		count("unreachable", Author.join(:books, Book.preload(:reviews)).count())
+	elsif operation == "join"
+		count("unreachable", Author.where_not_exists(:books, Book.join(:reviews)).count())
+	elsif operation == "exists"
+		count("unreachable", Author.join(:books, Book.where_exists(:reviews).or(Book.where(active: true))).count())
+	else
+		count("unreachable", Author.where(id: 2).join(:books).or(Author.where(id: 1)).count())
+	end
+end
+
+def main()
+	requested := Process.environment("ORM_TEST_OPERATION")
+	operation := requested == nil ? "" : requested
+	if operation == "people"
+		people()
+	elsif operation != ""
+		rejected(operation)
+	else
+		joins()
+		existence()
+		count("scoped", values())
+		changes()
+	end
+end

@@ -2,6 +2,7 @@
 import argparse
 import copy
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -255,6 +256,29 @@ def destroy(cli, project, env, query):
         raise AssertionError("the sessions never met in a deadlock")
 
 
+def joins(cli, project, env, query):
+    """The SQLite join program selects the same rows from MySQL."""
+    root = FIXTURE.parents[2]
+    shutil.copytree(root / "fixtures/projects/sqlite-model-joins", project)
+    location = importlib.util.spec_from_file_location("schema_test", root / "tools/native-orm-schema-test.py")
+    shared = importlib.util.module_from_spec(location)
+    location.loader.exec_module(shared)
+    config = json.loads((project / "trbconfig.jsonc").read_text())
+    config.update(mode="go", outDir="out", go={"module": "example.com/joins"})
+    config["packageOptions"]["trb/orm"]["adapter"] = "mysql"
+    (project / "trbconfig.jsonc").write_text(json.dumps(config))
+    schema = json.loads((project / "schema.json").read_text())
+    schema["adapter"] = "mysql"
+    (project / "schema.json").write_text(json.dumps(schema))
+    query(shared.JOIN_ROWS)
+    binary = project / "program"
+    run([cli, "build", "--compile", "--outfile", binary], project, env)
+    out = run([binary], project, env)
+    assert out == shared.JOIN_OUTPUT, out
+    out = run([binary], project, dict(env, ORM_TEST_OPERATION="people"))
+    assert out == shared.JOIN_PEOPLE, out
+
+
 def integration(cli, project, binary, offline_env):
     password = secrets.token_hex(24)
     env = dict(offline_env, MYSQL_ROOT_PASSWORD=password, MYSQL_PWD=password)
@@ -291,6 +315,7 @@ def integration(cli, project, binary, offline_env):
         assert "0 failure" in run([cli, "test"], project, env)
         drafts(cli, project.parent / "drafts", env, query, client)
         destroy(cli, project.parent / "destroy", env, query)
+        joins(cli, project.parent / "joins", env, query)
         module = project / "out"
         shutil.copy(FIXTURE.parent / "mysql-session_test.go", module / "trb/application/session_test.go")
         run(["go", "test", "-mod=readonly", "-count=1", "./trb/application"], module, env)
@@ -305,7 +330,7 @@ def integration(cli, project, binary, offline_env):
             interrupted(binary, project, env, query, disconnect)
         assert query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE "
                      "DB='reports' AND ID != CONNECTION_ID();") == "0"
-        print("MySQL 8.4.13 DSN, URL, CRUD, drafts, destroy, rollback, disconnect and interrupted write passed")
+        print("MySQL 8.4.13 DSN, URL, CRUD, drafts, destroy, joins, rollback, disconnect and interrupted write passed")
     finally:
         owner = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.type-rb.fixture"}}',
                      container], project, env).strip()

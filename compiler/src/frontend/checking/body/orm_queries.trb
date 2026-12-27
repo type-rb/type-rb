@@ -147,16 +147,42 @@ def orm_association_control(state: CompilerState, mut position: Array<Integer>):
 	return prefix
 end
 
+# These methods add an association to the query as a join or a condition.
+def orm_relates(member: String): Boolean
+	if member == "join" || member == "left_join" || member == "where_exists" || member == "where_not_exists"
+		return true
+	end
+	return false
+end
+
+def orm_query_member(member: String): Boolean
+	if member == "where" || member == "not" || member == "order" || member == "preload" || member == "find_by" || member == "exists?" || member == "ids"
+		return true
+	end
+	if orm_relates(member)
+		return true
+	end
+	return orm_literal_column_method(member)
+end
+
 # Select the association before checking its target, whose type depends on it.
-def check_orm_preload(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, query: CheckedValue, origin: Integer): CheckedValue
+def check_orm_association(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, query: CheckedValue, member: String, origin: Integer): CheckedValue
 	line := load_integer(state.source_tokens.token_lines, origin)
 	name := orm_query_literal(state, position)
 	if name == ""
-		return type_diagnostic(state, line, "preload expects one literal association name")
+		return type_diagnostic(state, line, member + " expects one literal association name")
 	end
-	target := object_method_function(state, query.type_name, "$preload:" + name, false, [], origin)
+	mut prefix := "$preload:"
+	mut operation: Array<Integer> := []
+	if orm_relates(member)
+		prefix = "$relate:"
+	end
+	target := object_method_function(state, query.type_name, prefix + name, false, [], origin)
 	if target < 0
-		return type_diagnostic(state, line, "unknown preload association " + name)
+		return type_diagnostic(state, line, "unknown " + member + " association " + name)
+	end
+	if orm_relates(member)
+		operation.push(orm_query_string(state, locals, member, origin))
 	end
 	skip_newlines(state, position)
 	mut more := token_is(state, position[0], ",")
@@ -165,22 +191,26 @@ def check_orm_preload(mut state: CompilerState, mut position: Array<Integer>, mu
 		skip_newlines(state, position)
 		more = !token_is(state, position[0], ")")
 	end
-	if !more
-		expect(state, position, ")")
-		related := orm_query_terminal(state, locals, query, "$preload-target:" + name, origin, "unknown preload association " + name)
-		return mir_checked_call(state, locals, target, [checked_mir_value(query), checked_mir_value(related)], query.type_name, origin)
-	end
-	expected := orm_parameter_type(state, target, 1)
-	value_origin := position[0]
-	mut related := check_expression_value(state, position, locals, 1, expected)
-	related = finish_expression_argument(state, locals, related, expected, value_origin, position[0], false, "")
-	skip_newlines(state, position)
-	if token_is(state, position[0], ",")
-		advance(position)
+	mut arguments := [checked_mir_value(query)]
+	if more
+		expected := orm_parameter_type(state, target, 1)
+		value_origin := position[0]
+		mut related := check_expression_value(state, position, locals, 1, expected)
+		related = finish_expression_argument(state, locals, related, expected, value_origin, position[0], false, "")
+		arguments.push(checked_mir_value(related))
 		skip_newlines(state, position)
+		if token_is(state, position[0], ",")
+			advance(position)
+			skip_newlines(state, position)
+		end
+		expect(state, position, ")")
+	else
+		expect(state, position, ")")
+		related := orm_query_terminal(state, locals, query, "$related-target:" + name, origin, "unknown " + member + " association " + name)
+		arguments.push(checked_mir_value(related))
 	end
-	expect(state, position, ")")
-	return mir_checked_call(state, locals, target, [checked_mir_value(query), checked_mir_value(related)], query.type_name, origin)
+	operation.each { |value| arguments.push(value) }
+	return mir_checked_call(state, locals, target, arguments, query.type_name, origin)
 end
 
 # Queries of different models share one generated type name, so name the
@@ -461,8 +491,12 @@ def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut 
 		advance(position)
 		return orm_query_terminal(state, locals, query, method, origin, unavailable)
 	end
-	if member == "preload"
-		return check_orm_preload(state, position, locals, query, origin)
+	if member == "preload" || orm_relates(member)
+		return check_orm_association(state, position, locals, query, member, origin)
+	end
+	base := query
+	if member == "not"
+		query = orm_query_terminal(state, locals, base, "$conditions", origin, "not requires a readable model")
 	end
 	if member == "find_by" && token_is(state, position[0], ")")
 		return type_diagnostic(state, line, "find_by expects at least one named column")
@@ -527,6 +561,13 @@ def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut 
 		end
 	end
 	expect(state, position, ")")
+	if member == "not" && !has_diagnostic(state)
+		if seen.size() != 1
+			return type_diagnostic(state, line, "not expects one named column")
+		end
+		target := object_method_function(state, query_type, "$not", false, [], origin)
+		return mir_checked_call(state, locals, target, [checked_mir_value(base), checked_mir_value(query)], query_type, origin)
+	end
 	if member == "find_by"
 		return orm_query_terminal(state, locals, query, "first", origin, "find_by requires a readable model")
 	elsif member == "exists?"
