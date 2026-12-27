@@ -3153,7 +3153,8 @@
         "random-reject-type",
         "math-exponential-logarithm",
         "math-logarithm-special-values",
-        "math-reject-logarithm-type"
+        "math-reject-logarithm-type",
+        "io-puts-own-function"
       ],
       "pending": [
         "Bare/named aliases, graph conflicts, missing/unused imports and file/project/REPL identity"
@@ -3442,7 +3443,11 @@
         "web-binding-newtype-nested",
         "web-binding-newtype-enum",
         "web-binding-reject-closed-newtype",
-        "web-binding-reject-record-newtype"
+        "web-binding-reject-record-newtype",
+        "web-binding-time-array",
+        "web-binding-newtype-time-array",
+        "web-binding-newtype-time-array-optional",
+        "web-binding-newtype-time-array-container"
       ],
       "pending": [
         "Integer-backed raw enums and multiple non-nullable Array fields await a cross-mode reference decision (#1175)",
@@ -140385,6 +140390,261 @@
         "repl": {
           "code": 0,
           "stdout": "7\nkept\nparams:invalid:path:id:bad:Integer\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "io-puts-own-function",
+      "title": "IO.puts stays the builtin beside a function named puts",
+      "declarations": "import trb/std/io as Output\ndef puts(value: Integer): Integer\nreturn value + 1\nend\n",
+      "body": "Output.puts(3)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-time-array",
+      "title": "Array of portable dates",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nrecord Sample\nid: Array<Date>\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.each { |day| puts(day.to_s()) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-time-array",
+      "title": "Array of newtypes over a date",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype Day = Date\nrecord Sample\nid: Array<Day>\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.each { |day| puts(day.value().to_s()) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-time-array-optional",
+      "title": "Nullable Array of date newtypes",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype Day = Date\ndef show(days: Array<Day>?)\nif days != nil\ndays.each { |day| puts(day.value().to_s()) }\nend\nend\nrecord Sample\nid: Array<Day>?\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nshow(value.id)\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-time-array-container",
+      "title": "Newtype over an Array of date newtypes",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype Day = Date\nnewtype Days = Array<Day>\nrecord Sample\nid: Days\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.value().each { |day| puts(day.value().to_s()) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
           "stderr": ""
         }
       }
