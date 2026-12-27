@@ -2,6 +2,25 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.6 - 2026-12-27
+
+- Schema-locked SQLite models support `belongs_to` and `has_one`, preloads,
+  array filters, `or`, `distinct`, `update_all`, `delete_all` and
+  `enum_column`. Native, Go, Ruby and Bun output share the behavior. Generated
+  Go can also run schema-locked MySQL models.
+- ORM operations and Jobs parameters accept newtype values. Go, Ruby and
+  TypeScript output support newtypes.
+- SQLite models read String, Integer and enum values that another program
+  stored as a BLOB. Keys stored as a BLOB still return `InvalidData`.
+- The portable `sin`, `cos` and `pow` functions work in Native and generated
+  sources.
+- Native speeds up literal String searches, linked objects, small allocations,
+  integer multiplication in loops and removing the first Array element. The
+  Web server parses requests with fewer allocations and reuses an idle SQLite
+  connection for single-row reads.
+- Native compiles programs with fewer repeated scans and omits functions that
+  an executable never references.
+
 ## 0.5.0-alpha.5 - 2026-12-13
 
 - Native applications and generated Go now support scoped SQLite associations

@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "10325f8f58d27e91fff9be13f90903890e48dac7e190170616eca2f896f38277",
+  "catalogSHA256": "f3fde067602b791565acfb158a15bcc933fb33cc58a1f14168c48a0aa4481d8d",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
