@@ -1,0 +1,77 @@
+import { emit_qbe } from compiler
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def array_conditions_run(output: String, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, output)
+		when Result::Ok(actual)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+def array_conditions_checked(body: String): Integer
+	state := array_loop_mir_check("def touch(mut values: Array<Integer>)\nvalues.pop()\nreturn\nend\ndef read(mut values: Array<Integer>, other: Array<Integer>, position: Integer): Integer\nindex := other.size()\n" + body + "\nreturn 0\nend\ndef main()\nputs(read([1, 2], [3], 1))\nend\n")
+	output := control_test_output(emit_qbe(state))
+	mut found := -1
+	state.scalar_mir.signatures.each.with_index do |signature, index|
+		if signature.name == "read"
+			found = index
+		end
+	end
+	return output.split("$trbnf" + found.to_s() + "(l %p0")[1].split("\n}\n")[0].split("call $trbn_array_bounds_fail()").size() - 1
+end
+
+describe("MIR Array index conditions") do
+	test("omits checks which a taken length comparison already proves") do
+		["if index < values.size()\nreturn values[index]\nend", "if values.size() > index\nreturn values[index]\nend", "if index >= values.size()\nreturn 9\nend\nreturn values[index]", "if values.size() <= index\nreturn 9\nend\nreturn values[index]", "if index < values.size() && position < 5\nreturn values[index]\nend", "if index < values.size()\nvalues[index] = 4\nend"].each do |body|
+			expect(array_conditions_checked(body)).to_equal(0)
+		end
+	end
+
+	test("retains checks for other arrays indexes edges and changed lengths") do
+		["if index < other.size()\nreturn values[index]\nend", "if index <= values.size()\nreturn values[index]\nend", "if index < values.size()\nreturn values[index + 1]\nend", "if index < values.size()\nputs(index)\nend\nreturn values[index]", "if index < values.size()\ntouch(values)\nreturn values[index]\nend", "if index < values.size()\nvalues.pop()\nreturn values[index]\nend", "puts(index)\nif position < values.size()\nreturn values[position]\nend", "size := values.size()\ntouch(values)\nif index < size\nreturn values[index]\nend", "if index >= values.size()\nreturn values[index]\nend"].each do |body|
+			expect(array_conditions_checked(body)).to_equal(1)
+		end
+	end
+
+	test("still reads negative indexes and fails past the end") do
+		source := "def read(values: Array<Integer>, index: Integer): Integer\nif index < values.size()\nreturn values[index]\nend\nreturn 0\nend\ndef main()\nvalues := [5, 6, 7]\nputs(read(values, 2))\nputs(read(values, -1))\nputs(read(values, 3))\nputs(read(values, -4))\nend\n"
+		state := array_loop_mir_check(source)
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
+			when Result::Ok(_actual)
+				expect(false).to_be_true()
+			when Result::Err(error)
+				expect(error.include?("7\n7\n0\n") && error.include?("index is out of bounds")).to_be_true()
+			end
+		end
+		array_conditions_run(control_test_output(emit_qbe(array_loop_mir_check(source.split("puts(read(values, -4))\n").join("")))), "7\n7\n0\n")
+	end
+
+	test("does not confuse two indexes or arrays joined from different sources") do
+		index_source := "def read(values: Array<Integer>, flag: Boolean): Integer\nmut first := 8\nmut second := 0\nif flag\nfirst = 0\nsecond = 8\nend\nif first < values.size()\nreturn values[second]\nend\nreturn 0\nend\ndef main()\nputs(read([42], false))\nputs(read([42], true))\nend\n"
+		array_source := "def read(short: Array<Integer>, long: Array<Integer>, flag: Boolean): Integer\nfirst := if flag\nlong\nelse\nshort\nend\nsecond := if flag\nshort\nelse\nlong\nend\nindex := long.size() - 1\nif index >= 0 && index < first.size()\nreturn second[index]\nend\nreturn 0\nend\ndef main()\nputs(read([42], [1, 2, 3], false))\nputs(read([42], [1, 2, 3], true))\nend\n"
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			[index_source, array_source].each do |source|
+				case logical_run_qbe(qbe, control_test_output(emit_qbe(array_loop_mir_check(source))))
+				when Result::Ok(_actual)
+					expect(false).to_be_true()
+				when Result::Err(error)
+					expect(error.include?("0\n") && error.include?("index is out of bounds")).to_be_true()
+				end
+			end
+		end
+	end
+end

@@ -8,6 +8,7 @@ import { MirCallablePlan, MirInstruction, MirNumericPlan } from mir/model/module
 import { mir_callable_id } from mir/lowering/callables
 import { mir_call_symbol } from mir/model/intrinsics
 import { mir_storage_name, mir_storage_type_name } from mir/model/types
+import { emit_fixed_allocation } from backend/qbe/emit/allocation
 import { QbeEmitContext, QbeValue, emit_address, emit_temporary, emit_typed_load, emit_typed_store, emitted_value, qbe_type } from backend/qbe/context
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
@@ -67,11 +68,17 @@ def emit_closure_adapters(state: CompilerState, mut output: QbeOutput)
 					arguments += qbe_type(mir_storage_name(state.scalar_mir, signature.parameter_types[index])) + " " + operand
 					index += 1
 				end
+				# Runtime scopes also call adapters and can allocate before they
+				# hand the result on, so a managed result stays rooted here.
 				call := "call $" + mir_call_symbol(signature) + "(" + arguments + ")"
 				if mir_storage_name(state.scalar_mir, signature.result_type) == "Void"
 					qbe_output_line(output, "\t" + call + "\n\tret\n}\n")
 				else
-					qbe_output_line(output, "\t%result =" + qbe_type(mir_storage_name(state.scalar_mir, signature.result_type)) + " " + call + "\n\tret %result\n}\n")
+					qbe_output_line(output, "\t%result =" + qbe_type(mir_storage_name(state.scalar_mir, signature.result_type)) + " " + call)
+					if native_managed_type(mir_storage_name(state.scalar_mir, signature.result_type))
+						qbe_output_line(output, "\tcall $trbn_gc_temp_push(l %result)")
+					end
+					qbe_output_line(output, "\tret %result\n}\n")
 				end
 			end
 		end
@@ -87,7 +94,7 @@ def emit_mir_callable(state: CompilerState, types: Array<Integer>, instruction: 
 		end
 		name := closure_adapter_name(instruction.payload, instruction.second)
 		result := emit_temporary(context)
-		qbe_output_line(output, "\t" + result + " =l call $trbn_gc_alloc(l $" + name + "_descriptor, l " + integer_string((instruction.second + 1) * 8) + ", l 0)")
+		emit_fixed_allocation(result, "$" + name + "_descriptor", (instruction.second + 1) * 8, output)
 		address := emit_address(context, output, result, 8)
 		qbe_output_line(output, "\tstorel $" + name + ", " + address)
 		mut index := 0

@@ -8,7 +8,6 @@ import { mir_op_direct_call, mir_op_file_scope, mir_op_integer_to_float, mir_op_
 import { mir_type_boolean, mir_type_integer, mir_type_none, mir_type_string } from mir/model/type_ids
 import { mir_function_control, mir_function_fixture, mir_function_scalar, mir_terminator_branch, mir_terminator_jump, mir_terminator_return, mir_terminator_trap } from mir/model/control
 import { mir_hash_concat_plans, mir_hash_concats_equal } from mir/analysis/hash_concats
-import { mir_call_return_equal, mir_call_return_plans } from mir/analysis/call_returns
 import { mir_hash_membership_equal, mir_hash_membership_plans } from mir/analysis/hash_membership
 import { mir_callable_plans, mir_callable_plans_equal } from mir/analysis/callables
 import { mir_function_loop_calls, mir_loop_calls_error } from mir/analysis/loop_calls
@@ -349,12 +348,6 @@ def mir_function_error(native_module: MirModule, function: MirFunction, values: 
 end
 
 def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
-	if native_module.call_return_guards.size() != 1
-		return "MIR call return guard container differs"
-	end
-	if !optimized && native_module.call_return_guards[0].size() != 0
-		return "MIR input cannot supply call return guards"
-	end
 	if native_module.hash_entry_copies.size() != 1
 		return "MIR Hash entry copy plan container differs"
 	end
@@ -436,9 +429,6 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	mut entry_found := false
 	mut index := 0
 	if native_module.functions.size() == 0
-		if native_module.call_return_guards[0].size() != 0
-			return "MIR call return guard differs"
-		end
 		if native_module.hash_entry_copies[0].size() != 0
 			return "MIR Hash entry copy plan differs"
 		end
@@ -658,9 +648,6 @@ def verify_mir_structure(native_module: MirModule, optimized: Boolean): String
 	end
 	if optimized && !mir_numeric_plans_equal(native_module.numeric_plans[0], mir_numeric_plans(native_module))
 		return "MIR numeric plan differs"
-	end
-	if optimized && !mir_call_return_equal(native_module.call_return_guards[0], mir_call_return_plans(native_module, function_values))
-		return "MIR call return guard differs"
 	end
 	if optimized && !mir_live_equal(native_module.hash_entry_copies[0], mir_hash_entry_copies(native_module))
 		return "MIR Hash entry copy plan differs"

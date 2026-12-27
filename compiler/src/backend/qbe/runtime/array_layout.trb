@@ -9,7 +9,7 @@ def array_payload_bytes(): Integer
 	return 32
 end
 
-# Allocation includes the GC link and descriptor before the Array payload.
+# Accounting charges sixteen bytes for an object besides the Array payload.
 def array_allocation_bytes(): Integer
 	return 48
 end

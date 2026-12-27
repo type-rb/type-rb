@@ -9,6 +9,7 @@ import { mir_refine_call_effects } from mir/analysis/call_effects
 import { mir_callable_plan_at, mir_callable_plans } from mir/analysis/callables
 import { mir_function_loop_calls } from mir/analysis/loop_calls
 import { mir_function_body_size, mir_inline_call } from mir/passes/inline_calls
+import { mir_rewrite_has_room } from mir/passes/rewrite
 
 # Keep mutation and failure in their original order. Only element stores are
 # admitted for Void helpers. Scalar helpers may instead invoke a proven
@@ -138,7 +139,7 @@ def mir_inline_leaf_loops(mut native_module: MirModule)
 								callee_index := mir_function_index(native_module, native_module.calls[instruction.payload].callee)
 								if callee_index >= 0 && eligible[callee_index] != 0
 									callee := native_module.functions[callee_index]
-									if function.block_count + callee.block_count + 1 <= 48 && size + mir_function_body_size(native_module, callee) - 1 <= 256
+									if function.block_count + callee.block_count + 1 <= 48 && size + mir_function_body_size(native_module, callee) - 1 <= 256 && mir_rewrite_has_room(native_module, function)
 										mir_inline_call(native_module, function_index, index, position, callee)
 										eligible[callee_index] = 0
 										changed = true

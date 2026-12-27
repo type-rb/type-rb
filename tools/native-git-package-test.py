@@ -367,7 +367,7 @@ def verify_collection_lifetimes(binary, root, env):
             ordinary = False
         if ordinary and any(marker in line for marker in (
                 "call $trbn_array_new", "call $trbn_array_push_", "call $trbn_array_grow_paced(",
-                "call $trbn_gc_alloc(", "call $trbn_string_concat", "call $trbnf",
+                "call $trbn_gc_alloc(", "call $trbn_gc_cell(", "call $trbn_string_concat", "call $trbnf",
                 "call $trbn_collect_package_files(")):
             lines.append("\tcall $trbn_gc_collect(w 0)")
             hooks += 1

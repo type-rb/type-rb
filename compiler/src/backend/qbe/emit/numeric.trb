@@ -1,6 +1,6 @@
 import { mir_scalar_boolean_and, mir_scalar_boolean_or, mir_scalar_contract_multiply } from mir/model/scalar_operators
 import { qbe_runtime_integer_power_slot } from backend/qbe/runtime_slots
-import { mir_numeric_checked_mode, mir_numeric_default_mode, mir_numeric_guarded_add_mode, mir_numeric_guarded_multiply_mode, mir_numeric_left_nonnegative_add_mode, mir_numeric_proven_arithmetic_mode, mir_numeric_right_nonnegative_add_mode } from mir/model/numeric_modes
+import { mir_numeric_checked_mode, mir_numeric_default_mode, mir_numeric_guarded_add_mode, mir_numeric_guarded_multiply_mode, mir_numeric_left_nonnegative_add_mode, mir_numeric_proven_arithmetic_mode, mir_numeric_right_nonnegative_add_mode, mir_numeric_right_nonnegative_subtract_mode } from mir/model/numeric_modes
 import { binary_add, binary_divide, binary_greater, binary_greater_equal, binary_less, binary_less_equal, binary_multiply, binary_not_equal, binary_power, binary_remainder, binary_subtract } from frontend/types/operators
 import { integer_string } from support/literals
 import { QbeEmitContext, QbeValue, emit_label, emit_temporary } from backend/qbe/context
@@ -24,9 +24,14 @@ def emit_checked_integer_operation(
 	complete := emit_label(context)
 	qbe_output_line(output, "\t" + result + " =l " + operation + " " + left + ", " + right)
 	if right_nonnegative
-		too_high := emit_temporary(context)
-		qbe_output_line(output, "\t" + too_high + " =w csgtl " + result + ", 9007199254740991")
-		qbe_output_branch(output, too_high, failure, complete)
+		# The other bound cannot be crossed from a portable left operand.
+		outside := emit_temporary(context)
+		mut comparison := " =w csgtl " + result + ", 9007199254740991"
+		if operation == "sub"
+			comparison = " =w csltl " + result + ", -9007199254740991"
+		end
+		qbe_output_line(output, "\t" + outside + comparison)
+		qbe_output_branch(output, outside, failure, complete)
 	else
 		# A single unsigned comparison checks both ends of the portable range.
 		shifted := emit_temporary(context)
@@ -280,7 +285,7 @@ def lower_binary_operand(
 		if mode == mir_numeric_proven_arithmetic_mode()
 			qbe_output_line(output, "\t" + result + " =l sub " + left_operand + ", " + right_operand)
 		else
-			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "sub", false)
+			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "sub", mode == mir_numeric_right_nonnegative_subtract_mode())
 		end
 		return result
 	end

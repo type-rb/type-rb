@@ -5,6 +5,7 @@ import { mir_op_nil_test, mir_op_nullable_inject, mir_op_nullable_none } from mi
 import { integer_string } from support/literals
 import { MirInstruction } from mir/model/module
 import { mir_managed_type, mir_nullable_direct, mir_operand_type, mir_storage_type_name } from mir/model/types
+import { emit_fixed_allocation } from backend/qbe/emit/allocation
 import { QbeEmitContext, QbeValue, emit_address, emit_label, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
@@ -40,7 +41,7 @@ def emit_mir_nullable_instruction(state: CompilerState, types: Array<Integer>, i
 		return emitted_value(operands[instruction.first], type_name)
 	end
 	if instruction.kind == mir_op_nullable_inject()
-		qbe_output_line(output, "\t" + result + " =l call $trbn_gc_alloc(l $trbn_desc_nullable" + integer_string(result_id) + ", l 8, l 0)")
+		emit_fixed_allocation(result, "$trbn_desc_nullable" + integer_string(result_id), 8, output)
 		address := emit_address(context, output, result, 8)
 		emit_typed_store(output, first_type, operands[instruction.first], address)
 	elsif instruction.kind == mir_op_nil_test()

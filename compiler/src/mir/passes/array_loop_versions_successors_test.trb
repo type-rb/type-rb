@@ -28,6 +28,18 @@ def successor_bounded_accesses(state: CompilerState): Integer
 	return count
 end
 
+def successor_planned_accesses(state: CompilerState): Integer
+	mut count := 0
+	state.scalar_mir.array_loops.each do |plans|
+		plans.each do |plan|
+			plan.headers.each do |header|
+				count += header.accesses.size()
+			end
+		end
+	end
+	return count
+end
+
 def successor_run(state: CompilerState, expected: String, failure: Boolean)
 	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 	if qbe != nil
@@ -68,7 +80,10 @@ describe("MIR Array successor guards") do
 
 	test("does not infer a successor bound from a nonstrict source guard") do
 		state := array_loop_mir_check("def sum(values: Array<Integer>, limit: Integer): Integer\nmut total := 0\nif limit <= values.size()\nmut index := 0\nwhile index < limit\ntotal += values[index + 1]\nindex += 1\nend\nend\nreturn total\nend\ndef main()\nputs(sum([0, 1, 2], 3))\nend\n")
-		expect(successor_bounded_accesses(state)).to_equal(0)
+		# Only the copy guarded by limit <= length - 1 may drop its check. The loop
+		# which the source guard alone protects keeps it.
+		expect(successor_planned_accesses(state)).to_equal(2)
+		expect(successor_bounded_accesses(state)).to_equal(1)
 		successor_run(state, "panic: index is out of bounds\n", true)
 	end
 

@@ -2,12 +2,11 @@ import { check, emit_qbe } from compiler
 import { compiler_test_instruction_with_cell } from testing/compiler
 import { control_test_output } from testing/mir/control
 import { logical_checked_source } from testing/pipeline
-import { logical_run_qbe } from testing/qbe_runner
+import { logical_run_qbe, qbe_force_collections, qbe_forced_collections } from testing/qbe_runner
 import { MirRootPlan, MirType } from mir/model/module
 import { mir_instruction_effects } from mir/analysis/call_effects
 import { mir_element_type, mir_managed_type, mir_semantic_type_id, mir_semantic_type_name } from mir/model/types
 import { verify_mir } from mir/verify/module
-import { string_starts_with } from support/path
 import { load_integer, load_string, store_string } from support/storage
 import { describe, expect, test } from trb/std/test
 import { array_mir_test_read, array_mir_test_state } from testing/mir/arrays
@@ -302,22 +301,8 @@ describe("Managed Array MIR") do
 				end
 				expect(verify_mir(state.scalar_mir, true)).to_equal("")
 				output := control_test_output(emit_qbe(state))
-				mut forced := ""
-				mut ordinary := false
-				mut hooks := 0
-				output.split("\n").each do |line|
-					if string_starts_with(line, "function ")
-						ordinary = line.include?("$trbnf")
-					end
-					if line == "}"
-						ordinary = false
-					end
-					if ordinary && (line.include?("call $trbn_array_new(") || line.include?("call $trbn_array_push_") || line.include?("call $trbn_string_concat(") || line.include?("call $trbn_integer_to_string(") || line.include?("call $trbnf"))
-						forced += "\tcall $trbn_gc_collect(w 0)\n"
-						hooks += 1
-					end
-					forced += line + "\n"
-				end
+				forced := qbe_force_collections(output)
+				hooks := qbe_forced_collections(output, forced)
 				expect(hooks > 20).to_be_true()
 				case logical_run_qbe(qbe, forced)
 				when Result::Ok(actual)

@@ -78,7 +78,7 @@ describe("MIR constant safety") do
 	test("rejects malformed catalogs initialization orders and reads") do
 		mut mutation := 0
 		while mutation < 16
-			mut state := logical_checked_source("TEXT := \"a\" + \"b\"\nCOUNT := 3\ndef main()\nputs(TEXT)\nputs(COUNT)\nend\n")
+			mut state := logical_checked_source("TEXT := \"a\" + \"b\"\nCOUNT := [3].size()\ndef main()\nputs(TEXT)\nputs(COUNT)\nend\n")
 			expect(check(state)).to_be_true()
 			old := state.scalar_mir.globals[0]
 			mut identity := old.id
@@ -125,8 +125,9 @@ describe("MIR constant safety") do
 					cell = 4
 					value = 999999
 				elsif mutation == 15
+					# Text folds to its literal, so the remaining read is the Integer.
 					cell = 4
-					value = 1
+					value = 0
 				end
 				state.scalar_mir.instructions[index] = compiler_test_instruction_with_cell(instruction, cell, value)
 			end
@@ -137,7 +138,7 @@ describe("MIR constant safety") do
 	end
 
 	test("rejects runtime reads from an inactive initializer") do
-		mut state := logical_checked_source("FIRST := 1\ndef read(): Integer\nreturn FIRST\nend\nSECOND := read()\ndef main()\nputs(SECOND)\nend\n")
+		mut state := logical_checked_source("FIRST := [1].size()\ndef read(): Integer\nreturn FIRST\nend\nSECOND := read()\ndef main()\nputs(SECOND)\nend\n")
 		expect(check(state)).to_be_true()
 		old := state.scalar_mir.globals[0]
 		state.scalar_mir.globals[0] = MirGlobal.new(cyclic: old.cyclic, mutable: old.mutable, runtime: false, id: old.id, name: old.name, source_id: old.source_id, line: old.line, type_id: old.type_id, initializer: old.initializer, managed: old.managed)
@@ -145,7 +146,7 @@ describe("MIR constant safety") do
 	end
 
 	test("rejects uninitialized transitive reads after MIR order changes") do
-		mut state := logical_checked_source("FIRST := 1\ndef read(): Integer\nreturn FIRST\nend\nSECOND := read()\ndef main()\nputs(SECOND)\nend\n")
+		mut state := logical_checked_source("FIRST := [1].size()\ndef read(): Integer\nreturn FIRST\nend\nSECOND := read()\ndef main()\nputs(SECOND)\nend\n")
 		expect(check(state)).to_be_true()
 		state.scalar_mir.global_initialization[0] = 1
 		state.scalar_mir.global_initialization[1] = 0

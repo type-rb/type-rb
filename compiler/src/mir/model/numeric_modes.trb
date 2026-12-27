@@ -65,3 +65,8 @@ end
 def mir_numeric_nonnegative_power_division_mode(): Integer
 	return 12
 end
+
+# A nonnegative right operand can only move a difference toward the lower bound.
+def mir_numeric_right_nonnegative_subtract_mode(): Integer
+	return 13
+end

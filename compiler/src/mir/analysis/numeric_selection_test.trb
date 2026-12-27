@@ -29,8 +29,8 @@ describe("Native TypeRB frontend") do
 		expect(state.scalar_mir.instructions[instruction_index].kind).to_equal(7)
 		expect(state.scalar_mir.instructions[instruction_index].payload).to_equal(12)
 		qbe := output_source(emit_qbe(state))
-		expect(occurrence_count(qbe, " =w cultl ")).to_equal(1)
-		expect(qbe.include?(", 67108864")).to_be_true()
+		# The storage runtime has its own unsigned comparisons.
+		expect(occurrence_count(qbe, ", 67108864\n")).to_equal(1)
 		expect(occurrence_count(qbe, "call $trbn_integer_mul")).to_equal(2)
 
 		state.scalar_mir.instructions[instruction_index] = compiler_test_instruction_with_cell(state.scalar_mir.instructions[instruction_index], 4, 15)

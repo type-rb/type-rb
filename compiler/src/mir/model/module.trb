@@ -224,13 +224,6 @@ record MirSignature
 	result_type: String
 end
 
-# A recursive scalar function has an effect-free identity return on this guard.
-record MirCallReturnGuard
-	function_id: Integer
-	comparison: Integer
-	bound: Integer
-end
-
 record MirCall
 	callee: Integer
 	argument_start: Integer
@@ -419,7 +412,6 @@ record MirModule
 	unions: Array<MirUnion>
 	globals: Array<MirGlobal>
 	global_initialization: Array<Integer>
-	call_return_guards: Array<Array<MirCallReturnGuard>>
 	callables: Array<MirCallable>
 	callable_plans: Array<Array<MirCallablePlan>>
 	enums: Array<EnumDefinition>
@@ -462,7 +454,7 @@ record MirModule
 end
 
 def mir_module_new(): MirModule
-	return MirModule.new(enum_scalars: [], source_names: [], program: [], object_methods: [], object_witnesses: [], objects: [], newtypes: [], unions: [], globals: [], global_initialization: [], callables: [], callable_plans: [[]], enums: [], enum_variants: [], enum_fields: [], numeric_plans: [[]], hash_lookup_reuse: [[]], hash_membership_reuse: [[]], hash_concat_probes: [[]], hash_entry_copies: [[]], call_return_guards: [[]], types: [], records: [], fields: [], root_plans: [], enum_stack_functions: [], array_loops: [], loop_calls: [], array_check_reuse: [], array_read_guards: [], array_joins: [], string_splits: [],
+	return MirModule.new(enum_scalars: [], source_names: [], program: [], object_methods: [], object_witnesses: [], objects: [], newtypes: [], unions: [], globals: [], global_initialization: [], callables: [], callable_plans: [[]], enums: [], enum_variants: [], enum_fields: [], numeric_plans: [[]], hash_lookup_reuse: [[]], hash_membership_reuse: [[]], hash_concat_probes: [[]], hash_entry_copies: [[]], types: [], records: [], fields: [], root_plans: [], enum_stack_functions: [], array_loops: [], loop_calls: [], array_check_reuse: [], array_read_guards: [], array_joins: [], string_splits: [],
 		signatures: [], calls: [], file_scopes: [],
 		source_count: [1],
 		entry_function: [0],

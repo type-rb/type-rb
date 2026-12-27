@@ -156,7 +156,7 @@ def instrument(source):
             owner = ordinary = wall = False
         if (owner and any(call in line for call in ('call $trbn_string_alloc(', 'call $trbn_string_from_bytes('))) or (
                 ordinary and any(call in line for call in ('call $trbn_array_new(', 'call $trbn_array_push_',
-                                                          'call $trbn_gc_alloc(', 'call $trbn_string_concat('))):
+                                                          'call $trbn_gc_alloc(', 'call $trbn_gc_cell(', 'call $trbn_string_concat('))):
             lines.append(' call $trbn_gc_collect(w 0)')
             collections += 1
         if wall:

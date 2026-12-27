@@ -1,3 +1,4 @@
+import { qbe_force_collections } from testing/qbe_runner
 import { checked_mir_value } from frontend/checking/body/values
 import { checked_function_locals, finalize_checked_module } from frontend/checking/program/functions
 import { check, check_function } from compiler
@@ -74,21 +75,7 @@ def callable_capture_state(): CompilerState
 end
 
 def callable_forced_collection(text: String): String
-	mut forced := ""
-	mut ordinary := false
-	text.split("\n").each do |line|
-		if line.start_with?("function ")
-			ordinary = line.include?("$trbnf")
-		end
-		if line == "}"
-			ordinary = false
-		end
-		if ordinary && (line.include?("call %") || line.include?("call $trbnf") || line.include?("call $trbn_gc_alloc(") || line.include?("call $trbn_array_") || line.include?("call $trbn_hash_"))
-			forced += "\tcall $trbn_gc_collect(w 0)\n"
-		end
-		forced += line + "\n"
-	end
-	return forced
+	return qbe_force_collections(text)
 end
 
 def lambda_analysis_state(source: String): CompilerState

@@ -1,0 +1,137 @@
+import { emit_qbe } from compiler
+import { mir_op_direct_call } from mir/model/instructions
+import { optimize_verified_mir } from mir/passes/optimize
+import { verify_mir } from mir/verify/module
+import { CompilerState } from state/state
+import { array_loop_mir_check } from testing/mir/array_loops
+import { array_mir_test_read } from testing/mir/arrays
+import { control_test_output } from testing/mir/control
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def recursive_exit_source(comparison: String, returned: String): String
+	return "def descend(value: Integer): Integer\nif value " + comparison + "\nreturn " + returned + "\nend\nreturn descend(value - 1) + 1\nend\ndef main()\nputs(descend(5))\nend\n"
+end
+
+# Each expanded call adds a prefix test, a return and the remaining call.
+def recursive_exit_blocks(state: CompilerState, name: String): Integer
+	mut count := -1
+	state.scalar_mir.functions.each do |function|
+		if state.scalar_mir.signatures[function.id].name == name
+			count = function.block_count
+		end
+	end
+	return count
+end
+
+def recursive_exit_run(state: CompilerState, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
+		when Result::Ok(actual)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+describe("MIR recursive exits") do
+	test("copies ordered tests and their immediate returns to recursive calls") do
+		plain := recursive_exit_blocks(array_loop_mir_check("def descend(value: Integer): Integer\nputs(value)\nif value < 2\nreturn value\nend\nreturn descend(value - 1) + 1\nend\ndef main()\nputs(descend(5))\nend\n"), "descend")
+		["< 2", "<= 2", "> 2", ">= 2", "== 2"].each do |comparison|
+			["value", "0"].each do |returned|
+				state := array_loop_mir_check(recursive_exit_source(comparison, returned))
+				expect(recursive_exit_blocks(state, "descend")).to_equal(plain + 4)
+			end
+		end
+	end
+
+	test("executes recursive and immediate returns without changing arithmetic") do
+		source := "def branch(value: Integer): Integer\nif value < 2\nreturn value\nend\nreturn branch(value - 1) + branch(value - 2)\nend\ndef main()\nputs(branch(-5))\nputs(branch(0))\nputs(branch(1))\nputs(branch(2))\nputs(branch(10))\nputs(branch(15))\nend\n"
+		recursive_exit_run(array_loop_mir_check(source), "-5\n0\n1\n1\n55\n610\n")
+		several := "def meet(x: Integer, y: Integer, z: Integer): Integer\nif y < x\nreturn meet(meet(x - 1, y, z), meet(y - 1, z, x), meet(z - 1, x, y))\nelse\nreturn z\nend\nend\ndef main()\nputs(meet(8, 4, 0))\nputs(meet(1, 2, 3))\nend\n"
+		recursive_exit_run(array_loop_mir_check(several), "1\n3\n")
+	end
+
+	test("reads fields and returns references through nil exits") do
+		source := "class Node\n@value: Integer\n@left: Node?\n@right: Node?\ndef initialize(value: Integer)\n@value = value\n@left = nil\n@right = nil\nend\ndef value(): Integer\nreturn @value\nend\ndef left(): Node?\nreturn @left\nend\ndef right(): Node?\nreturn @right\nend\ndef place_left(node: Node)\n@left = node\nreturn\nend\ndef place_right(node: Node)\n@right = node\nreturn\nend\nend\ndef insert(mut node: Node?, value: Integer): Node\nif node == nil\nreturn Node.new(value)\nend\nif value < node.value()\nnode.place_left(insert(node.left(), value))\nelse\nnode.place_right(insert(node.right(), value))\nend\nreturn node\nend\ndef total(node: Node?): Integer\nif node == nil\nreturn 0\nend\nreturn total(node.left()) + node.value() + total(node.right())\nend\ndef main()\nmut root: Node? := nil\n[5, 2, 8, 1, 9].each do |value|\nroot = insert(root, value)\nend\nputs(total(root))\nputs(total(nil))\nend\n"
+		recursive_exit_run(array_loop_mir_check(source), "25\n0\n")
+	end
+
+	test("retains fallback effects and Integer overflow failure") do
+		state := array_loop_mir_check("def step(value: Integer): Integer\nif value < 2\nreturn value\nend\nputs(value)\nreturn step(value - 1)\nend\ndef main()\nputs(step(3))\nend\n")
+		recursive_exit_run(state, "3\n2\n1\n")
+		overflow := array_loop_mir_check("def step(value: Integer): Integer\nif value < 2\nreturn value\nend\nreturn step(1) + 9007199254740991\nend\ndef main()\nputs(step(2))\nend\n")
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, control_test_output(emit_qbe(overflow)))
+			when Result::Ok(_actual)
+				expect(false).to_be_true()
+			when Result::Err(error)
+				expect(error.include?("Integer")).to_be_true()
+			end
+		end
+	end
+
+	test("keeps calls with failing effectful or nonrecursive prefixes") do
+		checked := array_loop_mir_check(recursive_exit_source("+ 1 < 2", "value"))
+		shifted := array_loop_mir_check(recursive_exit_source("< 2", "value + 1"))
+		prefixed := array_loop_mir_check("def descend(value: Integer): Integer\nputs(value)\nif value < 2\nreturn value\nend\nreturn descend(value - 1) + 1\nend\ndef main()\nputs(descend(3))\nend\n")
+		expect(recursive_exit_blocks(checked, "main")).to_equal(recursive_exit_blocks(prefixed, "main"))
+		expect(recursive_exit_blocks(shifted, "main")).to_equal(recursive_exit_blocks(prefixed, "main"))
+		plain := array_loop_mir_check("def descend(value: Integer): Integer\nif value < 2\nreturn value\nend\nreturn value - 1\nend\ndef main()\nputs(descend(3))\nend\n")
+		expect(recursive_exit_blocks(plain, "main")).to_equal(recursive_exit_blocks(prefixed, "main"))
+	end
+
+	test("selects the unchanged Recursion workload") do
+		root := Process.environment("TYPE_RB_NATIVE_ROOT")
+		if root != nil
+			state := array_loop_mir_check(array_mir_test_read(root + "/benchmarks/features/recursion/src/main.trb"))
+			mut calls := 0
+			mut tests := 0
+			function := state.scalar_mir.functions[0]
+			mut index := function.block_start
+			while index < function.block_start + function.block_count
+				block := state.scalar_mir.blocks[index]
+				mut position := block.instruction_start
+				while position < block.instruction_start + block.instruction_count
+					if state.scalar_mir.instructions[position].kind == mir_op_direct_call()
+						calls += 1
+						# The copied call stands alone behind its own test.
+						if block.instruction_count == 1
+							tests += 1
+						end
+					end
+					position += 1
+				end
+				index += 1
+			end
+			expect(calls > 0).to_be_true()
+			expect(tests).to_equal(calls)
+		end
+	end
+
+	test("expands erased and physically reordered blocks") do
+		mut state := array_loop_mir_check(recursive_exit_source("< 2", "value"))
+		intrinsic_mir_erase(state)
+		state.scalar_mir.functions.each do |function|
+			mut left := function.block_start
+			mut right := left + function.block_count - 1
+			while left < right
+				saved := state.scalar_mir.blocks[left]
+				state.scalar_mir.blocks[left] = state.scalar_mir.blocks[right]
+				state.scalar_mir.blocks[right] = saved
+				left += 1
+				right -= 1
+			end
+		end
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		recursive_exit_run(state, "5\n")
+	end
+end

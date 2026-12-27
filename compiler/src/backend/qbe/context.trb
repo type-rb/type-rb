@@ -9,6 +9,8 @@ record QbeEmitContext
 	float_parse_slot_used: Array<Boolean>
 	enum_stack_type: Array<Integer>
 	local_enum_slots: Array<Integer>
+	# Only code that can run during initialization tests a constant's state.
+	global_checks: Array<Boolean>
 	# Module-wide MIR value rows in function order. An inlined callee selects
 	# its own rows instead of scanning every value in the module.
 	value_groups: Array<Array<MirValue>>
@@ -20,7 +22,7 @@ record QbeValue
 end
 
 def emit_context_new(value_groups: Array<Array<MirValue>>): QbeEmitContext
-	return QbeEmitContext.new(temporary_count: [0], label_count: [0], integer_range_failure_used: [false], float_parse_slot_used: [false], enum_stack_type: [0], local_enum_slots: [], value_groups: value_groups)
+	return QbeEmitContext.new(temporary_count: [0], label_count: [0], integer_range_failure_used: [false], float_parse_slot_used: [false], enum_stack_type: [0], local_enum_slots: [], global_checks: [true], value_groups: value_groups)
 end
 
 def emitted_value(operand: String, type_name: String): QbeValue

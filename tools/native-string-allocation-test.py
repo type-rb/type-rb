@@ -19,8 +19,9 @@ with tempfile.TemporaryDirectory(prefix='native-string-emission-') as temporary:
                              check=True, capture_output=True, timeout=30)
     assert not emitted.stderr, emitted
     decoded = emitted.stdout.decode()
-names = ['trbn_storage_alloc', 'trbn_storage_free', 'trbn_storage_insert',
-         'trbn_storage_unlink', 'trbn_gc_alloc', 'trbn_string_alloc', 'trbn_string_from_bytes',
+names = ['trbn_heap_page', 'trbn_heap_refill', 'trbn_heap_large_new', 'trbn_heap_release',
+         'trbn_heap_sweep_page', 'trbn_heap_sweep_class', 'trbn_heap_sweep_large', 'trbn_heap_trim',
+         'trbn_gc_sweep', 'trbn_gc_update_peak', 'trbn_array_backing_release', 'trbn_gc_alloc', 'trbn_string_alloc', 'trbn_string_from_bytes',
          'trbn_string_concat', 'trbn_string_concat_three', 'trbn_string_concat_many', 'trbn_integer_to_string', 'trbn_string_from_codepoint',
          'trbn_utf8_width', 'trbn_utf8_count', 'trbn_bytes_utf8_span', 'trbn_bytes_to_string',
          'trbn_gc_temp_push', 'trbn_gc_temp_grow']
@@ -36,13 +37,13 @@ for name in names:
     bodies.append('export ' + body)
 error = re.findall(r'^data \$trbn_allocation_error = [^\n]+', decoded, re.M)
 assert len(error) == 1
-storage = re.findall(r'^data \$trbn_storage_available = [^\n]+', decoded, re.M)
-assert len(storage) == 1
+storage = re.findall(r'^data \$(?:trbn_heap_(?:free|ready|pages|spare|large)|trbn_array_backing_cache) = [^\n]+', decoded, re.M)
+assert len(storage) == 6
 integer_strings = re.findall(r'^data \$trbn_small_integer_strings = [^\n]+\n.*?^\}', decoded, re.M | re.S)
 assert len(integer_strings) == 1
 decimal_pairs = re.findall(r'^data \$trbn_decimal_pairs = [^\n]+', decoded, re.M)
 assert len(decimal_pairs) == 1
-il = ('export ' + error[0] + '\n' + storage[0] + '\n' + integer_strings[0] +
+il = ('export ' + error[0] + '\n' + '\n'.join(storage) + '\n' + integer_strings[0] +
       '\n' + decimal_pairs[0] + '\n' + '\n'.join(bodies))
 observer = r'''
 #include <assert.h>
@@ -51,8 +52,7 @@ observer = r'''
 #include <stdlib.h>
 #include <string.h>
 struct string { uintptr_t descriptor; int64_t length, points; unsigned char bytes[]; };
-extern void *trbn_storage_alloc(int64_t);
-extern void trbn_storage_free(void *, int64_t);
+extern void trbn_gc_sweep(void), trbn_heap_trim(void);
 extern void *trbn_gc_alloc(void *, int64_t, int64_t);
 extern struct string *trbn_string_from_bytes(const void *, int64_t);
 extern struct string *trbn_bytes_to_string(struct string *);
@@ -62,32 +62,23 @@ extern struct string *trbn_string_concat_many(struct string **, int64_t);
 extern int64_t trbn_utf8_count(const void *, int64_t);
 extern struct string *trbn_integer_to_string(int64_t);
 extern struct string *trbn_string_from_codepoint(int64_t);
-int64_t trbn_desc_string[3], other_descriptor[3];
-void *trbn_gc_heap;
-int64_t trbn_gc_heap_bytes, trbn_gc_allocated_bytes, trbn_gc_peak_heap_bytes, trbn_gc_temp_count, trbn_gc_temp_capacity;
+int64_t trbn_desc_string[2], other_descriptor[3] = {1, 0, 0};
+int64_t trbn_gc_heap_bytes, trbn_gc_heap_target = INT64_MAX, trbn_gc_reclaimed_bytes, trbn_gc_peak_heap_bytes, trbn_gc_temp_count, trbn_gc_temp_capacity;
 void **trbn_gc_temp_data;
 
-static int64_t projected, published;
+static int64_t collected, published;
 static int fail_allocation;
-static void *bases[32];
-static int64_t sizes[32], previous_bytes;
 void *poison_malloc(size_t size) {
     if (fail_allocation) return NULL;
     void *p = malloc(size); assert(p); memset(p, 0xa5, size); return p;
 }
-void trbn_gc_maybe_collect(int64_t size) { projected = size; }
+void trbn_gc_collect(int automatic) { assert(automatic == 1); ++collected; }
 void observe_publication(struct string *s) {
     /* Publication must see the valid initialized header, even before the
-       constructor fills the immutable bytes. It must also see accounting. */
-    assert((unsigned char *)s == (unsigned char *)trbn_gc_heap + 8);
+       constructor fills the immutable bytes. */
     assert(trbn_gc_temp_count > 0 && trbn_gc_temp_data[trbn_gc_temp_count - 1] == s);
-    assert(trbn_gc_peak_heap_bytes == trbn_gc_heap_bytes);
     if (s->descriptor == (uintptr_t)trbn_desc_string)
         assert(s->length == 0 && s->points == 0);
-    assert(published < 32);
-    bases[published] = trbn_gc_heap;
-    sizes[published] = trbn_gc_heap_bytes - previous_bytes;
-    previous_bytes = trbn_gc_heap_bytes;
     ++published;
 }
 void trbn_fatal(const void *message, int64_t size) {
@@ -96,11 +87,20 @@ void trbn_fatal(const void *message, int64_t size) {
     fputs(expected, stderr); exit(70);
 }
 static void clear(void) {
-    for (int64_t i = published; i > 0; --i)
-        trbn_storage_free(bases[i - 1], sizes[i - 1]);
-    trbn_gc_heap = NULL; previous_bytes = 0;
-    trbn_gc_heap_bytes = trbn_gc_allocated_bytes = trbn_gc_peak_heap_bytes = published = 0;
-    trbn_gc_temp_count = 0;
+    /* Nothing is marked. Return the empty pages too, so that the next object
+       starts in poisoned storage. */
+    trbn_gc_sweep(); assert(trbn_gc_heap_bytes == 0); trbn_heap_trim();
+    published = collected = trbn_gc_temp_count = 0;
+}
+/* Release the second of two cells, full of poison, and keep its page alive. */
+static void *dirty_cell(int64_t size) {
+    other_descriptor[2] = size;
+    int64_t *keeper = trbn_gc_alloc(other_descriptor, size, 0);
+    unsigned char *old = trbn_gc_alloc(other_descriptor, size, 0);
+    memset(old + 8, 0xa5, size); keeper[0] |= 1;
+    trbn_gc_sweep(); assert(trbn_gc_heap_bytes == size + 16);
+    trbn_gc_temp_count = published = 0;
+    return old;
 }
 static void expect_bytes(struct string *s, const void *bytes, size_t size, int64_t points) {
     assert(s->length == (int64_t)size && s->points == points);
@@ -117,13 +117,17 @@ int main(int argc, char **argv) {
         return 1;
     }
     for (int64_t size = 0; size <= 4096; ++size) {
+        other_descriptor[2] = size;
+        trbn_gc_heap_target = size + 16 + 31;
         unsigned char *object = trbn_gc_alloc(other_descriptor, size, 31);
+        assert(collected == 0);
         assert(*(uintptr_t *)object == (uintptr_t)other_descriptor);
         for (int64_t i = 0; i < size; ++i) assert(object[8 + i] == 0);
-        assert(projected == size + 16 + 31);
-        assert(trbn_gc_heap_bytes == size + 16);
-        assert(trbn_gc_allocated_bytes == size + 16 && published == 1);
+        assert(trbn_gc_heap_bytes == size + 16 && published == 1);
         clear();
+        trbn_gc_heap_target = size + 16 + 30;
+        trbn_gc_alloc(other_descriptor, size, 31); assert(collected == 1);
+        trbn_gc_heap_target = INT64_MAX; clear();
     }
     /* A managed String keeps a zero header but its bytes remain owned by its
        constructor. This distinguishes the optimized path from blanket clearing. */
@@ -131,31 +135,25 @@ int main(int argc, char **argv) {
         unsigned char *object = trbn_gc_alloc(trbn_desc_string, size, 0);
         for (int64_t i = 0; i < 16; ++i) assert(object[8 + i] == 0);
         for (int64_t i = 16; i < size; ++i) assert(object[8 + i] == 0xa5);
-        assert(projected == size + 16 && trbn_gc_allocated_bytes == size + 16);
+        assert(trbn_gc_heap_bytes == size + 16);
+        ((int64_t *)object)[1] = size - 17; /* The sweep accounts its length. */
         clear();
     }
     /* Keep one cell alive so the next allocation actually reuses a freed cell. */
-    for (int64_t total = 16; total <= 256; ++total) {
-        void *keeper = trbn_storage_alloc(total);
-        void *old = trbn_storage_alloc(total);
-        memset(old, 0xa5, total);
-        trbn_storage_free(old, total);
-        unsigned char *object = trbn_gc_alloc(other_descriptor, total - 16, 0);
-        assert(object == (unsigned char *)old + 8);
-        for (int64_t i = 0; i < total - 16; ++i) assert(object[8 + i] == 0);
-        clear(); trbn_storage_free(keeper, total);
+    for (int64_t size = 0; size <= 240; ++size) {
+        void *old = dirty_cell(size);
+        unsigned char *object = trbn_gc_alloc(other_descriptor, size, 0);
+        assert(object == old);
+        for (int64_t i = 0; i < size; ++i) assert(object[8 + i] == 0);
+        clear();
     }
     for (int64_t length = 0; length <= 223; ++length) {
-        int64_t total = length + 33;
-        void *keeper = trbn_storage_alloc(total);
-        void *old = trbn_storage_alloc(total);
-        memset(old, 0xa5, total);
-        trbn_storage_free(old, total);
+        void *old = dirty_cell(length + 17);
         unsigned char input[224]; memset(input, 'x', sizeof input);
         struct string *s = trbn_string_from_bytes(input, length);
-        assert((void *)s == (unsigned char *)old + 8);
+        assert((void *)s == old);
         expect(s, input, length, length);
-        clear(); trbn_storage_free(keeper, total);
+        clear();
     }
     /* Exhaustive fragment triples compare the fused constructor with the
        existing binary contract and an independently decoded whole byte span.
@@ -183,16 +181,16 @@ int main(int argc, char **argv) {
         }
         struct string *binary = trbn_string_concat(
             trbn_string_concat(fragments[0], fragments[1]), fragments[2]);
-        int64_t before = trbn_gc_allocated_bytes;
+        int64_t before = trbn_gc_heap_bytes;
         struct string *fused = trbn_string_concat_many(fragments, 3);
         int64_t points = trbn_utf8_count(expected, length);
         expect(binary, expected, length, points);
         expect(fused, expected, length, points);
-        assert(trbn_gc_allocated_bytes - before == (nonempty > 1 ? length + 33 : 0));
-        before = trbn_gc_allocated_bytes;
+        assert(trbn_gc_heap_bytes - before == (nonempty > 1 ? length + 33 : 0));
+        before = trbn_gc_heap_bytes;
         struct string *direct = trbn_string_concat_three(fragments[0], fragments[1], fragments[2]);
         expect(direct, expected, length, points);
-        assert(trbn_gc_allocated_bytes - before == (nonempty > 1 ? length + 33 : 0));
+        assert(trbn_gc_heap_bytes - before == (nonempty > 1 ? length + 33 : 0));
         clear();
     }
     unsigned char bytes[256];
@@ -201,7 +199,7 @@ int main(int argc, char **argv) {
         /* Ascending byte values contain no valid multi-byte sequence. */
         struct string *s = trbn_string_from_bytes(bytes, size);
         expect(s, bytes, size, size);
-        assert(trbn_gc_allocated_bytes == size + 33);
+        assert(trbn_gc_heap_bytes == size + 33);
         clear();
     }
     /* Bytes decoding must allocate exactly its final length, including sizes
@@ -211,8 +209,7 @@ int main(int argc, char **argv) {
         struct string *input = trbn_string_from_bytes(ascii, length);
         struct string *output = trbn_bytes_to_string(input);
         expect(output, ascii, length, length);
-        assert(projected == length + 33);
-        assert(trbn_gc_allocated_bytes == 2 * (length + 33)); clear();
+        assert(trbn_gc_heap_bytes == 2 * (length + 33)); clear();
     }
     for (unsigned byte = 0; byte < 256; ++byte) {
         unsigned char raw = (unsigned char)byte;
@@ -220,14 +217,13 @@ int main(int argc, char **argv) {
         struct string *output = trbn_bytes_to_string(input);
         if (byte < 128) expect(output, &raw, 1, 1);
         else expect(output, "\xef\xbf\xbd", 3, 1);
-        assert(projected == output->length + 33);
-        assert(trbn_gc_allocated_bytes == 34 + output->length + 33); clear();
+        assert(trbn_gc_heap_bytes == 34 + output->length + 33); clear();
     }
     const unsigned char mixed[] = {'a', 0, 0xe3, 0x81, 0x82, 0xe3, 0x81, 'z', 0xf0, 0x90, 0x80};
     struct string *input = trbn_string_from_bytes(mixed, sizeof mixed);
     struct string *decoded = trbn_bytes_to_string(input);
     expect(decoded, "a\0\xe3\x81\x82\xef\xbf\xbdz\xef\xbf\xbd", 12, 6);
-    assert(projected == 45 && trbn_gc_allocated_bytes == sizeof mixed + 33 + 45);
+    assert(trbn_gc_heap_bytes == sizeof mixed + 33 + 45);
     clear();
     const unsigned char left[] = {0xe3, 0x81}, right[] = {0x82, 0, 'a'};
     struct string *a = trbn_string_from_bytes(left, sizeof left);
@@ -246,7 +242,7 @@ int main(int argc, char **argv) {
         assert(cached->descriptor == 0);
         expect_bytes(cached, buffer, size, size);
         assert(trbn_integer_to_string(value) == cached);
-        assert(published == 0 && trbn_gc_heap_bytes == 0 && trbn_gc_allocated_bytes == 0);
+        assert(published == 0 && trbn_gc_heap_bytes == 0);
         assert(trbn_gc_temp_count == 0);
     }
     fail_allocation = 0;

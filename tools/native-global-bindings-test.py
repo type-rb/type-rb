@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from native_collections import collect_in_authored_code
+
 binary = Path(sys.argv[1]).resolve()
 
 with tempfile.TemporaryDirectory(prefix='native-global-bindings-') as temporary:
@@ -52,22 +54,10 @@ end
 ''')
     emitted = run([binary, '--internal-driver', 'emit-qbe', source])
     assert not emitted.stderr, emitted
-    forced, ordinary, hooks = [], False, 0
-    for line in emitted.stdout.decode().splitlines():
-        if line.startswith('function '):
-            ordinary = '$trbnf' in line or '$trbn_initialize_globals(' in line
-        if line == '}':
-            ordinary = False
-        if ordinary and any(marker in line for marker in (
-                'call $trbnf', 'call $trbn_array_new(', 'call $trbn_array_new_reserved(',
-                'call $trbn_array_grow_paced(', 'call $trbn_gc_alloc(',
-                'call $trbn_string_concat(')):
-            forced.append('\tcall $trbn_gc_collect(w 0)')
-            hooks += 1
-        forced.append(line)
+    forced, hooks = collect_in_authored_code(emitted.stdout.decode(), ('$trbnf', '$trbn_initialize_globals('))
     assert hooks >= 8, hooks
     il, assembly, program = [root / name for name in ('program.ssa', 'program.s', 'program')]
-    il.write_text('\n'.join(forced) + '\n')
+    il.write_text(forced)
     run([binary.with_name('qbe'), '-o', assembly, il])
     run(['/usr/bin/cc', assembly, '-lm', '-o', program])
     executed = run([program], stats=True)

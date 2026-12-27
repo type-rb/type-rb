@@ -1,10 +1,12 @@
+import { CompilerState } from state/state
 import { emit_qbe } from compiler
-import { MirBlock, MirInstruction, mir_function_index } from mir/model/module
+import { MirBlock, MirFunction, MirInstruction, mir_function_index } from mir/model/module
 import { mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
 import { mir_terminator_branch, mir_terminator_jump } from mir/model/control
 import { mir_flow_blocks, mir_flow_parameter_slot, mir_function_value_groups } from mir/analysis/flow
-import { MirThreadedEdge, mir_boolean_edge_block, mir_boolean_edge_known_literals, mir_boolean_edge_literals, mir_boolean_edge_path, mir_boolean_edge_target_retained } from mir/passes/boolean_edges
+import { MirBooleanKnown, MirBooleanMarks, MirThreadedEdge, mir_boolean_edge_block, mir_boolean_edge_incoming, mir_boolean_edge_known_literals, mir_boolean_edge_literals, mir_boolean_edge_owners, mir_boolean_edge_path, mir_boolean_edge_private, mir_boolean_edge_target_retained } from mir/passes/boolean_edges
 import { optimize_verified_mir } from mir/passes/optimize
+import { mir_rewrite_function } from mir/passes/rewrite
 import { verify_mir } from mir/verify/module
 import { array_loop_mir_check } from testing/mir/array_loops
 import { control_test_output } from testing/mir/control
@@ -14,6 +16,14 @@ import { integer_string } from support/literals
 import { describe, expect, test } from trb/std/test
 import trb/std/process
 import trb/std/result
+
+def boolean_edge_unknown(): MirBooleanKnown
+	return MirBooleanKnown.new(value: -1, truth: false)
+end
+
+def boolean_edge_marks(state: CompilerState, function: MirFunction): MirBooleanMarks
+	return MirBooleanMarks.new(rows: mir_function_value_groups(state.scalar_mir)[mir_function_index(state.scalar_mir, function.id)], confined: [])
+end
 
 def boolean_edge_run(output: String, expected: String, failure: Boolean)
 	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
@@ -49,7 +59,8 @@ describe("MIR Boolean edge threading") do
 		header := state.scalar_mir.blocks[function.block_start + blocks[integer_string(entry.first_target)]]
 		expect(header.terminator).to_equal(mir_terminator_branch())
 		values := mir_function_value_groups(state.scalar_mir)
-		facts := mir_boolean_edge_known_literals(state.scalar_mir, function, blocks, values[0])
+		mut facts := mir_boolean_edge_literals(state.scalar_mir, function)
+		mir_boolean_edge_known_literals(state.scalar_mir, function, blocks, values[0], facts)
 		key := integer_string(header.condition)
 		expect(facts.values.key?(key)).to_be_true()
 		expect(state.scalar_mir.literal_texts[facts.values[key]]).to_equal("true")
@@ -64,7 +75,8 @@ describe("MIR Boolean edge threading") do
 		header := state.scalar_mir.blocks[function.block_start + blocks[integer_string(entry.first_target)]]
 		expect(header.terminator).to_equal(mir_terminator_branch())
 		values := mir_function_value_groups(state.scalar_mir)
-		facts := mir_boolean_edge_known_literals(state.scalar_mir, function, blocks, values[0])
+		mut facts := mir_boolean_edge_literals(state.scalar_mir, function)
+		mir_boolean_edge_known_literals(state.scalar_mir, function, blocks, values[0], facts)
 		expect(facts.values.key?(integer_string(header.condition))).to_be_false()
 		boolean_edge_run(control_test_output(emit_qbe(state)), "0\n5\n", false)
 	end
@@ -74,7 +86,8 @@ describe("MIR Boolean edge threading") do
 		function := state.scalar_mir.functions[0]
 		blocks := mir_flow_blocks(state.scalar_mir, function)
 		values := mir_function_value_groups(state.scalar_mir)
-		facts := mir_boolean_edge_known_literals(state.scalar_mir, function, blocks, values[0])
+		mut facts := mir_boolean_edge_literals(state.scalar_mir, function)
+		mir_boolean_edge_known_literals(state.scalar_mir, function, blocks, values[0], facts)
 		mut found := false
 		mut index := function.block_start
 		while index < function.block_start + function.block_count
@@ -114,7 +127,7 @@ describe("MIR Boolean edge threading") do
 					argument += 1
 				end
 				original := MirThreadedEdge.new(target: block.first_target, arguments: arguments, resolved: false)
-				path := mir_boolean_edge_path(state.scalar_mir, function, blocks, literals, original)
+				path := mir_boolean_edge_path(state.scalar_mir, function, blocks, literals, boolean_edge_unknown(), boolean_edge_marks(state, function), original)
 				mut condition := -1
 				mut position := block.instruction_start
 				while position < block.instruction_start + block.instruction_count
@@ -130,7 +143,7 @@ describe("MIR Boolean edge threading") do
 				if path.resolved && condition >= 0
 					parallel := MirBlock.new(id: block.id, source_id: block.source_id, line: block.line, parameter_start: block.parameter_start, parameter_count: block.parameter_count, instruction_start: block.instruction_start, instruction_count: block.instruction_count, terminator: mir_terminator_branch(), condition: condition, first_target: block.first_target, second_target: block.first_target, first_argument_start: block.first_argument_start, first_argument_count: block.first_argument_count, second_argument_start: block.first_argument_start, second_argument_count: block.first_argument_count, return_value: block.return_value)
 					state.scalar_mir.blocks[index] = parallel
-					rewritten := mir_boolean_edge_block(state.scalar_mir, function, blocks, literals, parallel, true)
+					rewritten := mir_boolean_edge_block(state.scalar_mir, function, blocks, literals, mir_boolean_edge_incoming(state.scalar_mir, function, blocks), boolean_edge_marks(state, function), parallel, true)
 					expect(rewritten.first_target).to_equal(path.target)
 					expect(rewritten.first_argument_start != parallel.first_argument_start).to_be_true()
 					expect(rewritten.second_argument_start).to_equal(parallel.second_argument_start)
@@ -162,7 +175,7 @@ describe("MIR Boolean edge threading") do
 		expect(mir_boolean_edge_target_retained(state.scalar_mir, function, blocks, entry.id, true, entry.first_target)).to_be_false()
 		facts := mir_boolean_edge_literals(state.scalar_mir, function)
 		literals := facts.values
-		expect(mir_boolean_edge_block(state.scalar_mir, function, blocks, literals, entry, true)).to_equal(entry)
+		expect(mir_boolean_edge_block(state.scalar_mir, function, blocks, literals, mir_boolean_edge_incoming(state.scalar_mir, function, blocks), boolean_edge_marks(state, function), entry, true)).to_equal(entry)
 		boolean_edge_run(control_test_output(emit_qbe(state)), "1\n3\n", false)
 	end
 
@@ -212,7 +225,7 @@ describe("MIR Boolean edge threading") do
 									parameter += 1
 								end
 								original := MirThreadedEdge.new(target: block.id, arguments: incoming, resolved: false)
-								expect(mir_boolean_edge_path(state.scalar_mir, function, blocks, facts.values, original)).to_equal(original)
+								expect(mir_boolean_edge_path(state.scalar_mir, function, blocks, facts.values, boolean_edge_unknown(), boolean_edge_marks(state, function), original)).to_equal(original)
 								found = true
 							end
 							slot += 1
@@ -227,6 +240,62 @@ describe("MIR Boolean edge threading") do
 		optimize_verified_mir(state.scalar_mir)
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
 		boolean_edge_run(control_test_output(emit_qbe(state)), "true\n12\ntrue\n21\n", false)
+	end
+
+	test("carries a branch condition through short-circuit joins") do
+		source := "def inside(values: Array<Integer>, index: Integer): Boolean\nif index >= 0 && index < values.size() && values[index] == 1\nreturn true\nend\nreturn false\nend\ndef outside(low: Boolean, high: Boolean): Integer\nmut count := 0\nwhile low || high\ncount += 1\nif count > 2 && (low || count > 4)\nreturn count\nend\nend\nreturn count\nend\ndef main()\nputs(inside([0, 1], -1))\nputs(inside([0, 1], 0))\nputs(inside([0, 1], 1))\nputs(inside([0, 1], 2))\nputs(outside(false, false))\nputs(outside(true, false))\nputs(outside(false, true))\nend\n"
+		mut state := array_loop_mir_check(source)
+		# No join tests a condition again after its own branch.
+		function := state.scalar_mir.functions[0]
+		mut index := function.block_start
+		while index < function.block_start + function.block_count
+			block := state.scalar_mir.blocks[index]
+			mut argument := 0
+			while argument < block.first_argument_count && block.terminator == mir_terminator_branch()
+				expect(state.scalar_mir.arguments[block.first_argument_start + argument] != block.condition).to_be_true()
+				argument += 1
+			end
+			index += 1
+		end
+		boolean_edge_run(control_test_output(emit_qbe(state)), "false\nfalse\ntrue\nfalse\n0\n3\n5\n", false)
+	end
+
+	test("forgets a condition which the path binds again") do
+		mut state := array_loop_mir_check("def drain(flag: Boolean, next: Boolean): Integer\nmut running := flag\nmut other := next\nwhile running\nrunning = other\nother = false\nend\nif running\nreturn 1\nend\nreturn 2\nend\ndef main()\nputs(drain(true, true))\nend\n")
+		function := state.scalar_mir.functions[0]
+		blocks := mir_flow_blocks(state.scalar_mir, function)
+		mut found := false
+		mut index := function.block_start
+		while index < function.block_start + function.block_count && !found
+			header := state.scalar_mir.blocks[index]
+			slot := mir_flow_parameter_slot(state.scalar_mir, header, header.condition)
+			if header.instruction_count == 0 && header.terminator == mir_terminator_branch() && slot >= 0
+				position := function.block_start + blocks[integer_string(header.second_target)]
+				after := state.scalar_mir.blocks[position]
+				if after.instruction_count == 0 && after.terminator == mir_terminator_branch()
+					# Test the header's parameter directly, as reduced MIR may.
+					state.scalar_mir.blocks[position] = MirBlock.new(id: after.id, source_id: after.source_id, line: after.line, parameter_start: after.parameter_start, parameter_count: after.parameter_count, instruction_start: after.instruction_start, instruction_count: 0, terminator: after.terminator, condition: header.condition, first_target: after.first_target, second_target: after.second_target, first_argument_start: after.first_argument_start, first_argument_count: after.first_argument_count, second_argument_start: after.second_argument_start, second_argument_count: after.second_argument_count, return_value: after.return_value)
+					mut incoming: Array<Integer> := []
+					mut parameter := 0
+					while parameter < header.parameter_count
+						incoming.push(state.scalar_mir.arguments[header.parameter_start + parameter])
+						parameter += 1
+					end
+					# The new value is false although the old one selected this path.
+					falsity := 900000
+					incoming[slot] = falsity
+					state.scalar_mir.literal_texts.push("false")
+					mut literals: Hash<String, Integer> := {}
+					literals[integer_string(falsity)] = state.scalar_mir.literal_texts.size() - 1
+					original := MirThreadedEdge.new(target: header.id, arguments: incoming, resolved: false)
+					path := mir_boolean_edge_path(state.scalar_mir, function, blocks, literals, MirBooleanKnown.new(value: header.condition, truth: true), boolean_edge_marks(state, function), original)
+					expect(path.target != after.first_target).to_be_true()
+					found = true
+				end
+			end
+			index += 1
+		end
+		expect(found).to_be_true()
 	end
 
 	test("keeps effects and checked failures on their original paths") do
@@ -277,5 +346,18 @@ describe("MIR Boolean edge threading") do
 		expect(state.scalar_mir.arguments.size()).to_equal(arguments)
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
 		boolean_edge_run(control_test_output(emit_qbe(state)), "12\n21\n", false)
+	end
+
+	test("excludes functions which share a block row") do
+		mut state := array_loop_mir_check(boolean_edge_choice_source())
+		first := state.scalar_mir.functions[0]
+		second := state.scalar_mir.functions[1]
+		owners := mir_boolean_edge_owners(state.scalar_mir)
+		expect(mir_boolean_edge_private(owners, first)).to_be_true()
+		expect(mir_boolean_edge_private(owners, second)).to_be_true()
+		state.scalar_mir.functions[1] = mir_rewrite_function(second, first.block_start + first.block_count - 1, 1)
+		shared := mir_boolean_edge_owners(state.scalar_mir)
+		expect(mir_boolean_edge_private(shared, first)).to_be_false()
+		expect(mir_boolean_edge_private(shared, state.scalar_mir.functions[1])).to_be_false()
 	end
 end
