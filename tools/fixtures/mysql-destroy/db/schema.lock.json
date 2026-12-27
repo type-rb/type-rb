@@ -201,6 +201,58 @@
           "referencedColumn": "id"
         }
       }
+    },
+    "rates": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "code": {
+          "type": "Float"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:code": {
+          "columns": [
+            "code"
+          ]
+        }
+      }
+    },
+    "offers": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "rate_code": {
+          "type": "Float"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "rate_code->rates.code": {
+          "column": "rate_code",
+          "referencedTable": "rates",
+          "referencedColumn": "code"
+        }
+      }
     }
   }
 }

@@ -34,3 +34,11 @@ end
 class Partner < Model
 	belongs_to(Partner, name: :other, dependent: :destroy)
 end
+
+# These keys differ only in digits that a Float cannot hold.
+class Rate < Model
+	has_many(Offer, references: :code, foreign_key: :rate_code)
+end
+
+class Offer < Model
+end

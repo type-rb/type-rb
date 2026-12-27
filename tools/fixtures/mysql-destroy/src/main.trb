@@ -1,4 +1,4 @@
-import { Badge, Hold, Member, Partner, Pass, Project, Task, Team } from models/team
+import { Badge, Hold, Member, Offer, Partner, Pass, Project, Rate, Task, Team } from models/team
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 import trb/std/process
 
@@ -46,6 +46,15 @@ end
 def task(id: Integer): DbResult<Boolean>
 	found := try Task.find(id)
 	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def offers(id: Integer, derived: Boolean): DbResult<Integer>
+	found := try Rate.find(id)
+	if found == nil
+		return DbResult<Integer>::Ok(-1)
+	end
+	query := found.offers_query()
+	return derived ? Offer.where(id: query.order(id: :asc).select(:id)).limit(5).destroy_all() : query.destroy_all()
 end
 
 # Another session adds a member after this transaction took its snapshot.
@@ -100,4 +109,7 @@ def main()
 	count("limited", Team.order(id: :desc).limit(1).destroy_all())
 	count("all", Team.destroy_all())
 	count("rows", rows())
+	count("rounded", offers(1, false))
+	count("rounded subquery", offers(1, true))
+	count("offers", Offer.destroy_all())
 end

@@ -133,10 +133,26 @@ def orm_unused_field(state: CompilerState, index: Integer, mut name: String): St
 	return name
 end
 
+# MySQL's DECIMAL is read as a Float, so two exact keys can become one value.
+def orm_inexact_key(state: CompilerState, table: OrmTable, name: String): Boolean
+	mut inexact := false
+	table.columns.each do |column|
+		if column.name == name && column.type_name == "Float" && state.module_graph.orm_mysql[0]
+			inexact = true
+		end
+	end
+	return inexact
+end
+
 # Time columns accept several stored forms of one value. A model keeps the stored
-# form of its keys, because the usual form could select another row.
-def orm_stored_field(state: CompilerState, index: Integer, column: String): String
-	return orm_unused_field(state, index, "_orm_stored_" + column)
+# form of its keys, because the usual form could select another row. The column's
+# position keeps the names apart when they must avoid the model's own fields.
+def orm_stored_field(state: CompilerState, index: Integer, table: OrmTable, column: String): String
+	mut position := 0
+	while position < table.columns.size() && table.columns[position].name != column
+		position += 1
+	end
+	return orm_unused_field(state, index, "_orm_stored_" + integer_string(position))
 end
 
 def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable, database: String, environment: String, scope_field: String, caches: Array<String>, association_keys: Array<String>)
@@ -253,7 +269,7 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 	initialize += "@" + scope_field + " = values.scope\n"
 	mut stored_key := ""
 	stored_names.each do |name|
-		field := orm_stored_field(state, index, name)
+		field := orm_stored_field(state, index, table, name)
 		if name == key
 			stored_key = field
 		end

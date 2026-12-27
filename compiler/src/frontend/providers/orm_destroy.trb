@@ -1,5 +1,5 @@
 import { OrmAssociation, OrmAssociationModel, orm_association_error } from frontend/providers/orm_associations
-import { orm_add_method, orm_bind, orm_bind_enums } from frontend/providers/orm_lookup
+import { orm_add_method, orm_bind, orm_bind_enums, orm_inexact_key } from frontend/providers/orm_lookup
 import { find_object_in_module } from frontend/types/object_types
 import { lex_module } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
@@ -9,17 +9,6 @@ import { web_route_join } from project/web_route_paths
 import { compiler_reserve_source } from state/source_capacity
 import { CompilerState, add_module, find_module, has_diagnostic } from state/state
 import { integer_string } from support/literals
-
-# MySQL's DECIMAL is read as a Float, so two exact keys can become one value.
-def orm_inexact_key(state: CompilerState, table: OrmTable, name: String): Boolean
-	mut inexact := false
-	table.columns.each do |column|
-		if column.name == name && column.type_name == "Float" && state.module_graph.orm_mysql[0]
-			inexact = true
-		end
-	end
-	return inexact
-end
 
 def orm_single_key(table: OrmTable): String
 	mut key := ""
@@ -85,7 +74,7 @@ def orm_destroy_source(model: OrmAssociationModel, columns: Array<String>, rules
 	source += "def orm_destroy_keys(scope: Integer, keys: Array<SQLite::Parameter>, mut visited: Hash<String, Integer>): " + count + "\nmut total := 0\nmut index := 0\n"
 	source += "while index < keys.size()\nremoved := try orm_destroy_key_" + name + "(scope, keys[index], visited)\nif removed\ntotal += 1\nend\nindex += 1\nend\nreturn " + count + "::Ok(total)\nend\n"
 	source += "def orm_destroy_rows_" + name + "(query: OrmSql::Selection, mut visited: Hash<String, Integer>): " + count + "\nkeys := try OrmSql.locked_keys(" + connection + ", query, " + select_key + ")\nreturn orm_destroy_keys(query.scope, keys, visited)\nend\n"
-	source += "def orm_destroy_all(query: OrmSql::Selection, preloads: Array<OrmPreload> = []): " + count + "\nreturn OrmSql.destroy_together(" + connection + ", query.scope, fn(tx: Transaction): " + count + "\nmut visited: Hash<String, Integer> := {}\nselected := OrmSql.in_scope(query, OrmSql.scope_id(tx))\n"
+	source += "def orm_destroy_all(query: OrmSql::Selection, preloads: Array<OrmPreload> = []): " + count + "\n_exact := try OrmSql.exact_rows(query)\nreturn OrmSql.destroy_together(" + connection + ", query.scope, fn(tx: Transaction): " + count + "\nmut visited: Hash<String, Integer> := {}\nselected := OrmSql.in_scope(query, OrmSql.scope_id(tx))\n"
 	source += "if preloads.size() > 0\nkeys := try orm_preloaded_keys(selected, preloads)\nreturn orm_destroy_keys(selected.scope, keys, visited)\nend\nreturn orm_destroy_rows_" + name + "(selected, visited)\nend)\nend\n"
 	source += "def orm_destroy_one(scope: Integer, key: SQLite::Parameter): " + result + "\ntotal := try orm_destroy_all(OrmSql.filter(OrmSql.selection(scope), " + column + ", \"=\", key))\nreturn " + result + "::Ok(total > 0)\nend\n"
 	return source

@@ -602,6 +602,80 @@
           "referencedColumn": "opened"
         }
       }
+    },
+    "windows": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "opened": {
+          "type": "DateTime"
+        },
+        "opened_": {
+          "type": "DateTime"
+        },
+        "_orm_stored_1": {
+          "type": "DateTime"
+        },
+        "_orm_stored_opened": {
+          "type": "DateTime"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:opened": {
+          "columns": [
+            "opened"
+          ]
+        },
+        "unique:opened_": {
+          "columns": [
+            "opened_"
+          ]
+        }
+      }
+    },
+    "marks": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "opened": {
+          "type": "DateTime"
+        },
+        "closed": {
+          "type": "DateTime"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "opened->windows.opened": {
+          "column": "opened",
+          "referencedTable": "windows",
+          "referencedColumn": "opened"
+        },
+        "closed->windows.opened_": {
+          "column": "closed",
+          "referencedTable": "windows",
+          "referencedColumn": "opened_"
+        }
+      }
     }
   }
 }

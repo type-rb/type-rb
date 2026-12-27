@@ -1,4 +1,4 @@
-import { Asset, Coin, Depot, Event, Folder, Lamp, Ledger, Memo, Moment, Parcel, Point, Purse, Safe, Tag, Visit } from models/archive
+import { Asset, Coin, Depot, Event, Folder, Lamp, Ledger, Mark, Memo, Moment, Parcel, Point, Purse, Safe, Tag, Visit, Window } from models/archive
 import { Book, Cover, Loan, Note, Page, Person, Room, Ticket } from models/library
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 
@@ -175,6 +175,11 @@ def events(label: String): DbResult<Integer>
 	return found == nil ? DbResult<Integer>::Ok(-1) : found.all_events_query().destroy_all()
 end
 
+def closings(id: Integer): DbResult<Integer>
+	found := try Window.find(id)
+	return found == nil ? DbResult<Integer>::Ok(-1) : found.closings_query().destroy_all()
+end
+
 def visited(id: Integer): DbResult<String>
 	found := try Visit.find(id)
 	if found == nil
@@ -239,6 +244,8 @@ def archive()
 	ids("visits", Visit.order(id: :asc).ids())
 	flag("one moment", moment("third"))
 	ids("events", Event.order(id: :asc).ids())
+	count("closings", closings(1))
+	ids("marks", Mark.order(id: :asc).ids())
 	count("ledgers", Ledger.destroy_all())
 	count("ledgers left", Ledger.count())
 end

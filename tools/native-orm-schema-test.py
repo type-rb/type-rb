@@ -1486,6 +1486,8 @@ selected moment = 1
   visits 2
 one moment = true
   events 2,4,5
+closings = 1
+  marks 2
 ledgers = invalid: database Integer is outside the portable range
 ledgers left = 2
 """
@@ -1568,6 +1570,13 @@ def check_model_destroy(cli, root, mode, *, diagnostics=True):
             CREATE TABLE moments(id DATETIME PRIMARY KEY, label TEXT NOT NULL, opened DATETIME NOT NULL UNIQUE);
             CREATE TABLE visits(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL REFERENCES moments(opened));
             CREATE TABLE events(id INTEGER PRIMARY KEY, moment_id DATETIME NOT NULL REFERENCES moments(id), state TEXT NOT NULL);
+            CREATE TABLE windows(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL UNIQUE, opened_ DATETIME NOT NULL UNIQUE,
+                                 _orm_stored_1 DATETIME NOT NULL, _orm_stored_opened DATETIME NOT NULL);
+            CREATE TABLE marks(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL REFERENCES windows(opened),
+                               closed DATETIME NOT NULL REFERENCES windows(opened_));
+            INSERT INTO windows VALUES (1,'2025-05-01T00:00:00','2025-05-02T00:00:00','2025-05-03T00:00:00','2025-05-03T00:00:00'),
+                                       (2,'2025-05-02T00:00:00','2025-05-01T00:00:00','2025-05-03T00:00:00','2025-05-03T00:00:00');
+            INSERT INTO marks VALUES (1,'2025-05-01T00:00:00','2025-05-02T00:00:00'), (2,'2025-05-02T00:00:00','2025-05-01T00:00:00');
             CREATE TABLE ledgers(id INTEGER PRIMARY KEY);
             INSERT INTO moments VALUES ('2025-03-08T12:34:56.123456','first','2025-04-01T00:00:00'),
                                        ('2025-03-08 12:34:56.123456','second','2025-04-01 00:00:00'),

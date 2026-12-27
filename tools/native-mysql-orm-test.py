@@ -53,6 +53,9 @@ holds = 1
 limited = 1
 all = 1
 rows = 3
+rounded = invalid: database destroy requires an exact association key
+rounded subquery = invalid: database destroy requires an exact association key
+offers = 2
 """
 SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
 

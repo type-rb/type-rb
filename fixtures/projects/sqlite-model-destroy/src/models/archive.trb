@@ -74,3 +74,12 @@ class Point < Model
 	belongs_to(Point, name: :origin, dependent: :destroy)
 	has_many(Point, name: :targets, foreign_key: :origin_id, dependent: :destroy)
 end
+
+# These columns resemble the private fields that keep stored keys.
+class Window < Model
+	has_many(Mark, name: :openings, references: :opened, foreign_key: :opened)
+	has_many(Mark, name: :closings, references: :opened_, foreign_key: :closed)
+end
+
+class Mark < Model
+end

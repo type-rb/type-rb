@@ -404,10 +404,21 @@ def first_visit(mut visited: Hash<String, Integer>, table: String, key: SQLite::
 	return Result<Boolean, DbError>::Ok(true)
 end
 
+def rounded_rows(query: OrmSql::Selection): OrmSql::Selection
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct, rounded: true)
+end
+
+def exact_rows(query: OrmSql::Selection): Result<Boolean, DbError>
+	if query.rounded
+		return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database destroy requires an exact association key"))
+	end
+	return Result<Boolean, DbError>::Ok(true)
+end
+
 # Rows with a primary key are already distinct, and MySQL cannot order distinct
 # keys by another column.
 def in_scope(query: OrmSql::Selection, scope: Integer): OrmSql::Selection
-	return OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: false)
+	return OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: false, rounded: query.rounded)
 end
 
 # Read keys as stored. Converting one to its model type and back could select a
@@ -421,7 +432,7 @@ end
 # trigger can skip or undo a change, so no row may still match afterwards. An
 # association can order its rows, which does not change which rows it selects.
 def change_related(database: String, environment: String, related: OrmSql::Selection, table: String, column: String): Result<Integer, DbError>
-	query := OrmSql::Selection.new(scope: related.scope, predicate: related.predicate, values: related.values, ordering: "", row_limit: related.row_limit, row_offset: related.row_offset, distinct: related.distinct)
+	query := OrmSql::Selection.new(scope: related.scope, predicate: related.predicate, values: related.values, ordering: "", row_limit: related.row_limit, row_offset: related.row_offset, distinct: related.distinct, rounded: related.rounded)
 	mut columns: Array<String> := []
 	mut values: Array<SQLite::Parameter> := []
 	if !column.empty?()
@@ -510,6 +521,8 @@ module OrmSql
 		row_limit: Integer?
 		row_offset: Integer?
 		distinct: Boolean
+		# Whether a MySQL key was rounded, so the rows may belong to another one.
+		rounded: Boolean
 	end
 	enum Subquery<T>
 		Projected(query: Selection, projection: String)
@@ -521,14 +534,14 @@ def selection(scope: Integer): OrmSql::Selection
 end
 
 def _conditions(scope: Integer, predicate: String, values: Array<SQLite::Parameter>): OrmSql::Selection
-	return OrmSql::Selection.new(scope: scope, predicate: predicate, values: values, ordering: "", row_limit: nil, row_offset: nil, distinct: false)
+	return OrmSql::Selection.new(scope: scope, predicate: predicate, values: values, ordering: "", row_limit: nil, row_offset: nil, distinct: false, rounded: false)
 end
 
 def _filter_clause(query: OrmSql::Selection, clause: String, parameters: Array<SQLite::Parameter>): OrmSql::Selection
 	predicate := query.predicate.empty?() ? clause : query.predicate + " AND " + clause
 	mut values := query.values.dup()
 	parameters.each { |value| values.push(value) }
-	return OrmSql::Selection.new(scope: query.scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct, rounded: query.rounded)
 end
 
 # A missing foreign key stays unsatisfiable when the caller replaces a limit.
@@ -556,11 +569,12 @@ def either(left: OrmSql::Selection, right: OrmSql::Selection, preloaded: Boolean
 	end
 	mut values := left.values.dup()
 	right.values.each { |value| values.push(value) }
-	return _conditions(left.scope, "((" + left.predicate + ") OR (" + right.predicate + "))", values)
+	combined := _conditions(left.scope, "((" + left.predicate + ") OR (" + right.predicate + "))", values)
+	return left.rounded || right.rounded ? rounded_rows(combined) : combined
 end
 
 def distinct_rows(query: OrmSql::Selection): OrmSql::Selection
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: true)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: true, rounded: query.rounded)
 end
 
 # Update or delete the selected rows with one statement. The result excludes
@@ -636,7 +650,7 @@ def preload_target(query: OrmSql::Selection, scope: Integer): Result<OrmSql::Sel
 	if message != ""
 		return Result<OrmSql::Selection, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: message))
 	end
-	return Result<OrmSql::Selection, DbError>::Ok(OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: nil, row_offset: nil, distinct: query.distinct))
+	return Result<OrmSql::Selection, DbError>::Ok(OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: nil, row_offset: nil, distinct: query.distinct, rounded: query.rounded))
 end
 
 def filter_subquery(query: OrmSql::Selection, column: String, operator: String, inner: OrmSql::Selection, projection: String): OrmSql::Selection
@@ -644,26 +658,27 @@ def filter_subquery(query: OrmSql::Selection, column: String, operator: String, 
 		return Runtime.fail<OrmSql::Selection>("ORM subquery transaction scope must match the base query")
 	end
 	clause := column + (operator == "!=" ? " NOT IN (" : " IN (") + read_statement(inner, projection, false) + ")"
-	return _filter_clause(query, clause, inner.values)
+	filtered := _filter_clause(query, clause, inner.values)
+	return inner.rounded ? rounded_rows(filtered) : filtered
 end
 
 def ordered(query: OrmSql::Selection, column: String, direction: String): OrmSql::Selection
 	ordering := query.ordering + (query.ordering.empty?() ? " ORDER BY " : ", ") + column + (direction == "asc" ? " ASC" : " DESC")
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct, rounded: query.rounded)
 end
 
 def limited(query: OrmSql::Selection, count: Integer): OrmSql::Selection
 	if count < 0
 		return Runtime.fail<OrmSql::Selection>("ORM limit must be non-negative")
 	end
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: count, row_offset: query.row_offset, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: count, row_offset: query.row_offset, distinct: query.distinct, rounded: query.rounded)
 end
 
 def skipped(query: OrmSql::Selection, count: Integer): OrmSql::Selection
 	if count < 0
 		return Runtime.fail<OrmSql::Selection>("ORM offset must be non-negative")
 	end
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: count, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: count, distinct: query.distinct, rounded: query.rounded)
 end
 
 def read_statement(query: OrmSql::Selection, project: String, first: Boolean): String
