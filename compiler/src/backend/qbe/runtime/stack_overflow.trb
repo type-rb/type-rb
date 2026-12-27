@@ -1,0 +1,15 @@
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+
+# Recursion past the machine stack faults below its limit. The handler runs on
+# its own storage and reports only an address inside that range. Any other
+# signal is raised again with the default action, which takes effect when the
+# handler returns: a signal sent by another process has no faulting instruction
+# to repeat. Entry points call the initializer first, so its frame bounds the
+# stack from above. A forked child calls it again because Darwin does not keep
+# the alternate stack across fork. Darwin and Linux lay out the shared POSIX structures
+# differently.
+def emit_stack_overflow_runtime(mut output: QbeOutput)
+	qbe_output_line(output, "data $trbn_stack_darwin = { b \"Darwin\", b 0 }\ndata $trbn_stack_error = { b \"panic: stack overflow\", b 10 }\ndata $trbn_stack_signal = align 16 { z 65536 }\ndata $trbn_stack_low = align 8 { l 0 }\ndata $trbn_stack_high = align 8 { l 0 }\ndata $trbn_stack_address_offset = align 8 { l 16 }\n")
+	qbe_output_line(output, "function $trbn_stack_fault(w %signal, l %info, l %context) {\n@start\n %offset =l loadl $trbn_stack_address_offset\n %slot =l add %info, %offset\n %address =l loadl %slot\n %low =l loadl $trbn_stack_low\n %high =l loadl $trbn_stack_high\n %above =w cugel %address, %low\n %below =w cultl %address, %high\n %overflow =w and %above, %below\n jnz %overflow, @report, @other\n@report\n %written =l call $write(w 2, l $trbn_stack_error, l 22)\n call $_exit(w 2)\n hlt\n@other\n %previous =l call $signal(w %signal, l 0)\n %pending =w call $raise(w %signal)\n ret\n}\n")
+	qbe_output_line(output, "function $trbn_stack_initialize() {\n@start\n %limit =l alloc8 16\n %stack =l alloc8 24\n %action =l alloc8 152\n %host =l alloc16 2048\n %failed =w call $getrlimit(w 3, l %limit)\n jnz %failed, @done, @bounds\n@bounds\n %size =l loadl %limit\n %huge =w cugtl %size, 1099511627776\n jnz %huge, @bounded, @ranged\n@bounded\n jmp @ranged\n@ranged\n %span =l phi @bounds %size, @bounded 1099511627776\n %reach =l add %span, 1048576\n %low =l sub %limit, %reach\n storel %low, $trbn_stack_low\n storel %limit, $trbn_stack_high\n %cleared =l call $memset(l %action, w 0, l 152)\n storel $trbn_stack_signal, %stack\n storel $trbn_stack_fault, %action\n %stack8 =l add %stack, 8\n %stack16 =l add %stack, 16\n %identified =w call $uname(l %host)\n %unknown =w csltw %identified, 0\n jnz %unknown, @done, @profile\n@profile\n %linux =w call $memcmp(l %host, l $trbn_stack_darwin, l 7)\n jnz %linux, @linux, @darwin\n@darwin\n storel 24, $trbn_stack_address_offset\n storel 65536, %stack8\n storel 0, %stack16\n %darwin_flags =l add %action, 12\n storew 65, %darwin_flags\n jmp @install\n@linux\n storel 0, %stack8\n storel 65536, %stack16\n %linux_flags =l add %action, 136\n storew 134217732, %linux_flags\n jmp @install\n@install\n %bus =w phi @darwin 10, @linux 7\n %refused =w call $sigaltstack(l %stack, l 0)\n jnz %refused, @done, @handlers\n@handlers\n %segment =w call $sigaction(w 11, l %action, l 0)\n %memory =w call $sigaction(w %bus, l %action, l 0)\n jmp @done\n@done\n ret\n}\n")
+end

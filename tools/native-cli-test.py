@@ -281,6 +281,54 @@ end
     failure_output = run('repl', text=submission + '\ninvalid_assignment_case()\n:quit\n')
     assert 'out of bounds' in failure_output, failure_output
     assert 'unexpected RHS' not in failure_output, failure_output
+    for name in ('recursion-overflow', 'mutual-recursion-overflow'):
+        recursion = repository / f'compiler/conformance/runtime-invalid/{name}.trb'
+        recursion_source = root / f'{name}.trb'
+        recursion_source.write_text(recursion.read_text())
+        recursion_expected = recursion.with_suffix('.stderr').read_text()
+        recursion_binary = root / name
+        run('build', '--compile', '--outfile', recursion_binary, recursion_source)
+        for command in ([recursion_binary], [binary, 'run', recursion_source]):
+            failed = subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=30)
+            assert (failed.returncode, failed.stdout, failed.stderr) == (2, '', recursion_expected), failed
+    # Checking accepts a library; executable commands still require its entry.
+    library = root / 'library'
+    (library / 'src').mkdir(parents=True)
+    library_config = library / 'trbconfig.jsonc'
+    library_config.write_text('{"name":"library","mode":"trb","sourceDir":"src","outDir":"out"}')
+    library_source = library / 'src/add.trb'
+    library_text = 'def add(left: Integer, right: Integer): Integer\n\treturn left + right\nend\n'
+    library_source.write_text(library_text)
+    standalone = root / 'standalone-library.trb'
+    standalone.write_text(library_text)
+    for arguments in ((standalone,), (library_source,), ('--config', library_config)):
+        assert run('check', *arguments) == 'ok\n'
+    for source in (standalone, library_source):
+        for command in (('run', source), ('build', '--compile', '--outfile', root / 'library-output', source)):
+            assert 'exactly one' in run(*command, success=False)
+        assert not (root / 'library-output').exists()
+    # An imported main is not the entry, but its declaration is still checked.
+    imported = root / 'imported-main'
+    imported.mkdir()
+    imported_library = imported / 'library.trb'
+    imported_library.write_text('import { value } from other\ndef helper(): Integer\n\treturn value()\nend\n')
+    imported_value = 'def value(): Integer\n\treturn 1\nend\n'
+    for signature, body, diagnostic in (
+        ('main()', 'puts(1)', ''),
+        ('main(count: Integer)', 'puts(count)', 'main must take no parameters'),
+        ('main(): Integer', 'return 1', 'main must return Void'),
+        ('main<T>()', 'puts(1)', 'main cannot have type parameters'),
+    ):
+        (imported / 'other.trb').write_text(f'def {signature}\n\t{body}\nend\n' + imported_value)
+        checked = run('check', imported_library, success=not diagnostic)
+        assert diagnostic in checked if diagnostic else checked == 'ok\n', checked
+    standalone.write_text(library_text.replace('left + right', '"sum"'))
+    assert 'expected Integer, found String' in run('check', standalone, success=False)
+    standalone.write_text('def main(): Integer\n\treturn 1\nend\n')
+    assert 'main must return Void' in run('check', standalone, success=False)
+    for name in ('first', 'second'):
+        (library / 'src' / (name + '.trb')).write_text('def main()\n\tputs(1)\nend\n')
+    assert 'more than one top-level main' in run('check', '--config', library_config, success=False)
     for case_name in ('range-endpoint-failure', 'range-start-failure'):
         fixture = repository / 'compiler/conformance/runtime-invalid' / (case_name + '.trb')
         case_source = root / (case_name + '.trb')

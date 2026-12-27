@@ -129,20 +129,21 @@ def resolve_declarations_with_entry(mut state: CompilerState, require_entry: Boo
 			declared_module = module_index
 		end
 		state.module_graph.active_module[0] = module_index
-		if require_entry && module_index == state.module_graph.entry_module[0]
-			if load_string(state.declarations.function_names, function_index) == "main"
+		# An imported main cannot start the program, but keeps the entry signature.
+		if load_string(state.declarations.function_names, function_index) == "main"
+			if require_entry && module_index == state.module_graph.entry_module[0]
 				main_count += 1
-				if load_integer(state.declarations.function_parameter_counts, function_index) != 0
-					diagnostic(state, "TRBN4003", load_integer(state.declarations.function_lines, function_index), "main must take no parameters")
-				end
-				if load_string(state.declarations.function_result_types, function_index) != "Void"
-					diagnostic(
-						state,
-						"TRBN4003",
-						load_integer(state.declarations.function_lines, function_index),
-						"main must return Void, found " + load_string(state.declarations.function_result_types, function_index),
-					)
-				end
+			end
+			if load_integer(state.declarations.function_parameter_counts, function_index) != 0
+				diagnostic(state, "TRBN4003", load_integer(state.declarations.function_lines, function_index), "main must take no parameters")
+			end
+			if load_string(state.declarations.function_result_types, function_index) != "Void"
+				diagnostic(
+					state,
+					"TRBN4003",
+					load_integer(state.declarations.function_lines, function_index),
+					"main must return Void, found " + load_string(state.declarations.function_result_types, function_index),
+				)
 			end
 		end
 		name := load_string(state.declarations.function_names, function_index)
