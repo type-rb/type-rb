@@ -1,5 +1,6 @@
 import { NativeJob, bind_job_newtypes, discover_native_job, job_newtype_name, jobs_class_owner } from frontend/providers/jobs_wrappers
-import { native_jobs_worker_source, official_source_kind } from project/official_catalog
+import { native_jobs_worker_source } from project/official/jobs
+import { official_source_kind } from project/official_catalog
 import { web_dispatch_quote } from project/web_dispatch_source
 import { web_route_join } from project/web_route_paths
 import { append_import, parse_module } from frontend/syntax/parser

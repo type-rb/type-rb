@@ -5,8 +5,9 @@ import { ascii_code } from support/literals
 # adapter, just like file input and source slicing. It is not a public String API.
 def compiler_string_bytes(value: String): Array<Integer>
 	mut bytes: Array<Integer> := []
+	length := value.size()
 	mut index := 0
-	while index < value.size()
+	while index < length
 		code := ascii_code(value[index])
 		if code < 0
 			return []

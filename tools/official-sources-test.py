@@ -213,6 +213,29 @@ class OfficialSourceTests(unittest.TestCase):
         bundle.sync(self.root, self.reference)
         bundle.check(self.root, self.reference)
 
+    def test_family_modules_are_checked_exactly(self):
+        for relative in ("json.trb", "standard.trb"):
+            with self.subTest(relative=relative):
+                module = self.root / bundle.CATALOG_MODULES / relative
+                original = module.read_text()
+                module.write_text(original.replace("return ", "return  ", 1))
+                with self.assertRaisesRegex(bundle.ValidationError, "catalog differs.*" + relative):
+                    bundle.check(self.root, self.reference)
+                module.write_text(original)
+        extra = self.root / bundle.CATALOG_MODULES / "renamed.trb"
+        extra.write_text("")
+        with self.assertRaisesRegex(bundle.ValidationError, "unexpected file.*renamed.trb"):
+            bundle.check(self.root, self.reference)
+
+    def test_every_adapter_has_exactly_one_family(self):
+        files = bundle.reference_files(self.root, self.reference)
+        adapters = bundle.native_adapters(self.root)
+        with self.assertRaisesRegex(bundle.ValidationError, "exactly one catalog family"):
+            bundle.catalog_files(files, {**adapters, "unassigned": "end\n"})
+        del adapters["json"]
+        with self.assertRaisesRegex(bundle.ValidationError, "exactly one catalog family"):
+            bundle.catalog_files(files, adapters)
+
     def test_catalog_does_not_follow_symlinks(self):
         catalog = self.root / bundle.CATALOG
         catalog.unlink()

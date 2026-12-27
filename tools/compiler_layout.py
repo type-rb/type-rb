@@ -26,6 +26,7 @@ for owner, children in {
     'frontend/checking': ('body', 'program', 'builtins', 'nominal', 'collections'),
     'mir': ('model', 'build', 'lowering', 'analysis', 'passes', 'verify'),
     'backend/qbe': ('emit', 'runtime'),
+    'project': ('official',),
 }.items():
     DIRECTORY_OWNERS.update({owner + '/' + child: owner for child in children})
 # Existing declaration-bound intrinsic identity and the shared parsed/checked

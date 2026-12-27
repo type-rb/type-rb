@@ -91,8 +91,12 @@ python3 tools/official-sources.py --reference-checkout /path/to/type-rb --write
 python3 tools/official-sources.py --reference-checkout /path/to/type-rb --check
 ```
 
-The tool also regenerates `compiler/src/project/official_catalog.trb`. Never
-edit embedded source strings separately from the pinned bundle. Internal
+The tool also regenerates `compiler/src/project/official_catalog.trb` and one
+module per source family under `compiler/src/project/official/`. Assign a new
+Native adapter to a family in `NATIVE_FAMILIES`, and split a family that grows
+far beyond the others: the reference compiler's String indexing makes checking
+a module quadratic in its size, which the compiler-closure unit test exercises.
+Never edit embedded source strings separately from the pinned bundle. Internal
 imports remain inaccessible to authored code; an authored path spelling does
 not confer compiler-owned source identity.
 

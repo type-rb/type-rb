@@ -1,4 +1,4 @@
-import { pinned_path_source } from project/official_catalog
+import { pinned_path_source } from project/official/standard
 
 # The portable source owns validation and nominal identity. The reference's
 # registry supplies Path#join separately; express its POSIX target behavior as
