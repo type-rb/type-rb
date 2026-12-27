@@ -148,7 +148,11 @@ def open_store(adapter: SQLAdapter): Result<String, EnqueueError>
 	source := _database(adapter) catch |error|
 		return Result<String, EnqueueError>::Err(error)
 	end
-	case _create_table(source)
+	setting := _setting_error(adapter)
+	if setting != ""
+		return Result<String, EnqueueError>::Err(_adapter_error(setting))
+	end
+	case _prepare_table(source)
 	when Result::Ok(_changes)
 		return Result<String, EnqueueError>::Ok(source)
 	when Result::Err(error)
@@ -179,12 +183,12 @@ def list_statuses(source: String): Result<Array<SQL::Status>, SQLite::Error>
 end
 
 def retry_failed(source: String, id: String): Result<Boolean, SQLite::Error>
-	statement := "UPDATE trb_jobs SET state = 'ready', attempts = 0, run_at = " + _now() + ", claimed_by = NULL, claimed_at = NULL, last_error = NULL, updated_at = " + _now() + " WHERE id = ? AND state = 'failed'"
-	return _changed_job(source, statement, [SQLite::Parameter::Text(id)])
+	statement := "UPDATE trb_jobs SET state = 'ready', attempts = 0, run_at = " + _now() + ", claimed_by = NULL, claimed_at = NULL, last_error = NULL, updated_at = " + _now() + " WHERE " + _exact_id() + " AND state = 'failed'"
+	return _changed_job(source, statement, _exact_id_parameters(id))
 end
 
 def discard(source: String, id: String): Result<Boolean, SQLite::Error>
-	return _changed_job(source, "DELETE FROM trb_jobs WHERE id = ? AND state != 'running'", [SQLite::Parameter::Text(id)])
+	return _changed_job(source, "DELETE FROM trb_jobs WHERE " + _exact_id() + " AND state != 'running'", _exact_id_parameters(id))
 end
 
 def _lost_claim(operation: String): SQLite::Error

@@ -13,9 +13,32 @@ def _now(): String
 	return "UTC_TIMESTAMP(6)"
 end
 
-# One statement is one transaction, so a statement that the server rejected
-# changed nothing. A deadlock can end it without any fault of its own. After a
-# lost connection the result is unknown, so it must not run again.
+def _deadlock(): Integer
+	return 1213
+end
+
+def _missing_table(): Integer
+	return 1146
+end
+
+# A heartbeat renews the lease three times before it expires and may have to
+# open a connection first. A shorter lease would lose jobs that still run.
+def _setting_error(adapter: SQLAdapter): String
+	return adapter.lease_timeout.whole_seconds() < 1 ? "MySQL jobs require a lease_timeout of at least one second" : ""
+end
+
+# The primary key finds the row. Its collation may accept another spelling, and
+# an administrator's ID must not match one.
+def _exact_id(): String
+	return "id = ? AND CAST(id AS BINARY) = CAST(? AS BINARY)"
+end
+
+def _exact_id_parameters(id: String): Array<SQLite::Parameter>
+	return [SQLite::Parameter::Text(id), SQLite::Parameter::Text(id)]
+end
+
+# One statement is one transaction, and a deadlock rolls all of it back. Any
+# other failure would repeat, and after a lost connection the result is unknown.
 def _change(source: String, statement: String, parameters: Array<SQLite::Parameter>): Result<Integer, SQLite::Error>
 	mut remaining := 3
 	while remaining > 0
@@ -24,28 +47,40 @@ def _change(source: String, statement: String, parameters: Array<SQLite::Paramet
 		when Result::Ok(changed)
 			return SQLite.change_count(changed)
 		when Result::Err(error)
-			if error.code != 1 || remaining == 1
+			if error.code != _deadlock() || remaining == 1
 				return Result<Integer, SQLite::Error>::Err(error)
 			end
 		end
 		remaining -= 1
 	end
-	return Result<Integer, SQLite::Error>::Err(_mysql_failure(1))
+	return Result<Integer, SQLite::Error>::Err(_mysql_failure(_deadlock()))
 end
 
 def _create_table(source: String): Result<Integer, SQLite::Error>
 	return _change(source, "CREATE TABLE IF NOT EXISTS trb_jobs (id VARCHAR(64) PRIMARY KEY, queue_name VARCHAR(255) NOT NULL, job_name VARCHAR(255) NOT NULL, payload JSON NOT NULL, payload_version INTEGER NOT NULL, priority INTEGER NOT NULL, run_at DATETIME(6) NOT NULL, state VARCHAR(32) NOT NULL, attempts INTEGER NOT NULL, maximum_attempts INTEGER NOT NULL, claimed_by VARCHAR(255), claimed_at DATETIME(6), last_error TEXT, created_at DATETIME(6) NOT NULL, updated_at DATETIME(6) NOT NULL, INDEX trb_jobs_ready (state, priority, run_at, id))", [])
 end
 
-# Creating a table needs a privilege that an application may not have. Do it
-# only when the insert was rejected, which a missing table explains.
+# Creating a table needs a privilege that an application may not have, even when
+# the table exists. Do it only after the server reports that it is missing.
+def _prepare_table(source: String): Result<Integer, SQLite::Error>
+	case _read_rows(source, "SELECT id FROM trb_jobs LIMIT 1", [], 1)
+	when Result::Ok(_rows)
+		return Result<Integer, SQLite::Error>::Ok(0)
+	when Result::Err(error)
+		if error.code != _missing_table()
+			return Result<Integer, SQLite::Error>::Err(error)
+		end
+	end
+	return _create_table(source)
+end
+
 def _insert_job(source: String, statement: String, parameters: Array<SQLite::Parameter>): Result<Integer, SQLite::Error>
 	inserted := _change(source, statement, parameters)
 	case inserted
 	when Result::Ok(_count)
 		return inserted
 	when Result::Err(error)
-		if error.code != 1
+		if error.code != _missing_table()
 			return inserted
 		end
 	end
@@ -55,10 +90,6 @@ end
 
 def _read_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
 	return _mysql_rows(source, statement, parameters, width, 0, 0, "", -1)
-end
-
-def _deadlock(): Integer
-	return 1213
 end
 
 def claim(source: String, worker: String, queue: String): Result<SQL::Claim?, SQLite::Error>

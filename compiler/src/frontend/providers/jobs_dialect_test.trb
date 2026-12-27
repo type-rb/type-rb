@@ -24,7 +24,7 @@ describe("Jobs dialect selection") do
 	end
 
 	test("keeps SQLite for an omitted dialect and unrelated configurations") do
-		["SQLAdapter.new()", "SQLAdapter.new(dialect: SQLDialect::SQLite)", "SQLAdapter.new(source: scaled(dialect: SQLDialect::MySQL))", "Custom.new(dialect: SQLDialect::MySQL)"].each do |adapter|
+		["SQLAdapter.new()", "SQLAdapter.new(dialect: SQLDialect::SQLite)", "SQLAdapter.new(source: scaled(dialect: SQLDialect::MySQL))", "SQLAdapter.new(source: chosen ? dialect : fallback)", "Custom.new(dialect: SQLDialect::MySQL)"].each do |adapter|
 			mut state := dialect_state("SQLAdapter", adapter)
 			expect(select_jobs_dialect(state, "config/jobs", "trb")).to_be_true()
 			expect(state.module_graph.jobs_mysql[0]).to_be_false()

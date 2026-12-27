@@ -59,8 +59,8 @@ end
 
 def worker_join(adapter: SQLAdapter, database: String, job: SQL::Claim, owner: String, child: Integer): Integer
 	mut interval := worker_milliseconds(adapter.lease_timeout) / 3
-	if interval < 10
-		interval = 10
+	if interval < 100
+		interval = 100
 	end
 	mut heartbeat_at := worker_control(WORKER_MONOTONIC_MILLISECONDS, 0) + interval
 	mut stop_at := -1

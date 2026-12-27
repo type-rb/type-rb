@@ -138,6 +138,9 @@ def operations(cli, project, binary, env, query):
     run([cli, "jobs", "retry", job], project, env, failure="failed job not found")
     run([cli, "jobs", "discard", job], project, env, failure="not found or currently running")
     query("UPDATE trb_jobs SET state='ready';")
+    # The table's collation treats these as the same ID.
+    for other in (job.upper(), job + "\u0301"):
+        run([cli, "jobs", "discard", other], project, env, failure="not found or currently running")
     run([cli, "jobs", "discard", job], project, env)
     enqueue("long")
     once()
@@ -195,7 +198,8 @@ def ownership(cli, project, env, query, client, enqueue, once):
             query("DROP TRIGGER take_over;")
         else:
             worker = Worker(cli, project, env, "--once")
-            owner = poll(lambda: query("SELECT claimed_by FROM trb_jobs WHERE state='running';"), 40, "job was not claimed")
+            assert worker.process.stdout.readline() == "start b\n"
+            owner = query("SELECT claimed_by FROM trb_jobs WHERE state='running';")
             assert re.fullmatch("worker-[0-9]+-[0-9a-f]{32}", owner), owner
             query("UPDATE trb_jobs SET claimed_by='other';")
             _out, err = worker.process.communicate(timeout=40)
@@ -206,7 +210,8 @@ def ownership(cli, project, env, query, client, enqueue, once):
     # The lease returns a job after its worker disappears. No enqueued job is lost.
     job, = enqueue("short")
     worker = Worker(cli, project, env)
-    owner = poll(lambda: query("SELECT claimed_by FROM trb_jobs WHERE state='running';"), 40, "job was not claimed")
+    assert worker.process.stdout.readline() == "start b\n"
+    owner = query("SELECT claimed_by FROM trb_jobs WHERE state='running';")
     owned = descendants(worker.process.pid)
     for pid in owned:
         try:
@@ -215,21 +220,37 @@ def ownership(cli, project, env, query, client, enqueue, once):
             pass
     worker.process.communicate(timeout=20)
     assert query("SELECT id,state,claimed_by FROM trb_jobs;") == f"{job}\trunning\t{owner}"
+    query("UPDATE trb_jobs SET claimed_at=UTC_TIMESTAMP(6)+INTERVAL 1 HOUR;")
     assert once() == "", "a live lease was recovered"
-    worker = Worker(cli, project, env)
-    poll(lambda: query(COUNT) == "0", 40, "stale job was not recovered")
-    code, out, err = worker.stop()
-    assert (code, out, err) == (0, "start b\nfinish b\n", ""), (code, out, err)
+    query("UPDATE trb_jobs SET claimed_at=UTC_TIMESTAMP(6)-INTERVAL 3 SECOND;")
+    assert once() == "start b\nfinish b\n"
+    assert query(COUNT) == "0"
     print("Concurrent claims, locked rows, lost ownership and lease recovery passed", flush=True)
 
 
 def connections(cli, project, binary, env, port, query, enqueue, once):
     # An application may lack the privilege to create the existing table.
     password = env["MYSQL_ROOT_PASSWORD"]
-    query(f"CREATE USER 'writer'@'%' IDENTIFIED BY '{password}'; GRANT INSERT ON jobs.trb_jobs TO 'writer'@'%';")
-    limited = dict(env, JOBS_DATABASE_URL=f"mysql://writer:{password}@127.0.0.1:{port}/jobs?allowPublicKeyRetrieval=true")
-    run([binary], project, limited)
-    assert once().startswith("record")
+    limited = {}
+    for user, grants in (("producer", "INSERT"), ("worker", "SELECT,UPDATE,DELETE")):
+        query(f"CREATE USER '{user}'@'%' IDENTIFIED BY '{password}'; GRANT {grants} ON jobs.trb_jobs TO '{user}'@'%';")
+        limited[user] = dict(env, JOBS_DATABASE_URL=f"mysql://{user}:{password}@127.0.0.1:{port}/jobs?allowPublicKeyRetrieval=true")
+    run([binary], project, limited["producer"])
+    assert "\tready\t" in run([cli, "jobs", "list"], project, limited["worker"])
+    assert run([cli, "jobs", "start", "--once"], project, limited["worker"]).startswith("record")
+    # A rejected insert runs once. A worker can create the missing table too.
+    query("CREATE TABLE attempts(n INT) ENGINE=MyISAM;\nDELIMITER //\n"
+          "CREATE TRIGGER refuse_insert BEFORE INSERT ON trb_jobs FOR EACH ROW BEGIN INSERT INTO attempts VALUES (1);\n"
+          "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='private detail'; END//\nDELIMITER ;")
+    assert run([binary], project, env) == "error: MySQL operation failed\n"
+    assert query("SELECT COUNT(*) FROM attempts;") == "1"
+    query("DROP TABLE trb_jobs;")
+    assert once() == "" and query(COUNT) == "0"
+    adapter = project / "src/config/jobs.trb"
+    original = adapter.read_text()
+    adapter.write_text(original.replace("lease_timeout: Duration.seconds(2)", "lease_timeout: Duration.milliseconds(900)"))
+    once(failure="lease_timeout of at least one second")
+    adapter.write_text(original)
     for source, expected in ((None, "error: jobs database environment JOBS_DATABASE_URL is not set or empty\n"),
                              (f"mysql://root:wrong-secret@127.0.0.1:{port}/jobs", "error: MySQL connection failed\n"),
                              ("mysql://root@127.0.0.1:1/jobs", "error: MySQL connection failed\n")):

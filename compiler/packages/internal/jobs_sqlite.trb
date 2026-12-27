@@ -13,7 +13,19 @@ def _schema_statements(): Array<SQLite::WriteStatement>
 	]
 end
 
-def _create_table(source: String): Result<Integer, SQLite::Error>
+def _setting_error(_adapter: SQLAdapter): String
+	return ""
+end
+
+def _exact_id(): String
+	return "id = ?"
+end
+
+def _exact_id_parameters(id: String): Array<SQLite::Parameter>
+	return [SQLite::Parameter::Text(id)]
+end
+
+def _prepare_table(source: String): Result<Integer, SQLite::Error>
 	return SQLite.execute_writes(source, _schema_statements(), true, 0)
 end
 

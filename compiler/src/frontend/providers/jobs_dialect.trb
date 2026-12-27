@@ -22,12 +22,17 @@ end
 def jobs_adapter_dialect(state: CompilerState, start: Integer, finish: Integer): String
 	mut index := start
 	mut depth := 0
+	mut argument := false
 	while index < finish
 		if token_is(state, index, "(") || token_is(state, index, "[") || token_is(state, index, "{")
 			depth += 1
+			argument = depth == 1
 		elsif token_is(state, index, ")") || token_is(state, index, "]") || token_is(state, index, "}")
 			depth -= 1
-		elsif depth == 1 && token_is(state, index, "dialect") && token_is(state, index + 1, ":")
+			argument = false
+		elsif depth == 1 && token_is(state, index, ",")
+			argument = true
+		elsif argument && token_is(state, index, "dialect") && token_is(state, index + 1, ":")
 			mut cursor := [index + 2]
 			skip_newlines(state, cursor)
 			value := cursor[0]
@@ -38,6 +43,8 @@ def jobs_adapter_dialect(state: CompilerState, start: Integer, finish: Integer):
 				return load_string(state.source_tokens.token_texts, value + 2)
 			end
 			return ""
+		elsif load_integer(state.source_tokens.token_kinds, index) != token_kind_newline()
+			argument = false
 		end
 		index += 1
 	end

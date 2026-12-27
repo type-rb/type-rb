@@ -914,24 +914,27 @@ JOBS_ADAPTER: JobAdapter := SQLAdapter.new(
 )
 ```
 
-The dialect selects the driver during checking, so write it as a member of
-`SQLDialect`. A computed dialect, PostgreSQL, and MySQL in any other mode are
-errors in `check` and `build`.
+The dialect selects the driver during checking, so declare `JOBS_ADAPTER` with a
+direct `SQLAdapter.new` call and write the dialect as a member of `SQLDialect`.
+A computed dialect, PostgreSQL, and MySQL in any other mode are errors in
+`check` and `build`.
 
 - Several workers can share one queue. Each claims a job in a short transaction
   that passes over jobs that another worker is claiming. The handler starts
   after that transaction commits.
 - Delivery is at least once. A worker that disappears leaves its job running
-  until the lease expires, and another worker then runs it again. Workers that
-  share a queue need the same `lease_timeout`.
+  until the lease expires, and another worker then runs it again. All workers
+  that use one `trb_jobs` table need the same `lease_timeout`, even for different
+  queue names. It must be at least one second.
 - Enqueueing uses its own connection. It is not part of a
   `Database.transaction` block and remains if that block rolls back.
 - A connection failure during enqueue can leave the outcome unknown. The
   driver does not repeat the insert.
 - Times are stored in UTC, whatever the server's time zone is. When the `trb`
   compiler's programs share the table, their sessions must also use UTC.
-- The first enqueue creates `trb_jobs` if it is missing. Where the application
-  lacks the privilege to create tables, create it in advance.
+- The first enqueue or worker creates `trb_jobs` if it is missing. Where they
+  lack the privilege to create tables, create it in advance. Producers need
+  INSERT on the table. Workers need SELECT, UPDATE and DELETE.
 
 ### SQLite in Native mode
 
