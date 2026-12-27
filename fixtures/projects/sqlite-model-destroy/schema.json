@@ -501,6 +501,72 @@
           "referencedColumn": "id"
         }
       }
+    },
+    "moments": {
+      "columns": {
+        "id": {
+          "type": "DateTime",
+          "primaryKey": true
+        },
+        "label": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "events": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "moment_id": {
+          "type": "DateTime"
+        },
+        "state": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "moment_id->moments.id": {
+          "column": "moment_id",
+          "referencedTable": "moments",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "ledgers": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
     }
   }
 }

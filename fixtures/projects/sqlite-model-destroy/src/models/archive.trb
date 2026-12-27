@@ -1,4 +1,23 @@
-import { Model, belongs_to, has_many } from trb/orm
+import { Model, belongs_to, enum_column, has_many } from trb/orm
+
+enum EventState
+	Open
+	Closed
+end
+
+# SQLite can store one time in two forms, which are different keys.
+class Moment < Model
+	has_many(Event, dependent: :delete) do |events|
+		events.where(state: EventState::Open)
+	end
+end
+
+class Event < Model
+	enum_column(:state, EventState)
+end
+
+class Ledger < Model
+end
 
 # A trigger protects one memo from the change.
 class Folder < Model

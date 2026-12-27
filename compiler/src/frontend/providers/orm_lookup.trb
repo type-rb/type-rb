@@ -156,6 +156,7 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 			return
 		end
 	end
+	mut key_position := 0
 	mut position := 0
 	while position < table.columns.size()
 		column := table.columns[position]
@@ -204,6 +205,7 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 			primary_columns += 1
 			key = column.name
 			key_type = column.type_name
+			key_position = position
 			nullable_key = column.nullable
 		end
 		slot := "v" + integer_string(position)
@@ -236,6 +238,17 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 	end
 	state.nominal.objects[index].fields.push(ObjectField.new(type_source: row.source_id, name: "@" + scope_field, type_name: "Integer", line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
 	initialize += "@" + scope_field + " = values.scope\n"
+	# Time columns accept several stored forms of one value. Keep the stored key,
+	# because its usual form could select another row.
+	mut stored_key := ""
+	if key != "" && orm_time_column(key_type)
+		stored_key = orm_unused_field(state, index, "_orm_key")
+		state.nominal.objects[index].fields.push(ObjectField.new(type_source: find_module(state, "trb/internal/orm/sql/index"), name: "@" + stored_key, type_name: "SQLite::Parameter", line: row.line, origin: row.origin, readonly: true, default_start: -1, default_finish: -1))
+		fields += "stored_key: SQLite::Parameter\n"
+		defaults.push("stored_key: SQLite::Parameter::Null")
+		arguments.push("stored_key: raw[" + integer_string(key_position) + "]")
+		initialize += "@" + stored_key + " = values.stored_key\n"
+	end
 	fields += "end\n"
 	owners := orm_enum_owners(table)
 	owners.each { |owner| fields += orm_enum_codec(state, owner) }
@@ -247,11 +260,16 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 	fields += orm_optional_types(table) + writes.declarations + bulk.declarations
 	fields += orm_query_type(table, connection, web_route_join(columns, ", "))
 	if key != ""
-		fields += "def orm_key(model: OrmModelType): SQLite::Parameter\nvalue := model." + key + "\n"
-		if nullable_key
-			fields += "if value == nil\nreturn SQLite::Parameter::Null\nend\n"
+		fields += "def orm_key(model: OrmModelType): SQLite::Parameter\n"
+		if stored_key != ""
+			fields += "return model." + stored_key + "\nend\n"
+		else
+			fields += "value := model." + key + "\n"
+			if nullable_key
+				fields += "if value == nil\nreturn SQLite::Parameter::Null\nend\n"
+			end
+			fields += "return " + orm_sql_parameter(key_type, "value") + "\nend\n"
 		end
-		fields += "return " + orm_sql_parameter(key_type, "value") + "\nend\n"
 		statement := "SELECT " + web_route_join(columns, ", ") + " FROM \"" + table.name + "\" WHERE \"" + key + "\" = ? LIMIT 1"
 		mut body := "def orm_find(scope: Integer, key: " + key_type + "): " + result + "\n"
 		body += "raw := OrmSql.lookup(" + web_dispatch_quote(database) + ", " + web_dispatch_quote(environment) + ", " + web_dispatch_quote(statement) + ", " + orm_sql_parameter(key_type, "key") + ", " + integer_string(position) + ", scope) catch |error|\nreturn " + result + "::Err(error)\nend\n"
@@ -259,8 +277,10 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 		body += "item := orm_read(raw, scope) catch |error|\nreturn " + result + "::Err(error)\nend\nreturn " + result + "::Ok(item)\nend\n"
 		fields += body
 		select_rows := web_dispatch_quote("SELECT " + web_route_join(columns, ", ") + " FROM \"" + table.name + "\"")
-		fields += "def orm_locked_rows(query: OrmSql::Selection): Result<Array<OrmModelType>, DbError>\nrows := try OrmSql.locked_rows(" + connection + ", query, " + select_rows + ", " + integer_string(position) + ")\n"
-		fields += "mut items: Array<OrmModelType> := []\nmut i := 0\nwhile i < rows.size()\nitem := try orm_read(rows[i], query.scope)\nitems.push(item)\ni += 1\nend\nreturn Result<Array<OrmModelType>, DbError>::Ok(items)\nend\n"
+		# The keys and the preloaded owners come from one read, which selects them once.
+		keys_result := "Result<Array<SQLite::Parameter>, DbError>"
+		fields += "def orm_preloaded_keys(query: OrmSql::Selection, preloads: Array<OrmPreload>): " + keys_result + "\nrows := try OrmSql.locked_rows(" + connection + ", query, " + select_rows + ", " + integer_string(position) + ")\n"
+		fields += "mut items: Array<OrmModelType> := []\nmut keys: Array<SQLite::Parameter> := []\nmut i := 0\nwhile i < rows.size()\nitem := try orm_read(rows[i], query.scope)\nitems.push(item)\nkeys.push(rows[i][" + integer_string(key_position) + "])\ni += 1\nend\ntry orm_run_preloads(preloads, query.scope, items)\nreturn " + keys_result + "::Ok(keys)\nend\n"
 	end
 	fields += "class OrmScope\nreadonly @_scope: Integer\ndef initialize(scope: Integer)\n@_scope = scope\nend\n"
 	if key != ""

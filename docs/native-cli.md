@@ -625,8 +625,8 @@ by decimal digits within the exact range. Enum columns then match that value.
 Invalid UTF-8, other number formats and out-of-range values return an
 `InvalidData` error. So does a BLOB in a primary key or in a column that an
 association uses to find related rows, because SQLite treats it as different
-from equal text and a later write could change another row. In those columns, text for
-a Bytes value and text or a BLOB for a Boolean value are rejected too.
+from equal text and a later write could change another row. In those columns,
+text for a Bytes value and text or a BLOB for a Boolean value are rejected too.
 
 Build a read query from the model or its transaction scope. Equality filters
 accept scalar values (including `nil` for nullable columns), arrays, integer

@@ -348,9 +348,33 @@ def destroy_together(database: String, environment: String, scope: Integer, acti
 	return _write_together(database, environment, scope, action)
 end
 
+# Some drivers round an Integer outside the portable range to another key.
+def _exact_key(key: SQLite::Parameter): Result<Boolean, DbError>
+	case key
+	when SQLite::Parameter::Integer(value)
+		if value < -9007199254740991 || value > 9007199254740991
+			return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database Integer is outside the portable range"))
+		end
+	else
+	end
+	return Result<Boolean, DbError>::Ok(true)
+end
+
+# SQL NULL never identifies a related row, including one with a null key.
+def related_rows(scope: Integer, column: String, key: SQLite::Parameter): Result<OrmSql::Selection, DbError>
+	_exact := try _exact_key(key)
+	case key
+	when SQLite::Parameter::Null
+		return Result<OrmSql::Selection, DbError>::Ok(empty_selection(scope))
+	else
+		return Result<OrmSql::Selection, DbError>::Ok(filter(selection(scope), column, "=", key))
+	end
+end
+
 # Report whether a row is new to this destroy. Circular rules reach a row again.
 def first_visit(mut visited: Hash<String, Integer>, table: String, key: SQLite::Parameter): Result<Boolean, DbError>
 	mut identity := table + ":"
+	_exact := try _exact_key(key)
 	case key
 	when SQLite::Parameter::Null
 		return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database destroy requires a primary key value"))

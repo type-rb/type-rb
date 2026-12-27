@@ -1,4 +1,4 @@
-import { Asset, Coin, Depot, Folder, Lamp, Memo, Parcel, Point, Purse, Safe, Tag } from models/archive
+import { Asset, Coin, Depot, Event, Folder, Lamp, Ledger, Memo, Moment, Parcel, Point, Purse, Safe, Tag } from models/archive
 import { Book, Cover, Loan, Note, Page, Person, Room, Ticket } from models/library
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 
@@ -159,6 +159,22 @@ def safe(id: Integer): DbResult<Boolean>
 	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
 end
 
+# A model cannot hold these keys, because its own form selects another row.
+def asset(label: String): DbResult<Boolean>
+	found := try Asset.find_by(label: label)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def lamp(label: String): DbResult<Boolean>
+	found := try Lamp.find_by(label: label)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def moment(label: String): DbResult<Boolean>
+	found := try Moment.find_by(label: label)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
 def tag(id: String): DbResult<Boolean>
 	found := try Tag.find(id)
 	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
@@ -181,6 +197,8 @@ def archive()
 	ids("folders", Folder.order(id: :asc).ids())
 	count("bad preload", Room.preload(:books, Book.limit(0)).destroy_all())
 	count("preload", Folder.where(id: 2).preload(:memos).destroy_all())
+	flag("read text asset", asset("text"))
+	flag("read bytes lamp", lamp("bytes"))
 	count("text asset", Asset.where(label: "text").destroy_all())
 	count("assets", Asset.where(label: "bytes").destroy_all())
 	count("bytes lamp", Lamp.where(label: "bytes").destroy_all())
@@ -190,4 +208,10 @@ def archive()
 	count("nameless", Tag.order(label: :asc).destroy_all())
 	count("tags left", Tag.count())
 	count("points", Point.destroy_all())
+	count("selected moment", Moment.where(label: "first").destroy_all())
+	ids("events", Event.order(id: :asc).ids())
+	flag("one moment", moment("third"))
+	ids("events", Event.order(id: :asc).ids())
+	count("ledgers", Ledger.destroy_all())
+	count("ledgers left", Ledger.count())
 end
