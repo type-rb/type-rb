@@ -221,7 +221,10 @@ def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
         if name not in sources:
             raise ValidationError(f"reference checkout {name}: companion workflow is missing")
         source = sources[name]
-        mentions = len(re.findall(r"repository\b.*type-rb/type-rb-go(?![-\w/])", source, re.IGNORECASE))
+        # Reading the companion release is allowed. Every other mention must be
+        # a registered checkout, so an indirect name cannot select another one.
+        others = re.sub(r"\bgh release download [^\n]*--repo type-rb/type-rb-go(?= )", "", source)
+        mentions = len(re.findall(r"type-rb/type-rb-go(?![-\w/])", others))
         if _reference_values(source, name, "path") != paths or mentions != len(paths):
             raise ValidationError(f"reference checkout {name}: companion checkouts differ")
         if any(not re.fullmatch(r"[0-9a-f]{40}", ref) for ref in _reference_values(source, name, "ref")):

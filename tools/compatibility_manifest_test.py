@@ -284,7 +284,9 @@ class ReferenceCheckoutTest(unittest.TestCase):
             path = self.root / ".github/workflows" / name
             source = self.files[path]
             self.reject(path, source + checkout)
-            self.reject(path, source + "\nenv:\n  ORACLE_REPOSITORY: type-rb/type-rb-go\n")
+            for variable in ("ORACLE_REPOSITORY", "GO_REPO", "SOURCE"):
+                self.reject(path, source + f"\nenv:\n  {variable}: type-rb/type-rb-go\n")
+                self.reject(path, source + f"\nenv:\n  {variable}: 'type-rb/type-rb-go'\n")
         pages = self.root / ".github/workflows/pages.yml"
         source = self.files[pages]
         self.reject(pages, source.replace("path: .site-generator", "path: .type-rb", 1))
