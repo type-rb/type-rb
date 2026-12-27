@@ -7,6 +7,7 @@ import { emit_crypto_link_runtime } from backend/qbe/runtime/crypto_link
 import { emit_compression_link_runtime } from backend/qbe/runtime/compression_link
 import { emit_network_link_runtime } from backend/qbe/runtime/network_link
 import { emit_failure_recovery_runtime } from backend/qbe/runtime/failure_recovery
+import { emit_stack_overflow_runtime } from backend/qbe/runtime/stack_overflow
 import { array_construction_qbe } from backend/qbe/runtime/array_construction
 import { QbeRuntimeNeeds } from backend/qbe/runtime/requirements
 import { emit_managed_storage_runtime, managed_storage_max_payload } from backend/qbe/runtime/managed_storage
@@ -57,6 +58,7 @@ def emit_qbe_runtime_selected(mut output: QbeOutput, project_runtime: Boolean, n
 	# and rooted by verified MIR; reporting cannot allocate or run a collector.
 	qbe_output_line(output, "data $trbn_runtime_fail_prefix = { b \"panic: \" }")
 	emit_failure_recovery_runtime(output, deadlines)
+	emit_stack_overflow_runtime(output)
 	qbe_output_line(output, "function $trbn_runtime_fail(l %message) {\n@start\n\tcall $trbn_gc_temp_push(l %message)\n\t%length_address =l add %message, 8\n\t%length =l loadl %length_address\n\t%data =l add %message, 24\n\tcall $trbn_failure_notice(l %data, l %length, l 0, l 0, l 0, l 0)\n\tcall $trbn_unwind()\n\tcall $write(w 2, l $trbn_runtime_fail_prefix, l 7)\n\tcall $write(w 2, l %data, l %length)\n\tcall $write(w 2, l $trbn_newline, l 1)\n\tcall $exit(w 2)\n\thlt\n}\n")
 	qbe_output_line(output, "data $trbn_clamp_error = { b \"panic: clamp minimum exceeds maximum\", b 10 }")
 	qbe_output_line(output, "data $trbn_concurrent_limit_error = { b \"panic: concurrent_map limit must be greater than zero\", b 10 }")

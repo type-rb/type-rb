@@ -1,0 +1,35 @@
+import { emit_stack_overflow_runtime } from backend/qbe/runtime/stack_overflow
+import { qbe_output_new } from backend/qbe/output
+import { output_source } from testing/compiler
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+# A child process faults so that the parent can inspect how it terminated.
+def stack_overflow_status(body: String, expected: String)
+	mut output := qbe_output_new(16, [])
+	emit_stack_overflow_runtime(output)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, output_source(output) + "data $test_done = { b \"stack checks\", b 0 }\nfunction l $test_recurse(l %value) {\n@start\n %next =l add %value, 1\n %result =l call $test_recurse(l %next)\n %sum =l add %result, 1\n ret %sum\n}\nfunction $test_child() {\n@start\n call $trbn_stack_initialize()\n" + body + " call $_exit(w 0)\n ret\n}\nexport function w $main() {\n@start\n %status =l alloc4 4\n %pid =w call $fork()\n jnz %pid, @parent, @child\n@child\n %closed =w call $close(w 2)\n call $test_child()\n@parent\n %waited =w call $waitpid(w %pid, l %status, w 0)\n %code =w loadw %status\n" + expected + " jnz %ok, @done, @failed\n@failed\n call $abort()\n@done\n %ignored =w call $puts(l $test_done)\n ret 0\n}\n")
+		when Result::Ok(actual)
+			expect(actual).to_equal("stack checks\n")
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+describe("Machine stack exhaustion") do
+	test("reports unbounded recursion as a panic status") do
+		stack_overflow_status(" %value =l call $test_recurse(l 0)\n storel %value, $trbn_stack_low\n", " %ok =w ceqw %code, 512\n")
+	end
+	test("keeps the default action for an unrelated invalid access") do
+		stack_overflow_status(" storel 1, 8\n", " %signal =w and %code, 127\n %segment =w ceqw %signal, 11\n %darwin_bus =w ceqw %signal, 10\n %linux_bus =w ceqw %signal, 7\n %either =w or %segment, %darwin_bus\n %ok =w or %either, %linux_bus\n")
+	end
+	test("returns to a program which does not fault") do
+		stack_overflow_status("", " %ok =w ceqw %code, 0\n")
+	end
+end

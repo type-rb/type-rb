@@ -133,7 +133,7 @@ end
 def emit_target_entry(mut output: QbeOutput)
 	qbe_output_line(output, "\nexport function w $main(w %argc, l %argv) {")
 	qbe_output_line(output, "@start")
-	qbe_output_line(output, "\tcall $trbn_gc_trace_initialize()")
+	qbe_output_line(output, "\tcall $trbn_stack_initialize()\n\tcall $trbn_gc_trace_initialize()")
 	if output.runtime_flags[qbe_runtime_static_strings_slot()] == 1
 		qbe_output_line(output, "\tcall $trbn_static_strings_initialize()")
 	end
@@ -240,7 +240,7 @@ def emit_entry(mut state: CompilerState, mut output: QbeOutput)
 	else
 		qbe_output_line(output, "export function w $main(w %argc, l %argv) {")
 		qbe_output_line(output, "@start")
-		qbe_output_line(output, "\tcall $trbn_gc_trace_initialize()")
+		qbe_output_line(output, "\tcall $trbn_stack_initialize()\n\tcall $trbn_gc_trace_initialize()")
 		if output.runtime_flags[qbe_runtime_static_strings_slot()] == 1
 			qbe_output_line(output, "\tcall $trbn_static_strings_initialize()")
 		end
@@ -267,7 +267,7 @@ def emit_entry(mut state: CompilerState, mut output: QbeOutput)
 				return
 			end
 			qbe_output_line(output, program.runtime_literal)
-			qbe_output_line(output, "export function w $main(w %argc, l %argv) {\n@start\n\tcall $trbn_gc_trace_initialize()")
+			qbe_output_line(output, "export function w $main(w %argc, l %argv) {\n@start\n\tcall $trbn_stack_initialize()\n\tcall $trbn_gc_trace_initialize()")
 			if output.runtime_flags[qbe_runtime_static_strings_slot()] == 1
 				qbe_output_line(output, "\tcall $trbn_static_strings_initialize()")
 			end

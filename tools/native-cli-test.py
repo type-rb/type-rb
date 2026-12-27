@@ -281,6 +281,15 @@ end
     failure_output = run('repl', text=submission + '\ninvalid_assignment_case()\n:quit\n')
     assert 'out of bounds' in failure_output, failure_output
     assert 'unexpected RHS' not in failure_output, failure_output
+    recursion = repository / 'compiler/conformance/runtime-invalid/recursion-overflow.trb'
+    recursion_source = root / 'recursion-overflow.trb'
+    recursion_source.write_text(recursion.read_text())
+    recursion_expected = recursion.with_suffix('.stderr').read_text()
+    recursion_binary = root / 'recursion-overflow'
+    run('build', '--compile', '--outfile', recursion_binary, recursion_source)
+    for command in ([recursion_binary], [binary, 'run', recursion_source]):
+        failed = subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=30)
+        assert (failed.returncode, failed.stdout, failed.stderr) == (2, '', recursion_expected), failed
     # Checking accepts a library; executable commands still require its entry.
     library = root / 'library'
     (library / 'src').mkdir(parents=True)
