@@ -202,7 +202,7 @@ describe("Native TypeRB frontend") do
 
 	test("rejects unsupported benchmark entry boundaries deterministically") do
 		unsupported_package := load_file_root(
-			"import trb/std/random\n\ndef main()\n\treturn\nend\n",
+			"import trb/std/unavailable\n\ndef main()\n\treturn\nend\n",
 			"/tmp/portable-unsupported-package.trb",
 		)
 		expect(load_string(unsupported_package.diagnostics.codes, 0)).to_equal("TRBN4003")

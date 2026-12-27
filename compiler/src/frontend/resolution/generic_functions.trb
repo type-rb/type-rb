@@ -33,7 +33,7 @@ def validate_generic_functions(mut state: CompilerState): Boolean
 		if find_generic_function_in_module(state, row.source_id, row.name) != index || find_function_in_module(state, row.source_id, row.name) >= 0 || find_generic_in_module(state, row.source_id, row.name) >= 0 || find_record_in_module(state, row.source_id, row.name) >= 0 || find_enum_in_module(state, row.source_id, row.name) >= 0
 			diagnostic(state, "TRBN4003", row.line, "duplicate function declaration " + row.name)
 		end
-		if row.name == "main" && row.source_id == state.module_graph.entry_module[0]
+		if row.name == "main"
 			diagnostic(state, "TRBN4003", row.line, "main cannot have type parameters")
 		end
 		mut names: Hash<String, Integer> := {}

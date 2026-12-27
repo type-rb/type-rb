@@ -118,15 +118,29 @@ def path_root_key(name: String): String
 	return ascii_fold(without_underscores)
 end
 
-# Math is a virtual receiver before its ordinary source package is loaded.
+# Math and IO are virtual receivers. Their operations select compiler adapters
+# and need no package source.
 def standard_package_target(path: String): Integer
 	if path == "trb/std/math"
-		return -3
+		return standard_package_math()
+	elsif path == "trb/std/io"
+		return standard_package_io()
 	end
 	return -1
 end
 
-def standard_package_root(_target: Integer): String
+def standard_package_math(): Integer
+	return -3
+end
+
+def standard_package_io(): Integer
+	return -4
+end
+
+def standard_package_root(target: Integer): String
+	if target == standard_package_io()
+		return "IO"
+	end
 	return "Math"
 end
 

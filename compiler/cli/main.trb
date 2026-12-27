@@ -3,6 +3,7 @@ import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_
 import { go_checksums, go_module_text } from go_module
 import { cli_script_command } from script_command
 import { cli_go_project, go_stage_checksums } from go_project
+import { script_project_entry } from script_project
 import { emit_go_source, GoSourceBundle } from go_source
 import { cli_lsp_command } from lsp/server
 import { cli_test_command } from test_command
@@ -12,12 +13,12 @@ import { cli_package_command, cli_package_install, cli_package_remove_tree, cli_
 import { project_packages_lock } from project/packages
 import { cli_diagnostic } from diagnostics
 import { CompilerState, has_diagnostic } from state/state
-import { resolve } from frontend/checking/program/resolution
+import { resolve, resolve_without_entry } from frontend/checking/program/resolution
 import { web_client_source } from frontend/checking/program/web_client
 import { web_openapi_document } from frontend/checking/program/web_openapi
-import { load_string } from support/storage
+import { load_integer, load_string } from support/storage
 import trb/std/process
-import { compiler_main as core_main, compiler_file_exists, compiler_read_source, load_configured_project, load_file_root, check, emit_program_qbe } from compiler
+import { compiler_main as core_main, compiler_file_exists, compiler_read_source, load_configured_project, load_configured_project_with_entry, load_file_root, check, emit_program_qbe } from compiler
 import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_project_config, project_config_declared_mode, project_default_go_version } from project/config
 import { path_directory, path_basename, path_join, path_normalize, string_ends_with, string_starts_with, string_without_suffix } from support/path
@@ -32,17 +33,40 @@ def compiler_main(source: String, mode: String, file_mode: Boolean): Integer
 end
 
 def compiler_file_main(source: String, path: String, mode: String, file_mode: Boolean): Integer
-	if !string_ends_with(path, ".trb")
-		mut state := load_configured_project(source, path)
-		return cli_compile_state(state, path, mode, file_mode)
+	project := !string_ends_with(path, ".trb")
+	if mode == "check"
+		mut state := project ? load_configured_project_with_entry(source, path, false) : load_file_root(source, path)
+		return cli_compile_state(state, path, mode, file_mode, cli_has_entry(state, project))
 	end
-	mut state := load_file_root(source, path)
-	return cli_compile_state(state, path, mode, file_mode)
+	mut state := project ? load_configured_project(source, path) : load_file_root(source, path)
+	return cli_compile_state(state, path, mode, file_mode, true)
 end
 
-def cli_compile_state(mut state: CompilerState, path: String, mode: String, file_mode: Boolean): Integer
+# Checking accepts a library. A declared main keeps the executable-entry rules.
+def cli_has_entry(mut state: CompilerState, project: Boolean): Boolean
+	if has_diagnostic(state)
+		return false
+	end
+	if project
+		return script_project_entry(state)
+	end
+	mut index := 0
+	while index < state.declarations.function_count[0]
+		if load_string(state.declarations.function_names, index) == "main" && load_integer(state.declarations.function_modules, index) == state.module_graph.entry_module[0]
+			return true
+		end
+		index += 1
+	end
+	return false
+end
+
+def cli_compile_state(mut state: CompilerState, path: String, mode: String, file_mode: Boolean, entry: Boolean): Integer
 	if !has_diagnostic(state)
-		resolve(state)
+		if entry
+			resolve(state)
+		else
+			resolve_without_entry(state)
+		end
 	end
 	if !has_diagnostic(state)
 		check(state)
