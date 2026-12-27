@@ -732,7 +732,8 @@ end
 - `Product.insert_all(drafts)` inserts every draft or none, and returns the
   number of rows. Drafts may supply different columns.
 - `Product.insert_if_absent(draft, unique_by: [:name])` returns `true` when it
-  inserted the row and `false` when a row with those values already exists.
+  inserted the row and `false` when a row with those values already exists. It
+  also returns `false` when a SQLite trigger skips the row with `RAISE(IGNORE)`.
 - `draft.upsert(unique_by: [:name], update: [:price])` inserts the draft or
   updates the listed columns of the existing row, and returns the model.
 - `Product.upsert_all(drafts, unique_by: ..., update: ...)` applies the drafts
