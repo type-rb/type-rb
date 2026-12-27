@@ -1075,6 +1075,10 @@ def load_project_packages(config: ProjectConfig, config_path: String): ProjectPa
 end
 
 def load_configured_project(config_source: String, config_path: String): CompilerState
+	return load_configured_project_with_entry(config_source, config_path, true)
+end
+
+def load_configured_project_with_entry(config_source: String, config_path: String, require_entry: Boolean): CompilerState
 	config := parse_project_config(config_source)
 	if config.error != ""
 		return project_error_state(config_path, config.error_line, config.error)
@@ -1086,7 +1090,7 @@ def load_configured_project(config_source: String, config_path: String): Compile
 	if bundle.error != ""
 		return project_error_state(config_path, 1, "cannot collect project source " + bundle.error)
 	end
-	return load_configured_sources(config, config_path, source_root, out_root, bundle)
+	return load_configured_sources_with_mode(config, config_path, source_root, out_root, bundle, require_entry, false)
 end
 
 def load_configured_test_sources(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, tests: Array<String>, reporter: String): CompilerState
