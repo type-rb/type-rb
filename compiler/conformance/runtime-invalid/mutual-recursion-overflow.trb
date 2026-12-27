@@ -1,0 +1,12 @@
+def left(value: Integer): Integer
+	return right(value + 1) + 1
+end
+
+def right(value: Integer): Integer
+	return left(value + 1) + 1
+end
+
+def main()
+	puts(left(0))
+	return
+end

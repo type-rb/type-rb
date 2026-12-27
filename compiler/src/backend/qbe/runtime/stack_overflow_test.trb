@@ -29,6 +29,12 @@ describe("Machine stack exhaustion") do
 	test("keeps the default action for an unrelated invalid access") do
 		stack_overflow_status(" storel 1, 8\n", " %signal =w and %code, 127\n %segment =w ceqw %signal, 11\n %darwin_bus =w ceqw %signal, 10\n %linux_bus =w ceqw %signal, 7\n %either =w or %segment, %darwin_bus\n %ok =w or %either, %linux_bus\n")
 	end
+	test("ends the program for a signal without a faulting instruction") do
+		[10, 11].each do |signal|
+			number := signal.to_s()
+			stack_overflow_status(" %raised =w call $raise(w " + number + ")\n", " %signal =w and %code, 127\n %ok =w ceqw %signal, " + number + "\n")
+		end
+	end
 	test("returns to a program which does not fault") do
 		stack_overflow_status("", " %ok =w ceqw %code, 0\n")
 	end
