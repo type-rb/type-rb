@@ -448,6 +448,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["project/official/oidc", "\\\" response is too large\\\"", "\\\" response is too large~\\\""],
 		["project/official/time", "\\\"invalid Date: \\\"", "\\\"invalid Date: ~\\\""],
 		["project/official/json", "\\\"invalid character \\\"", "\\\"invalid character ~\\\""],
+		["backend/qbe/runtime/stack_overflow", "\\\"Darwin\\\"", "\\\"Darwin~\\\""],
 		["frontend/providers/orm_destroy", "\"._query\"", "\"._query~\""],
 		["frontend/providers/jobs_dialect", "\"trb/jobs/sql\"", "\"trb/jobs/sql~\""],
 	]

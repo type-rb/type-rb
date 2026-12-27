@@ -30,13 +30,14 @@ NATIVE_ADAPTERS.append("jobs_worker")
 NATIVE_ADAPTERS.extend(["orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"])
 NATIVE_ADAPTERS.append("unicode_ranges")
 NATIVE_ADAPTERS.append("web_logger")
+NATIVE_ADAPTERS.append("random")
 # Embedded sources live in one generated module per family. The compiler checks
 # its own closure through the reference compiler, whose String indexing copies
 # the whole module source, so one large module dominates that check.
 CATALOG_MODULES = Path("compiler/src/project/official")
 NATIVE_FAMILIES = {
     "json": ["json"],
-    "text": ["url", "unicode_ranges", "hex", "base64", "encoding_bytes", "secure_random", "entropy", "process"],
+    "text": ["url", "unicode_ranges", "hex", "base64", "encoding_bytes", "secure_random", "random", "entropy", "process"],
     "time": ["time", "time_calendar", "time_parse", "time_zones", "time_host"],
     "web": ["web_context", "web_dispatch", "web_timeout", "web_server", "web_logger", "network_host"],
     "oidc": ["oidc", "oidc_json", "oidc_host", "oidc_http"],

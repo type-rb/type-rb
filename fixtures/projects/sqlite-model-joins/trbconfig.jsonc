@@ -1,0 +1,14 @@
+{
+  "name": "sqlite-model-joins",
+  "mode": "trb",
+  "sourceDir": "src",
+  "packageOptions": {
+    "trb/orm": {
+      "adapter": "sqlite",
+      "database": {
+        "environment": "DATABASE_URL"
+      },
+      "schemaLock": "schema.json"
+    }
+  }
+}

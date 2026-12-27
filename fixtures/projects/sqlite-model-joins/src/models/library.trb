@@ -1,0 +1,27 @@
+import { Model, belongs_to, has_many } from trb/orm
+
+class Author < Model
+	belongs_to(Author, name: :mentor, foreign_key: :mentor_id)
+	has_many(Author, name: :students, foreign_key: :mentor_id)
+	has_many(Book)
+	has_many(Book, name: :active_books, foreign_key: :author_id) do |books|
+		books.where(active: true).order(price: :desc)
+	end
+end
+
+class Book < Model
+	belongs_to(Author)
+	has_many(Review)
+end
+
+class Review < Model
+	belongs_to(Book)
+end
+
+class Label < Model
+	has_many(Sticker, foreign_key: :label_key, references: :trb_key)
+end
+
+class Sticker < Model
+	belongs_to(Label, foreign_key: :label_key, references: :trb_key)
+end

@@ -1,0 +1,106 @@
+import { Badge, Crate, Holder, Lock, Note, Rack, Slip, Volume } from models/library
+import { DbResult } from trb/orm
+
+def text(name: String, result: DbResult<String>)
+	value := result catch |error|
+		puts(name + " = " + error.message)
+		return
+	end
+	puts(name + " = " + value)
+end
+
+def ids(name: String, result: DbResult<Array<Integer>>)
+	value := result catch |error|
+		puts(name + " = " + error.message)
+		return
+	end
+	puts(name + " = " + value.map { |id| id.to_s() }.join(","))
+end
+
+def count(name: String, result: DbResult<Integer>)
+	value := result catch |error|
+		puts(name + " = " + error.message)
+		return
+	end
+	puts(name + " = " + value.to_s())
+end
+
+def destroyed(name: String, result: DbResult<Boolean>)
+	value := result catch |error|
+		puts(name + " = " + error.message)
+		return
+	end
+	puts(name + " = " + (value ? "destroyed" : "missing"))
+end
+
+def reads(rack: Rack): DbResult<String>
+	volumes := try rack.volumes
+	return DbResult<String>::Ok(volumes.map { |volume| volume.id.to_s() }.join(","))
+end
+
+def owners(preload: Boolean): DbResult<String>
+	query := Volume.order(id: :asc)
+	volumes := try(preload ? query.preload(:rack) : query).all()
+	mut summary := ""
+	volumes.each do |volume|
+		rack := try volume.rack
+		summary += volume.id.to_s() + ":" + (rack == nil ? "-" : rack.id.to_s()) + ";"
+	end
+	return DbResult<String>::Ok(summary)
+end
+
+def preloaded(): DbResult<String>
+	racks := try Rack.order(id: :asc).preload(:volumes).preload(:new_slips).all()
+	mut summary := ""
+	racks.each do |rack|
+		volumes := try rack.volumes
+		slips := try rack.new_slips
+		summary += rack.id.to_s() + ":" + volumes.size().to_s() + "/" + slips.size().to_s() + ";"
+	end
+	return DbResult<String>::Ok(summary)
+end
+
+def run(): DbResult<Integer>
+	rack := try Rack.find(1)
+	crate := try Crate.find(1)
+	badge := try Badge.find(1)
+	if rack == nil || crate == nil || badge == nil
+		return DbResult<Integer>::Ok(0)
+	end
+	ids("volumes", rack.volumes_query().order(id: :asc).ids())
+	text("cached volumes", reads(rack))
+	ids("new slips", rack.new_slips_query().ids())
+	ids("holders", badge.holders_query().order(id: :asc).ids())
+	text("owners", owners(false))
+	text("preloaded owners", owners(true))
+	text("preload", preloaded())
+	ids("subquery", Volume.where(id: rack.volumes_query().select(:id)).order(id: :asc).ids())
+	ids("combined", rack.volumes_query().or(Volume.where(id: 3)).order(id: :asc).ids())
+	ids("joined", Rack.join(:volumes, rack.volumes_query()).order(id: :asc).ids())
+	count("update", rack.slips_query().update_all(seen: 5))
+	ids("seen", Slip.where(seen: 5).order(id: :asc).ids())
+	count("delete", badge.holders_query().delete_all())
+	ids("other holders", Holder.order(id: :asc).ids())
+	destroyed("restrict", crate.destroy())
+	ids("locks", Lock.order(id: :asc).ids())
+	destroyed("destroy", rack.destroy())
+	ids("other volumes", Volume.order(id: :asc).ids())
+	ids("other slips", Slip.order(id: :asc).ids())
+	ids("other notes", Note.where("rack_code", "!=", nil).order(id: :asc).ids())
+
+	# A model keeps its key after its own row is gone.
+	other := try Rack.find(3)
+	if other != nil
+		count("removed", Rack.where(id: 3).delete_all())
+		ids("left", other.volumes_query().ids())
+		text("missing owners", owners(true))
+	end
+	return DbResult<Integer>::Ok(1)
+end
+
+def main()
+	_done := run() catch |error|
+		puts(error.message)
+		return
+	end
+end

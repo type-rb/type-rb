@@ -33,9 +33,9 @@ import { standard_source_path } from state/standard_source_kinds
 import { append_web_route_imports, web_dispatch_source } from project/web_dispatch_source
 import { standard_source_web_dispatch } from state/standard_source_kinds
 import { native_web_dispatch_source } from project/official/web
-import { standard_source_base64, standard_source_encoding_bytes, standard_source_entropy, standard_source_hex, standard_source_internal_base64, standard_source_internal_hex, standard_source_secure_random } from state/standard_source_kinds
+import { standard_source_base64, standard_source_encoding_bytes, standard_source_entropy, standard_source_hex, standard_source_internal_base64, standard_source_internal_hex, standard_source_random, standard_source_secure_random } from state/standard_source_kinds
 import { pinned_base64_source, pinned_hex_source } from project/official/standard
-import { native_base64_source, native_encoding_bytes_source, native_entropy_source, native_hex_source, native_secure_random_source } from project/official/text
+import { native_base64_source, native_encoding_bytes_source, native_entropy_source, native_hex_source, native_random_source, native_secure_random_source } from project/official/text
 import { standard_source_web_context } from state/standard_source_kinds
 import { native_web_context_source } from project/official/web
 import { declare_web_context } from frontend/providers/web_context
@@ -151,6 +151,9 @@ def standard_source_kind(path: String): Integer
 	end
 	if path == "trb/internal/encoding/base64"
 		return standard_source_internal_base64()
+	end
+	if path == "trb/std/random"
+		return standard_source_random()
 	end
 	if path == "trb/std/secure_random"
 		return standard_source_secure_random()
@@ -314,6 +317,9 @@ def standard_source_name(kind: Integer): String
 	if kind == standard_source_internal_base64()
 		return "trb/internal/encoding/base64/index"
 	end
+	if kind == standard_source_random()
+		return "trb/std/random/index"
+	end
 	if kind == standard_source_secure_random()
 		return "trb/std/secure_random/index"
 	end
@@ -473,6 +479,9 @@ def standard_source_text(kind: Integer): String
 	if kind == standard_source_internal_base64()
 		return native_base64_source()
 	end
+	if kind == standard_source_random()
+		return native_random_source()
+	end
 	if kind == standard_source_secure_random()
 		return native_secure_random_source()
 	end
@@ -607,7 +616,7 @@ def load_standard_source(mut state: CompilerState, kind: Integer, line: Integer)
 	end
 	if kind == standard_source_entropy()
 		caller := sparse_integer_at(state.standard_modules, state.module_graph.active_module[0])
-		if caller != standard_source_secure_random()
+		if caller != standard_source_secure_random() && caller != standard_source_random()
 			diagnostic(state, "TRBN4003", line, "internal encoding and entropy sources are reserved for verified standard sources")
 			return -1
 		end
@@ -637,7 +646,7 @@ def load_standard_source(mut state: CompilerState, kind: Integer, line: Integer)
 	end
 	if kind == standard_source_internal_runtime()
 		caller := sparse_integer_at(state.standard_modules, state.module_graph.active_module[0])
-		if caller != standard_source_orm_sql() && caller != standard_source_web_timeout() && caller != official_source_kind("trb/web/middleware/timeout") && caller != official_source_kind("trb/web") && caller != official_source_kind("trb/web/middleware") && caller != official_source_kind("trb/web/middleware/compression") && caller != standard_source_internal_time() && caller != standard_source_secure_random() && caller != standard_source_web_dispatch() && caller != standard_source_web_server()
+		if caller != standard_source_orm_sql() && caller != standard_source_web_timeout() && caller != official_source_kind("trb/web/middleware/timeout") && caller != official_source_kind("trb/web") && caller != official_source_kind("trb/web/middleware") && caller != official_source_kind("trb/web/middleware/compression") && caller != standard_source_internal_time() && caller != standard_source_secure_random() && caller != standard_source_random() && caller != standard_source_web_dispatch() && caller != standard_source_web_server()
 			diagnostic(state, "TRBN4003", line, "internal package imports are reserved for verified standard sources: trb/internal/runtime")
 			return -1
 		end

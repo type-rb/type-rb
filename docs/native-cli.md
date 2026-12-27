@@ -550,6 +550,14 @@ that post. A null key or a missing owner yields `nil`.
 With a null key, the query stays empty even after changing the limit.
 See the [SQLite association example](../fixtures/projects/sqlite-model-associations).
 
+SQLite compares foreign keys with the collation of the column they name.
+Associations and `dependent:` rules do the same, whatever collation the foreign
+key column has: with a `BINARY` referenced column, `'a'` and `'A'` are different
+owners, and with a `NOCASE` one they are the same. Give both columns the same
+collation if you can. With different ones, finding the related rows of an owner
+uses an index only if that index has the referenced column's collation. See the
+[SQLite collation example](../fixtures/projects/sqlite-model-collations).
+
 `has_one` stores the key on the related model, like `has_many`, but reads one
 optional row. The schema does not need a unique constraint. Reading an
 association with more than one matching row returns an `InvalidData` error.
@@ -578,9 +586,11 @@ giving it a limit, an offset or its own transaction returns an `InvalidData`
 error. `count`, `exists?`, `pluck` and other reads that return no models skip
 preloads. The key must be a String, Integer, Float or Boolean column. SQLite's
 limit on bound values applies to the number of distinct keys.
-Preloading compares String keys exactly, so key columns need SQLite's default
-`BINARY` collation. A row that matches only through another collation, such as
-`NOCASE`, returns an `InvalidData` error instead of an incomplete association.
+Preloading compares String keys exactly. If the referenced column uses another
+collation, such as `NOCASE`, a row whose key is spelled differently returns an
+`InvalidData` error instead of an incomplete association.
+For `belongs_to` with a String key, a second query checks the keys that found no
+row.
 
 `user.posts.loaded?()` reports whether the value is cached. `load()` reads it
 like the property, and `reload()` queries again. A failed reload keeps the
@@ -657,7 +667,7 @@ zero. These reads also work through `Report.using(tx)`.
 Join alternative conditions with `or`. Each side stays grouped, so
 conditions added afterwards apply to both. Both sides must be queries of the
 same model and transaction scope with at least one condition each. Apply
-`distinct`, `order`, `limit`, `offset` and `preload` after `or`. Combining
+`distinct`, joins, `order`, `limit`, `offset` and `preload` after `or`. Combining
 queries that already use them stops the program with an error.
 
 ```trb
@@ -666,6 +676,45 @@ def open_reports(): DbResult<Array<Report>>
     return waiting.where("id", ">", 10).order(id: :asc).all()
 end
 ```
+
+`not` excludes the rows that match one named condition, such as
+`Report.not(title: "draft")`. If the column is nullable, rows with SQL NULL match
+neither the condition nor its negation. `not(note: nil)` selects the rows that
+have a value.
+
+These methods select rows by an association. The association name must be a
+literal. An optional query adds conditions for the related rows:
+
+```trb
+def reviewed_authors(): DbResult<Array<Author>>
+    return Author.join(:books, Book.where(active: true)).distinct().order(id: :asc).all()
+end
+
+def authors_without_books(): DbResult<Array<Author>>
+    return Author.where_not_exists(:books).order(id: :asc).all()
+end
+```
+
+| Method | Selected rows |
+| --- | --- |
+| `join(:books)` | One row for each related row, and none without a related row |
+| `left_join(:books)` | One row for each related row, and one without a related row |
+| `where_exists(:books)` | Each row that has a related row, once |
+| `where_not_exists(:books)` | Each row that has no related row |
+
+The result always contains the queried model, never columns of the related table.
+Reads, counts, aggregates and pages see the repeated rows of a join, so add
+`distinct` or use `where_exists` when each row should count once. The association
+can refer to its own table, and its declared scope applies as well.
+
+The optional query accepts only `where`, `not` and `or`, and no transaction.
+Select the transaction on the outer query. Anything else in that query, including
+another association condition, stops the program with an error. To follow a second
+association, use a subquery such as
+`Author.join(:books, Book.where(id: Review.select(:book_id)))`. Apply joins after
+`or`. `update_all` and `delete_all` accept association conditions but not joins.
+`destroy_all` accepts both and removes a repeated row once. See the
+[SQLite join example](../fixtures/projects/sqlite-model-joins).
 
 `distinct()` removes repeated rows. Model reads and `count()` compare all
 columns of the model; `pluck`, `pick`, `select` and aggregates compare the
@@ -711,7 +760,7 @@ end
 `update_all` needs at least one named column and does not accept primary or
 generated columns. Omitted columns keep their values, and `nil` stores SQL
 NULL. Calling either method on the model itself changes the whole table.
-A query with `distinct`, `order`, `limit`, `offset` or `preload` returns an
+A query with `distinct`, a join, `order`, `limit`, `offset` or `preload` returns an
 `InvalidData` error without changing any rows. MySQL does not count rows that
 already had the new values. See the
 [SQLite bulk write example](../fixtures/projects/sqlite-model-writes).

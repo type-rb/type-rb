@@ -1,6 +1,7 @@
 import { time_codec_name } from frontend/providers/time_codecs
 import { TypeAlias } from frontend/types/alias_model
 import { find_enum_type } from frontend/types/enum_types
+import { find_newtype_type } from frontend/types/newtype_types
 import { nullable_element } from frontend/types/nullable_types
 import { raw_enum_type } from frontend/types/raw_enum_types
 import { array_element_type, find_record_type, type_display } from frontend/resolution/type_resolution
@@ -10,15 +11,46 @@ import { integer_string } from support/literals
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { load_integer, load_string, store_integer, store_string } from support/storage
 
+# Newtypes are listed from the authored type inward. Containers wrap a whole
+# Array value; wrappers apply to one scalar or Array element.
 record WebParameterField
 	name: String
 	value_type: String
+	containers: Array<String>
+	element_type: String
+	wrappers: Array<String>
 	scalar_type: String
 	raw_type: String
 	time_type: String
 	nullable: Boolean
 	array: Boolean
 	expected: String
+end
+
+# Decoding constructs the value, so a closed newtype cannot be a parameter.
+def web_parameter_representation(mut state: CompilerState, name: String, target: String, mut newtypes: Array<String>, line: Integer): String
+	mut representation := target
+	mut owner := find_newtype_type(state, representation)
+	while owner >= 0
+		if state.nominal.newtypes[owner].closed
+			diagnostic(state, "TRBN4003", line, "web parameter field " + name + " cannot construct closed newtype " + type_display(state, representation))
+			return representation
+		end
+		newtypes.push(representation)
+		representation = state.nominal.newtypes[owner].representation
+		owner = find_newtype_type(state, representation)
+	end
+	return representation
+end
+
+def web_parameter_wrap(prefix: String, count: Integer, value: String): String
+	mut result := value
+	mut index := count
+	while index > 0
+		index -= 1
+		result = prefix + "_" + integer_string(index) + ".new(" + result + ")"
+	end
+	return result
 end
 
 def web_parameter_fields(mut state: CompilerState, target: String, query: Boolean, line: Integer): Array<WebParameterField>
@@ -40,8 +72,11 @@ def web_parameter_fields(mut state: CompilerState, target: String, query: Boolea
 		if optional != ""
 			value_type = optional
 		end
-		element := array_element_type(value_type)
-		mut scalar := value_type
+		mut newtypes: Array<String> := []
+		mut scalar := web_parameter_representation(state, name, value_type, newtypes, line)
+		mut containers: Array<String> := []
+		mut element_type := value_type
+		element := array_element_type(scalar)
 		if element != ""
 			if optional == ""
 				required_arrays += 1
@@ -50,7 +85,13 @@ def web_parameter_fields(mut state: CompilerState, target: String, query: Boolea
 				diagnostic(state, "TRBN4003", line, "path parameter field " + name + " cannot be an Array")
 				return fields
 			end
-			scalar = element
+			containers = newtypes
+			newtypes = []
+			element_type = element
+			scalar = web_parameter_representation(state, name, element, newtypes, line)
+		end
+		if has_diagnostic(state)
+			return fields
 		end
 		raw := raw_enum_type(state, find_enum_type(state, scalar))
 		if raw == "Integer"
@@ -61,7 +102,7 @@ def web_parameter_fields(mut state: CompilerState, target: String, query: Boolea
 			diagnostic(state, "TRBN4003", line, "web parameter field " + name + " has unsupported type " + type_display(state, type_name))
 			return fields
 		end
-		fields.push(WebParameterField.new(name: name, value_type: value_type, scalar_type: scalar, raw_type: raw, time_type: time_codec_name(state, scalar), nullable: optional != "", array: element != "", expected: type_display(state, scalar)))
+		fields.push(WebParameterField.new(name: name, value_type: value_type, containers: containers, element_type: element_type, wrappers: newtypes, scalar_type: scalar, raw_type: raw, time_type: time_codec_name(state, scalar), nullable: optional != "", array: element != "", expected: type_display(state, scalar)))
 		index += 1
 	end
 	if required_arrays > 1
@@ -92,6 +133,7 @@ def web_parameter_parse(field: WebParameterField, index: Integer, query: Boolean
 	if field.raw_type != ""
 		scalar = field.raw_type
 	end
+	wrapped := "Wrapper" + suffix
 	mut body := ""
 	mut parsed := raw
 	if field.time_type != ""
@@ -99,7 +141,7 @@ def web_parameter_parse(field: WebParameterField, index: Integer, query: Boolean
 		if field.time_type == "TimeZone"
 			method = "try_get"
 		end
-		return "case Scalar" + suffix + "." + method + "(" + raw + ")\nwhen Result::Ok(parsed" + suffix + ")\n" + prefix + "parsed" + suffix + suffix_text + "\nwhen Result::Err(_time_error" + suffix + ")\n" + invalid + "end\n"
+		return "case Scalar" + suffix + "." + method + "(" + raw + ")\nwhen Result::Ok(moment" + suffix + ")\n" + prefix + web_parameter_wrap(wrapped, field.wrappers.size(), "moment" + suffix) + suffix_text + "\nwhen Result::Err(_time_error" + suffix + ")\n" + invalid + "end\n"
 	end
 	if scalar == "Boolean"
 		body += "if " + raw + " != \"true\" && " + raw + " != \"false\"\n" + invalid + "end\n"
@@ -114,9 +156,9 @@ def web_parameter_parse(field: WebParameterField, index: Integer, query: Boolean
 	end
 	if field.raw_type != ""
 		body += "case Scalar" + suffix + ".from_raw(" + parsed + ")\nwhen Result::Ok(member" + suffix + ")\n"
-		body += prefix + "member" + suffix + suffix_text + "\nwhen Result::Err(_enum_error" + suffix + ")\n" + invalid + "end\n"
+		body += prefix + web_parameter_wrap(wrapped, field.wrappers.size(), "member" + suffix) + suffix_text + "\nwhen Result::Err(_enum_error" + suffix + ")\n" + invalid + "end\n"
 	else
-		body += prefix + parsed + suffix_text + "\n"
+		body += prefix + web_parameter_wrap(wrapped, field.wrappers.size(), parsed) + suffix_text + "\n"
 	end
 	if scalar == "Integer" || scalar == "Float"
 		body += "when Result::Err(_number_error" + suffix + ")\n" + invalid + "end\n"
@@ -145,9 +187,9 @@ def web_parameter_body(fields: Array<WebParameterField>, query: Boolean): String
 			if field.nullable
 				body += "if " + values + ".size() > 0\n"
 			end
-			body += "mut parsed" + suffix + ": Array<Scalar" + suffix + "> := []\nmut index" + suffix + " := 0\nwhile index" + suffix + " < " + values + ".size()\nraw" + suffix + " := " + values + "[index" + suffix + "]\n"
+			body += "mut parsed" + suffix + ": Array<Element" + suffix + "> := []\nmut index" + suffix + " := 0\nwhile index" + suffix + " < " + values + ".size()\nraw" + suffix + " := " + values + "[index" + suffix + "]\n"
 			body += web_parameter_parse(field, index, query, "raw" + suffix, "parsed" + suffix + ".push(", ")")
-			body += "index" + suffix + " += 1\nend\n" + variable + " = parsed" + suffix + "\n"
+			body += "index" + suffix + " += 1\nend\n" + variable + " = " + web_parameter_wrap("Container" + suffix, field.containers.size(), "parsed" + suffix) + "\n"
 			if field.nullable
 				body += "end\n"
 			end
@@ -193,7 +235,18 @@ def specialize_web_binding(mut state: CompilerState, function: Integer, target: 
 	mut index := 0
 	fields.each do |field|
 		web_parameter_alias(state, owner, namespace, "Value" + integer_string(index), field.value_type, line)
+		web_parameter_alias(state, owner, namespace, "Element" + integer_string(index), field.element_type, line)
 		web_parameter_alias(state, owner, namespace, "Scalar" + integer_string(index), field.scalar_type, line)
+		mut depth := 0
+		field.containers.each do |container|
+			web_parameter_alias(state, owner, namespace, "Container" + integer_string(index) + "_" + integer_string(depth), container, line)
+			depth += 1
+		end
+		depth = 0
+		field.wrappers.each do |wrapper|
+			web_parameter_alias(state, owner, namespace, "Wrapper" + integer_string(index) + "_" + integer_string(depth), wrapper, line)
+			depth += 1
+		end
 		index += 1
 	end
 	previous_module := state.module_graph.active_module[0]

@@ -22,6 +22,10 @@ def checked_category_math(): Integer
 	return 5
 end
 
+def checked_category_io(): Integer
+	return 10
+end
+
 def checked_category_enum(): Integer
 	return 6
 end
