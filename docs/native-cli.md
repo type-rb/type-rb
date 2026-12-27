@@ -747,9 +747,14 @@ changes and keeps your earlier ones.
 - A row reached more than once is handled once, so circular rules finish.
 - `destroy_all` returns the number of selected rows that it deleted itself. It
   does not count rows removed by a rule, a trigger or a foreign key action.
-- If a trigger keeps the row in place, the call returns a `Constraint` error and
-  restores the related rows.
+- If a trigger keeps the row, or a related row that a rule had to change, the
+  call returns a `Constraint` error and restores every row.
+- If an earlier rule's trigger changes the row, later rules follow its new
+  associations.
 - `delete` and `delete_all` ignore these rules.
+
+`destroy`, `delete` and `update` return an `InvalidData` error on a model made
+with `new`, which has no stored row.
 
 Your database still checks its foreign keys. With `dependent: :destroy` or
 `:delete` on `belongs_to`, or with circular rules, a related row is deleted

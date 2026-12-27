@@ -1,0 +1,51 @@
+import { Model, belongs_to, has_many } from trb/orm
+
+# A trigger protects one memo from the change.
+class Folder < Model
+	has_many(Memo, dependent: :nullify)
+end
+
+class Memo < Model
+end
+
+# A trigger on the audits moves the parcel to another depot.
+class Parcel < Model
+	has_many(Audit, dependent: :delete)
+	belongs_to(Depot, dependent: :delete)
+end
+
+class Audit < Model
+end
+
+class Depot < Model
+end
+
+# The first rule has already removed the coins when the second one looks.
+class Purse < Model
+	has_many(Coin, dependent: :delete)
+	has_many(Coin, name: :kept_coins, dependent: :restrict)
+end
+
+class Safe < Model
+	has_many(Coin, name: :kept_coins, dependent: :restrict)
+	has_many(Coin, dependent: :delete)
+end
+
+class Coin < Model
+end
+
+# SQLite can store these keys in more than one form.
+class Asset < Model
+end
+
+class Lamp < Model
+end
+
+class Tag < Model
+	belongs_to(Tag, name: :parent, dependent: :destroy)
+end
+
+class Point < Model
+	belongs_to(Point, name: :origin, dependent: :destroy)
+	has_many(Point, name: :targets, foreign_key: :origin_id, dependent: :destroy)
+end

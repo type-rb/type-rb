@@ -15,8 +15,16 @@ end
 def transaction(operation: Integer, source: String, scope: Integer): Integer
 end
 
+# A model made with `new` has no row. Its key is only a default, which can match
+# another row.
+def unsaved_scope(): Integer
+	return -2
+end
+
 def _orm_database(database: String, environment: String, scope: Integer = 0): Result<String, DbError>
-	if scope != 0
+	if scope == unsaved_scope()
+		return Result<String, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database operation requires a saved model"))
+	elsif scope != 0
 		return Result<String, DbError>::Ok("")
 	end
 	if environment == ""
@@ -336,6 +344,7 @@ def locked_rows(database: String, environment: String, query: OrmSql::Selection,
 end
 
 def destroy_together(database: String, environment: String, scope: Integer, action: (Transaction) -> Result<Integer, DbError>): Result<Integer, DbError>
+	_source := try _orm_database(database, environment, scope)
 	return _write_together(database, environment, scope, action)
 end
 
@@ -346,13 +355,14 @@ def first_visit(mut visited: Hash<String, Integer>, table: String, key: SQLite::
 	when SQLite::Parameter::Null
 		return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database destroy requires a primary key value"))
 	when SQLite::Parameter::Integer(value)
-		identity += value.to_s()
+		identity += "i" + value.to_s()
 	when SQLite::Parameter::Float(value)
 		# Adding zero gives both signed zeros the same text.
-		identity += (value + 0.0).to_s()
+		identity += "f" + (value + 0.0).to_s()
 	when SQLite::Parameter::Text(value)
-		identity += value
+		identity += "t" + value
 	when SQLite::Parameter::Blob(value)
+		identity += "b"
 		mut index := 0
 		while index < value.size()
 			identity += value.at(index).to_s() + ","
@@ -366,13 +376,36 @@ def first_visit(mut visited: Hash<String, Integer>, table: String, key: SQLite::
 	return Result<Boolean, DbError>::Ok(true)
 end
 
+# Rows with a primary key are already distinct, and MySQL cannot order distinct
+# keys by another column.
 def in_scope(query: OrmSql::Selection, scope: Integer): OrmSql::Selection
-	return OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: false)
 end
 
-# An association can order its rows, which does not change which rows it selects.
-def unordered(query: OrmSql::Selection): OrmSql::Selection
-	return _conditions(query.scope, query.predicate, query.values)
+# Read keys as stored. Converting one to its model type and back could select a
+# row that SQLite compares as different.
+def locked_keys(database: String, environment: String, query: OrmSql::Selection, projection: String): Result<Array<SQLite::Parameter>, DbError>
+	rows := try locked_rows(database, environment, query, projection, 1)
+	return Result<Array<SQLite::Parameter>, DbError>::Ok(rows.map { |row| row[0] })
+end
+
+# Delete the related rows, or set their key to NULL when a column is given. A
+# trigger can skip or undo a change, so no row may still match afterwards. An
+# association can order its rows, which does not change which rows it selects.
+def change_related(database: String, environment: String, related: OrmSql::Selection, table: String, column: String): Result<Integer, DbError>
+	query := OrmSql::Selection.new(scope: related.scope, predicate: related.predicate, values: related.values, ordering: "", row_limit: related.row_limit, row_offset: related.row_offset, distinct: related.distinct)
+	mut columns: Array<String> := []
+	mut values: Array<SQLite::Parameter> := []
+	if !column.empty?()
+		columns.push(column)
+		values.push(SQLite::Parameter::Null)
+	end
+	changed := try change_rows(database, environment, query, false, table, !column.empty?(), columns, values)
+	remaining := try locked_rows(database, environment, limited(query, 1), "SELECT 1 FROM " + table, 1)
+	if !remaining.empty?()
+		return Result<Integer, DbError>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "database destroy did not change every related row"))
+	end
+	return Result<Integer, DbError>::Ok(changed)
 end
 
 # A foreign key action can remove the row first, which is not a failure. A

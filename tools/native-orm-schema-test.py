@@ -1452,6 +1452,30 @@ selected = 2
   pages 2,5
   covers 4
   loose notes 1,2,3
+kept related = constraint: database destroy did not change every related row
+  tickets 2
+kept memo = constraint: database destroy did not change every related row
+  folders 0,1,2
+  loose memos 
+moved parcel = true
+  depots 1
+delete first = true
+restrict first = constraint: dependent association restricts destroy
+  coins 2
+unsaved = invalid: database operation requires a saved model
+unsaved delete = invalid: database operation requires a saved model
+  folders 0,1,2
+bad preload = invalid: ORM preload query does not accept limit, offset, or lock
+preload = 1
+text asset = invalid: database row was invalid
+assets = 1
+bytes lamp = invalid: database row was invalid
+assets left = 2
+lamps left = 2
+text circle = true
+nameless = invalid: database destroy requires a primary key value
+tags left = 2
+points = 2
 """
 
 
@@ -1517,13 +1541,43 @@ def check_model_destroy(cli, root, mode, *, diagnostics=True):
             CREATE TRIGGER remove_book AFTER DELETE ON covers WHEN old.book_id = 7 BEGIN
                 DELETE FROM books WHERE id = 7;
             END;
+            CREATE TABLE folders(id INTEGER PRIMARY KEY);
+            CREATE TABLE memos(id INTEGER PRIMARY KEY, folder_id INTEGER REFERENCES folders(id));
+            CREATE TABLE depots(id INTEGER PRIMARY KEY);
+            CREATE TABLE parcels(id INTEGER PRIMARY KEY, depot_id INTEGER NOT NULL REFERENCES depots(id));
+            CREATE TABLE audits(id INTEGER PRIMARY KEY, parcel_id INTEGER NOT NULL REFERENCES parcels(id));
+            CREATE TABLE purses(id INTEGER PRIMARY KEY);
+            CREATE TABLE safes(id INTEGER PRIMARY KEY);
+            CREATE TABLE coins(id INTEGER PRIMARY KEY, purse_id INTEGER REFERENCES purses(id), safe_id INTEGER REFERENCES safes(id));
+            CREATE TABLE assets(id BLOB PRIMARY KEY, label TEXT NOT NULL);
+            CREATE TABLE lamps(id BOOLEAN PRIMARY KEY, label TEXT NOT NULL);
+            CREATE TABLE tags(id TEXT PRIMARY KEY, label TEXT NOT NULL, parent_id TEXT REFERENCES tags(id));
+            CREATE TABLE points(id REAL PRIMARY KEY, origin_id REAL REFERENCES points(id));
+            CREATE TRIGGER keep_memo BEFORE UPDATE ON memos WHEN old.id = 1 BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+            CREATE TRIGGER move_parcel AFTER DELETE ON audits BEGIN
+                UPDATE parcels SET depot_id = 2 WHERE id = old.parcel_id;
+            END;
+            INSERT INTO folders VALUES (0), (1), (2);
+            INSERT INTO memos VALUES (1,1), (2,1), (3,2);
+            INSERT INTO depots VALUES (1), (2);
+            INSERT INTO parcels VALUES (1,1);
+            INSERT INTO audits VALUES (1,1);
+            INSERT INTO purses VALUES (1);
+            INSERT INTO safes VALUES (1);
+            INSERT INTO coins VALUES (1,1,NULL), (2,NULL,1);
+            INSERT INTO assets VALUES ('A','text'), (X'41','other'), (X'00FF','bytes');
+            INSERT INTO lamps VALUES (X'31','bytes'), (1,'number');
+            INSERT INTO tags VALUES ('a','1','b'), ('b','2','a'), ('c','3',NULL), (NULL,'4',NULL);
+            INSERT INTO points VALUES (0.0,-0.0), (1.5,0.0), (2.5,2.5);
             INSERT INTO rooms VALUES (1,'a'), (2,'b'), (3,'kept'), (4,'d'), (5,'e'), (6,'f'), (7,'g');
             INSERT INTO books VALUES (1,1), (2,1), (3,2), (5,3), (7,7), (8,4), (9,4);
             INSERT INTO pages VALUES (1,1,1), (2,1,0), (3,2,1), (4,3,1), (5,5,1), (6,7,1);
             INSERT INTO covers VALUES (1,1), (2,1), (3,3), (4,5), (5,7);
             INSERT INTO notes VALUES (1,1), (2,3), (3,NULL), (4,5);
             INSERT INTO loans VALUES (1,3,0), (2,1,1);
-            INSERT INTO tickets VALUES (1,5);
+            INSERT INTO tickets VALUES (1,5), (2,3);
             INSERT INTO persons VALUES (1,NULL), (2,1), (3,2), (4,4), (5,6), (6,5), (7,NULL);
         """)
     expect_output(binary, root, environment, DESTROY_OUTPUT)

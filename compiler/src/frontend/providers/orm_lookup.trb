@@ -86,11 +86,11 @@ def orm_cell_reader(column: OrmColumn, slot: String, type_name: String, variant:
 	end
 	if column.type_name == "Float"
 		source += "when SQLite::Parameter::Integer(value)\n" + slot + " = value.to_f()\n"
-	elsif column.type_name == "Boolean"
+	elsif column.type_name == "Boolean" && !identity
 		text_bool := "if parsed == nil\n" + invalid + "end\n" + slot + " = parsed\n"
 		source += "when SQLite::Parameter::Text(value)\nparsed := OrmSql.boolean_value(value)\n" + text_bool
 		source += "when SQLite::Parameter::Blob(value)\nparsed := OrmSql.boolean_value(value.to_s())\n" + text_bool
-	elsif column.type_name == "Bytes"
+	elsif column.type_name == "Bytes" && !identity
 		source += "when SQLite::Parameter::Text(value)\n" + slot + " = value.to_bytes()\n"
 	elsif !identity && (column.enum_id >= 0 || column.type_name == "String" || column.type_name == "Integer")
 		# Column affinity does not convert a BLOB, so its text is read here. SQL
@@ -142,7 +142,7 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 	mut requires_row := false
 	mut time_types: Hash<String, Integer> := {}
 	mut fields := "record OrmRowValues\nscope: Integer\n"
-	mut defaults := ["scope: 0"]
+	mut defaults := ["scope: OrmSql.unsaved_scope()"]
 	mut arguments := ["scope: scope"]
 	mut columns: Array<String> := []
 	mut initialize := ""

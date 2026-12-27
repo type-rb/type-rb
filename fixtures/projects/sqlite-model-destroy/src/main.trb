@@ -1,3 +1,4 @@
+import { Asset, Coin, Depot, Folder, Lamp, Memo, Parcel, Point, Purse, Safe, Tag } from models/archive
 import { Book, Cover, Loan, Note, Page, Person, Room, Ticket } from models/library
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 
@@ -130,4 +131,63 @@ def main()
 	library()
 	count("selected", Room.where(id: [2, 4]).destroy_all())
 	library()
+	archive()
+end
+
+def ticket(id: Integer): DbResult<Boolean>
+	found := try Ticket.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def folder(id: Integer): DbResult<Boolean>
+	found := try Folder.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def parcel(id: Integer): DbResult<Boolean>
+	found := try Parcel.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def purse(id: Integer): DbResult<Boolean>
+	found := try Purse.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def safe(id: Integer): DbResult<Boolean>
+	found := try Safe.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def tag(id: String): DbResult<Boolean>
+	found := try Tag.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+# A destroy never reports success while a row that it had to change remains.
+def archive()
+	flag("kept related", ticket(2))
+	ids("tickets", Ticket.order(id: :asc).ids())
+	flag("kept memo", folder(1))
+	ids("folders", Folder.order(id: :asc).ids())
+	ids("loose memos", Memo.where(folder_id: nil).order(id: :asc).ids())
+	flag("moved parcel", parcel(1))
+	ids("depots", Depot.order(id: :asc).ids())
+	flag("delete first", purse(1))
+	flag("restrict first", safe(1))
+	ids("coins", Coin.order(id: :asc).ids())
+	flag("unsaved", Folder.new().destroy())
+	flag("unsaved delete", Folder.new().delete())
+	ids("folders", Folder.order(id: :asc).ids())
+	count("bad preload", Room.preload(:books, Book.limit(0)).destroy_all())
+	count("preload", Folder.where(id: 2).preload(:memos).destroy_all())
+	count("text asset", Asset.where(label: "text").destroy_all())
+	count("assets", Asset.where(label: "bytes").destroy_all())
+	count("bytes lamp", Lamp.where(label: "bytes").destroy_all())
+	count("assets left", Asset.count())
+	count("lamps left", Lamp.count())
+	flag("text circle", tag("a"))
+	count("nameless", Tag.order(label: :asc).destroy_all())
+	count("tags left", Tag.count())
+	count("points", Point.destroy_all())
 end

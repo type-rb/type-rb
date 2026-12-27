@@ -32,13 +32,13 @@ end
 def orm_dependent_rule(plan: OrmAssociation, table: String, connection: String, position: String): String
 	result := "Result<Boolean, DbError>"
 	related := "row." + plan.name + "_query()._query"
-	arguments := connection + ", OrmSql.unordered(" + related + "), false, " + orm_quoted_name(table)
+	change := "try OrmSql.change_related(" + connection + ", " + related + ", " + orm_quoted_name(table) + ", "
 	if plan.dependent == "destroy"
 		return "try orm_destroy_rows_" + integer_string(plan.target) + "(" + related + ", visited)\n"
 	elsif plan.dependent == "delete"
-		return "try OrmSql.change_rows(" + arguments + ", false, [], [])\n"
+		return change + "\"\")\n"
 	elsif plan.dependent == "nullify"
-		return "try OrmSql.change_rows(" + arguments + ", true, [" + orm_quoted_name(plan.target_key) + "], [SQLite::Parameter::Null])\n"
+		return change + orm_quoted_name(plan.target_key) + ")\n"
 	end
 	found := "found" + position
 	marker := web_dispatch_quote("SELECT 1 FROM \"" + table + "\"")
@@ -55,16 +55,17 @@ def orm_destroy_source(model: OrmAssociationModel, key: String, rules: String, c
 	name := integer_string(model.object_id)
 	mut source := "def orm_destroy_key_" + name + "(scope: Integer, key: SQLite::Parameter, mut visited: Hash<String, Integer>): " + result + "\n"
 	source += "fresh := try OrmSql.first_visit(visited, " + table + ", key)\nif !fresh\nreturn " + result + "::Ok(false)\nend\n"
-	source += "rows := try orm_locked_rows(OrmSql.filter(OrmSql.selection(scope), " + column + ", \"=\", key))\nif rows.size() == 0\nreturn " + result + "::Ok(false)\nend\n"
+	source += "selected := OrmSql.filter(OrmSql.selection(scope), " + column + ", \"=\", key)\nrows := try orm_locked_rows(selected)\nif rows.size() == 0\nreturn " + result + "::Ok(false)\nend\n"
 	if rules != ""
-		source += "row := rows[0]\n" + rules
+		source += "mut row := rows[0]\n" + rules
 	end
 	source += "return OrmSql.destroy_row(" + connection + ", " + table + ", " + column + ", key, scope)\nend\n"
 	count := "Result<Integer, DbError>"
-	source += "def orm_destroy_rows_" + name + "(query: OrmSql::Selection, mut visited: Hash<String, Integer>): " + count + "\nrows := try orm_locked_rows(query)\nmut total := 0\nmut index := 0\n"
-	source += "while index < rows.size()\nremoved := try orm_destroy_key_" + name + "(query.scope, orm_key(rows[index]), visited)\nif removed\ntotal += 1\nend\nindex += 1\nend\nreturn " + count + "::Ok(total)\nend\n"
-	source += "def orm_destroy_all(query: OrmSql::Selection): " + count + "\nreturn OrmSql.destroy_together(" + connection + ", query.scope, fn(tx: Transaction): " + count + "\nmut visited: Hash<String, Integer> := {}\nreturn orm_destroy_rows_" + name + "(OrmSql.in_scope(query, OrmSql.scope_id(tx)), visited)\nend)\nend\n"
-	source += "def orm_destroy_one(scope: Integer, key: SQLite::Parameter): " + result + "\ntotal := try OrmSql.destroy_together(" + connection + ", scope, fn(tx: Transaction): " + count + "\nmut visited: Hash<String, Integer> := {}\nremoved := try orm_destroy_key_" + name + "(OrmSql.scope_id(tx), key, visited)\nreturn " + count + "::Ok(removed ? 1 : 0)\nend)\nreturn " + result + "::Ok(total > 0)\nend\n"
+	select_key := web_dispatch_quote("SELECT \"" + key + "\" FROM \"" + model.table.name + "\"")
+	source += "def orm_destroy_rows_" + name + "(query: OrmSql::Selection, mut visited: Hash<String, Integer>): " + count + "\nkeys := try OrmSql.locked_keys(" + connection + ", query, " + select_key + ")\nmut total := 0\nmut index := 0\n"
+	source += "while index < keys.size()\nremoved := try orm_destroy_key_" + name + "(query.scope, keys[index], visited)\nif removed\ntotal += 1\nend\nindex += 1\nend\nreturn " + count + "::Ok(total)\nend\n"
+	source += "def orm_destroy_all(query: OrmSql::Selection, preloads: Array<OrmPreload> = []): " + count + "\nreturn OrmSql.destroy_together(" + connection + ", query.scope, fn(tx: Transaction): " + count + "\nmut visited: Hash<String, Integer> := {}\nselected := OrmSql.in_scope(query, OrmSql.scope_id(tx))\nif preloads.size() > 0\nowners := try orm_locked_rows(selected)\ntry orm_run_preloads(preloads, selected.scope, owners)\nend\nreturn orm_destroy_rows_" + name + "(selected, visited)\nend)\nend\n"
+	source += "def orm_destroy_one(scope: Integer, key: SQLite::Parameter): " + result + "\ntotal := try orm_destroy_all(OrmSql.filter(OrmSql.selection(scope), " + column + ", \"=\", key))\nreturn " + result + "::Ok(total > 0)\nend\n"
 	return source
 end
 
@@ -110,6 +111,11 @@ def orm_install_model_destroy(mut state: CompilerState, model: OrmAssociationMod
 					table = target.table.name
 				end
 			end
+			if position > 0 && plan.source_key != orm_single_key(model.table)
+				# A trigger of an earlier rule can change which row this one follows.
+				# If the row is already gone, its last values still name them.
+				rules += "current" + integer_string(position) + " := try orm_locked_rows(selected)\nif current" + integer_string(position) + ".size() > 0\nrow = current" + integer_string(position) + "[0]\nend\n"
+			end
 			rules += orm_dependent_rule(plan, table, connection, integer_string(position))
 			position += 1
 			mut linked := false
@@ -140,7 +146,7 @@ def orm_install_model_destroy(mut state: CompilerState, model: OrmAssociationMod
 	reader := find_module(state, "$orm:" + integer_string(owner))
 	orm := find_module(state, "trb/orm/index")
 	orm_bind(state, row.source_id, row.name, "OrmModelType")
-	["OrmQuery", "OrmScope", "orm_locked_rows", "orm_key"].each { |name| orm_bind(state, reader, name, name) }
+	["OrmQuery", "OrmScope", "OrmPreload", "orm_run_preloads", "orm_locked_rows", "orm_key"].each { |name| orm_bind(state, reader, name, name) }
 	targets.each do |target|
 		name := "orm_destroy_rows_" + integer_string(target)
 		orm_bind(state, orm_destroy_module(state, target), name, name)
@@ -152,6 +158,6 @@ def orm_install_model_destroy(mut state: CompilerState, model: OrmAssociationMod
 	orm_add_method(state, owner, "def destroy(): Result<Boolean, DbError>\nreturn orm_destroy_one(@" + model.lease + ", orm_key(self))\nend\n", "destroy", "OrmModelType")
 	orm_add_method(state, owner, "def self.destroy_all(): Result<Integer, DbError>\nreturn orm_destroy_all(OrmSql.selection(0))\nend\n", "destroy_all", "")
 	body := "def destroy_all(): Result<Integer, DbError>\nreturn orm_destroy_all("
-	orm_add_method(state, find_object_in_module(state, reader, "OrmQuery"), body + "@_query)\nend\n", "destroy_all", "OrmQuery")
+	orm_add_method(state, find_object_in_module(state, reader, "OrmQuery"), body + "@_query, @_preloads)\nend\n", "destroy_all", "OrmQuery")
 	orm_add_method(state, find_object_in_module(state, reader, "OrmScope"), body + "OrmSql.selection(@_scope))\nend\n", "destroy_all", "OrmScope")
 end
