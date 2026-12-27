@@ -1764,6 +1764,7 @@ cached volumes = 1
 new slips = 1
 holders = 1
 owners = 1:1;2:2;3:3;
+preloaded owners = 1:1;2:2;3:3;
 preload = 1:1/1;2:1/1;3:1/1;
 subquery = 1
 combined = 1,3
@@ -1780,12 +1781,14 @@ other slips = 2,3
 other notes = 2,3
 removed = 1
 left = 3
+missing owners = 2:2;3:-;
 """,
     ("NOCASE", "BINARY"): """volumes = 1,2
 cached volumes = 1,2
 new slips = 2,1
 holders = 1,2
 owners = 1:1;2:1;3:3;
+preloaded owners = database preload returned a key that differs from its owner; association keys require exact comparison
 preload = database preload returned a key that differs from its owner; association keys require exact comparison
 subquery = 1,2
 combined = 1,2,3
@@ -1802,6 +1805,7 @@ other slips = 3
 other notes = 3
 removed = 1
 left = 3
+missing owners = 3:-;
 """}
 
 

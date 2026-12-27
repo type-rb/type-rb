@@ -38,8 +38,9 @@ def reads(rack: Rack): DbResult<String>
 	return DbResult<String>::Ok(volumes.map { |volume| volume.id.to_s() }.join(","))
 end
 
-def owners(): DbResult<String>
-	volumes := try Volume.order(id: :asc).all()
+def owners(preload: Boolean): DbResult<String>
+	query := Volume.order(id: :asc)
+	volumes := try(preload ? query.preload(:rack) : query).all()
 	mut summary := ""
 	volumes.each do |volume|
 		rack := try volume.rack
@@ -70,7 +71,8 @@ def run(): DbResult<Integer>
 	text("cached volumes", reads(rack))
 	ids("new slips", rack.new_slips_query().ids())
 	ids("holders", badge.holders_query().order(id: :asc).ids())
-	text("owners", owners())
+	text("owners", owners(false))
+	text("preloaded owners", owners(true))
 	text("preload", preloaded())
 	ids("subquery", Volume.where(id: rack.volumes_query().select(:id)).order(id: :asc).ids())
 	ids("combined", rack.volumes_query().or(Volume.where(id: 3)).order(id: :asc).ids())
@@ -91,6 +93,7 @@ def run(): DbResult<Integer>
 	if other != nil
 		count("removed", Rack.where(id: 3).delete_all())
 		ids("left", other.volumes_query().ids())
+		text("missing owners", owners(true))
 	end
 	return DbResult<Integer>::Ok(1)
 end

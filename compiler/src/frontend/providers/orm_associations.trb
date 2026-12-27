@@ -299,7 +299,14 @@ def orm_preload_method(kind: String, name: String, cache: String, scope: String,
 	end
 	# A collation can match text that differs here. Report it instead of caching
 	# an incomplete association.
-	source += "else\nreturn " + result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: \"database preload returned a key that differs from its owner; association keys require exact comparison\"))\nend\n" + target_finish + "index += 1\nend\nend\nindex = 0\n"
+	differs := "return " + result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: \"database preload returned a key that differs from its owner; association keys require exact comparison\"))\n"
+	source += "else\n" + differs + "end\n" + target_finish + "index += 1\nend\n"
+	if kind == "belongs_to" && key_type == "String"
+		# Two spellings of one key read their row once, and only one of them finds it.
+		source += "mut missing: Array<SQLite::Parameter> := []\nindex = 0\nwhile index < groups.size()\nif groups[index].size() == 0\nmissing.push(keys[index])\nend\nindex += 1\nend\n"
+		source += "if rows.size() > 0 && missing.size() > 0\nfound := try OrmRelatedQuery.new(OrmSql.owned_rows(selection, " + related_key + ", missing)).exists?()\nif found\n" + differs + "end\nend\n"
+	end
+	source += "end\nindex = 0\n"
 	source += "while index < owners.size()\nmut related: Array<OrmRelated> := []\nkey := owners[index]." + owner_key.name + "\n" + owner_guard + "related = groups[slots[slot]]\n" + owner_finish
 	source += "owners[index]." + cache + " = related\nindex += 1\nend\nreturn " + result + "::Ok(keys.size())\nend\n"
 	return source + "return OrmOwnerQuery.new(@_query, orm_add_preload(@_preloads, " + web_dispatch_quote(name) + ", load))\nend\n"

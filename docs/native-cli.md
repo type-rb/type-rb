@@ -554,8 +554,8 @@ SQLite compares foreign keys with the collation of the column they name.
 Associations and `dependent:` rules do the same, whatever collation the foreign
 key column has: with a `BINARY` referenced column, `'a'` and `'A'` are different
 owners, and with a `NOCASE` one they are the same. Give both columns the same
-collation if you can. With different ones, SQLite cannot use an index to find
-the related rows of an owner. See the
+collation if you can. With different ones, finding the related rows of an owner
+uses an index only if that index has the referenced column's collation. See the
 [SQLite collation example](../fixtures/projects/sqlite-model-collations).
 
 `has_one` stores the key on the related model, like `has_many`, but reads one
@@ -589,6 +589,8 @@ limit on bound values applies to the number of distinct keys.
 Preloading compares String keys exactly. If the referenced column uses another
 collation, such as `NOCASE`, a row whose key is spelled differently returns an
 `InvalidData` error instead of an incomplete association.
+For `belongs_to` with a String key, a second query checks the keys that found no
+row.
 
 `user.posts.loaded?()` reports whether the value is cached. `load()` reads it
 like the property, and `reload()` queries again. A failed reload keeps the
