@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: type-rb/type-rb-go
-          ref: 7638f15416544c562bc22d01ec640bff755b815d
+          ref: eafd67a2931706ce9c57fcf3cd14a092d72aa92e
           path: .site-generator
           persist-credentials: false
 
