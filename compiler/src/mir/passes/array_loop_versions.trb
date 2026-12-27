@@ -16,7 +16,7 @@ import { MirFlow, MirFlowAliases, mir_build_flow, mir_flow_aliases, mir_flow_blo
 import { mir_nonnegative_values } from mir/analysis/ranges
 import { mir_natural_loop } from mir/analysis/loops
 import { mir_live_add, mir_managed_contains } from mir/analysis/liveness
-import { mir_rewrite_block, mir_rewrite_confined_values, mir_rewrite_function, mir_rewrite_instruction, mir_rewrite_next_block, mir_rewrite_next_value } from mir/passes/rewrite
+import { mir_rewrite_block, mir_rewrite_confined_values, mir_rewrite_function, mir_rewrite_has_room, mir_rewrite_instruction, mir_rewrite_next_block, mir_rewrite_next_value } from mir/passes/rewrite
 import { integer_string } from support/literals
 
 record MirArrayVersion
@@ -339,6 +339,9 @@ def mir_version_array_loops(mut native_module: MirModule): Boolean
 					break
 				end
 				plan = MirArrayVersion.new(header: offsets.header, preheader: offsets.preheader, bound: offsets.bound, owners: [], strict_owners: [], members: offsets.members, separations: [])
+			end
+			if !mir_rewrite_has_room(native_module, native_module.functions[index])
+				break
 			end
 			mir_apply_array_version(native_module, index, plan, offsets)
 			if offsets.moved.size() > 0

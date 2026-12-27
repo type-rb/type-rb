@@ -121,6 +121,6 @@ def emit_file_scope_runtime(native_module: MirModule, mut output: QbeOutput)
 			arguments += kind + " %capture" + name + ", "
 			index += 1
 		end
-		qbe_output_line(output, "\t%result =l call $" + mir_call_symbol(body) + "(" + arguments + "l %file)\n\tret %result\n}\n")
+		qbe_output_line(output, "\t%result =l call $" + mir_call_symbol(body) + "(" + arguments + "l %file)\n\tcall $trbn_gc_temp_push(l %result)\n\tret %result\n}\n")
 	end
 end

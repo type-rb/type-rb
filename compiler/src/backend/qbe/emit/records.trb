@@ -3,8 +3,9 @@ import { emit_address } from backend/qbe/context
 import { integer_string } from support/literals
 import { MirInstruction } from mir/model/module
 import { mir_operand_type, mir_storage_type_name } from mir/model/types
+import { emit_fixed_allocation } from backend/qbe/emit/allocation
 import { QbeEmitContext, QbeValue, emit_temporary, emit_typed_load, emit_typed_store, emitted_value } from backend/qbe/context
-import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { QbeOutput } from backend/qbe/output
 import { CompilerState } from state/state
 
 # Layout is an adaptation of the verified nominal field table. No executable
@@ -15,7 +16,7 @@ def emit_mir_record_instruction(state: CompilerState, value_types: Array<Integer
 	result := emit_temporary(context)
 	if instruction.kind == mir_op_record_new()
 		definition := native_module.records[instruction.payload]
-		qbe_output_line(output, "\t" + result + " =l call $trbn_gc_alloc(l $trbn_desc_record" + integer_string(definition.declaration) + ", l " + integer_string(definition.field_count * 8) + ", l 0)")
+		emit_fixed_allocation(result, "$trbn_desc_record" + integer_string(definition.declaration), definition.field_count * 8, output)
 		mut field := 0
 		while field < definition.field_count
 			row := native_module.fields[definition.field_start + field]

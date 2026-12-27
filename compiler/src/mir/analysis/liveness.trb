@@ -5,16 +5,20 @@ import { integer_string } from support/literals
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirStringConcat, mir_function_index } from mir/model/module
 import { mir_string_concat_index } from mir/analysis/string_concats
 
+# Keep the set sorted. Values usually arrive in identity order, so look for the
+# place from the end, where an insertion has to move elements anyway.
 def mir_live_add(mut live: Array<Integer>, value: Integer)
-	mut index := 0
-	while index < live.size()
-		if live[index] == value
-			return
-		end
-		if live[index] > value
+	mut index := live.size()
+	while index > 0
+		if live[index - 1] <= value
 			break
 		end
-		index += 1
+		index -= 1
+	end
+	if index > 0
+		if live[index - 1] == value
+			return
+		end
 	end
 	live.push(value)
 	mut cursor := live.size() - 1

@@ -48,7 +48,7 @@ import { load_standard_source, standard_source_kind } from project/standard_libr
 import { check_generic_templates } from frontend/checking/program/generics
 import { emit_function } from backend/qbe/emit/functions
 import { mir_function_value_groups } from mir/analysis/flow
-import { mir_reachable_functions } from mir/analysis/reachability
+import { mir_initialization_functions, mir_reachable_functions } from mir/analysis/reachability
 import { analyze_callable_bodies, check_function_body, checked_function_locals, finalize_checked_module } from frontend/checking/program/functions
 import { check_declaration_attributes } from frontend/checking/program/attributes
 import { mir_declare_types } from mir/model/types
@@ -375,6 +375,7 @@ def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutpu
 	if reachable_only
 		reachable = mir_reachable_functions(state.scalar_mir)
 	end
+	initializing := mir_initialization_functions(state.scalar_mir)
 	while function_index < function_count
 		# An omitted intrinsic and an unreferenced body are never named.
 		mut omitted := false
@@ -388,7 +389,7 @@ def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutpu
 			end
 		end
 		if !omitted && state.scalar_mir.signatures[function_index].kind < mir_signature_standard()
-			emit_function(state, function_index, value_groups, output)
+			emit_function(state, function_index, value_groups, initializing[function_index] != 0, output)
 			compiler_reset_temporary_storage()
 		end
 		function_index += 1

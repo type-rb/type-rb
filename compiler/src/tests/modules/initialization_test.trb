@@ -19,7 +19,7 @@ end
 
 describe("Cyclic module initialization") do
 	test("keeps the checked dependency plan executable after source erasure") do
-		mut state := cyclic_project("import { BASE } from b\ndef read(): Integer\nreturn BASE + 1\nend\nVALUE := read()\n", "import { VALUE } from a\nBASE := 7\ndef later(): Integer\nreturn VALUE\nend\n", "import { VALUE } from a\ndef main()\nputs(VALUE)\nend\n")
+		mut state := cyclic_project("import { BASE } from b\ndef read(): Integer\nreturn BASE + 1\nend\nVALUE := read()\n", "import { VALUE } from a\nBASE := \"1234567\".size()\ndef later(): Integer\nreturn VALUE\nend\n", "import { VALUE } from a\ndef main()\nputs(VALUE)\nend\n")
 		expect(!has_diagnostic(state) && resolve(state) && check(state)).to_be_true()
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
 		before := control_test_output(emit_qbe(state))

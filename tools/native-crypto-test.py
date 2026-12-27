@@ -73,7 +73,7 @@ def instrument(source):
         if line == '}':
             owned = ordinary = False
         if (owned and 'call $trbn_string_alloc(' in line) or (ordinary and any(marker in line for marker in (
-                'call $trbn_array_new(', 'call $trbn_array_push_', 'call $trbn_gc_alloc(', 'call $trbn_string_concat('))):
+                'call $trbn_array_new(', 'call $trbn_array_push_', 'call $trbn_gc_alloc(', 'call $trbn_gc_cell(', 'call $trbn_string_concat('))):
             lines.append(' call $trbn_gc_collect(w 0)')
             hooks += 1
         if owned:

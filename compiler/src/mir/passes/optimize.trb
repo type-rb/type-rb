@@ -4,7 +4,6 @@ import { mir_scalar_contract_multiply, mir_scalar_inline_add, mir_scalar_inline_
 import { binary_add, binary_multiply } from frontend/types/operators
 import { mir_op_scalar_binary } from mir/model/instructions
 import { mir_hash_concat_plans } from mir/analysis/hash_concats
-import { mir_call_return_plans } from mir/analysis/call_returns
 import { mir_hash_membership_plans } from mir/analysis/hash_membership
 import { mir_function_string_splits } from mir/analysis/string_splits
 import { mir_hash_lookup_plans } from mir/analysis/hash_lookup
@@ -22,14 +21,18 @@ import { mir_function_value_groups } from mir/analysis/flow
 import { MirFunction, MirModule, mir_instruction_with_payload } from mir/model/module
 import { mir_scalar_guard } from mir/analysis/ranges
 import { mir_reuse_block_values } from mir/passes/block_values
+import { mir_fold_constant_globals } from mir/passes/constant_globals
 import { mir_inline_field_methods } from mir/passes/field_methods
 import { mir_inline_leaf_loops } from mir/passes/leaf_loops
+import { mir_mark_direct_nullables } from mir/passes/nullable_values
 import { mir_resolve_local_callables } from mir/passes/local_callables
 import { mir_hoist_loop_records } from mir/passes/record_loops
 import { mir_expand_enum_calls } from mir/passes/enum_calls
 import { mir_fold_integer_literal_calls } from mir/passes/literal_calls
 import { mir_fold_literal_repetitions } from mir/passes/literal_repetition
 import { mir_fold_loop_exit_constants } from mir/passes/loop_exit_constants
+import { mir_expand_recursive_exits } from mir/passes/recursive_exits
+import { mir_inline_small_calls } from mir/passes/small_calls
 import { mir_thread_boolean_edges } from mir/passes/boolean_edges
 import { mir_version_array_loops } from mir/passes/array_loop_versions
 
@@ -40,7 +43,11 @@ end
 def optimize_verified_mir(mut native_module: MirModule)
 	# A field method can compare against a literal return only after folding.
 	mir_fold_integer_literal_calls(native_module)
+	mir_fold_constant_globals(native_module)
+	mir_mark_direct_nullables(native_module)
 	mir_inline_field_methods(native_module)
+	mir_inline_small_calls(native_module)
+	mir_expand_recursive_exits(native_module)
 	mir_inline_leaf_loops(native_module)
 	mir_resolve_local_callables(native_module)
 	mir_hoist_loop_records(native_module)
@@ -158,7 +165,6 @@ def optimize_verified_mir(mut native_module: MirModule)
 	native_module.hash_lookup_reuse[0] = mir_hash_lookup_plans(native_module)
 	native_module.hash_membership_reuse[0] = mir_hash_membership_plans(native_module, function_values)
 	native_module.hash_concat_probes[0] = mir_hash_concat_plans(native_module, function_values)
-	native_module.call_return_guards[0] = mir_call_return_plans(native_module, function_values)
 	stack_plans := mir_enum_stack_plans(native_module, function_values)
 	index = 0
 	while index < stack_plans.size()

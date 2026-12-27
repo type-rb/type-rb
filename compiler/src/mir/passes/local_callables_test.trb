@@ -1,5 +1,7 @@
 import { emit_qbe } from compiler
 import { mir_op_indirect_call } from mir/model/instructions
+import { MirFunction } from mir/model/module
+import { mir_resolve_local_callables } from mir/passes/local_callables
 import { optimize_verified_mir } from mir/passes/optimize
 import { verify_mir } from mir/verify/module
 import { CompilerState } from state/state
@@ -91,6 +93,32 @@ describe("MIR local callable operands") do
 			when Result::Err(error)
 				expect(error.include?("Integer")).to_be_true()
 			end
+		end
+	end
+
+	test("keeps an indirect call whose row another function shares") do
+		[false, true].each do |shared|
+			mut state := array_loop_mir_check("FIRST := choose(false)\ndef read(): Integer\nreturn 42\nend\ndef choose(flag: Boolean): Integer\ncallback := read\nif flag\nreturn callback()\nend\nreturn 7\nend\ndef main()\nputs(FIRST)\nend\n")
+			mut position := -1
+			state.scalar_mir.functions.each.with_index do |_function, index|
+				if local_indirect_count(state, index) == 1
+					position = index
+				end
+			end
+			function := state.scalar_mir.functions[position]
+			# An identity outside the declarations never runs during initialization.
+			copy := MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: function.integer_guard, id: 900000, entry_block: function.entry_block, source_id: function.source_id, line: function.line, parameter_start: function.parameter_start, parameter_count: function.parameter_count, block_start: function.block_start, block_count: function.block_count)
+			if shared
+				state.scalar_mir.functions.push(copy)
+			else
+				state.scalar_mir.functions[position] = copy
+			end
+			mir_resolve_local_callables(state.scalar_mir)
+			mut expected := 0
+			if shared
+				expected = 1
+			end
+			expect(local_indirect_count(state, position)).to_equal(expected)
 		end
 	end
 end

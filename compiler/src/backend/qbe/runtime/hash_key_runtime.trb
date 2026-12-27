@@ -5,8 +5,11 @@ import { QbeOutput, qbe_hash_concat_reads, qbe_hash_integer_reads, qbe_hash_stri
 # Buckets keep the original object so snapshots retain its checked type and root.
 # Encoded Integers and managed keys exclude zero and their tombstone. Exact
 # identity can therefore finish a probe before empty/deleted classification.
+# Eight consecutive keys share one cache line of slots; the multiplication then
+# scatters those groups. Folding the upper half first keeps keys which differ only
+# in high bits, such as large powers of two, from meeting in one group.
 def emit_hash_integer_mix(mut output: QbeOutput, key: String, result: String)
-	qbe_output_line(output, " %shift1 =l shr " + key + ", 30\n %xor1 =l xor " + key + ", %shift1\n %mix1 =l mul %xor1, 13787848793156543929\n %shift2 =l shr %mix1, 27\n %xor2 =l xor %mix1, %shift2\n %mix2 =l mul %xor2, 10723151780598845931\n %shift3 =l shr %mix2, 31\n " + result + " =l xor %mix2, %shift3\n")
+	qbe_output_line(output, " %upper =l shr " + key + ", 32\n %folded =l xor " + key + ", %upper\n %group =l shr %folded, 3\n %scattered =l mul %group, 11400714819323198485\n %high =l shr %scattered, 32\n %line =l shl %high, 3\n %member =l and %folded, 7\n " + result + " =l or %line, %member\n")
 end
 
 # Generic and plain String probes share this byte-for-byte FNV mixing algorithm.

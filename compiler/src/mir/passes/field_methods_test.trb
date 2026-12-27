@@ -48,11 +48,11 @@ describe("MIR field methods") do
 		field_method_run(output, "1\n21\n120\ntrue\n20!\ntrue\n")
 	end
 
-	test("keeps calls that allocate, fail or return an argument") do
+	test("keeps calls that allocate or return an argument") do
 		state := array_loop_mir_check("class Cell\n@value: Integer\n@held: Integer?\ndef initialize(value: Integer)\n@value = value\n@held = nil\nend\ndef next_value(): Integer\nreturn @value + 1\nend\ndef hold(value: Integer)\n@held = value\nreturn\nend\ndef held(): Integer?\nreturn @held\nend\ndef echo(value: Integer): Integer\nreturn value\nend\ndef value(): Integer\nreturn @value\nend\nend\ndef main()\nmut cell := Cell.new(4)\ncell.value()\ncell.hold(9)\nputs(cell.next_value())\nputs(cell.echo(6))\nputs(cell.held() != nil)\nend\n")
 		output := control_test_output(emit_qbe(state))
-		# main, initialize, hold, next_value and echo; held is replaced.
-		expect(output.split("call $trbnf").size()).to_equal(6)
+		# main, initialize, hold and echo; held and the small next_value are replaced.
+		expect(output.split("call $trbnf").size()).to_equal(5)
 		field_method_run(output, "5\n6\ntrue\n")
 	end
 

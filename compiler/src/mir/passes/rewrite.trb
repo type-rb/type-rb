@@ -115,10 +115,10 @@ def mir_rewrite_instruction(mut native_module: MirModule, instruction: MirInstru
 end
 
 def mir_rewrite_block(mut native_module: MirModule, block: MirBlock, values: Hash<String, Integer>, blocks: Hash<String, Integer>, instruction_start: Integer, instruction_count: Integer): MirBlock
-	if block.terminator == mir_terminator_trap()
-		return mir_block(mir_rewrite_value(blocks, block.id), block.source_id, block.line, 0, 0, instruction_start, instruction_count, mir_terminator_trap(), -1, -1, -1, 0, 0, 0, 0, -1)
-	end
 	parameters := mir_rewrite_arguments(native_module, block.parameter_start, block.parameter_count, values)
+	if block.terminator == mir_terminator_trap()
+		return mir_block(mir_rewrite_value(blocks, block.id), block.source_id, block.line, parameters, block.parameter_count, instruction_start, instruction_count, mir_terminator_trap(), -1, -1, -1, 0, 0, 0, 0, -1)
+	end
 	first := mir_rewrite_arguments(native_module, block.first_argument_start, block.first_argument_count, values)
 	second := mir_rewrite_arguments(native_module, block.second_argument_start, block.second_argument_count, values)
 	return mir_block(mir_rewrite_value(blocks, block.id), block.source_id, block.line, parameters, block.parameter_count, instruction_start, instruction_count, block.terminator, mir_rewrite_value(values, block.condition), mir_rewrite_value(blocks, block.first_target), mir_rewrite_value(blocks, block.second_target), first, block.first_argument_count, second, block.second_argument_count, mir_rewrite_value(values, block.return_value))
@@ -136,6 +136,31 @@ def mir_rewrite_next_value(native_module: MirModule, function: MirFunction): Int
 		end
 	end
 	return next_id
+end
+
+# Verified identities can be sparse. Rewrites number new values and blocks above
+# the largest one, so a function without room for them keeps its original form.
+def mir_rewrite_has_block_room(native_module: MirModule, function: MirFunction): Boolean
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		if native_module.blocks[index].id >= 1099511627776
+			return false
+		end
+		index += 1
+	end
+	return true
+end
+
+# This scans every value of the module. Passes that hold the rows of one function
+# check those instead.
+def mir_rewrite_has_room(native_module: MirModule, function: MirFunction): Boolean
+	mut room := mir_rewrite_has_block_room(native_module, function)
+	native_module.values.each do |value|
+		if value.function_id == function.id && value.id >= 1099511627776
+			room = false
+		end
+	end
+	return room
 end
 
 def mir_rewrite_next_block(native_module: MirModule, function: MirFunction): Integer
@@ -164,7 +189,6 @@ def mir_rewrite_fork(native_module: MirModule): MirModule
 		globals: native_module.globals,
 		global_initialization: native_module.global_initialization,
 		callables: native_module.callables,
-		call_return_guards: native_module.call_return_guards,
 		callable_plans: native_module.callable_plans,
 		enums: native_module.enums,
 		enum_variants: native_module.enum_variants,

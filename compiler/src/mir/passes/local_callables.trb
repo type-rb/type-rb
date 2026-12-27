@@ -2,20 +2,29 @@ import { mir_function_control } from mir/model/control
 import { mir_effect_conservative } from mir/model/effects
 import { mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call } from mir/model/instructions
 import { MirCall, MirInstruction, MirModule } from mir/model/module
-import { mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_blocks, mir_flow_position, mir_value_available } from mir/analysis/flow
+import { mir_build_flow, mir_flow_alias, mir_flow_aliases, mir_flow_blocks, mir_flow_position, mir_instruction_occurrences, mir_value_available } from mir/analysis/flow
 import { mir_refine_call_effects } from mir/analysis/call_effects
+import { mir_initialization_functions } from mir/analysis/reachability
 
 # A local constructor fixes both code and capture values. Forward the original
 # SSA operands through the ordinary call ABI when they are still available.
 # Keep constructors and mutable capture cells here. Separate verified liveness
 # may omit a constructor only after its environment has no remaining use.
+# Verification rejects a direct call that might read a constant too early, but
+# leaves an indirect one to its runtime check. Code that initialization can reach
+# therefore keeps its indirect calls.
 def mir_resolve_local_callables(mut native_module: MirModule)
 	if native_module.functions.size() > 96
 		return
 	end
+	initializing := mir_initialization_functions(native_module)
+	occurrences := mir_instruction_occurrences(native_module)
 	mut changed := false
 	native_module.functions.each do |function|
 		if function.kind != mir_function_control() || function.block_count > 64
+			next
+		end
+		if function.id >= 0 && function.id < initializing.size() && initializing[function.id] != 0
 			next
 		end
 		flow := mir_build_flow(native_module, function, mir_flow_blocks(native_module, function))
@@ -26,7 +35,8 @@ def mir_resolve_local_callables(mut native_module: MirModule)
 			mut position := block.instruction_start
 			while position < block.instruction_start + block.instruction_count
 				instruction := native_module.instructions[position]
-				if instruction.kind == mir_op_indirect_call()
+				# Another function can share this row with a different constructor.
+				if instruction.kind == mir_op_indirect_call() && occurrences[position] == 1
 					owner := mir_flow_alias(aliases, instruction.first)
 					definition := mir_flow_position(flow, owner)
 					if definition >= 0 && native_module.instructions[definition].kind == mir_op_callable_new()

@@ -6,6 +6,7 @@ import { integer_string } from support/literals
 import { MirArrayReadGuard, MirFunction, MirModule, MirValue } from mir/model/module
 import { mir_instruction_effects } from mir/analysis/call_effects
 import { mir_live_add } from mir/analysis/liveness
+import { mir_array_condition_checks } from mir/analysis/array_conditions
 import { mir_fixed_array_index_checks } from mir/analysis/array_lengths
 import { mir_array_value_guards } from mir/analysis/array_values
 
@@ -93,6 +94,7 @@ def mir_function_array_checks(native_module: MirModule, function: MirFunction, v
 		guards.push(MirArrayReadGuard.new(instruction: position, source: sources[integer_string(position)], loaded_value: -1))
 	end
 	mir_fixed_array_index_checks(native_module, function, values, reuse)
+	mir_array_condition_checks(native_module, function, values, reuse)
 	return MirArrayChecks.new(reuse: reuse, guards: mir_array_value_guards(native_module, function, guards))
 end
 

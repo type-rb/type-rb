@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from native_collections import collect_in_authored_code
+
 binary = Path(sys.argv[1]).resolve()
 repository = Path(__file__).resolve().parent.parent
 
@@ -77,23 +79,10 @@ with tempfile.TemporaryDirectory(prefix='native-object-methods-') as temporary:
         assert not checked.stderr, checked
         emitted = run([binary, '--internal-driver', 'emit-qbe', source])
         assert not emitted.stderr, emitted
-        forced, ordinary, hooks = [], False, 0
-        for line in emitted.stdout.splitlines():
-            if line.startswith('function '):
-                ordinary = '$trbnf' in line
-            if line == '}':
-                ordinary = False
-            # A literal-return static call can fold away while its allocating
-            # Integer formatter remains a collection boundary for puts and to_s.
-            if ordinary and any(marker in line for marker in (
-                    'call $trbn_gc_alloc(', 'call $trbnf', 'call $trbn_hash_',
-                    'call $trbn_integer_to_string(', 'call $trbn_puts_integer(')):
-                forced.append('\tcall $trbn_gc_collect(w 0)')
-                hooks += 1
-            forced.append(line)
+        forced, hooks = collect_in_authored_code(emitted.stdout)
         assert hooks > 0, name
         il, assembly, program = [root / item for item in ('program.ssa', 'program.s', 'program')]
-        il.write_text('\n'.join(forced) + '\n')
+        il.write_text(forced)
         run([binary.with_name('qbe'), '-o', assembly, il])
         run(['/usr/bin/cc', assembly, '-lm', '-o', program])
         result = run([program], stats=True)

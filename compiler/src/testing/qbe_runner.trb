@@ -2,6 +2,50 @@ import { native_write_text } from project/native_file_system
 import trb/std/process
 import trb/std/result
 
+def qbe_publishes_roots(line: String): Boolean
+	return line.start_with?("\tstorel ") && line.end_with?(", $trbn_gc_temp_count")
+end
+
+def qbe_may_allocate(line: String): Boolean
+	if line.include?("call %")
+		return true
+	end
+	return ["gc_cell(", "gc_alloc(", "array_new(", "array_push_", "string_concat(", "hash_new(", "hash_set", "hash_copy("].any? do |name|
+		line.include?("call $trbn_" + name)
+	end
+end
+
+# Collect at the points where an authored function may collect. The emitter
+# publishes its live references before such a call, unless they still
+# hold from the preceding one. A call which cannot collect has no published roots.
+def qbe_force_collections(text: String): String
+	mut forced := ""
+	mut authored := false
+	mut published := false
+	text.split("\n").each do |line|
+		if line.start_with?("function ")
+			authored = line.include?("$trbnf")
+		end
+		calls := line.include?("call ")
+		if authored && ((published && calls) || qbe_may_allocate(line))
+			forced += "\tcall $trbn_gc_collect(w 0)\n"
+		end
+		# An indirect call loads its target after publication.
+		if calls || line.start_with?("@")
+			published = false
+		elsif qbe_publishes_roots(line)
+			published = true
+		end
+		forced += line + "\n"
+	end
+	return forced
+end
+
+def qbe_forced_collections(text: String, forced: String): Integer
+	marker := "\tcall $trbn_gc_collect(w 0)\n"
+	return forced.split(marker).size() - text.split(marker).size()
+end
+
 def logical_run_qbe(qbe_path: String, source: String, expected_status: Integer = 0): Result<String, String>
 	return logical_run_qbe_arguments(qbe_path, source, [], expected_status)
 end

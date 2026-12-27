@@ -43,7 +43,8 @@ describe("MIR declaration-bound calls") do
 		end
 		# Scalar output conversion and I/O now share the managed MIR route.
 		expect(mir_function_index(state.scalar_mir, 2) >= 0).to_be_true()
-		expect(state.scalar_mir.calls.size()).to_equal(7)
+		# Copying recursive exits retains each original call row.
+		expect(state.scalar_mir.calls.size()).to_equal(10)
 		state.scalar_mir.calls.each do |call|
 			if call.callee == 1 || call.callee == 3
 				expect(call.effects).to_equal(8)

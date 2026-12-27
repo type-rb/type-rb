@@ -1,0 +1,56 @@
+import { emit_qbe } from compiler
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { mir_op_nullable_inject } from mir/model/instructions
+import { mir_instruction_with_payload } from mir/model/module
+import { mir_nullable_inject_boxed, mir_nullable_inject_direct } from mir/model/operation_modes
+import { verify_mir } from mir/verify/module
+import { CompilerState } from state/state
+import { logical_run_qbe, qbe_force_collections } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def nullable_values_run(output: String, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, output)
+		when Result::Ok(actual)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+def nullable_injection(state: CompilerState): Integer
+	mut found := -1
+	state.scalar_mir.instructions.each.with_index do |instruction, index|
+		if instruction.kind == mir_op_nullable_inject()
+			found = index
+		end
+	end
+	return found
+end
+
+describe("MIR direct optional values") do
+	test("marks reference payloads and leaves scalar payloads boxed") do
+		state := array_loop_mir_check("def keep(value: String): String?\nreturn value\nend\ndef main()\nputs(keep(\"a\" + \"b\") == nil)\nend\n")
+		expect(state.scalar_mir.instructions[nullable_injection(state)].payload).to_equal(mir_nullable_inject_direct())
+		scalar := array_loop_mir_check("def keep(value: Integer): Integer?\nreturn value\nend\ndef main()\nputs(keep(3) == nil)\nend\n")
+		expect(scalar.scalar_mir.instructions[nullable_injection(scalar)].payload).to_equal(mir_nullable_inject_boxed())
+	end
+
+	test("rejects a scalar payload claimed as a direct reference") do
+		mut state := array_loop_mir_check("def keep(value: Integer): Integer?\nreturn value\nend\ndef main()\nputs(keep(3) == nil)\nend\n")
+		position := nullable_injection(state)
+		state.scalar_mir.instructions[position] = mir_instruction_with_payload(state.scalar_mir.instructions[position], mir_nullable_inject_direct())
+		expect(verify_mir(state.scalar_mir, true).empty?()).to_be_false()
+	end
+
+	test("keeps falsy scalar payloads and references apart from nil") do
+		state := array_loop_mir_check("def zero(present: Boolean): Integer?\nif present\nreturn 0\nend\nreturn nil\nend\ndef empty(present: Boolean): String?\nif present\nreturn \"\"\nend\nreturn nil\nend\ndef main()\nputs(zero(true) == nil)\nputs(zero(false) == nil)\nputs(empty(true) == nil)\nputs(empty(false) == nil)\nmut names: Array<String?> := []\n[3, 4, 5].each do |value|\nif value == 4\nnames.push(nil)\nelse\nnames.push(value.to_s() + \"!\")\nend\nend\nnames.each do |name|\nif name != nil\nputs(name)\nelse\nputs(\"none\")\nend\nend\nend\n")
+		nullable_values_run(qbe_force_collections(control_test_output(emit_qbe(state))), "false\ntrue\nfalse\ntrue\n3!\nnone\n5!\n")
+	end
+end

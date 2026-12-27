@@ -1,0 +1,138 @@
+import { emit_qbe } from compiler
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { intrinsic_mir_erase } from testing/mir/intrinsics
+import { mir_op_callable_new, mir_op_global_read } from mir/model/instructions
+import { MirGlobal, mir_function_index } from mir/model/module
+import { mir_constant_integer, mir_fold_constant_globals } from mir/passes/constant_globals
+import { optimize_verified_mir } from mir/passes/optimize
+import { verify_mir } from mir/verify/module
+import { CompilerState, has_diagnostic } from state/state
+import { binary_add, binary_divide, binary_multiply, binary_remainder, binary_subtract } from frontend/types/operators
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def constant_globals_run(output: String, expected: String)
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe != nil
+		case logical_run_qbe(qbe, output)
+		when Result::Ok(actual)
+			expect(actual).to_equal(expected)
+		when Result::Err(error)
+			puts(error)
+			expect(false).to_be_true()
+		end
+	end
+end
+
+def constant_global_reads(state: CompilerState): Integer
+	mut count := 0
+	state.scalar_mir.functions.each do |function|
+		mut index := function.block_start
+		while index < function.block_start + function.block_count
+			block := state.scalar_mir.blocks[index]
+			mut position := block.instruction_start
+			while position < block.instruction_start + block.instruction_count
+				if state.scalar_mir.instructions[position].kind == mir_op_global_read()
+					count += 1
+				end
+				position += 1
+			end
+			index += 1
+		end
+	end
+	return count
+end
+
+describe("MIR constant globals") do
+	test("replaces reads of literal constants in every function") do
+		mut state := array_loop_mir_check("WIDTH := 12\nAREA := WIDTH * WIDTH + 1\nNAME := \"fixed\"\nRATIO := 2.5\nFLAG := true\ndef area(): Integer\nreturn AREA\nend\ndef main()\nputs(area())\nputs(NAME)\nputs(RATIO)\nif FLAG\nputs(AREA % 10)\nend\nputs(AREA / 10 - 4)\nend\n")
+		expect(constant_global_reads(state)).to_equal(0)
+		output := control_test_output(emit_qbe(state))
+		constant_globals_run(output, "145\nfixed\n2.5\n5\n10\n")
+		intrinsic_mir_erase(state)
+		optimize_verified_mir(state.scalar_mir)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		expect(control_test_output(emit_qbe(state))).to_equal(output)
+	end
+
+	test("keeps mutable globals and initializers that run code") do
+		state := array_loop_mir_check("mut count := 3\nVALUES := [1, 2]\ndef read(): Integer\nputs(\"read\")\nreturn 7\nend\nCALLED := read()\ndef main()\ncount = count + 1\nputs(count)\nputs(VALUES.size())\nputs(CALLED)\nend\n")
+		expect(constant_global_reads(state) >= 4).to_be_true()
+		constant_globals_run(control_test_output(emit_qbe(state)), "read\n4\n2\n7\n")
+	end
+
+	test("keeps a failing constant expression for its initializer") do
+		state := array_loop_mir_check("LARGE := 9007199254740991\nOVER := LARGE + 1\ndef main()\nputs(OVER)\nend\n")
+		expect(constant_global_reads(state)).to_equal(1)
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
+			when Result::Ok(_actual)
+				expect(false).to_be_true()
+			when Result::Err(error)
+				expect(error.include?("Integer is outside the portable range")).to_be_true()
+			end
+		end
+	end
+
+	test("folds only results with a nonnegative portable literal") do
+		limit := 9007199254740991
+		expect(mir_constant_integer(limit - 1, 1, binary_add())).to_equal(limit)
+		expect(mir_constant_integer(limit, 1, binary_add())).to_equal(-1)
+		expect(mir_constant_integer(3, 4, binary_subtract())).to_equal(-1)
+		expect(mir_constant_integer(94906265, 94906265, binary_multiply())).to_equal(9007199136250225)
+		expect(mir_constant_integer(94906266, 94906266, binary_multiply())).to_equal(-1)
+		expect(mir_constant_integer(17, 5, binary_divide())).to_equal(3)
+		expect(mir_constant_integer(17, 5, binary_remainder())).to_equal(2)
+		expect(mir_constant_integer(17, 0, binary_divide())).to_equal(-1)
+		expect(mir_constant_integer(17, 0, binary_remainder())).to_equal(-1)
+		expect(mir_constant_integer(-1, 5, binary_add())).to_equal(-1)
+	end
+
+	test("keeps the failure of a constant read too early through a callback") do
+		state := array_loop_mir_check("def invoke(callback: () -> Integer): Integer\nreturn callback()\nend\nFIRST := invoke(fn(): Integer\nreturn read()\nend)\nSECOND := 42\ndef read(): Integer\nreturn SECOND\nend\ndef main()\nputs(FIRST)\nend\n")
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
+			when Result::Ok(_actual)
+				expect(false).to_be_true()
+			when Result::Err(error)
+				expect(error.include?("constant is not initialized")).to_be_true()
+			end
+		end
+	end
+
+	test("keeps a checked read when another initializer calls the same function") do
+		mut state := array_loop_mir_check("def invoke(callback: () -> Integer): Integer\nreturn callback()\nend\nFIRST := invoke(read)\nSECOND := 42\nTHIRD := 0\ndef read(): Integer\nreturn SECOND\nend\ndef main()\nputs(FIRST)\nend\n")
+		mut reader := -1
+		state.scalar_mir.instructions.each do |instruction|
+			if instruction.kind == mir_op_callable_new()
+				reader = instruction.payload
+			end
+		end
+		row := state.scalar_mir.globals[2]
+		state.scalar_mir.globals[2] = MirGlobal.new(cyclic: row.cyclic, mutable: row.mutable, runtime: true, id: row.id, name: row.name, source_id: row.source_id, line: row.line, type_id: row.type_id, initializer: reader, managed: row.managed)
+		mir_fold_constant_globals(state.scalar_mir)
+		position := mir_function_index(state.scalar_mir, reader)
+		block := state.scalar_mir.blocks[state.scalar_mir.functions[position].block_start]
+		expect(state.scalar_mir.instructions[block.instruction_start].kind).to_equal(mir_op_global_read())
+	end
+
+	test("accepts an early callback that initialization never calls") do
+		state := array_loop_mir_check("FIRST := choose(false)\nSECOND := 42\ndef read(): Integer\nreturn SECOND\nend\ndef choose(flag: Boolean): Integer\ncallback := read\nif flag\nreturn callback()\nend\nreturn 7\nend\ndef main()\nputs(FIRST)\nend\n")
+		output := control_test_output(emit_qbe(state))
+		expect(has_diagnostic(state)).to_be_false()
+		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+		if qbe != nil
+			case logical_run_qbe(qbe, output)
+			when Result::Ok(actual)
+				expect(actual).to_equal("7\n")
+			when Result::Err(error)
+				expect(error).to_equal("")
+			end
+		end
+	end
+end

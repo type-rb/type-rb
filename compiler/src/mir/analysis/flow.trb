@@ -65,6 +65,25 @@ def mir_function_value_groups(native_module: MirModule): Array<Array<MirValue>>
 	return groups
 end
 
+# Expansion appends new rows at the end. Put every row back beside the others of
+# its function: a value lookup finds that group by binary search.
+def mir_store_value_groups(mut native_module: MirModule, groups: Array<Array<MirValue>>)
+	mut count := 0
+	groups.each do |group|
+		count += group.size()
+	end
+	if count != native_module.values.size()
+		return
+	end
+	mut index := 0
+	groups.each do |group|
+		group.each do |value|
+			native_module.values[index] = value
+			index += 1
+		end
+	end
+end
+
 def mir_flow_blocks(native_module: MirModule, function: MirFunction): Hash<String, Integer>
 	mut blocks: Hash<String, Integer> := {}
 	mut index := 0

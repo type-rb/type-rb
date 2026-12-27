@@ -13,7 +13,7 @@ def emit_sized_array_allocation(descriptor: String, cached: Boolean, mut output:
 	else
 		qbe_output_line(output, " %data =l call $calloc(l %capacity, l 8)")
 	end
-	qbe_output_line(output, " %failed =w ceql %data, 0\n jnz %failed, @allocation_failure, @initialize\n@allocation_failure\n call $trbn_fatal(l $trbn_allocation_error, l 26)\n hlt\n@initialize\n %heap =l loadl $trbn_gc_heap_bytes\n %heap_after =l add %heap, %bytes\n storel %heap_after, $trbn_gc_heap_bytes\n %allocated =l loadl $trbn_gc_allocated_bytes\n %allocated_after =l add %allocated, %bytes\n storel %allocated_after, $trbn_gc_allocated_bytes\n call $trbn_gc_update_peak(l %heap_after)\n %result_length =l add %array, 8\n %result_capacity =l add %array, 16\n %result_data =l add %array, 24\n storel %count, %result_length\n storel %capacity, %result_capacity\n storel %data, %result_data\n %result_backing =l add %array, " + integer_string(array_backing_offset()) + "\n storel %data, %result_backing")
+	qbe_output_line(output, " %failed =w ceql %data, 0\n jnz %failed, @allocation_failure, @initialize\n@allocation_failure\n call $trbn_fatal(l $trbn_allocation_error, l 26)\n hlt\n@initialize\n %heap =l loadl $trbn_gc_heap_bytes\n %heap_after =l add %heap, %bytes\n storel %heap_after, $trbn_gc_heap_bytes\n %result_length =l add %array, 8\n %result_capacity =l add %array, 16\n %result_data =l add %array, 24\n storel %count, %result_length\n storel %capacity, %result_capacity\n storel %data, %result_data\n %result_backing =l add %array, " + integer_string(array_backing_offset()) + "\n storel %data, %result_backing")
 end
 
 # Copy raw element slots into a fresh outer Array; descriptor identity retains

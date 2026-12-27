@@ -1,4 +1,4 @@
-import { mir_nil_test_equal, mir_nil_test_not_equal } from mir/model/operation_modes
+import { mir_nil_test_equal, mir_nil_test_not_equal, mir_nullable_inject_direct } from mir/model/operation_modes
 import { checked_category_value } from frontend/types/value_categories
 import { mir_control_parameter_count_slot } from state/local_slots
 import { mir_type_boolean, mir_type_none } from mir/model/type_ids
@@ -14,7 +14,7 @@ import { mir_control_active, mir_control_allocate, mir_control_arguments, mir_co
 import { CheckedValue, checked_flow, checked_mir_value, checked_value, checked_view, mir_add_value, mir_checked_value, scalar_mir_convert_float, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
 import { MirBlock, MirFunction, MirInstruction, MirModule } from mir/model/module
 import { MirFlow, mir_flow_type, mir_value_available } from mir/analysis/flow
-import { mir_nullable_element, mir_semantic_type_id, mir_semantic_type_name } from mir/model/types
+import { mir_nullable_direct, mir_nullable_element, mir_semantic_type_id, mir_semantic_type_name } from mir/model/types
 import { nullable_assignable, nullable_element } from frontend/types/nullable_types
 import { CompilerState } from state/state
 import { CheckedLocals } from state/local_state
@@ -113,7 +113,9 @@ def mir_nullable_instruction_error(flow: MirFlow, native_module: MirModule, func
 		return ""
 	end
 	if instruction.payload != mir_nil_test_equal()
-		return "MIR nullable payload mode differs"
+		if instruction.kind != mir_op_nullable_inject() || instruction.payload != mir_nullable_inject_direct() || !mir_nullable_direct(native_module, result)
+			return "MIR nullable payload mode differs"
+		end
 	end
 	if instruction.kind == mir_op_nullable_inject()
 		if mir_nullable_element(native_module, result) != first || first == mir_type_none()

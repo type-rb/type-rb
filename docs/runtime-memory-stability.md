@@ -15,10 +15,9 @@ runtime is production-ready.
 ## Runtime integration
 
 The self-hosted emitter uses a single-threaded, stop-the-world, non-moving
-mark-sweep collector. Managed objects have a 16-byte allocation header, and the
-descriptor word immediately preceding the payload carries the mark bit.
-Static String objects use a zero descriptor sentinel and are never linked into
-the heap.
+mark-sweep collector. The descriptor word immediately preceding the payload of a
+managed object carries the mark bit. Static String objects use a zero descriptor
+sentinel and never enter the heap.
 
 Marking uses an explicit worklist instead of recursive calls, so reference depth
 does not consume the machine call stack. Objects are marked before enqueueing
@@ -30,60 +29,65 @@ It is temporary collector overhead, separate from managed-heap byte accounting.
 
 The compiler emits:
 
-- one exact managed-reference stack shared by allocation results, managed
-  aliases, and logical function root segments;
-- a per-function root-count watermark, loop-backedge compaction that
-  repopulates the current managed locals, and return-value preservation across
-  watermark restoration;
-- fixed descriptors containing managed field offsets and payload size;
+- one exact managed-reference stack shared by logical function root segments and
+  runtime helpers;
+- a per-function root-count watermark, restored by every return;
+- fixed descriptors containing the reference count, managed field offsets and
+  payload size;
 - distinct scalar and managed Array descriptors; and
 - a final post-`main` collection when the internal statistics switch is set.
 
 The root representation contains only compiler-proven managed references; the
-collector does not conservatively scan machine stack memory. Allocation and
-managed-return paths push their result before another collection can occur.
-Managed record-field and Array-element loads push an alias root before the
-owning container can leave the current logical segment. Parameters remain
-covered by their caller unless the callee directly reassigns its binding.
-Every emitted return shares one epilogue that restores the entry watermark and
-then re-pushes a managed result for the caller. Long-running loops restore the
-watermark and repopulate live local roots at each header, preventing root-stack
-growth across iterations.
+collector does not conservatively scan machine stack memory. Compiled code
+publishes every managed value that is live before an operation which may collect,
+then resets the exact root count. A function that cannot collect publishes
+nothing, and its caller keeps the arguments alive. Every return shares one
+epilogue that restores the entry watermark. A returned reference is not
+published: no collection can run before the caller's next publication, which
+includes the value if it is still needed. Callback adapters, whose callers are
+runtime helpers, publish the result themselves.
 
 Array backing storage is included in pacing and allocation accounting, and is
 released before the Array handle. A collection leaves objects in place, so the
 QBE ABI does not require forwarding updates. The next heap target is at least
 1 MiB and otherwise twice the post-sweep live heap plus 64 KiB.
 
-Managed object requests from 16 through 256 bytes use eight-byte size classes
-within 16 KiB storage pages. Each page has a 64-byte header and each cell has an
-eight-byte owner prefix outside the visible object layout. Available pages and
-freed cells are linked per class and per page respectively; full pages leave
-the available list, and the final cell release immediately frees its page.
-Larger objects retain direct system allocation. Array backing stores and the
-exact-root buffer remain separate allocations. These raw storage operations
-cannot trigger collection or a managed callback.
+Managed objects with payloads through 240 bytes occupy 16 KiB pages of equal
+cells, one page list per eight-byte payload class. A cell holds only the
+descriptor word and the payload. The two low bits of that word are spare: bit 0
+marks a reached object during collection and bit 1 marks a free cell that holds
+the next free one. Page headers hold the list links, the free list and the first
+cell never used. Larger objects retain direct system allocation on their own
+list. Array backing stores and the exact-root buffer remain separate
+allocations. These raw storage operations cannot trigger collection or a managed
+callback.
 
-Managed allocation takes a freed cell directly when its page stays available,
-and the sweep returns a cell directly when its page stays partially live. Page
-creation, the transition from or to a full page, and the final cell release
-always use the storage functions, which alone change the available lists. The
-sweep publishes its byte totals once after visiting the heap.
+The sweep walks pages rather than links between objects. It clears marks,
+rebuilds each page's free list in address order and publishes the live byte
+total once. Pages without a live cell serve any class until the next collection
+returns the unused ones to the system.
 
-Released four-element Array backing buffers enter a bounded reuse cache. It
-retains at most 8192 ordinary libc allocations, or 256 KiB of payload plus
-allocator overhead. Reuse clears all 32 bytes, and growth continues to use
-`realloc` on the original libc pointer. Larger buffers and entries exceeding
-the cap are freed immediately. Cached storage is untraced and never keeps its
+Accounted heap bytes keep a sixteen-byte charge per object, so pacing does not
+depend on the cell layout. Compiled code allocates fixed layouts through a
+compact entry that takes a ready cell while the next collection is not due, and
+defers every other case to the general entry. The caller publishes its live
+references before either entry and stores the whole payload afterwards.
+
+Released Array backing buffers of four and sixteen elements enter one bounded
+reuse cache. It retains at most 256 KiB of ordinary libc allocations plus
+allocator overhead. A new Array that reuses a buffer clears its four slots. Growing a full
+four-element buffer copies it into a cached sixteen-element one when available;
+all other growth uses `realloc` on the original libc pointer. Other buffer sizes and entries exceeding
+the bound are freed immediately. Cached storage is untraced and never keeps its
 previous elements alive. Final statistics/trace reclamation also flushes this
-cache; ordinary execution relies on process teardown for final raw storage.
+cache and returns empty pages; ordinary execution relies on process teardown for
+final raw storage.
 
 Collector accounting and pacing count the exact requested object and Array
-backing bytes. They exclude page headers, owner prefixes, class rounding and
-unused cells, as well as released backing buffers retained in the cache.
+backing bytes. They exclude page headers, class rounding and unused cells, as well as released backing buffers retained in the cache.
 Thus logical heap statistics are not physical storage or RSS
-measurements. Empty pages are never cached, and final reclamation must release
-all page storage as well as every directly allocated object and Array buffer.
+measurements. Empty pages stay for at most one more collection, and final
+reclamation must release all page storage as well as every directly allocated object and Array buffer.
 
 The versioned `TYPE_RB_NATIVE_RUNTIME_STATS` switch is internal test machinery.
 It reports collection count, automatic collection count, cumulative allocated

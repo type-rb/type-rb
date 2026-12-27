@@ -2,7 +2,7 @@ import { check } from compiler
 import { compiler_test_instruction_with_cell } from testing/compiler
 import { managed_mir_test_fixture } from testing/mir/managed
 import { logical_checked_source } from testing/pipeline
-import { MirRootPlan } from mir/model/module
+import { mir_op_nullable_inject } from mir/model/instructions
 import { verify_mir } from mir/verify/module
 import { CompilerState } from state/state
 import { describe, expect, test } from trb/std/test
@@ -32,24 +32,20 @@ describe("Dynamic payload MIR") do
 		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR union operation alternative differs")
 	end
 
-	test("requires the managed dynamic payload root during optional injection") do
-		mut state := dynamic_mir_test_state()
-		mut changed := false
-		state.scalar_mir.root_plans.each.with_index do |plan, slot|
-			mut point := 0
-			while point < plan.instructions.size()
-				instruction := state.scalar_mir.instructions[plan.instructions[point]]
-				if instruction.kind == 34
-					expect(plan.roots[point].size() > 0).to_be_true()
-					mut roots := plan.roots
-					roots[point] = []
-					state.scalar_mir.root_plans[slot] = MirRootPlan.new(function_id: plan.function_id, instructions: plan.instructions, roots: roots, capacity: plan.capacity)
-					changed = true
-				end
-				point += 1
+	test("injects a managed dynamic payload without a collection point") do
+		state := dynamic_mir_test_state()
+		mut injections := 0
+		state.scalar_mir.instructions.each do |instruction|
+			if instruction.kind == mir_op_nullable_inject()
+				injections += 1
 			end
 		end
-		expect(changed).to_be_true()
-		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR live root plan differs")
+		expect(injections > 0).to_be_true()
+		# The payload already distinguishes itself from nil, so nothing is boxed.
+		state.scalar_mir.root_plans.each do |plan|
+			plan.instructions.each do |point|
+				expect(state.scalar_mir.instructions[point].kind == mir_op_nullable_inject()).to_be_false()
+			end
+		end
 	end
 end

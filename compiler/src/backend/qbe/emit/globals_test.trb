@@ -1,0 +1,61 @@
+import { verify_mir } from mir/verify/module
+import { MirGlobal } from mir/model/module
+import { emit_qbe } from compiler
+import { array_loop_mir_check } from testing/mir/array_loops
+import { control_test_output } from testing/mir/control
+import { logical_run_qbe } from testing/qbe_runner
+import { describe, expect, test } from trb/std/test
+import trb/std/process
+import trb/std/result
+
+def global_ready_run(output: String): String
+	qbe := Process.environment("TYPE_RB_NATIVE_QBE")
+	if qbe == nil
+		return ""
+	end
+	case logical_run_qbe(qbe, output)
+	when Result::Ok(actual)
+		return actual
+	when Result::Err(error)
+		return error
+	end
+end
+
+describe("Global readiness checks") do
+	test("omits checks only in functions which initializers cannot reach") do
+		state := array_loop_mir_check("VALUES := [1, 2, 3]\ndef early(): Integer\nreturn VALUES.size()\nend\ndef late(): Integer\nputs(VALUES[0])\nreturn VALUES[1]\nend\nCOUNT := early()\ndef main()\nputs(late())\nputs(COUNT)\nend\n")
+		output := control_test_output(emit_qbe(state))
+		state.scalar_mir.signatures.each.with_index do |signature, index|
+			label := "$trbnf" + index.to_s() + "("
+			if signature.name == "early"
+				expect(output.split("function l " + label)[1].split("\n}\n")[0].include?("loadw $trbn_global_ready")).to_be_true()
+			elsif signature.name == "late" || signature.name == "main"
+				body := output.split("function " + label).join("function l " + label).split("function l " + label)[1].split("\n}\n")[0]
+				expect(body.include?("loadw $trbn_global_ready")).to_be_false()
+			end
+		end
+		if Process.environment("TYPE_RB_NATIVE_QBE") != nil
+			expect(global_ready_run(output)).to_equal("1\n2\n3\n")
+		end
+	end
+
+	test("keeps checks in callbacks which an initializer may invoke") do
+		state := array_loop_mir_check("VALUES := [1, 2, 3]\ndef invoke(callback: () -> Integer): Integer\nreturn callback()\nend\ndef pick(): Integer\nreturn VALUES[1]\nend\nCOUNT := invoke(fn(): Integer\nreturn pick()\nend)\ndef main()\nputs(COUNT)\nputs(invoke(fn(): Integer\nreturn VALUES[2]\nend))\nend\n")
+		output := control_test_output(emit_qbe(state))
+		expect(output.split("loadw $trbn_global_ready").size() > 2).to_be_true()
+		if Process.environment("TYPE_RB_NATIVE_QBE") != nil
+			expect(global_ready_run(output)).to_equal("2\n3\n")
+		end
+	end
+
+	test("keeps the check of a constant which initialization skips") do
+		mut state := array_loop_mir_check("ITEMS := [42]\ndef main()\nputs(ITEMS.size())\nend\n")
+		row := state.scalar_mir.globals[0]
+		state.scalar_mir.globals[0] = MirGlobal.new(cyclic: row.cyclic, mutable: row.mutable, runtime: false, id: row.id, name: row.name, source_id: row.source_id, line: row.line, type_id: row.type_id, initializer: row.initializer, managed: row.managed)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		output := control_test_output(emit_qbe(state))
+		if Process.environment("TYPE_RB_NATIVE_QBE") != nil
+			expect(global_ready_run(output).include?("constant is not initialized")).to_be_true()
+		end
+	end
+end

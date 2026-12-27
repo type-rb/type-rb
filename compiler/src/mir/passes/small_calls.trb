@@ -1,0 +1,317 @@
+import { mir_block } from mir/build/blocks
+import { mir_refine_call_effects } from mir/analysis/call_effects
+import { mir_function_value_groups, mir_store_value_groups } from mir/analysis/flow
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_function_control, mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
+import { mir_op_direct_call, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_object_field, mir_op_object_store, mir_op_record_field, mir_op_scalar_binary, mir_op_scalar_literal, mir_op_scalar_unary } from mir/model/instructions
+import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index } from mir/model/module
+import { mir_nullable_inject_direct } from mir/model/operation_modes
+import { mir_field_method_next_value } from mir/passes/field_methods
+import { mir_rewrite_block, mir_rewrite_function, mir_rewrite_has_block_room, mir_rewrite_instruction, mir_rewrite_next_block, mir_rewrite_value } from mir/passes/rewrite
+import { integer_string } from support/literals
+
+def mir_small_call_block_limit(): Integer
+	return 8
+end
+
+def mir_small_call_instruction_limit(): Integer
+	return 10
+end
+
+# Bound one caller's expansion. Later calls in a very large function stay calls.
+def mir_small_call_growth_limit(): Integer
+	return 512
+end
+
+def mir_small_call_access(kind: Integer): Boolean
+	if kind == mir_op_object_field() || kind == mir_op_object_store()
+		return true
+	end
+	return kind == mir_op_record_field()
+end
+
+def mir_small_call_operation(instruction: MirInstruction): Boolean
+	kind := instruction.kind
+	if kind == mir_op_nullable_inject()
+		return instruction.payload == mir_nullable_inject_direct()
+	end
+	if mir_small_call_access(kind) || kind == mir_op_scalar_literal() || kind == mir_op_scalar_binary() || kind == mir_op_scalar_unary()
+		return true
+	end
+	if kind == mir_op_nil_test()
+		return true
+	end
+	return kind == mir_op_nullable_extract()
+end
+
+# Admit a short acyclic body that reads or stores fields without allocating or
+# calling. Blocks may only continue to later ones, which rules out loops. Purely
+# scalar helpers already have their own inline plans and stay calls here.
+def mir_small_call_body(native_module: MirModule, function: MirFunction, initializers: Hash<String, Integer>): Boolean
+	if function.kind != mir_function_control() || function.id < 0 || function.id >= native_module.signatures.size()
+		return false
+	end
+	if function.block_count < 2 || function.block_count > mir_small_call_block_limit() || native_module.signatures[function.id].kind != mir_signature_ordinary() || initializers.key?(integer_string(function.id))
+		return false
+	end
+	if mir_block_index(native_module, function, function.entry_block) != function.block_start || native_module.blocks[function.block_start].parameter_count != 0
+		return false
+	end
+	mut count := 0
+	mut accesses := false
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		block := native_module.blocks[index]
+		count += block.instruction_count
+		if count > mir_small_call_instruction_limit()
+			return false
+		end
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[position]
+			if !mir_small_call_operation(instruction)
+				return false
+			end
+			if mir_small_call_access(instruction.kind)
+				accesses = true
+			end
+			position += 1
+		end
+		index += 1
+	end
+	if !accesses
+		return false
+	end
+	return mir_small_call_acyclic(native_module, function)
+end
+
+# Repeatedly remove blocks without a remaining predecessor. A cycle never empties.
+def mir_small_call_acyclic(native_module: MirModule, function: MirFunction): Boolean
+	mut incoming: Array<Integer> := []
+	mut index := 0
+	while index < function.block_count
+		incoming.push(0)
+		index += 1
+	end
+	index = 0
+	while index < function.block_count
+		mir_small_call_successors(native_module, function, native_module.blocks[function.block_start + index]).each do |target|
+			incoming[target] = incoming[target] + 1
+		end
+		index += 1
+	end
+	mut ready: Array<Integer> := []
+	index = 0
+	while index < function.block_count
+		if incoming[index] == 0
+			ready.push(index)
+		end
+		index += 1
+	end
+	mut cursor := 0
+	while cursor < ready.size()
+		mir_small_call_successors(native_module, function, native_module.blocks[function.block_start + ready[cursor]]).each do |target|
+			incoming[target] = incoming[target] - 1
+			if incoming[target] == 0
+				ready.push(target)
+			end
+		end
+		cursor += 1
+	end
+	return ready.size() == function.block_count
+end
+
+def mir_small_call_successors(native_module: MirModule, function: MirFunction, block: MirBlock): Array<Integer>
+	mut targets: Array<Integer> := []
+	if block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch()
+		targets.push(mir_block_index(native_module, function, block.first_target) - function.block_start)
+	end
+	if block.terminator == mir_terminator_branch()
+		targets.push(mir_block_index(native_module, function, block.second_target) - function.block_start)
+	end
+	return targets
+end
+
+# Expansion candidates by function identity. A body can be a complete function
+# or a synthetic prefix, so it carries its own value rows. Callers list the
+# value rows of every module function.
+record MirSmallCalls
+	selected: Hash<String, Integer>
+	bodies: Array<MirFunction>
+	values: Array<Array<MirValue>>
+	callers: Array<Array<MirValue>>
+end
+
+def mir_small_call_callee(native_module: MirModule, calls: MirSmallCalls, instruction: MirInstruction): Integer
+	if instruction.kind != mir_op_direct_call()
+		return -1
+	end
+	key := integer_string(native_module.calls[instruction.payload].callee)
+	if !calls.selected.key?(key)
+		return -1
+	end
+	return calls.selected[key]
+end
+
+# Clone a body between the two halves of its caller's block. Arguments keep their
+# evaluated values, and each return passes its result to the continuation.
+def mir_small_call_clone(mut native_module: MirModule, calls: MirSmallCalls, function: MirFunction, mut rows: Array<MirValue>, instruction: MirInstruction, position: Integer, first_value: Integer, first_block: Integer, continuation: Integer): Integer
+	callee := calls.bodies[position]
+	call := native_module.calls[instruction.payload]
+	mut values: Hash<String, Integer> := {}
+	mut blocks: Hash<String, Integer> := {}
+	mut parameter := 0
+	while parameter < callee.parameter_count
+		values[integer_string(native_module.arguments[callee.parameter_start + parameter])] = native_module.arguments[call.argument_start + parameter]
+		parameter += 1
+	end
+	mut next_value := first_value
+	callee_rows := calls.values[position]
+	mut row := 0
+	while row < callee_rows.size()
+		value := callee_rows[row]
+		key := integer_string(value.id)
+		if !values.key?(key)
+			values[key] = next_value
+			added := MirValue.new(function_id: function.id, id: next_value, type_id: value.type_id, source_id: value.source_id, line: value.line)
+			native_module.values.push(added)
+			rows.push(added)
+			next_value += 1
+		end
+		row += 1
+	end
+	mut index := 0
+	while index < callee.block_count
+		blocks[integer_string(native_module.blocks[callee.block_start + index].id)] = first_block + index
+		index += 1
+	end
+	index = 0
+	while index < callee.block_count
+		body := native_module.blocks[callee.block_start + index]
+		start := native_module.instructions.size()
+		mut cursor := body.instruction_start
+		while cursor < body.instruction_start + body.instruction_count
+			native_module.instructions.push(mir_rewrite_instruction(native_module, native_module.instructions[cursor], values, blocks))
+			cursor += 1
+		end
+		if body.terminator == mir_terminator_return()
+			arguments := native_module.arguments.size()
+			mut count := 0
+			if instruction.result >= 0
+				native_module.arguments.push(mir_rewrite_value(values, body.return_value))
+				count = 1
+			end
+			parameters := native_module.arguments.size()
+			parameter = 0
+			while parameter < body.parameter_count
+				native_module.arguments.push(mir_rewrite_value(values, native_module.arguments[body.parameter_start + parameter]))
+				parameter += 1
+			end
+			native_module.blocks.push(mir_block(first_block + index, body.source_id, body.line, parameters, body.parameter_count, start, body.instruction_count, mir_terminator_jump(), -1, continuation, -1, arguments, count, 0, 0, -1))
+		else
+			native_module.blocks.push(mir_rewrite_block(native_module, body, values, blocks, start, body.instruction_count))
+		end
+		index += 1
+	end
+	return next_value
+end
+
+def mir_small_call_function(mut native_module: MirModule, calls: MirSmallCalls, position: Integer)
+	function := native_module.functions[position]
+	mut rows := calls.callers[position]
+	mut next_value := mir_field_method_next_value(rows)
+	if next_value < 0 || !mir_rewrite_has_block_room(native_module, function)
+		return
+	end
+	mut next_block := mir_rewrite_next_block(native_module, function)
+	mut growth := 0
+	start := native_module.blocks.size()
+	mut index := 0
+	while index < function.block_count
+		block := native_module.blocks[function.block_start + index]
+		mut identity := block.id
+		mut parameter_start := block.parameter_start
+		mut parameter_count := block.parameter_count
+		mut segment := block.instruction_start
+		mut cursor := block.instruction_start
+		while cursor < block.instruction_start + block.instruction_count
+			instruction := native_module.instructions[cursor]
+			target := mir_small_call_callee(native_module, calls, instruction)
+			if target >= 0 && growth < mir_small_call_growth_limit()
+				callee := calls.bodies[target]
+				continuation := next_block
+				native_module.blocks.push(mir_block(identity, block.source_id, block.line, parameter_start, parameter_count, segment, cursor - segment, mir_terminator_jump(), -1, continuation + 1, -1, 0, 0, 0, 0, -1))
+				next_value = mir_small_call_clone(native_module, calls, function, rows, instruction, target, next_value, continuation + 1, continuation)
+				next_block += callee.block_count + 1
+				growth += callee.block_count + 1
+				identity = continuation
+				parameter_start = native_module.arguments.size()
+				parameter_count = 0
+				if instruction.result >= 0
+					native_module.arguments.push(instruction.result)
+					parameter_count = 1
+				end
+				segment = cursor + 1
+			end
+			cursor += 1
+		end
+		if segment == block.instruction_start && identity == block.id
+			native_module.blocks.push(block)
+		else
+			native_module.blocks.push(mir_block(identity, block.source_id, block.line, parameter_start, parameter_count, segment, block.instruction_start + block.instruction_count - segment, block.terminator, block.condition, block.first_target, block.second_target, block.first_argument_start, block.first_argument_count, block.second_argument_start, block.second_argument_count, block.return_value))
+		end
+		index += 1
+	end
+	native_module.functions[position] = mir_rewrite_function(function, start, native_module.blocks.size() - start)
+end
+
+# A selected body contains no call, so expansion never repeats or recurses.
+def mir_inline_small_calls(mut native_module: MirModule)
+	mut initializers: Hash<String, Integer> := {}
+	native_module.objects.each do |definition|
+		initializers[integer_string(definition.initializer)] = 1
+	end
+	mut selected: Hash<String, Integer> := {}
+	mut found := false
+	native_module.functions.each.with_index do |function, position|
+		if mir_small_call_body(native_module, function, initializers)
+			selected[integer_string(function.id)] = position
+			found = true
+		end
+	end
+	if !found
+		return
+	end
+	values := mir_function_value_groups(native_module)
+	mir_expand_calls(native_module, MirSmallCalls.new(selected: selected, bodies: native_module.functions, values: values, callers: values))
+end
+
+def mir_expand_calls(mut native_module: MirModule, calls: MirSmallCalls)
+	mut changed := false
+	mut position := 0
+	while position < native_module.functions.size()
+		function := native_module.functions[position]
+		mut calling := false
+		if function.kind == mir_function_control()
+			mut index := function.block_start
+			while index < function.block_start + function.block_count && !calling
+				block := native_module.blocks[index]
+				mut cursor := block.instruction_start
+				while cursor < block.instruction_start + block.instruction_count && !calling
+					calling = mir_small_call_callee(native_module, calls, native_module.instructions[cursor]) >= 0
+					cursor += 1
+				end
+				index += 1
+			end
+		end
+		if calling
+			mir_small_call_function(native_module, calls, position)
+			changed = true
+		end
+		position += 1
+	end
+	if changed
+		mir_store_value_groups(native_module, calls.callers)
+		mir_refine_call_effects(native_module)
+	end
+end

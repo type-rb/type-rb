@@ -12,7 +12,9 @@ import { mir_scalar_inline_add } from mir/model/scalar_operators
 import { MirFunction, MirInstruction, mir_instruction_with_payload } from mir/model/module
 import { mir_numeric_proven_arithmetic_mode } from mir/model/numeric_modes
 import { optimize_verified_mir } from mir/passes/optimize
-import { mir_array_version_count } from mir/passes/array_loop_versions
+import { mir_array_version_count, mir_version_array_loops } from mir/passes/array_loop_versions
+import { mir_rewrite_has_room } from mir/passes/rewrite
+import { integer_string } from support/literals
 import { verify_mir } from mir/verify/module
 import { array_loop_mir_check } from testing/mir/array_loops
 import { control_test_output } from testing/mir/control
@@ -95,6 +97,13 @@ end
 
 def offset_sum(index: String, main: String): CompilerState
 	return array_loop_mir_check("def sum(cells: Array<Integer>, row: Integer, width: Integer): Integer\nmut total := 0\nmut column := 0\nwhile column < width\ntotal += cells[" + index + "]\ncolumn += 1\nend\nreturn total\nend\ndef main()\n" + main + "end\n")
+end
+
+def offset_identifier(value: Integer, offset: Integer): Integer
+	if value < 0
+		return value
+	end
+	return value + offset
 end
 
 describe("MIR Array offset loop versions") do
@@ -312,5 +321,39 @@ describe("MIR Array offset loop versions") do
 		expect(mir_flow_alias(mir_flow_aliases(state.scalar_mir, moved, looped, body), parameter)).to_equal(parameter)
 		expect(mir_nonnegative_value(mir_nonnegative_values(state.scalar_mir, function, flow), induction)).to_be_true()
 		expect(mir_nonnegative_value(mir_nonnegative_values(state.scalar_mir, moved, looped), induction)).to_equal(false)
+	end
+
+	test("keeps a loop whose block identifiers leave no room for new ones") do
+		mut source := "def sum(cells: Array<Integer>, row: Integer, width: Integer): Integer\nmut total := 0\nmut column := 0\nwhile column < width\ntotal += cells[row + column]\ncolumn += 1\nend\nreturn total\nend\ndef main()\nputs(sum([1, 2, 3], 1, 2))\nend\n"
+		# Too many functions for loop versions leave the loop in its first form.
+		mut extra := 0
+		while extra < 96
+			source += "def extra" + integer_string(extra) + "(): Integer\nreturn " + integer_string(extra) + "\nend\n"
+			extra += 1
+		end
+		[0, 9007199254740900].each do |offset|
+			mut state := array_loop_mir_check(source)
+			mut native_module := state.scalar_mir
+			while native_module.functions.size() > 2
+				native_module.functions.pop()
+			end
+			function := native_module.functions[0]
+			expect(mir_array_version_count(native_module, function)).to_equal(0)
+			mut index := function.block_start
+			while index < function.block_start + function.block_count
+				block := native_module.blocks[index]
+				native_module.blocks[index] = mir_block(offset_identifier(block.id, offset), block.source_id, block.line, block.parameter_start, block.parameter_count, block.instruction_start, block.instruction_count, block.terminator, block.condition, offset_identifier(block.first_target, offset), offset_identifier(block.second_target, offset), block.first_argument_start, block.first_argument_count, block.second_argument_start, block.second_argument_count, block.return_value)
+				mut position := block.instruction_start
+				while position < block.instruction_start + block.instruction_count
+					row := native_module.instructions[position]
+					native_module.instructions[position] = MirInstruction.new(kind: row.kind, result: row.result, first: row.first, second: row.second, payload: row.payload, failure: offset_identifier(row.failure, offset), source_id: row.source_id, line: row.line)
+					position += 1
+				end
+				index += 1
+			end
+			native_module.functions[0] = MirFunction.new(kind: function.kind, result_type: function.result_type, integer_guard: function.integer_guard, id: function.id, entry_block: offset_identifier(function.entry_block, offset), source_id: function.source_id, line: function.line, parameter_start: function.parameter_start, parameter_count: function.parameter_count, block_start: function.block_start, block_count: function.block_count)
+			expect(mir_rewrite_has_room(native_module, native_module.functions[0])).to_equal(offset == 0)
+			expect(mir_version_array_loops(native_module)).to_equal(offset == 0)
+		end
 	end
 end

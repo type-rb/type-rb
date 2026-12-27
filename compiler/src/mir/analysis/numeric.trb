@@ -1,5 +1,5 @@
 import { mir_loop_members } from mir/analysis/loops
-import { mir_numeric_checked_mode, mir_numeric_default_mode, mir_numeric_guarded_add_mode, mir_numeric_guarded_multiply_mode, mir_numeric_left_nonnegative_add_mode, mir_numeric_nonnegative_power_division_mode, mir_numeric_nonnegative_power_remainder_mode, mir_numeric_power_division_mode, mir_numeric_power_remainder_mode, mir_numeric_proven_arithmetic_mode, mir_numeric_reciprocal_remainder_mode, mir_numeric_remainder_test_mode, mir_numeric_right_nonnegative_add_mode } from mir/model/numeric_modes
+import { mir_numeric_checked_mode, mir_numeric_default_mode, mir_numeric_guarded_add_mode, mir_numeric_guarded_multiply_mode, mir_numeric_left_nonnegative_add_mode, mir_numeric_nonnegative_power_division_mode, mir_numeric_nonnegative_power_remainder_mode, mir_numeric_power_division_mode, mir_numeric_power_remainder_mode, mir_numeric_proven_arithmetic_mode, mir_numeric_reciprocal_remainder_mode, mir_numeric_remainder_test_mode, mir_numeric_right_nonnegative_add_mode, mir_numeric_right_nonnegative_subtract_mode } from mir/model/numeric_modes
 import { mir_scalar_inline_add, mir_scalar_inline_multiply } from mir/model/scalar_operators
 import { binary_add, binary_divide, binary_equal, binary_multiply, binary_not_equal, binary_remainder, binary_subtract, unary_positive } from frontend/types/operators
 import { mir_type_integer } from mir/model/type_ids
@@ -419,6 +419,10 @@ def mir_numeric_plans(native_module: MirModule): Array<MirNumericPlan>
 								mode = mir_numeric_proven_arithmetic_mode()
 							end
 						end
+					end
+					# One bound replaces two in place, so this needs no reserve either.
+					if instruction.payload == binary_subtract() && right_nonnegative && mode <= mir_numeric_checked_mode()
+						mode = mir_numeric_right_nonnegative_subtract_mode()
 					end
 					if mode > mir_numeric_default_mode()
 						operations.push(mir_numeric_selection(native_module, function, flow, position, mode, left_nonnegative))
