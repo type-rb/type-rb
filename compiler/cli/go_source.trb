@@ -151,7 +151,8 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 				expression = system
 			elsif sqlite == 7
 				dest := source_operand(instruction.result)
-				return dest + " = " + go_mysql_call(sqlite, values, support) + "\nif " + dest + " > 0 { defer typeRBMySQLAbandon(" + dest + ") }"
+				# Only a begin returns a scope. A rollback can return a positive status.
+				return dest + " = " + go_mysql_call(sqlite, values, support) + "\nif " + values[0] + " < 2 && " + dest + " > 0 { defer typeRBMySQLAbandon(" + dest + ") }"
 			elsif sqlite == 6
 				expression = go_mysql_call(sqlite, values, support)
 			elsif sqlite == 3 || sqlite == 4

@@ -1,5 +1,5 @@
 import { MirInstruction } from mir/model/module
-import { mir_op_string_slice, mir_op_scalar_conversion, mir_op_string_query, mir_op_string_replace, mir_op_string_trim } from mir/model/instructions
+import { mir_op_string_slice, mir_op_scalar_conversion, mir_op_string_query, mir_op_string_replace, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
 import { mir_convert_string_integer_status, mir_convert_string_to_integer, mir_string_query_contains, mir_string_query_first, mir_string_query_last, mir_string_query_prefix, mir_string_query_suffix, mir_string_trim_left, mir_string_trim_right } from mir/model/operation_modes
 import { source_operand } from source_operands
 
@@ -156,6 +156,24 @@ def script_string_expression(op: MirInstruction, value: String, pattern: String,
 				].join("\n"))
 		end
 		return "replace_literal(" + value + ", " + pattern + ", " + source_operand(op.payload) + ")"
+	elsif op.kind == mir_op_string_split()
+		# Ruby gives an empty text no fields and a single space its own meaning.
+		if ruby
+			script_string_helper(helpers, [
+					"def split_text(text, separator)",
+					"  raise ArgumentError, 'String split separator is empty' if separator.empty?",
+					"  text.empty? ? [''] : text.split(Regexp.new(Regexp.escape(separator)), -1)",
+					"end",
+				].join("\n"))
+		else
+			script_string_helper(helpers, [
+					"function split_text(text: string, separator: string): string[] {",
+					"  if (!separator.length) throw new Error('String split separator is empty');",
+					"  return text.split(separator);",
+					"}",
+				].join("\n"))
+		end
+		return "split_text(" + value + ", " + pattern + ")"
 	elsif op.kind == mir_op_scalar_conversion() && (op.payload == mir_convert_string_to_integer() || op.payload == mir_convert_string_integer_status())
 		script_string_helper(helpers, script_integer_parser(ruby))
 		return "parse_integer(" + value + ", " + (op.payload == mir_convert_string_integer_status()).to_s() + ")"

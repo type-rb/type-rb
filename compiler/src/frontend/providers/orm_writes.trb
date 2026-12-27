@@ -22,7 +22,9 @@ record OrmWriteSource
 	create_method: String
 	with_method: String
 	update_method: String
-	scoped_create: String
+	scoped: Array<OrmQueryMethod>
+	draft_methods: Array<OrmQueryMethod>
+	model_methods: Array<OrmQueryMethod>
 end
 
 def orm_time_column(type_name: String): Boolean
@@ -139,23 +141,35 @@ def orm_bulk_methods(bulk: OrmBulkSource, prefix: String, selected: String, prel
 	return methods
 end
 
-def orm_write_source(table: OrmTable, connection: String, projection: String, key: String, change_type: String, scope_field: String): OrmWriteSource
+def orm_write_source(table: OrmTable, connection: String, projection: String, key: String, change_type: String, draft_type: String, scope_field: String): OrmWriteSource
 	if key == ""
-		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped_create: "")
+		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped: [], draft_methods: [], model_methods: [])
 	end
 	insert := orm_write_arguments(table, false, false)
 	change := orm_write_arguments(table, true, false)
 	if !insert.valid || !change.valid
-		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped_create: "")
+		return OrmWriteSource.new(declarations: "", create_method: "", with_method: "", update_method: "", scoped: [], draft_methods: [], model_methods: [])
 	end
 	result := "Result<OrmModelType, DbError>"
 	mut declarations := ""
 	table_argument := web_dispatch_quote("\"" + table.name + "\"")
 	returning := web_dispatch_quote(projection) + ", " + integer_string(table.columns.size())
-	declarations += "def orm_insert(scope: Integer, " + insert.parameters + "): " + result + "\n" + insert.setup
-	declarations += "raw := OrmSql.insert_row(" + connection + ", " + table_argument + ", columns, values, " + web_dispatch_quote("\"" + key + "\"") + ", " + returning + ", scope) catch |error|\nreturn " + result + "::Err(error)\nend\n"
-	declarations += orm_written_model("database insert failed", "scope")
-	create_method := "def self.create(" + insert.named + "): " + result + "\nreturn orm_insert(0, " + insert.forwarding + ")\nend\n"
+	key_argument := web_dispatch_quote("\"" + key + "\"")
+	declarations += "class " + draft_type + "\nreadonly @_draft: OrmSql::Draft\ndef initialize(draft: OrmSql::Draft)\n@_draft = draft\nend\n"
+	declarations += "def save(): " + result + "\nraw := OrmSql.insert_row(" + connection + ", " + table_argument + ", @_draft.columns, @_draft.values, " + key_argument + ", " + returning + ", @_draft.scope) catch |error|\nreturn " + result + "::Err(error)\nend\n"
+	declarations += orm_written_model("database insert failed", "@_draft.scope") + "end\n"
+	declarations += "def orm_draft(scope: Integer, " + insert.parameters + "): " + draft_type + "\n" + insert.setup + "return " + draft_type + ".new(OrmSql::Draft.new(scope: scope, columns: columns, values: values))\nend\n"
+	declarations += "def orm_draft_rows(drafts: Array<" + draft_type + ">): Array<OrmSql::Draft>\nmut rows: Array<OrmSql::Draft> := []\ndrafts.each { |draft| rows.push(draft._draft) }\nreturn rows\nend\n"
+	create_method := "def self.create(" + insert.named + "): " + result + "\nreturn orm_draft(0, " + insert.forwarding + ").save()\nend\n"
+	declarations += "def orm_upsert_row(draft: OrmSql::Draft, unique: String, update: String): " + result + "\nraw := OrmSql.upsert_row(" + connection + ", " + table_argument + ", draft, unique, update, " + key_argument + ", " + returning + ") catch |error|\nreturn " + result + "::Err(error)\nend\n"
+	declarations += orm_written_model("database upsert failed", "draft.scope")
+	draft_methods := orm_draft_methods(table, result)
+	mut model_methods := orm_draft_roots(table, connection + ", " + table_argument, key_argument + ", " + returning, draft_type)
+	model_methods.push(OrmQueryMethod.new(name: "build", source: "def self.build(" + insert.named + "): " + draft_type + "\nreturn orm_draft(0, " + insert.forwarding + ")\nend\n"))
+	scoped := [
+		OrmQueryMethod.new(name: "build", source: "def build(" + insert.named + "): " + draft_type + "\nreturn orm_draft(@_scope, " + insert.forwarding + ")\nend\n"),
+		OrmQueryMethod.new(name: "create", source: "def create(" + insert.named + "): " + result + "\nreturn orm_draft(@_scope, " + insert.forwarding + ").save()\nend\n"),
+	]
 
 	declarations += "class " + change_type + "\nreadonly @_scope: Integer\nreadonly @_key: SQLite::Parameter\nreadonly @_columns: Array<String>\nreadonly @_values: Array<SQLite::Parameter>\n"
 	declarations += "def initialize(scope: Integer, key: SQLite::Parameter, columns: Array<String>, values: Array<SQLite::Parameter>)\n@_scope = scope\n@_key = key\n@_columns = columns\n@_values = values\nend\n"
@@ -170,7 +184,55 @@ def orm_write_source(table: OrmTable, connection: String, projection: String, ke
 	declarations += "def orm_changes(" + parameters + "): " + change_type + "\n" + change.setup + "return " + change_type + ".new(scope, orm_key(model), columns, values)\nend\n"
 	with_method := "def with(" + change.named + "): " + change_type + "\nreturn orm_changes(" + forwarded + ")\nend\n"
 	update_method := "def update(" + change.named + "): " + result + "\nreturn orm_changes(" + forwarded + ").save()\nend\n"
-	return OrmWriteSource.new(declarations: declarations, create_method: create_method, with_method: with_method, update_method: update_method, scoped_create: "def create(" + insert.named + "): " + result + "\nreturn orm_insert(@_scope, " + insert.forwarding + ")\nend\n")
+	return OrmWriteSource.new(declarations: declarations, create_method: create_method, with_method: with_method, update_method: update_method, scoped: scoped, draft_methods: draft_methods, model_methods: model_methods)
+end
+
+def orm_unique_literal(columns: String): String
+	mut quoted := "\""
+	mut index := 0
+	while index < columns.size()
+		if columns[index] == ","
+			quoted += "\",\""
+		else
+			quoted += columns[index]
+		end
+		index += 1
+	end
+	return web_dispatch_quote(quoted + "\"")
+end
+
+# The nominal keys list the constraints and columns that a literal may name.
+# The checker passes the selected columns to one of these methods.
+def orm_draft_methods(table: OrmTable, result: String): Array<OrmQueryMethod>
+	mut methods: Array<OrmQueryMethod> := []
+	mut index := 0
+	table.unique_keys.each do |columns|
+		methods.push(OrmQueryMethod.new(name: "$upsert:" + columns, source: "def orm_upsert_u" + integer_string(index) + "(update: String): " + result + "\nreturn orm_upsert_row(@_draft, " + orm_unique_literal(columns) + ", update)\nend\n"))
+		index += 1
+	end
+	index = 0
+	table.columns.each do |column|
+		if !column.primary_key && !column.generated
+			methods.push(OrmQueryMethod.new(name: "$write:" + column.name, source: "def orm_write_v" + integer_string(index) + "()\nreturn\nend\n"))
+		end
+		index += 1
+	end
+	return methods
+end
+
+def orm_draft_roots(table: OrmTable, target: String, reload: String, draft_type: String): Array<OrmQueryMethod>
+	drafts := "drafts: Array<" + draft_type + ">"
+	count := "Result<Integer, DbError>"
+	mut methods := [OrmQueryMethod.new(name: "insert_all", source: "def self.insert_all(" + drafts + "): " + count + "\nreturn OrmSql.insert_rows(" + target + ", orm_draft_rows(drafts))\nend\n")]
+	mut index := 0
+	table.unique_keys.each do |columns|
+		slot := "_u" + integer_string(index)
+		unique := orm_unique_literal(columns)
+		methods.push(OrmQueryMethod.new(name: "$insert_if_absent:" + columns, source: "def self.orm_insert_absent" + slot + "(draft: " + draft_type + "): Result<Boolean, DbError>\nreturn OrmSql.insert_absent(" + target + ", draft._draft, " + unique + ")\nend\n"))
+		methods.push(OrmQueryMethod.new(name: "$upsert_all:" + columns, source: "def self.orm_upsert_all" + slot + "(" + drafts + ", update: String): " + count + "\nreturn OrmSql.upsert_rows(" + target + ", orm_draft_rows(drafts), " + unique + ", update, " + reload + ")\nend\n"))
+		index += 1
+	end
+	return methods
 end
 
 def orm_written_model(message: String, scope: String): String

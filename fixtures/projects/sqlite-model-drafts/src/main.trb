@@ -1,0 +1,167 @@
+import { Item } from models/item
+import { Note } from models/note
+import { Seat, SeatNumber, SeatState } from models/seat
+import { Database, DbErrorKind, DbResult } from trb/orm
+import { Date } from trb/std/time
+
+def text(name: String, result: DbResult<String>)
+	value := result catch |error|
+		kind := error.kind == DbErrorKind::InvalidData ? "invalid: " : (error.kind == DbErrorKind::Constraint ? "constraint: " : "other: ")
+		kind + error.message
+	end
+	puts(name + " = " + value)
+end
+
+def count(name: String, result: DbResult<Integer>)
+	case result
+	when DbResult::Ok(value)
+		text(name, DbResult<String>::Ok(value.to_s()))
+	when DbResult::Err(error)
+		text(name, DbResult<String>::Err(error))
+	end
+end
+
+def flag(name: String, result: DbResult<Boolean>)
+	case result
+	when DbResult::Ok(value)
+		text(name, DbResult<String>::Ok(value ? "true" : "false"))
+	when DbResult::Err(error)
+		text(name, DbResult<String>::Err(error))
+	end
+end
+
+def show(item: Item): String
+	email := item.email
+	note := item.note
+	return item.name + ":" + (email == nil ? "-" : email) + ":" + item.score.to_s() + ":" + (note == nil ? "-" : note) + ":" + (item.active ? "t" : "f") + ":" + item.doubled.to_s()
+end
+
+def item(name: String, result: DbResult<Item>)
+	case result
+	when DbResult::Ok(value)
+		text(name, DbResult<String>::Ok(show(value)))
+	when DbResult::Err(error)
+		text(name, DbResult<String>::Err(error))
+	end
+end
+
+def rows(): DbResult<String>
+	return DbResult<String>::Ok((try Item.order(id: :asc).all()).map { |value| show(value) }.join(" "))
+end
+
+def saving(): DbResult<String>
+	draft := Item.build(name: "a", score: 1)
+	before := try Item.count()
+	first := try draft.save()
+	full := try Item.build(name: "b", email: "b@x", score: 2, note: "n", active: false).save()
+	null := try Item.build(name: "c", email: nil, score: 3, note: nil).save()
+	return DbResult<String>::Ok([before.to_s(), show(first), show(full), show(null)].join(" "))
+end
+
+def seats(): DbResult<String>
+	number := SeatNumber.new(1)
+	held := Date.parse("2026-01-02")
+	_first := try Seat.build(number: number, row: "a", state: SeatState::Free, held_on: held).save()
+	again := try Seat.build(number: number, row: "a", state: SeatState::Held, held_on: nil).upsert(unique_by: [:number, :row], update: [:state, :held_on])
+	other := try Seat.build(number: 2, row: "a", state: SeatState::Free).upsert(unique_by: [:number, :row], update: ([:state]))
+	return DbResult<String>::Ok([again.id.to_s(), again.state == SeatState::Held ? "held" : "free", again.held_on == nil ? "-" : "date", other.id.to_s()].join(" "))
+end
+
+def absent()
+	flag("absent new", Item.insert_if_absent(Item.build(name: "d", score: 4), unique_by: [:name]))
+	flag("absent same", Item.insert_if_absent(Item.build(name: "d", score: 9), unique_by: [:name]))
+	flag("absent both", Item.insert_if_absent(Item.build(name: "d", email: "b@x", score: 9), unique_by: [:name]))
+	flag("absent other", Item.insert_if_absent(Item.build(name: "z", email: "b@x", score: 9), unique_by: [:name]))
+	flag("absent null", Item.insert_if_absent(Item.build(name: "e", email: nil, score: 5), unique_by: [:email]))
+	flag("absent null other", Item.insert_if_absent(Item.build(name: "e", email: nil, score: 5), unique_by: [:email]))
+	flag("absent check", Item.insert_if_absent(Item.build(name: "d", score: -1), unique_by: [:name]))
+	flag("absent missing", Item.insert_if_absent(Item.build(name: "f", score: 5), unique_by: [:email]))
+end
+
+def upserting()
+	item("upsert new", Item.build(name: "g", score: 6).upsert(unique_by: [:name], update: [:score]))
+	item("upsert same", Item.build(name: "g", email: "ignored", score: 7, note: "new").upsert(unique_by: ["name"], update: [:score, "note"]))
+	item("upsert both", Item.build(name: "g", email: "b@x", score: 8).upsert(unique_by: [:name], update: [:score]))
+	item("upsert other", Item.build(name: "z", email: "b@x", score: 8).upsert(unique_by: [:name], update: [:score]))
+	item("upsert taken", Item.build(name: "g", email: "b@x", score: 8).upsert(unique_by: [:name], update: [:email]))
+	item("upsert missing", Item.build(name: "g", score: 8).upsert(unique_by: [:name], update: [:note]))
+	item("upsert key", Item.build(name: "g", score: 8).upsert(unique_by: [:name], update: [:name]))
+	item("upsert id", Item.build(id: 1, name: "A", score: 10).upsert(update: [:name, :score], unique_by: [:id],))
+end
+
+def bulk()
+	count("insert none", Item.insert_all([]))
+	mut drafts := [Item.build(name: "h", score: 1)]
+	drafts.push(Item.build(name: "i", score: 2))
+	count("insert same", Item.insert_all(drafts))
+	count("insert mixed", Item.insert_all([Item.build(name: "j", score: 1), Item.build(name: "k", score: 2, active: false), Item.build(name: "l", score: 3)]))
+	count("insert failed", Item.insert_all([Item.build(name: "m", score: 1), Item.build(name: "a", score: 1, note: "x"), Item.build(name: "g", score: 3)]))
+	count("insert repeated", Item.insert_all([Item.build(name: "n", score: 1), Item.build(name: "n", score: 1)]))
+	count("insert defaults", Note.insert_all([Note.build(), Note.build(), Note.build(label: "own")]))
+	count("insert skipped", Note.insert_all([Note.build(label: "own"), Note.build(label: "skip")]))
+	count("insert many", Seat.insert_all((10...12010).to_a().map { |value| Seat.build(number: value, row: "z", state: SeatState::Free) }))
+	count("upsert none", Item.upsert_all([], unique_by: [:name], update: [:score]))
+	count("upsert all", Item.upsert_all([
+		Item.build(name: "h", score: 5), Item.build(name: "o", score: 6, note: "first"), Item.build(name: "o", score: 7)
+	], unique_by: [:name], update: [:score]))
+	count("upsert failed", Item.upsert_all([Item.build(name: "h", score: 50), Item.build(name: "p", email: "b@x", score: 6)], unique_by: [:name], update: [:score]))
+	count("upsert absent", Item.upsert_all([Item.build(name: "h", score: 50), Item.build(name: "p", score: 6)], unique_by: [:name], update: [:note]))
+end
+
+def scoped(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		items := Item.using(tx)
+		saved := try items.build(name: "s", score: 1).save()
+		inserted := try Item.insert_if_absent(items.build(name: "s", score: 2), unique_by: [:name])
+		puts("in scope = " + (inserted ? "true" : "false"))
+		changed := try items.build(name: "s", score: 3).upsert(unique_by: [:name], update: [:score])
+		puts("same row = " + (changed.id == saved.id ? "true" : "false"))
+		batch := Item.insert_all([items.build(name: "t", score: 1), items.build(name: "s", score: 1, note: "x")]) catch |error|
+			puts("batch = " + error.message)
+			0
+		end
+		notes := Note.using(tx)
+		count("partial", Note.insert_all([notes.build(label: "one"), notes.build(label: "fail")]))
+		puts("notes = " + (try notes.count()).to_s())
+		count("mixed scopes", Item.insert_all([items.build(name: "u", score: 1), Item.build(name: "v", score: 1)]))
+		again := try changed.update(note: "again")
+		puts("updated = " + show(again))
+		try Item.upsert_all([items.build(name: "s", score: 4), items.build(name: "w", score: 5)], unique_by: [:name], update: [:score])
+		batch
+	end
+end
+
+def abandoned(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		_saved := try Item.using(tx).build(name: "lost", score: 1).save()
+		_bulk := try Item.insert_all([Item.using(tx).build(name: "lost2", score: 1)])
+		try Item.using(tx).build(name: "A", score: 1).save()
+		1
+	end
+end
+
+def closed(): DbResult<Item>
+	draft := try Database.transaction() do |tx|
+		Item.using(tx).build(name: "late", score: 1)
+	end
+	count("closed insert", Item.insert_all([draft]))
+	flag("closed absent", Item.insert_if_absent(draft, unique_by: [:name]))
+	count("closed upsert", Item.upsert_all([draft], unique_by: [:name], update: [:score]))
+	item("closed upsert one", draft.upsert(unique_by: [:name], update: [:score]))
+	return draft.save()
+end
+
+def main()
+	text("saving", saving())
+	item("again", Item.build(name: "a", score: 1).save())
+	text("seats", seats())
+	absent()
+	upserting()
+	text("rows", rows())
+	bulk()
+	count("scoped", scoped())
+	count("abandoned", abandoned())
+	item("closed", closed())
+	text("rows", rows())
+	count("seats", Seat.count())
+end

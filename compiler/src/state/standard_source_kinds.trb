@@ -328,6 +328,9 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		if name == "::filter_in" || name == "::preload_target" || name == "::filter_range" || name == "::filter_subquery" || name == "::aggregate_value" || name == "::average_value"
 			return true
 		end
+		if name == "::insert_rows" || name == "::insert_absent" || name == "::upsert_row" || name == "::upsert_rows"
+			return true
+		end
 		if name == "::either" || name == "::distinct_rows" || name == "::change_rows" || name == "::page_exists" || name == "::page_count"
 			return true
 		end

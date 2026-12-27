@@ -174,7 +174,7 @@ def orm_enum_table(mut state: CompilerState, model: Integer, table: OrmTable): O
 			orm_enum_column(state, directive.origin, directive.finish, row.name, table, columns)
 		end
 	end
-	return OrmTable.new(name: table.name, columns: columns, foreign_keys: table.foreign_keys)
+	return OrmTable.new(name: table.name, columns: columns, foreign_keys: table.foreign_keys, unique_keys: table.unique_keys)
 end
 
 def orm_enum_owners(table: OrmTable): Array<Integer>

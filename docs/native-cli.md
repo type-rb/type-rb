@@ -441,8 +441,14 @@ The reports example covers a single generated integer key, bound text values,
 `find`, `count`, `create`, `update`, `delete` and transaction rollback.
 Writes reload the row on the same session. A connection failure during
 commit can leave the outcome unknown. Check the stored state before deciding
-whether to retry. The driver does not replay the operation. MySQL currently
-requires Go output. Native executable linking and the other output modes
+whether to retry. The driver does not replay the operation.
+
+Draft writes that run several statements outside your own transaction start
+again when MySQL ends them to resolve a deadlock. A deadlock or lock timeout
+inside `Database.transaction` ends the whole transaction: later operations in
+it fail, and nothing is committed even if the block ignores the error.
+
+MySQL currently requires Go output. Native executable linking and the other output modes
 remain unsupported.
 
 ### SQLite models
@@ -709,7 +715,47 @@ A query with `distinct`, `order`, `limit`, `offset` or `preload` returns an
 already had the new values. See the
 [SQLite bulk write example](../fixtures/projects/sqlite-model-writes).
 
-`find`, `find_by`, `where`, `exists?`, `create`, `update`, `with` and
+`build` checks the same named values as `create` but does not write them. The
+result is a draft with one method, `save()`, which inserts it and returns the
+model. A draft keeps the columns you supplied. Leaving out a column uses its
+database default, and `nil` stores SQL NULL. A draft from
+`Report.using(tx).build(...)` is written in that transaction and cannot be
+written after it ends. Every operation below follows the same rule.
+
+```trb
+def import_products(rows: Array<Row>): DbResult<Integer>
+    drafts := rows.map { |row| Product.build(name: row.name, price: row.price) }
+    return Product.upsert_all(drafts, unique_by: [:name], update: [:price])
+end
+```
+
+- `Product.insert_all(drafts)` inserts every draft or none, and returns the
+  number of rows. Drafts may supply different columns.
+- `Product.insert_if_absent(draft, unique_by: [:name])` returns `true` when it
+  inserted the row and `false` when a row with those values already exists. It
+  also returns `false` when a SQLite trigger skips the row with `RAISE(IGNORE)`.
+- `draft.upsert(unique_by: [:name], update: [:price])` inserts the draft or
+  updates the listed columns of the existing row, and returns the model.
+- `Product.upsert_all(drafts, unique_by: ..., update: ...)` applies the drafts
+  in order. It writes all of them or none, and returns the number of drafts,
+  including any that updated the same row.
+
+`unique_by` names one primary key or unique constraint from the schema lock,
+with its columns in the lock's order. `update` names at least one column that
+is neither generated nor part of the primary key. Both are arrays of literal
+symbols or strings. Only the named constraint counts as a conflict; breaking
+any other one returns a `Constraint` error. SQL NULL never conflicts. The draft
+must supply every column in `unique_by` and `update`, and `update` cannot
+repeat a `unique_by` column. Otherwise the result is an `InvalidData` error.
+The drafts in one call must share a transaction scope.
+
+Single-row writes read the stored row back into the model. If it holds a value
+that the model cannot represent, such as a database default outside an enum,
+the call returns an error although the row was written. Inside
+`Database.transaction` you can still roll it back. See the
+[SQLite draft example](../fixtures/projects/sqlite-model-drafts).
+
+`find`, `find_by`, `where`, `exists?`, `build`, `create`, `update`, `with` and
 `update_all` also accept a newtype whose representation matches the column.
 This includes optional values, and Arrays in named conditions:
 

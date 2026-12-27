@@ -23,6 +23,14 @@ describe("ORM schema locks") do
 		expect(schema.tables[0].columns[0].primary_key).to_be_true()
 		expect(schema.tables[0].columns[0].has_default).to_be_true()
 		expect(schema.tables[0].columns[1].nullable).to_be_true()
+		expect(schema.tables[0].unique_keys).to_equal(["id"])
+	end
+
+	test("keeps unique constraints in lock order and requires assigned MySQL keys") do
+		source := orm_schema_fixture("{\"columns\":{\"code\":{\"type\":\"String\",\"primaryKey\":true,\"hasDefault\":true},\"name\":{\"type\":\"String\"}},\"uniqueConstraints\":{\"unique:name\":{\"columns\":[\"name\"]},\"unique:code,name\":{\"columns\":[\"code\",\"name\"]},\"primary:code\":{\"primary\":true,\"columns\":[\"code\"]}}}")
+		expect(orm_schema(source, false).tables[0].unique_keys).to_equal(["code", "code,name", "name"])
+		expect(orm_schema(source, false).tables[0].columns[0].has_default).to_be_true()
+		expect(orm_schema(source.replace_all("sqlite", "mysql"), true).tables[0].columns[0].has_default).to_be_false()
 	end
 
 	test("rejects invalid column flags, constraints and foreign targets") do

@@ -278,6 +278,7 @@ def check_array_literal(
 			end
 		end
 	end
+	skip_newlines(state, position)
 	if !expect(state, position, "]")
 		return checked_value("Invalid", checked_category_value(), 9007199254740991, 0)
 	end

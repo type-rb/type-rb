@@ -92,7 +92,7 @@ def orm_value_parameter(state: CompilerState, function: Integer): Boolean
 		if instance.function == function
 			name := state.type_resolution.generic_functions[instance.definition].name
 			owner := namespace_parent(name)
-			["find", "create", "update", "with", "update_all"].each do |operation|
+			["find", "build", "create", "update", "with", "update_all"].each do |operation|
 				if owner != "" && name == namespace_qualify(owner, operation)
 					boundary = true
 				end
