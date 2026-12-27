@@ -129,7 +129,7 @@ end
             run('build', '--compile', '--outfile', output, source)
             failed = subprocess.run([output], capture_output=True, text=True, timeout=60)
             assert failed.returncode != 0 and failed.stdout == '', failed
-            assert failed.stderr == 'panic: Hash key is missing\n', failed
+            assert failed.stderr == 'panic: Hash key is missing\n  at missing.trb:3\n  key: 3\n', failed
 
         invalid = ('values := {1 => 2}\nvalues[1] = 3',
                    'values := {1 => [2]}\nvalues.fetch(1)[0] = 3',

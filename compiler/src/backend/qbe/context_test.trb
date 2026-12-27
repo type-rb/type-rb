@@ -12,15 +12,15 @@ describe("QBE emission context ownership") do
 		context.enum_stack_type[0] = 7
 
 		expect(emit_address(shared, output, "%base", 8)).to_equal("%t0")
-		expect(emit_checked_integer_operation(shared, output, "%result", "%left", "%right", "add", false)).to_equal("@l0")
+		expect(emit_checked_integer_operation(shared, output, "%result", "%left", "%right", "add", false, "7")).to_equal("@l0")
 		expect(emit_temporary(context)).to_equal("%t3")
 		expect(emit_label(context)).to_equal("@l1")
-		expect(context.integer_range_failure_used[0]).to_be_true()
+		expect(context.integer_failure_sites[0]).to_equal("7")
 		expect(shared.enum_stack_type[0]).to_equal(7)
 
 		expect(emit_temporary(sibling)).to_equal("%t0")
 		expect(emit_label(sibling)).to_equal("@l0")
-		expect(sibling.integer_range_failure_used[0]).to_be_false()
+		expect(sibling.integer_failure_sites.size()).to_equal(0)
 		expect(sibling.enum_stack_type[0]).to_equal(0)
 	end
 end

@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at conditional-array-header-bounds.trb:3
+  index: -1

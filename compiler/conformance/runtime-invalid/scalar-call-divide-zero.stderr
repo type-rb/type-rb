@@ -1,1 +1,2 @@
 panic: division by zero
+  at scalar-call-divide-zero.trb:2

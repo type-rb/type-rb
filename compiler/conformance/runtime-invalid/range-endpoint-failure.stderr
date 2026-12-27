@@ -1,1 +1,2 @@
 panic: division by zero
+  at range-endpoint-failure.trb:2

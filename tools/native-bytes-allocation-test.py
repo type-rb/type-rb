@@ -90,5 +90,5 @@ end
         result = subprocess.run([str(program), str(value)], capture_output=True, env=env, timeout=60)
         assert result.returncode != 0, result
         assert result.stdout == b'receiver\nindex\n', result
-        assert result.stderr == b'panic: Bytes index is out of bounds\n', result
+        assert result.stderr == f'panic: Bytes index is out of bounds\n  at main.trb:11\n  index: {value}\n'.encode(), result
 print('Ordinary Bytes decoding, forced collection and complete reclamation passed')

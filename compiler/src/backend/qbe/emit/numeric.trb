@@ -6,9 +6,21 @@ import { integer_string } from support/literals
 import { QbeEmitContext, QbeValue, emit_label, emit_temporary } from backend/qbe/context
 import { QbeOutput, qbe_output_branch, qbe_output_line } from backend/qbe/output
 
-def integer_range_failure_label(mut context: QbeEmitContext): String
-	context.integer_range_failure_used[0] = true
-	return "@integer_range_failure"
+def integer_range_failure_label(index: Integer): String
+	if index == 0
+		return "@integer_range_failure"
+	end
+	return "@integer_range_failure_" + integer_string(index)
+end
+
+# Adjacent checks can share a cold block only when their origins agree.
+def integer_failure_block(mut context: QbeEmitContext, location: String): String
+	count := context.integer_failure_sites.size()
+	if count > 0 && context.integer_failure_sites[count - 1] == location
+		return integer_range_failure_label(count - 1)
+	end
+	context.integer_failure_sites.push(location)
+	return integer_range_failure_label(count)
 end
 
 def emit_checked_integer_operation(
@@ -19,8 +31,9 @@ def emit_checked_integer_operation(
 		right: String,
 		operation: String,
 		right_nonnegative: Boolean,
+		location: String,
 	): String
-	failure := integer_range_failure_label(context)
+	failure := integer_failure_block(context, location)
 	complete := emit_label(context)
 	qbe_output_line(output, "\t" + result + " =l " + operation + " " + left + ", " + right)
 	if right_nonnegative
@@ -53,12 +66,13 @@ def emit_expanded_integer_add(
 		result: String,
 		left: String,
 		right: String,
+		location: String,
 	)
 	nonnegative := emit_temporary(context)
 	outside := emit_temporary(context)
 	remaining := emit_label(context)
 	complete := emit_label(context)
-	failure := integer_range_failure_label(context)
+	failure := integer_failure_block(context, location)
 	qbe_output_line(output, "\t" + result + " =l add " + left + ", " + right)
 	qbe_output_line(output, "\t" + nonnegative + " =w cultl " + result + ", 9007199254740992")
 	qbe_output_branch(output, nonnegative, complete, remaining)
@@ -75,6 +89,7 @@ def emit_guarded_integer_multiply(
 		result: String,
 		left: String,
 		right: String,
+		location: String,
 	)
 	combined := emit_temporary(context)
 	small := emit_temporary(context)
@@ -85,7 +100,7 @@ def emit_guarded_integer_multiply(
 	qbe_output_line(output, "\t" + small + " =w cultl " + combined + ", 67108864")
 	qbe_output_branch(output, small, fast, slow)
 	qbe_output_line(output, slow)
-	emit_integer_call(output, result, "mul", left, right)
+	emit_integer_call(output, result, "mul", left, right, location)
 	qbe_output_line(output, "\tjmp " + complete)
 	qbe_output_line(output, fast)
 	qbe_output_line(output, "\t" + result + " =l mul " + left + ", " + right)
@@ -172,6 +187,7 @@ def emit_checked_integer_division(
 		left: String,
 		right: String,
 		operation: String,
+		location: String,
 	)
 	zero := emit_temporary(context)
 	failure := emit_label(context)
@@ -179,7 +195,7 @@ def emit_checked_integer_division(
 	qbe_output_line(output, "\t" + zero + " =w ceql " + right + ", 0")
 	qbe_output_branch(output, zero, failure, complete)
 	qbe_output_line(output, failure)
-	qbe_output_line(output, "\tcall $trbn_fail(l $trbn_division_error, l 24)")
+	qbe_output_line(output, "\tcall $trbn_fail_at(l $trbn_division_error, l 24, l " + location + ")")
 	qbe_output_line(output, "\thlt")
 	qbe_output_line(output, complete)
 	qbe_output_line(output, "\t" + result + " =l " + operation + " " + left + ", " + right)
@@ -192,16 +208,17 @@ def emit_integer_call(
 		operation: String,
 		left: String,
 		right: String,
+		location: String,
 	)
 	qbe_output_line(
 		output,
-		"\t" + result + " =l call $trbn_integer_" + operation + "(l " + left + ", l " + right + ")",
+		"\t" + result + " =l call $trbn_integer_" + operation + "(l " + left + ", l " + right + ", l " + location + ")",
 	)
 	return
 end
 
 # Verified MIR selects expansion and bounds. The target adapter spells the
-# selected operation; checked additions and subtractions share a failure block.
+# selected operation; checked additions and subtractions retain their failure origins.
 def lower_binary_operand(
 		mut context: QbeEmitContext,
 		mut output: QbeOutput,
@@ -210,6 +227,7 @@ def lower_binary_operand(
 		right: QbeValue,
 		result_type: String,
 		mode: Integer,
+		location: String,
 	): String
 	left_float := left.type_name == "Float"
 	right_float := right.type_name == "Float"
@@ -265,7 +283,7 @@ def lower_binary_operand(
 		if mode == mir_numeric_proven_arithmetic_mode()
 			qbe_output_line(output, "\t" + result + " =l add " + left_operand + ", " + right_operand)
 		elsif mode == mir_numeric_guarded_add_mode()
-			emit_expanded_integer_add(context, output, result, left_operand, right_operand)
+			emit_expanded_integer_add(context, output, result, left_operand, right_operand, location)
 		elsif mode > mir_numeric_default_mode()
 			if mode == mir_numeric_left_nonnegative_add_mode()
 				left_operand = right.operand
@@ -275,9 +293,9 @@ def lower_binary_operand(
 			if mode == mir_numeric_left_nonnegative_add_mode()
 				nonnegative = true
 			end
-			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "add", nonnegative)
+			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "add", nonnegative, location)
 		else
-			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "add", false)
+			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "add", false, location)
 		end
 		return result
 	end
@@ -285,23 +303,23 @@ def lower_binary_operand(
 		if mode == mir_numeric_proven_arithmetic_mode()
 			qbe_output_line(output, "\t" + result + " =l sub " + left_operand + ", " + right_operand)
 		else
-			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "sub", mode == mir_numeric_right_nonnegative_subtract_mode())
+			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "sub", mode == mir_numeric_right_nonnegative_subtract_mode(), location)
 		end
 		return result
 	end
 	if operator_id == binary_multiply()
 		if mode == mir_numeric_checked_mode()
-			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "mul", false)
+			emit_checked_integer_operation(context, output, result, left_operand, right_operand, "mul", false, location)
 		elsif mode == mir_numeric_guarded_multiply_mode()
-			emit_guarded_integer_multiply(context, output, result, left_operand, right_operand)
+			emit_guarded_integer_multiply(context, output, result, left_operand, right_operand, location)
 		else
-			emit_integer_call(output, result, "mul", left_operand, right_operand)
+			emit_integer_call(output, result, "mul", left_operand, right_operand, location)
 		end
 		return result
 	end
 	if operator_id == binary_power()
 		output.runtime_flags[qbe_runtime_integer_power_slot()] = 1
-		emit_integer_call(output, result, "power", left_operand, right_operand)
+		emit_integer_call(output, result, "power", left_operand, right_operand, location)
 		return result
 	end
 	if operator_id <= binary_remainder()
@@ -312,9 +330,9 @@ def lower_binary_operand(
 			helper = "remainder"
 		end
 		if mode == mir_numeric_checked_mode()
-			emit_checked_integer_division(context, output, result, left_operand, right_operand, operation)
+			emit_checked_integer_division(context, output, result, left_operand, right_operand, operation, location)
 		else
-			emit_integer_call(output, result, helper, left_operand, right_operand)
+			emit_integer_call(output, result, helper, left_operand, right_operand, location)
 		end
 		return result
 	end

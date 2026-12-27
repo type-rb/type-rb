@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at float-array-bounds.trb:3
+  index: 1

@@ -15,7 +15,7 @@ describe("Native TypeRB frontend") do
 		expect(resolve(state)).to_be_true()
 		expect(check(state)).to_be_true()
 		qbe := output_source(emit_qbe(state))
-		expect(qbe.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(qbe.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 		expect(occurrence_count(qbe, " =w cultl ") >= 2).to_be_true()
 		expect(qbe.include?("call $trbn_array_address")).to_be_false()
 	end

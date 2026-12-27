@@ -1,4 +1,6 @@
-import { mir_adapter_runtime_deadline } from mir/model/call_kinds
+import { panic_site } from backend/qbe/emit/panic
+import { builder_append_bytes, builder_append_codepoint, builder_kind, builder_snapshot_bytes, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
+import { mir_adapter_runtime_deadline, mir_adapter_runtime_fail } from mir/model/call_kinds
 import { qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { mir_adapter_argv, mir_adapter_runtime_recover, mir_adapter_sqrt, mir_signature_standard } from mir/model/call_kinds
 import { mir_storage_name } from mir/model/types
@@ -60,5 +62,11 @@ def emit_mir_call(state: CompilerState, instruction: MirInstruction, operands: A
 	end
 	# MIR owns checked call effects and live-before root publication. The ABI
 	# adapter never infers safety from the emitted target symbol.
+	if signature.kind == mir_signature_standard()
+		builder := builder_kind(signature.adapter)
+		if signature.adapter == mir_adapter_runtime_fail() || builder == builder_append_codepoint() || builder == builder_append_bytes() || builder == builder_snapshot_bytes() || builder == builder_utf8_width() || builder == builder_snapshot_utf8()
+			arguments += ", l " + panic_site(instruction)
+		end
+	end
 	return emit_declared_call(state, signature, arguments, context, output)
 end

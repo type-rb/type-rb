@@ -18,6 +18,9 @@ def decoded(path):
 # The ordinary CLI and no-timeout application controls cover the smaller variant.
 il = '\n'.join(decoded(runtime / name) for name in (
     'resource_cleanup.trb', 'deadlines.trb', 'failure_recovery.trb'))
+panic = decoded(runtime / 'panic.trb')
+il += '\ndata $trbn_sources = { l 0 }\ndata $trbn_newline = { b 10 }\n'
+il += panic[panic.index('data $trbn_at ='):] + '\n'
 system = decoded(runtime / 'system.trb')
 fatal = re.findall(r'^function \$trbn_fatal\([^\n]*\) \{.*?^\}', system, re.M | re.S)
 bounds = re.findall(r'^data \$trbn_bounds_error = [^\n]+$', system, re.M)
@@ -50,8 +53,8 @@ extern int64_t trbn_runtime_recover_l(void *, int64_t);
 extern double trbn_runtime_recover_d(void *, double);
 extern void trbn_fail(const void *, int64_t);
 extern void trbn_fatal(const void *, int64_t);
-extern void trbn_array_bounds_fail(void);
-extern void trbn_string_bounds_fail(void);
+extern void trbn_array_bounds_fail(int64_t, int64_t);
+extern void trbn_string_bounds_fail(int64_t, int64_t);
 struct closure { uintptr_t descriptor; int64_t (*code)(void *); int64_t captured; };
 struct float_closure { uintptr_t descriptor; double (*code)(void *); double captured; };
 struct resource_scope { uintptr_t previous; int descriptor; int kind; };
@@ -179,9 +182,9 @@ static int64_t bounds_failure(void *value) {
     failed_descriptor = push_pipe(&scope);
     trbn_gc_temp_count = 500;
     if (((struct closure *)value)->captured == 1) {
-        trbn_array_bounds_fail();
+        trbn_array_bounds_fail(0, -8);
     } else {
-        trbn_string_bounds_fail();
+        trbn_string_bounds_fail(0, -8);
     }
     assert(0); return -1;
 }
@@ -212,9 +215,9 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "outside")) {
             trbn_fail("outside failure\n", 16);
         } else if (!strcmp(argv[1], "outside-array")) {
-            trbn_array_bounds_fail();
+            trbn_array_bounds_fail(0, -8);
         } else if (!strcmp(argv[1], "outside-string")) {
-            trbn_string_bounds_fail();
+            trbn_string_bounds_fail(0, -8);
         } else {
             struct closure fatal = {0, fatal_failure, 0};
             trbn_runtime_recover_l(&fatal, 99);
@@ -272,8 +275,8 @@ with tempfile.TemporaryDirectory(prefix='native-recovery-abi-') as temporary:
     subprocess.run([str(args.qbe.resolve()), '-o', str(work / 'runtime.s'), str(work / 'runtime.ssa')], check=True)
     subprocess.run(['cc', '-std=c11', '-O2', str(work / 'observer.c'), str(work / 'runtime.s'), '-o', str(work / 'probe')], check=True)
     for mode, code, error in [([], 0, ''), (['outside'], 2, 'outside failure\n'),
-                              (['outside-array'], 2, 'panic: index is out of bounds\n'),
-                              (['outside-string'], 2, 'panic: index is out of bounds\n'),
+                              (['outside-array'], 2, 'panic: index is out of bounds\n  index: -8\n'),
+                              (['outside-string'], 2, 'panic: index is out of bounds\n  index: -8\n'),
                               (['fatal'], 2, 'fatal failure\n')]:
         result = subprocess.run([str(work / 'probe'), *mode], capture_output=True, text=True, timeout=30)
         assert result.returncode == code and result.stderr == error, result

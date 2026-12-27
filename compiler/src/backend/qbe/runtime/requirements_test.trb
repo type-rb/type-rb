@@ -86,7 +86,7 @@ describe("QBE runtime requirements") do
 		["mut values := [1]\nputs(values.shift())", "puts([1].first())"].each do |body|
 			qbe := runtime_requirements_output("def main()\n" + body + "\nend\n")
 			expect(qbe.include?("data $trbn_array_empty_error =")).to_be_true()
-			expect(qbe.include?("call $trbn_fail(l $trbn_array_empty_error,")).to_be_true()
+			expect(qbe.include?("call $trbn_fail_at(l $trbn_array_empty_error,")).to_be_true()
 		end
 	end
 

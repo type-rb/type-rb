@@ -1,1 +1,2 @@
 panic: division by zero
+  at scalar-logical-failure.trb:7

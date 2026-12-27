@@ -1,1 +1,2 @@
 panic: Integer is outside the portable range
+  at computed-argument-lower-overflow.trb:2

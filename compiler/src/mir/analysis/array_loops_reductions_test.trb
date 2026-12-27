@@ -81,7 +81,7 @@ describe("Native TypeRB frontend") do
 
 		qbe := output_source(emit_qbe(state))
 		expect(state.scalar_mir.functions[mir_function_index(state.scalar_mir, 0)].kind).to_equal(3)
-		expect(qbe.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(qbe.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 	end
 
 	test("retains bounds checks when the loop condition extends the Array length") do
@@ -94,7 +94,7 @@ describe("Native TypeRB frontend") do
 
 		qbe := output_source(emit_qbe(state))
 		expect(state.scalar_mir.functions[mir_function_index(state.scalar_mir, 0)].kind).to_equal(3)
-		expect(qbe.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(qbe.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 	end
 
 	test("retains bounds checks when a later update invalidates the induction proof") do
@@ -107,7 +107,7 @@ describe("Native TypeRB frontend") do
 
 		qbe := output_source(emit_qbe(state))
 		expect(state.scalar_mir.functions[mir_function_index(state.scalar_mir, 0)].kind).to_equal(3)
-		expect(qbe.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(qbe.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 	end
 
 	test("admits varied Integer reductions through general MIR") do

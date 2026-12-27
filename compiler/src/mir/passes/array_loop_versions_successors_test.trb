@@ -75,7 +75,7 @@ describe("MIR Array successor guards") do
 	test("keeps the checked fallback when the successor reaches the Array length") do
 		state := array_loop_mir_check("def sum(values: Array<Integer>, limit: Integer): Integer\nmut index := 0\nmut total := 0\nwhile index < limit\ntotal += values[index + 1]\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(sum([0, 1, 2], 3))\nend\n")
 		expect(successor_bounded_accesses(state) > 0).to_be_true()
-		successor_run(state, "panic: index is out of bounds\n", true)
+		successor_run(state, "panic: index is out of bounds\n  index: 3\n", true)
 	end
 
 	test("does not infer a successor bound from a nonstrict source guard") do
@@ -84,7 +84,7 @@ describe("MIR Array successor guards") do
 		# which the source guard alone protects keeps it.
 		expect(successor_planned_accesses(state)).to_equal(2)
 		expect(successor_bounded_accesses(state)).to_equal(1)
-		successor_run(state, "panic: index is out of bounds\n", true)
+		successor_run(state, "panic: index is out of bounds\n  index: 3\n", true)
 	end
 
 	test("rejects a stale plan after its strict guard becomes nonstrict") do
@@ -123,6 +123,6 @@ describe("MIR Array successor guards") do
 		successor_run(changing, "3\n", false)
 		resizing := array_loop_mir_check("def shrink(mut values: Array<Integer>)\nvalues.pop()\nend\ndef sum(mut values: Array<Integer>, limit: Integer): Integer\nmut index := 0\nmut total := 0\nwhile index < limit\nshrink(values)\ntotal += values[index + 1]\nindex += 1\nend\nreturn total\nend\ndef main()\nputs(sum([0, 1, 2], 2))\nend\n")
 		expect(successor_bounded_accesses(resizing)).to_equal(0)
-		successor_run(resizing, "panic: index is out of bounds\n", true)
+		successor_run(resizing, "panic: index is out of bounds\n  index: 2\n", true)
 	end
 end

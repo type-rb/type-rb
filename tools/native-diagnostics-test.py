@@ -65,6 +65,46 @@ with tempfile.TemporaryDirectory(prefix='native-diagnostics-') as temporary:
     assert origin(result.stderr) == (str(library), '2', 'error'), result
     library.unlink()
 
+    # A panic reports the operation, including after inlining or check reuse.
+    def panic(source, message, line, detail='', filename='main.trb'):
+        entry.write_text(source)
+        result = run(binary, root, ('run', entry))
+        expected = f'panic: {message}\n  at {filename}:{line}\n' + detail
+        assert (result.returncode, result.stdout, result.stderr) == (2, '', expected), result
+
+    bounds = 'index is out of bounds'
+    missing = 'Hash key is missing'
+    overflow = 'Integer is outside the portable range'
+    library.write_text('def pick(values: Array<Integer>, index: Integer): Integer\n'
+                       '  return values[index]\nend\n')
+    panic('import { pick } from helper\ndef main()\n  puts(pick([1, 2], 5))\nend\n',
+          bounds, 2, '  index: 5\n', 'helper.trb')
+    library.unlink()
+    panic('def main()\n  numbers := [0]\n  numbers.each do |n|\n'
+          '    puts(20 / n)\n  end\nend\n', 'division by zero', 4)
+    panic('def main()\n  text := "abc"\n  puts(text[-4])\nend\n',
+          bounds, 3, '  index: -4\n')
+    panic('def main()\n  values := {1 => 1}\n  puts(values[-8])\nend\n',
+          missing, 3, '  key: -8\n')
+    for key, detail in [('x' * 48, '  key: "' + 'x' * 48 + '"\n'),
+                        ('x' * 49, ''), (r'unsafe\nkey', ''), (r'unsafe\x00key', '')]:
+        panic('def main()\n  mut values: Hash<String, Integer> := {}\n'
+              f'  key := "{key}"\n  values[key] = values[key] + 1\nend\n',
+              missing, 4, detail)
+    for first, second, line in [(1, 0, 2), (0, 1, 3)]:
+        panic('def add(a: Integer, b: Integer): Integer\n'
+              '  value := 9007199254740991 + a\n  return value + b\nend\n'
+              f'def main()\n  puts(add({first}, {second}))\nend\n', overflow, line)
+    # The lifted length guard can fail before the loop body. Its checked
+    # fallback still reports the original assignment after a zero-trip call.
+    panic('def repeat(left: Array<Integer>, mut right: Array<Integer>, rounds: Integer)\n'
+          '  mut round := 0\n  while round < rounds\n    mut i := 0\n'
+          '    while i < left.size()\n      right[i] = left[i]\n      i += 1\n'
+          '    end\n    round += 1\n  end\nend\ndef main()\n'
+          '  repeat([10, 20], [0], 0)\n  repeat([10, 20], [0], 1)\nend\n',
+          bounds, 6, '  index: 1\n')
+    entry.unlink()
+
     # Binary and unary errors own the actual operator token. The reference
     # currently uses the expression start; do not invent matching columns.
     for expression, column, message in (
@@ -121,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix='native-diagnostics-') as temporary:
         assert built.returncode == 0 and executable.is_file(), built
         failed = run(executable, root, ())
         assert (failed.returncode == 2 and failed.stdout == ''
-                and failed.stderr == 'panic: ' + message + '\n'), failed
+                and failed.stderr == 'panic: ' + message + '\n  at main.trb:2\n'), failed
         interactive = run(binary, root, ('repl',),
                           'puts(' + expression + ')\nputs(5)\n:quit\n')
         assert (interactive.returncode == 0 and interactive.stdout == '5\n'

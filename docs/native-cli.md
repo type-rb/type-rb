@@ -1289,9 +1289,26 @@ line-only diagnostics do not fabricate one. Structured colored REPL diagnostics 
 the severity word and reset before the code and message. Its `TRBN` diagnostic codes and detailed messages
 remain distinct where its supported subset and diagnosis differ from the
 reference frontend. It reports the first error rather than accumulating the
-reference compiler's complete diagnostic set. Compiled-program runtime
-failures and external tool diagnostics retain their existing runtime/tool
-contracts. The internal core compiler protocol remains unchanged.
+reference compiler's complete diagnostic set. External tool diagnostics and the internal core
+compiler protocol retain their existing contracts.
+
+An uncaught panic in a compiled Native program keeps its first line and
+exits with status 2. When the failing operation has a known source location,
+the next line identifies the logical TypeRB file and line. For example, a
+function in an imported module can report
+
+```text
+panic: index is out of bounds
+  at helper.trb:2
+  index: 5
+```
+
+Array, String and Bytes bounds errors include the index. A missing Hash key
+can show an Integer or a quoted String. Only printable ASCII strings of at
+most 48 bytes without quotes or backslashes are shown. The runtime omits
+locations for synthetic sources and failures without a reliable source
+operation, including stack overflow. Recovery and test notifications keep
+their original messages.
 
 Run `python3 tools/native-diagnostics-test.py bin/trbn --reference /path/to/trb`
 to compare file, imported-module and cumulative REPL origins against the pinned

@@ -1,1 +1,2 @@
 panic: Integer is outside the portable range
+  at integer-multiply-mir-guarded-overflow.trb:2

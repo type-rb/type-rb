@@ -1,1 +1,2 @@
 panic: Integer is outside the portable range
+  at float-to-i-outside.trb:6

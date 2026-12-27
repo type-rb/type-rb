@@ -1,1 +1,2 @@
 panic: Integer is outside the portable range
+  at inline-result-lower-overflow.trb:8

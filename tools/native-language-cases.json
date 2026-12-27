@@ -12220,7 +12220,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: division by zero\n"
+          "stderr": "panic: division by zero\n  at main.trb:7\n"
         },
         "repl": {
           "code": 0,
@@ -22244,7 +22244,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22295,7 +22295,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22346,7 +22346,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22397,7 +22397,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22448,7 +22448,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22499,7 +22499,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22754,7 +22754,7 @@
         "execute": {
           "code": 2,
           "stdout": "first\nlast\n",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:11\n"
         },
         "repl": {
           "code": 0,
@@ -25001,7 +25001,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -25052,7 +25052,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -25103,7 +25103,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -25911,7 +25911,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -25962,7 +25962,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26013,7 +26013,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26064,7 +26064,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26115,7 +26115,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26166,7 +26166,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -27479,7 +27479,7 @@
         "execute": {
           "code": 2,
           "stdout": "2\n",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:7\n  index: 1\n"
         },
         "repl": {
           "code": 0,
@@ -27530,7 +27530,7 @@
         "execute": {
           "code": 2,
           "stdout": "2\n",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:7\n  index: 1\n"
         },
         "repl": {
           "code": 0,
@@ -27581,7 +27581,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:8\n  index: 1\n"
         },
         "repl": {
           "code": 0,
@@ -27632,7 +27632,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:6\n  index: 0\n"
         },
         "repl": {
           "code": 0,
@@ -28078,7 +28078,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -28129,7 +28129,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,

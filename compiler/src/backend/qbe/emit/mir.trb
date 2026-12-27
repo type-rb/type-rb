@@ -1,3 +1,4 @@
+import { panic_site } from backend/qbe/emit/panic
 import { mir_op_deadline_checkpoint } from mir/model/instructions
 import { emit_mir_roots } from backend/qbe/emit/roots
 import { mir_numeric_default_mode, mir_numeric_nonnegative_power_division_mode, mir_numeric_nonnegative_power_remainder_mode, mir_numeric_power_division_mode, mir_numeric_power_remainder_mode, mir_numeric_reciprocal_remainder_mode, mir_numeric_remainder_test_mode } from mir/model/numeric_modes
@@ -40,7 +41,7 @@ def emit_mir_scalar_instruction(
 				end
 				if literal < 67108864
 					operand := emit_temporary(context)
-					emit_guarded_integer_multiply(context, output, operand, operands[instruction.first], integer_string(literal))
+					emit_guarded_integer_multiply(context, output, operand, operands[instruction.first], integer_string(literal), panic_site(instruction))
 					return emitted_value(operand, types[instruction.result])
 				end
 			end
@@ -142,6 +143,7 @@ def emit_mir_planned_scalar_instruction(
 					emitted_value(operands[right_id], types[right_id]),
 					result_type,
 					mode,
+					panic_site(instruction),
 				)
 			end
 			result = emitted_value(operand, result_type)
@@ -158,7 +160,7 @@ def emit_mir_planned_scalar_instruction(
 						if result_type == "Float"
 							qbe_output_line(output, "\t" + operand + " =d sub d_-0.0, " + operands[value_id])
 						else
-							emit_checked_integer_operation(context, output, operand, "0", operands[value_id], "sub", false)
+							emit_checked_integer_operation(context, output, operand, "0", operands[value_id], "sub", false, panic_site(instruction))
 						end
 						result = emitted_value(operand, result_type)
 					else

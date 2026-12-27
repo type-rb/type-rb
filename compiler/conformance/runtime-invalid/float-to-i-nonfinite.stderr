@@ -1,1 +1,2 @@
 panic: Float cannot be converted to Integer
+  at float-to-i-nonfinite.trb:6

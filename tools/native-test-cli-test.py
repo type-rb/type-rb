@@ -100,7 +100,7 @@ def main():
                 (root / "src/main.trb").write_text(
                     f"def main()\n value := {value}\n puts(value[{index}])\nend\n")
                 result = run("terminal-bounds-" + name, ["run"], 2, stdout="")
-                assert result.stderr == "panic: index is out of bounds\n", rows[-1]
+                assert result.stderr == f"panic: index is out of bounds\n  at main.trb:3\n  index: {index}\n", rows[-1]
             if args.reference:
                 # Replay empty-file and suite rejection at the exact reference pin.
                 # The Native-only invocation still needs no reference compiler.

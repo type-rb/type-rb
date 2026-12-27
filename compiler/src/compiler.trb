@@ -307,6 +307,16 @@ def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutpu
 		return output
 	end
 	program := state.scalar_mir.program[0]
+	# Only logical source names belong in executables, never host paths.
+	mut source := 0
+	while source < state.scalar_mir.source_names.size()
+		if state.scalar_mir.source_is_file[source]
+			output.panic_sources.push(state.scalar_mir.source_names[source])
+		else
+			output.panic_sources.push("")
+		end
+		source += 1
+	end
 	emit_static_strings(state, output)
 	if has_diagnostic(state)
 		return output

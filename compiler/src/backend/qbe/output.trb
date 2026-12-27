@@ -2,6 +2,7 @@ import { qbe_runtime_hash_concat_slot, qbe_runtime_hash_mode_slot, qbe_runtime_h
 import { StringStorage, load_string, store_string, string_storage } from support/storage
 
 record QbeOutput
+	panic_sources: Array<String>
 	mir_literal_symbols: Array<String>
 	# Zero-origin append-only lines own the single alias-visible length.
 	lines: StringStorage
@@ -10,7 +11,7 @@ record QbeOutput
 end
 
 def qbe_output_new(capacity: Integer, runtime_flags: Array<Integer>): QbeOutput
-	return QbeOutput.new(mir_literal_symbols: [], lines: string_storage(capacity), runtime_flags: runtime_flags)
+	return QbeOutput.new(panic_sources: [], mir_literal_symbols: [], lines: string_storage(capacity), runtime_flags: runtime_flags)
 end
 
 def qbe_output_line(mut output: QbeOutput, line: String)
