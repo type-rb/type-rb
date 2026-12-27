@@ -550,6 +550,14 @@ that post. A null key or a missing owner yields `nil`.
 With a null key, the query stays empty even after changing the limit.
 See the [SQLite association example](../fixtures/projects/sqlite-model-associations).
 
+SQLite compares foreign keys with the collation of the column they name.
+Associations and `dependent:` rules do the same, whatever collation the foreign
+key column has: with a `BINARY` referenced column, `'a'` and `'A'` are different
+owners, and with a `NOCASE` one they are the same. Give both columns the same
+collation if you can. With different ones, SQLite cannot use an index to find
+the related rows of an owner. See the
+[SQLite collation example](../fixtures/projects/sqlite-model-collations).
+
 `has_one` stores the key on the related model, like `has_many`, but reads one
 optional row. The schema does not need a unique constraint. Reading an
 association with more than one matching row returns an `InvalidData` error.
@@ -578,9 +586,9 @@ giving it a limit, an offset or its own transaction returns an `InvalidData`
 error. `count`, `exists?`, `pluck` and other reads that return no models skip
 preloads. The key must be a String, Integer, Float or Boolean column. SQLite's
 limit on bound values applies to the number of distinct keys.
-Preloading compares String keys exactly, so key columns need SQLite's default
-`BINARY` collation. A row that matches only through another collation, such as
-`NOCASE`, returns an `InvalidData` error instead of an incomplete association.
+Preloading compares String keys exactly. If the referenced column uses another
+collation, such as `NOCASE`, a row whose key is spelled differently returns an
+`InvalidData` error instead of an incomplete association.
 
 `user.posts.loaded?()` reports whether the value is cached. `load()` reads it
 like the property, and `reload()` queries again. A failed reload keeps the

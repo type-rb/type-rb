@@ -49,6 +49,8 @@ record OrmAssociation
 	# Rule for related rows when the owner is destroyed, or empty.
 	dependent: String
 	target_key: String
+	# Arguments that select the related rows by that value.
+	related_key: String
 	# Query operations that the declaration's block adds, or empty.
 	scope: String
 end
@@ -246,9 +248,19 @@ def orm_single_row_check(result: String, count: String): String
 	return "if " + count + " > 1\nreturn " + result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: \"database has_one association returned multiple rows\"))\nend\n"
 end
 
+# Arguments that select related rows by key: their table, its key column and, when
+# SQLite must compare as the foreign key does, a read of the referenced column.
+def orm_related_key(state: CompilerState, inward: Boolean, source: OrmTable, source_key: String, target: String, target_key: String): String
+	mut owner := ""
+	if !inward && !state.module_graph.orm_mysql[0]
+		owner = "SELECT \"" + source_key + "\" AS \"trb key\" FROM \"" + source.name + "\""
+	end
+	return web_dispatch_quote("\"" + target + "\"") + ", " + web_dispatch_quote("\"" + target_key + "\"") + ", " + web_dispatch_quote(owner)
+end
+
 # Read one page of related rows for all owners. Hash slots join both sides in
 # memory, so owners keep their order and related rows keep the target's order.
-def orm_preload_method(kind: String, name: String, cache: String, scope: String, key_type: String, owner_key: OrmAssociationKey, target_key: OrmAssociationKey): String
+def orm_preload_method(kind: String, name: String, cache: String, scope: String, key_type: String, owner_key: OrmAssociationKey, target_key: OrmAssociationKey, related_key: String): String
 	result := "Result<Integer, DbError>"
 	mut slot_type := key_type
 	mut slot := "key"
@@ -280,12 +292,12 @@ def orm_preload_method(kind: String, name: String, cache: String, scope: String,
 	source += "mut slots: Hash<" + slot_type + ", Integer> := {}\nmut groups: Array<Array<OrmRelated>> := []\nmut keys: Array<SQLite::Parameter> := []\nmut index := 0\n"
 	source += "while index < owners.size()\nkey := owners[index]." + owner_key.name + "\n" + owner_guard
 	source += "if !slots.key?(slot)\nslots[slot] = groups.size()\ngroups.push([])\nkeys.push(" + orm_sql_parameter(key_type, "key") + ")\nend\n" + owner_finish + "index += 1\nend\n"
-	source += "if keys.size() > 0\nrows := try OrmRelatedQuery.new(OrmSql.filter_in(selection, " + web_dispatch_quote("\"" + target_key.name + "\"") + ", keys), scoped._preloads).all()\nindex = 0\n"
+	source += "if keys.size() > 0\nrows := try OrmRelatedQuery.new(OrmSql.owned_rows(selection, " + related_key + ", keys), scoped._preloads).all()\nindex = 0\n"
 	source += "while index < rows.size()\nkey := rows[index]." + target_key.name + "\n" + target_guard + "if slots.key?(slot)\nposition := slots[slot]\ngroups[position].push(rows[index])\n"
 	if kind == "has_one"
 		source += orm_single_row_check(result, "groups[position].size()")
 	end
-	# SQL collation can match text that differs here. Report it instead of caching
+	# A collation can match text that differs here. Report it instead of caching
 	# an incomplete association.
 	source += "else\nreturn " + result + "::Err(DbError.new(kind: DbErrorKind::InvalidData, message: \"database preload returned a key that differs from its owner; association keys require exact comparison\"))\nend\n" + target_finish + "index += 1\nend\nend\nindex = 0\n"
 	source += "while index < owners.size()\nmut related: Array<OrmRelated> := []\nkey := owners[index]." + owner_key.name + "\n" + owner_guard + "related = groups[slots[slot]]\n" + owner_finish
@@ -453,10 +465,15 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	if orm_inexact_key(state, source_table, owner_key.name)
 		rows = "OrmSql.rounded_rows(" + rows + ")"
 	end
+	related_key := orm_related_key(state, inward, source_table, owner_key.name, target_table.name, target_key.name)
 	mut query := setup + "return OrmRelatedQuery.new(" + rows + ").where(" + target_key.name + ": key)" + scope
+	if !inward && !web_route_has(["Boolean", "Float", "Integer"], key_type)
+		matched := "OrmRelatedQuery.new(OrmSql.selection(0)).where(" + target_key.name + ": key)._query.values"
+		query = setup + "return OrmRelatedQuery.new(OrmSql.owned_rows(" + rows + ", " + related_key + ", " + matched + "))" + scope
+	end
 	if orm_time_column(key_type)
 		stored := orm_stored_field(state, owner, source_table, owner_key.name)
-		query = "return OrmRelatedQuery.new(OrmSql.stored_rows(@" + model.lease + ", " + web_dispatch_quote("\"" + target_key.name + "\"") + ", @" + stored + "))" + scope
+		query = "return OrmRelatedQuery.new(OrmSql.stored_rows(@" + model.lease + ", " + related_key + ", @" + stored + "))" + scope
 	end
 	if has_diagnostic(state)
 		return
@@ -466,9 +483,9 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	caches.push(cache)
 	mut preload := ""
 	if web_route_has(["Boolean", "Float", "Integer", "String"], key_type)
-		preload = orm_preload_method(kind, name, cache, scope, key_type, owner_key, target_key)
+		preload = orm_preload_method(kind, name, cache, scope, key_type, owner_key, target_key, related_key)
 	end
-	plans.push(OrmAssociation.new(kind: kind, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, preload: preload, relate: orm_relate_method(inward, source_table, owner_key.name, target_table, target_key.name, scope), enums: orm_enum_owners(target_table), source_key: owner_key.name, dependent: options.dependent, target_key: target_key.name, scope: scope))
+	plans.push(OrmAssociation.new(kind: kind, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, preload: preload, relate: orm_relate_method(inward, source_table, owner_key.name, target_table, target_key.name, scope), enums: orm_enum_owners(target_table), source_key: owner_key.name, dependent: options.dependent, target_key: target_key.name, related_key: related_key, scope: scope))
 end
 
 def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, mut plans: Array<OrmAssociation>, mut caches: Array<String>)

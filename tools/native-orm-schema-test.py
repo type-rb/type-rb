@@ -938,9 +938,11 @@ def check_model_keys(cli, root, mode):
     # A collation may match keys that differ exactly; never cache a partial result.
     with sqlite3.connect(database) as db:
         db.executescript("""
-            ALTER TABLE members RENAME TO old_members;
-            CREATE TABLE members(id INTEGER PRIMARY KEY, team_code TEXT COLLATE NOCASE, team_flag BOOLEAN, team_rate REAL, team_day DATE);
-            INSERT INTO members SELECT id, upper(team_code), team_flag, team_rate, team_day FROM old_members;
+            ALTER TABLE teams RENAME TO old_teams;
+            CREATE TABLE teams(id INTEGER PRIMARY KEY, code TEXT COLLATE NOCASE, flag BOOLEAN, rate REAL, day DATE,
+                               at TIMESTAMP NOT NULL, kind TEXT NOT NULL, level INTEGER, data BLOB NOT NULL);
+            INSERT INTO teams SELECT * FROM old_teams;
+            UPDATE members SET team_code = upper(team_code);
         """)
     result = subprocess.run([cli, "run"], cwd=root, env=environment, text=True, capture_output=True, timeout=180)
     assert result.returncode == 0, result.stderr
@@ -1754,6 +1756,91 @@ def check_model_joins(cli, root, mode, *, diagnostics=True, reference=False):
         expect_output(binary, root, dict(environment, ORM_TEST_OPERATION="labels"), JOIN_LABELS)
 
 
+# The program is the same for both databases. Only the collations differ, so the
+# rows of 'A' belong to the first owner in one of them only.
+COLLATION_OUTPUTS = {
+    ("BINARY", "NOCASE"): """volumes = 1
+cached volumes = 1
+new slips = 1
+holders = 1
+owners = 1:1;2:2;3:3;
+preload = 1:1/1;2:1/1;3:1/1;
+subquery = 1
+combined = 1,3
+joined = 1
+update = 1
+seen = 1
+delete = 1
+other holders = 2,3
+restrict = destroyed
+locks = 1
+destroy = destroyed
+other volumes = 2,3
+other slips = 2,3
+other notes = 2,3
+removed = 1
+left = 3
+""",
+    ("NOCASE", "BINARY"): """volumes = 1,2
+cached volumes = 1,2
+new slips = 2,1
+holders = 1,2
+owners = 1:1;2:1;3:3;
+preload = database preload returned a key that differs from its owner; association keys require exact comparison
+subquery = 1,2
+combined = 1,2,3
+joined = 1,1
+update = 2
+seen = 1,2
+delete = 2
+other holders = 3
+restrict = dependent association restricts destroy
+locks = 1
+destroy = destroyed
+other volumes = 3
+other slips = 3
+other notes = 3
+removed = 1
+left = 3
+"""}
+
+
+def check_model_collations(cli, root, mode):
+    """Associations compare text keys as the foreign key does, for both collation orders."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-collations"
+    shutil.copytree(fixture, root)
+    if mode != "trb":
+        config_file = root / "trbconfig.jsonc"
+        config = json.loads(config_file.read_text())
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/collations"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    environment = dict(os.environ)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "collations"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    for (owner, related), expected in COLLATION_OUTPUTS.items():
+        database = root / f"{owner}.sqlite"
+        owners = "(1,'a'), (3,'b')" if owner == "NOCASE" else "(1,'a'), (2,'A'), (3,'b')"
+        with sqlite3.connect(database) as db:
+            for table in ("racks", "badges"):
+                db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, code TEXT NOT NULL COLLATE {owner} UNIQUE)")
+                db.execute(f"INSERT INTO {table} VALUES " + (owners if table == "racks" else owners.replace(", (3,'b')", "")))
+            db.execute(f"CREATE TABLE crates(id INTEGER PRIMARY KEY, code TEXT NOT NULL COLLATE {owner} UNIQUE)")
+            db.execute("INSERT INTO crates VALUES (1,'a')")
+            for table, column in {"volumes": "rack_code", "slips": "rack_code", "notes": "rack_code",
+                                  "holders": "badge_code"}.items():
+                db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, {column} TEXT COLLATE {related}, seen INTEGER NOT NULL)")
+                db.execute(f"INSERT INTO {table} VALUES (1,'a',0), (2,'A',0), (3,'b',0)")
+            db.execute(f"CREATE TABLE locks(id INTEGER PRIMARY KEY, crate_code TEXT NOT NULL COLLATE {related}, seen INTEGER NOT NULL)")
+            db.execute("INSERT INTO locks VALUES (1,'A',0)")
+        expect_output(binary, root, dict(environment, DATABASE_URL=str(database)), expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -1776,6 +1863,7 @@ def main():
                 check_model_drafts(cli, Path(directory) / "drafts", mode, diagnostics=False)
                 check_model_destroy(cli, Path(directory) / "destroy", mode, diagnostics=False)
                 check_model_joins(cli, Path(directory) / "joins", mode, diagnostics=False)
+                check_model_collations(cli, Path(directory) / "collations", mode)
                 check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
                 check_model_stored_bytes(cli, Path(directory) / "stored-bytes", mode)
         return
@@ -1790,6 +1878,7 @@ def main():
             check_model_drafts(cli, Path(directory) / "drafts", "go", diagnostics=False)
             check_model_destroy(cli, Path(directory) / "destroy", "go", diagnostics=False)
             check_model_joins(cli, Path(directory) / "joins", "go", diagnostics=False)
+            check_model_collations(cli, Path(directory) / "collations", "go")
             check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
             check_model_stored_bytes(cli, Path(directory) / "stored-bytes", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
@@ -1925,6 +2014,7 @@ end
         check_model_drafts(cli, root / "drafts", "trb")
         check_model_destroy(cli, root / "destroy", "trb")
         check_model_joins(cli, root / "joins", "trb")
+        check_model_collations(cli, root / "collations", "trb")
         check_model_newtypes(cli, root / "newtypes", "trb")
         check_model_stored_bytes(cli, root / "stored-bytes", "trb")
         if reference:
