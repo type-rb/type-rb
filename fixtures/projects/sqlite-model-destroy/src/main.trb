@@ -1,0 +1,133 @@
+import { Book, Cover, Loan, Note, Page, Person, Room, Ticket } from models/library
+import { Database, DbError, DbErrorKind, DbResult } from trb/orm
+
+def failure(error: DbError): String
+	kind := error.kind == DbErrorKind::InvalidData ? "invalid: " : (error.kind == DbErrorKind::Constraint ? "constraint: " : "other: ")
+	return kind + error.message
+end
+
+def flag(name: String, result: DbResult<Boolean>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + (value ? "true" : "false"))
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
+def count(name: String, result: DbResult<Integer>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + value.to_s())
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
+def ids(name: String, result: DbResult<Array<Integer>>)
+	values := result catch |error|
+		puts(failure(error))
+		return
+	end
+	puts("  " + name + " " + values.map { |id| id.to_s() }.join(","))
+end
+
+def library()
+	ids("rooms", Room.order(id: :asc).ids())
+	ids("books", Book.order(id: :asc).ids())
+	ids("pages", Page.order(id: :asc).ids())
+	ids("covers", Cover.order(id: :asc).ids())
+	ids("loose notes", Note.where(book_id: nil).order(id: :asc).ids())
+end
+
+def room(id: Integer): DbResult<Boolean>
+	found := try Room.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def book(id: Integer): DbResult<Boolean>
+	found := try Book.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def person(id: Integer): DbResult<Boolean>
+	found := try Person.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+# The ticket moves after it was read. Only its current room may be removed.
+def moved_ticket(): DbResult<Boolean>
+	ticket := try Ticket.find(1)
+	if ticket == nil
+		return DbResult<Boolean>::Ok(false)
+	end
+	_changed := try Ticket.where(id: 1).update_all(room_id: 6)
+	removed := try ticket.destroy()
+	again := try ticket.destroy()
+	return DbResult<Boolean>::Ok(removed && !again && ticket.room_id == 5)
+end
+
+# A caller can continue after a failed destroy. Its own earlier write stays.
+def continued(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		_renamed := try Room.using(tx).where(id: 2).update_all(name: "renamed")
+		found := try Room.using(tx).find(2)
+		mut code := 0
+		if found != nil
+			case found.destroy()
+			when DbResult::Ok(_removed)
+				code = 1
+			when DbResult::Err(_error)
+				code = 2
+			end
+		end
+		pages := try Page.using(tx).count()
+		code * 100 + pages
+	end
+end
+
+def refuse(removed: Integer): DbResult<Integer>
+	return DbResult<Integer>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "discarded " + removed.to_s()))
+end
+
+def discarded(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		removed := try Room.using(tx).where(id: 4).destroy_all()
+		try refuse(removed)
+	end
+end
+
+def closed(): DbResult<Boolean>
+	kept := try Database.transaction() do |tx|
+		try Room.using(tx).find(2)
+	end
+	return kept == nil ? DbResult<Boolean>::Ok(false) : kept.destroy()
+end
+
+def main()
+	flag("levels", room(1))
+	library()
+	flag("restricted", room(2))
+	library()
+	count("continued", continued())
+	count("renamed", Room.where(name: "renamed").count())
+	flag("closed", closed())
+	flag("kept by a trigger", room(3))
+	library()
+	flag("removed by a trigger", book(7))
+	library()
+	flag("moved ticket", moved_ticket())
+	library()
+	flag("missing", room(99))
+	count("limited", Book.where(room_id: 4).order(id: :desc).limit(1).destroy_all())
+	library()
+	count("discarded", discarded())
+	flag("circle", person(1))
+	ids("people", Person.order(id: :asc).ids())
+	count("counted once", Person.destroy_all())
+	count("loans", Loan.destroy_all())
+	count("all or none", Room.destroy_all())
+	library()
+	count("selected", Room.where(id: [2, 4]).destroy_all())
+	library()
+end

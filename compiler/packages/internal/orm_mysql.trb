@@ -11,6 +11,10 @@ def _default_values(): String
 	return " () VALUES ()"
 end
 
+def _row_lock(): String
+	return " FOR UPDATE"
+end
+
 def _offset_limit(): String
 	return " LIMIT 18446744073709551615"
 end
@@ -85,7 +89,7 @@ end
 # locking read also sees rows committed after the transaction's snapshot.
 def _mysql_locked(source: String, table: String, columns: String, values: Array<SQLite::Parameter>, projection: String, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
 	filter := columns.split(",").map { |column| column + " = ?" }.join(" AND ")
-	return _driver_rows(source, "SELECT " + projection + " FROM " + table + " WHERE " + filter + " LIMIT 1 FOR UPDATE", values, width, scope)
+	return _driver_rows(source, "SELECT " + projection + " FROM " + table + " WHERE " + filter + " LIMIT 1" + _row_lock(), values, width, scope)
 end
 
 def _duplicate_key(error: SQLite::Error): Boolean

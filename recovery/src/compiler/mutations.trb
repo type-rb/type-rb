@@ -441,5 +441,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["project/official/oidc", "\\\" response is too large\\\"", "\\\" response is too large~\\\""],
 		["project/official/time", "\\\"invalid Date: \\\"", "\\\"invalid Date: ~\\\""],
 		["project/official/json", "\\\"invalid character \\\"", "\\\"invalid character ~\\\""],
+		["frontend/providers/orm_destroy", "\"row.\"", "\"row.~\""],
 	]
 end

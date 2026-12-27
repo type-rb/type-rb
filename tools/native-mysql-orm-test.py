@@ -39,6 +39,21 @@ batch upsert = constraint: database bulk upsert failed
 kept = 10
 rows = a:-:5:none b:b@x:2:own c:-:3:none d2:-:4:rename e:-:1:none f:-:1:none g:-:1:own i:-:2:none late:-:3:none kept:-:1:none
 """
+DESTROY = """levels = true
+rows = 3221
+restricted = constraint: dependent association restricts destroy
+referenced = constraint: database bulk delete failed
+rows = 3221
+later = true
+rows = 2112
+cascade = false
+tasks = 0
+projects = 0
+holds = 1
+limited = 1
+all = 1
+rows = 3
+"""
 SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
 
 
@@ -194,6 +209,33 @@ def drafts(cli, project, env, query, client):
     assert query("SELECT COUNT(*) FROM entries WHERE code IN ('early', 'after') OR score = 9;") == "0"
 
 
+def destroy(cli, project, env, query):
+    """Dependent rules see current rows and start again after a deadlock."""
+    shutil.copytree(FIXTURE.parent / "mysql-destroy", project)
+    query((project / "db/schema.sql").read_text())
+    binary = project / "program"
+    run([cli, "build", "--compile", "--outfile", binary], project, env)
+    out = run([binary], project, env)
+    assert out == DESTROY, out
+    # Each session starts from the other partner of every pair.
+    deadlocks = "SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks';"
+    before = int(query(deadlocks))
+    for _ in range(5):
+        pairs = ", ".join(f"({row}, NULL), ({row + 1}, NULL)" for row in range(1, 200, 2))
+        query(f"INSERT INTO partners VALUES {pairs};"
+              "UPDATE partners SET other_id = IF(id % 2 = 1, id + 1, id - 1);")
+        sessions = [subprocess.Popen([binary], cwd=project, env=dict(env, DESTROY_OPERATION=side),
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    for side in ("odd", "even")]
+        results = [session.communicate(timeout=120)[0] for session in sessions]
+        assert results == ["done\n"] * 2, results
+        assert query("SELECT COUNT(*) FROM partners;") == "0"
+        if int(query(deadlocks)) > before:
+            break
+    else:
+        raise AssertionError("the sessions never met in a deadlock")
+
+
 def integration(cli, project, binary, offline_env):
     password = secrets.token_hex(24)
     env = dict(offline_env, MYSQL_ROOT_PASSWORD=password, MYSQL_PWD=password)
@@ -229,6 +271,7 @@ def integration(cli, project, binary, offline_env):
             assert query("SELECT id,title FROM reports ORDER BY id;") == "1\t見本\n2\t確定 ✓"
         assert "0 failure" in run([cli, "test"], project, env)
         drafts(cli, project.parent / "drafts", env, query, client)
+        destroy(cli, project.parent / "destroy", env, query)
         module = project / "out"
         shutil.copy(FIXTURE.parent / "mysql-session_test.go", module / "trb/application/session_test.go")
         run(["go", "test", "-mod=readonly", "-count=1", "./trb/application"], module, env)
@@ -243,7 +286,7 @@ def integration(cli, project, binary, offline_env):
             interrupted(binary, project, env, query, disconnect)
         assert query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE "
                      "DB='reports' AND ID != CONNECTION_ID();") == "0"
-        print("MySQL 8.4.13 DSN, URL, CRUD, drafts, rollback, disconnect and interrupted write passed")
+        print("MySQL 8.4.13 DSN, URL, CRUD, drafts, destroy, rollback, disconnect and interrupted write passed")
     finally:
         owner = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.type-rb.fixture"}}',
                      container], project, env).strip()

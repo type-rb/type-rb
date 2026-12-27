@@ -258,6 +258,9 @@ def orm_lookup_methods(mut state: CompilerState, index: Integer, table: OrmTable
 		body += "if raw == nil\nreturn " + result + "::Ok(nil)\nend\n"
 		body += "item := orm_read(raw, scope) catch |error|\nreturn " + result + "::Err(error)\nend\nreturn " + result + "::Ok(item)\nend\n"
 		fields += body
+		select_rows := web_dispatch_quote("SELECT " + web_route_join(columns, ", ") + " FROM \"" + table.name + "\"")
+		fields += "def orm_locked_rows(query: OrmSql::Selection): Result<Array<OrmModelType>, DbError>\nrows := try OrmSql.locked_rows(" + connection + ", query, " + select_rows + ", " + integer_string(position) + ")\n"
+		fields += "mut items: Array<OrmModelType> := []\nmut i := 0\nwhile i < rows.size()\nitem := try orm_read(rows[i], query.scope)\nitems.push(item)\ni += 1\nend\nreturn Result<Array<OrmModelType>, DbError>::Ok(items)\nend\n"
 	end
 	fields += "class OrmScope\nreadonly @_scope: Integer\ndef initialize(scope: Integer)\n@_scope = scope\nend\n"
 	if key != ""

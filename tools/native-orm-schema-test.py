@@ -1395,6 +1395,140 @@ def check_model_drafts(cli, root, mode, *, diagnostics=True):
         assert db.execute("SELECT count(*), count(DISTINCT number) FROM seats WHERE row = 'z'").fetchall() == [(12000, 12000)]
 
 
+DESTROY_OUTPUT = """levels = true
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+restricted = constraint: dependent association restricts destroy
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+continued = 204
+renamed = 1
+closed = invalid: database transaction is closed
+kept by a trigger = constraint: database destroy did not remove the row
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+removed by a trigger = false
+  rooms 2,3,4,5,6,7
+  books 3,5,8,9
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+moved ticket = true
+  rooms 2,3,4,5,7
+  books 3,5,8,9
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+missing = false
+limited = 1
+  rooms 2,3,4,5,7
+  books 3,5,8
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+discarded = invalid: discarded 1
+circle = true
+  people 4,5,6,7
+counted once = 3
+loans = 2
+all or none = constraint: database destroy did not remove the row
+  rooms 2,3,4,5,7
+  books 3,5,8
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+selected = 2
+  rooms 3,5,7
+  books 5
+  pages 2,5
+  covers 4
+  loose notes 1,2,3
+"""
+
+
+def check_model_destroy(cli, root, mode, *, diagnostics=True):
+    """Dependent rules change every related row, or none of them."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-destroy"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/destroy"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/models/library.trb"
+    original = source.read_text()
+    lock = root / "schema.json"
+    schema = lock.read_text()
+    choices = "dependent must be destroy, delete, nullify, or restrict"
+    pages = "has_many(Page, dependent: :delete)"
+    leader = "belongs_to(Person, name: :leader, dependent: :destroy)"
+    rejected = [
+        (pages, "has_many(Page, dependent: :remove)", choices),
+        (pages, "has_many(Page, dependent: true)", "expected a literal"),
+        (pages, "has_many(Page, dependent: :delete, dependent: :destroy)", "unsupported or repeated option dependent"),
+        (pages, "has_many(Page, dependent: :nullify)", "dependent nullify requires nullable column pages.book_id"),
+        (leader, leader.replace(":destroy", ":nullify"), "belongs_to does not support dependent nullify")]
+    for old, replacement, expected in rejected if diagnostics else []:
+        assert old in original, old
+        source.write_text(original.replace(old, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if diagnostics:
+        for table, expected in [("covers", "dependent destroy requires one primary key on Cover"),
+                                ("tickets", "dependent requires one primary key on Ticket")]:
+            changed = json.loads(schema)
+            del changed["tables"][table]["columns"]["id"]["primaryKey"]
+            lock.write_text(json.dumps(changed))
+            run([cli, "check"], root, environment, expected)
+        lock.write_text(schema)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "destroy-rows"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE rooms(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE books(id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id));
+            CREATE TABLE pages(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id), draft BOOLEAN NOT NULL);
+            CREATE TABLE covers(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id));
+            CREATE TABLE notes(id INTEGER PRIMARY KEY, book_id INTEGER REFERENCES books(id));
+            CREATE TABLE loans(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id), returned BOOLEAN NOT NULL);
+            CREATE TABLE tickets(id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id));
+            CREATE TABLE persons(id INTEGER PRIMARY KEY, leader_id INTEGER REFERENCES persons(id));
+            CREATE TRIGGER keep_room BEFORE DELETE ON rooms WHEN old.name = 'kept' BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+            CREATE TRIGGER remove_book AFTER DELETE ON covers WHEN old.book_id = 7 BEGIN
+                DELETE FROM books WHERE id = 7;
+            END;
+            INSERT INTO rooms VALUES (1,'a'), (2,'b'), (3,'kept'), (4,'d'), (5,'e'), (6,'f'), (7,'g');
+            INSERT INTO books VALUES (1,1), (2,1), (3,2), (5,3), (7,7), (8,4), (9,4);
+            INSERT INTO pages VALUES (1,1,1), (2,1,0), (3,2,1), (4,3,1), (5,5,1), (6,7,1);
+            INSERT INTO covers VALUES (1,1), (2,1), (3,3), (4,5), (5,7);
+            INSERT INTO notes VALUES (1,1), (2,3), (3,NULL), (4,5);
+            INSERT INTO loans VALUES (1,3,0), (2,1,1);
+            INSERT INTO tickets VALUES (1,5);
+            INSERT INTO persons VALUES (1,NULL), (2,1), (3,2), (4,4), (5,6), (6,5), (7,NULL);
+        """)
+    expect_output(binary, root, environment, DESTROY_OUTPUT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -1415,6 +1549,7 @@ def main():
                 check_model_keys(cli, Path(directory) / "keys", mode)
                 check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
                 check_model_drafts(cli, Path(directory) / "drafts", mode, diagnostics=False)
+                check_model_destroy(cli, Path(directory) / "destroy", mode, diagnostics=False)
                 check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
                 check_model_stored_bytes(cli, Path(directory) / "stored-bytes", mode)
         return
@@ -1427,6 +1562,7 @@ def main():
             check_model_keys(cli, Path(directory) / "keys", "go")
             check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
             check_model_drafts(cli, Path(directory) / "drafts", "go", diagnostics=False)
+            check_model_destroy(cli, Path(directory) / "destroy", "go", diagnostics=False)
             check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
             check_model_stored_bytes(cli, Path(directory) / "stored-bytes", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
@@ -1560,6 +1696,7 @@ end
         check_model_keys(cli, root / "keys", "trb")
         check_model_writes(cli, root / "writes", "trb")
         check_model_drafts(cli, root / "drafts", "trb")
+        check_model_destroy(cli, root / "destroy", "trb")
         check_model_newtypes(cli, root / "newtypes", "trb")
         check_model_stored_bytes(cli, root / "stored-bytes", "trb")
         if reference:

@@ -329,6 +329,65 @@ def _returning(source: String, statement: String, values: Array<SQLite::Paramete
 	return Result<Array<SQLite::Parameter>, DbError>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "database insert failed"))
 end
 
+# Read the rows that a destroy handles, and keep them locked until it ends. An
+# ordinary MySQL read could return them as they were when the transaction began.
+def locked_rows(database: String, environment: String, query: OrmSql::Selection, projection: String, width: Integer): Result<Array<Array<SQLite::Parameter>>, DbError>
+	return _read_page_rows(database, environment, query, read_statement(query, projection, false) + _row_lock(), width, "database query failed")
+end
+
+def destroy_together(database: String, environment: String, scope: Integer, action: (Transaction) -> Result<Integer, DbError>): Result<Integer, DbError>
+	return _write_together(database, environment, scope, action)
+end
+
+# Report whether a row is new to this destroy. Circular rules reach a row again.
+def first_visit(mut visited: Hash<String, Integer>, table: String, key: SQLite::Parameter): Result<Boolean, DbError>
+	mut identity := table + ":"
+	case key
+	when SQLite::Parameter::Null
+		return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database destroy requires a primary key value"))
+	when SQLite::Parameter::Integer(value)
+		identity += value.to_s()
+	when SQLite::Parameter::Float(value)
+		# Adding zero gives both signed zeros the same text.
+		identity += (value + 0.0).to_s()
+	when SQLite::Parameter::Text(value)
+		identity += value
+	when SQLite::Parameter::Blob(value)
+		mut index := 0
+		while index < value.size()
+			identity += value.at(index).to_s() + ","
+			index += 1
+		end
+	end
+	if visited.key?(identity)
+		return Result<Boolean, DbError>::Ok(false)
+	end
+	visited[identity] = 1
+	return Result<Boolean, DbError>::Ok(true)
+end
+
+def in_scope(query: OrmSql::Selection, scope: Integer): OrmSql::Selection
+	return OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
+end
+
+# An association can order its rows, which does not change which rows it selects.
+def unordered(query: OrmSql::Selection): OrmSql::Selection
+	return _conditions(query.scope, query.predicate, query.values)
+end
+
+# A foreign key action can remove the row first, which is not a failure. A
+# trigger can keep it, and then the changes to its related rows must not stay.
+def destroy_row(database: String, environment: String, table: String, column: String, key: SQLite::Parameter, scope: Integer): Result<Boolean, DbError>
+	removed := try delete_row(database, environment, "DELETE FROM " + table + " WHERE " + column + " = ?", key, scope)
+	if !removed
+		remaining := try locked_rows(database, environment, filter(selection(scope), column, "=", key), "SELECT 1 FROM " + table, 1)
+		if !remaining.empty?()
+			return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "database destroy did not remove the row"))
+		end
+	end
+	return Result<Boolean, DbError>::Ok(removed)
+end
+
 def _row_shape(width: Integer): Array<Integer>
 	mut shape: Array<Integer> := []
 	while shape.size() < width

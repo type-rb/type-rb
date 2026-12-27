@@ -586,7 +586,7 @@ Preloading compares String keys exactly, so key columns need SQLite's default
 like the property, and `reload()` queries again. A failed reload keeps the
 earlier value. See the
 [SQLite preload example](../fixtures/projects/sqlite-model-preloads).
-Associations through another model and dependent writes remain open.
+Associations through another model remain open.
 
 Map a String or Integer column to a domain enum with `enum_column`. The
 enum can be declared beside the model or imported from another module.
@@ -714,6 +714,49 @@ A query with `distinct`, `order`, `limit`, `offset` or `preload` returns an
 `InvalidData` error without changing any rows. MySQL does not count rows that
 already had the new values. See the
 [SQLite bulk write example](../fixtures/projects/sqlite-model-writes).
+
+`destroy` removes one model together with the related rows that its associations
+name with `dependent:`. `destroy_all` does the same for every selected row:
+
+```trb
+class Post < Model
+    has_many(Comment, dependent: :destroy)
+    has_many(Attachment, dependent: :restrict)
+end
+
+def remove_post(post: Post): DbResult<Boolean>
+    return post.destroy()
+end
+```
+
+| Rule | Related rows |
+| --- | --- |
+| `:destroy` | Destroyed one by one, following their own rules |
+| `:delete` | Deleted with one statement, ignoring their own rules |
+| `:nullify` | Their key is set to NULL. The column must be nullable; not available on `belongs_to` |
+| `:restrict` | Any related row stops the call with a `Constraint` error |
+
+Rules run in declaration order, before the row itself is deleted, and apply only
+to rows that match the association's scope. Everything happens in one
+transaction. Inside `Database.transaction` a failed call restores its own
+changes and keeps your earlier ones.
+
+- `destroy` reads the row again by its primary key and follows its current
+  associations, not the values in your model. It returns `false` when the row
+  no longer exists.
+- A row reached more than once is handled once, so circular rules finish.
+- `destroy_all` returns the number of selected rows that it deleted itself. It
+  does not count rows removed by a rule, a trigger or a foreign key action.
+- If a trigger keeps the row in place, the call returns a `Constraint` error and
+  restores the related rows.
+- `delete` and `delete_all` ignore these rules.
+
+Your database still checks its foreign keys. With `dependent: :destroy` or
+`:delete` on `belongs_to`, or with circular rules, a related row is deleted
+while another still refers to it. MySQL allows that only if the foreign key
+uses `ON DELETE SET NULL` or `ON DELETE CASCADE`. Models need a single primary
+key for `destroy`. See the
+[SQLite destroy example](../fixtures/projects/sqlite-model-destroy).
 
 `build` checks the same named values as `create` but does not write them. The
 result is a draft with one method, `save()`, which inserts it and returns the
