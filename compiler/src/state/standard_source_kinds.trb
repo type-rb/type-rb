@@ -422,7 +422,7 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		return false
 	end
 	if kind == standard_source_network_host()
-		if name == "::start" || name == "::next_request" || name == "::read" || name == "::status" || name == "::write" || name == "::stop"
+		if name == "::start" || name == "::next_request" || name == "::read" || name == "::status" || name == "::write" || name == "::stop" || name == "::distribute"
 			return true
 		end
 		return false

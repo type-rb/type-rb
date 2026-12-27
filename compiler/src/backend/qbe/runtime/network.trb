@@ -1,9 +1,11 @@
-import { network_adapter_start, network_names } from mir/model/network_contract
+import { network_kind } from mir/model/network_contract
 import { mir_signature_standard } from mir/model/call_kinds
+import { mir_deadlines_enabled } from mir/model/deadlines
 import { MirModule } from mir/model/module
 import { QbeOutput } from backend/qbe/output
 import { emit_network_libraries } from backend/qbe/runtime/network_libraries
 import { emit_network_buffers } from backend/qbe/runtime/network_buffers
+import { emit_network_processes } from backend/qbe/runtime/network_processes
 import { emit_network_parser } from backend/qbe/runtime/network_parser
 import { emit_network_transport } from backend/qbe/runtime/network_transport
 
@@ -12,7 +14,7 @@ import { emit_network_transport } from backend/qbe/runtime/network_transport
 def network_runtime_needed(native_module: MirModule): Boolean
 	mut needed := false
 	native_module.signatures.each do |signature|
-		if signature.kind == mir_signature_standard() && signature.adapter >= network_adapter_start() && signature.adapter < network_adapter_start() + network_names().size()
+		if signature.kind == mir_signature_standard() && network_kind(signature.adapter) >= 0
 			needed = true
 		end
 	end
@@ -25,5 +27,6 @@ def emit_network_runtime(native_module: MirModule, mut output: QbeOutput, sqlite
 		emit_network_buffers(output)
 		emit_network_parser(output)
 		emit_network_transport(output, sqlite)
+		emit_network_processes(output, sqlite, mir_deadlines_enabled(native_module))
 	end
 end

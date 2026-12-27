@@ -1,16 +1,16 @@
 import { GoSourceSupport, go_require } from go_strings
-import { network_adapter_start, network_names } from mir/model/network_contract
+import { network_kind } from mir/model/network_contract
 
 def go_network_call(adapter: Integer, values: Array<String>, mut support: GoSourceSupport): String
-	kind := adapter - network_adapter_start()
-	if kind < 0 || kind >= network_names().size()
+	kind := network_kind(adapter)
+	if kind < 0
 		return ""
 	end
 	["bufio", "bytes", "context", "errors", "fmt", "io", "net", "net/http", "os", "os/signal", "sync", "syscall", "time"].each do |path|
 		go_require(support.imports, path)
 	end
 	go_require(support.helpers, go_web_transport())
-	operations := ["Start", "Next", "Read", "Status", "Write", "Stop"]
+	operations := ["Start", "Next", "Read", "Status", "Write", "Stop", "Distribute"]
 	return "typeRBNetwork" + operations[kind] + "(" + values.join(", ") + ")"
 end
 
@@ -34,6 +34,7 @@ def go_web_transport(): String
 		"    failure error",
 		"    active *typeRBExchange",
 		"    token typeRBInt",
+		"    stop context.CancelFunc",
 		"}",
 		"var typeRBServer *typeRBListener",
 		"var typeRBServerLock sync.Mutex",
@@ -48,6 +49,7 @@ def go_web_transport(): String
 		"    typeRBServer = s",
 		"    server := &http.Server{Handler:s}",
 		"    signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)",
+		"    s.stop = stop",
 		"    go func() {",
 		"        defer close(s.done)",
 		"        defer stop()",
@@ -144,6 +146,12 @@ def go_web_transport(): String
 		"    typeRBServer.active = nil",
 		"    item.reply <- typeRBReply{data, close}",
 		"    return true",
+		"}",
+		"// A running Go program cannot fork; its scheduler threads would be lost.",
+		"func typeRBNetworkDistribute(_ typeRBInt) string {",
+		"    typeRBServer.stop()",
+		"    <-typeRBServer.done",
+		"    return \"TYPE_RB_WEB_PROCESSES above 1 requires a Native build\"",
 		"}",
 		"func typeRBNetworkStop() {",
 		"    typeRBServerLock.Lock()",
