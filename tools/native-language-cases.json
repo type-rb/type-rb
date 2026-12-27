@@ -3143,7 +3143,18 @@
         "web-middleware-ordered-chain",
         "web-middleware-short-circuit",
         "math-trigonometry-special-values",
-        "math-trigonometry-alias"
+        "math-trigonometry-alias",
+        "io-puts",
+        "io-puts-alias",
+        "io-reject-arity",
+        "random-ranges",
+        "random-zero-bound",
+        "random-negative-bound",
+        "random-reject-type",
+        "math-exponential-logarithm",
+        "math-logarithm-special-values",
+        "math-reject-logarithm-type",
+        "io-puts-own-function"
       ],
       "pending": [
         "Bare/named aliases, graph conflicts, missing/unused imports and file/project/REPL identity"
@@ -3421,7 +3432,22 @@
         "web-binding-flow-or-return",
         "web-binding-flow-shared-truth",
         "web-binding-flow-reject-one-sided-or",
-        "web-binding-flow-reject-stale-global"
+        "web-binding-flow-reject-stale-global",
+        "web-binding-newtype-query",
+        "web-binding-newtype-path",
+        "web-binding-newtype-invalid",
+        "web-binding-newtype-missing",
+        "web-binding-newtype-nullable",
+        "web-binding-newtype-array",
+        "web-binding-newtype-array-representation",
+        "web-binding-newtype-nested",
+        "web-binding-newtype-enum",
+        "web-binding-reject-closed-newtype",
+        "web-binding-reject-record-newtype",
+        "web-binding-time-array",
+        "web-binding-newtype-time-array",
+        "web-binding-newtype-time-array-optional",
+        "web-binding-newtype-time-array-container"
       ],
       "pending": [
         "Integer-backed raw enums and multiple non-nullable Array fields await a cross-mode reference decision (#1175)",
@@ -3571,7 +3597,8 @@
         "web-input-renamed-alias-through-local",
         "web-input-renamed-after-canonical-instance",
         "web-input-exported-local-alias",
-        "web-input-authored-bind-method"
+        "web-input-authored-bind-method",
+        "web-input-newtypes"
       ],
       "pending": [
         "Renamed imported envelope records remain rejected pending canonical-identity decision #1183",
@@ -139281,6 +139308,1343 @@
         "repl": {
           "code": 0,
           "stdout": "16\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "io-puts",
+      "title": "IO.puts prints like the builtin",
+      "declarations": "import trb/std/io\ndef text(): String\nputs(\"once\")\nreturn \"text\"\nend\n",
+      "body": "IO.puts(\"hello\")\nIO.puts(3)\nIO.puts(1.5)\nIO.puts(true)\nIO.puts(text())\nIO.puts([1, 2].size())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "hello\n3\n1.5\ntrue\nonce\ntext\n2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "hello\n3\n1.5\ntrue\nonce\ntext\n2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "hello\n3\n1.5\ntrue\nonce\ntext\n2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "hello\n3\n1.5\ntrue\nonce\ntext\n2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "io-puts-alias",
+      "title": "IO import alias",
+      "declarations": "import trb/std/io as Output\n",
+      "body": "Output.puts(\"hello\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "hello\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "hello\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "hello\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "hello\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "io-reject-arity",
+      "title": "IO.puts rejects two values",
+      "declarations": "import trb/std/io\n",
+      "body": "IO.puts(\"a\", \"b\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:1: error[TRB3000]: puts() expects 1..1 arguments, got 2\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:1: error[TRB3000]: puts() expects 1..1 arguments, got 2\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:1: error[TRB3000]: puts() expects 1..1 arguments, got 2\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: call argument count does not match puts\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: call argument count does not match puts\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error[TRBN4004]: call argument count does not match puts\n"
+        }
+      }
+    },
+    {
+      "id": "random-ranges",
+      "title": "Random values stay in their documented ranges",
+      "declarations": "import trb/std/random\ndef probe()\nmut index := 0\nmut low := 0\nwhile index < 300\nvalue := Random.integer(3)\nfraction := Random.float()\nif value < 0 || value > 2 || fraction < 0.0 || fraction >= 1.0\nputs(\"outside\")\nend\nif value == 0\nlow += 1\nend\nindex += 1\nend\nputs(low > 0 && low < 300)\nputs(Random.integer(1))\nlarge := Random.integer(9007199254740991)\nputs(large >= 0)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n0\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\n0\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n0\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\n0\ntrue\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "random-zero-bound",
+      "title": "Random.integer rejects a zero bound",
+      "declarations": "import trb/std/random\n",
+      "body": "puts(Random.integer(0))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 2,
+          "stdout": "",
+          "stderrFirstLine": "panic: random.integer upper bound must be greater than zero"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:6: error: random.integer upper bound must be greater than zero\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 2,
+          "stdout": "",
+          "stderr": "panic: random.integer upper bound must be greater than zero\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error: random.integer upper bound must be greater than zero\n"
+        }
+      }
+    },
+    {
+      "id": "random-negative-bound",
+      "title": "Random.integer rejects a negative bound",
+      "declarations": "import trb/std/random\n",
+      "body": "puts(Random.integer(-2))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 2,
+          "stdout": "",
+          "stderrFirstLine": "panic: random.integer upper bound must be greater than zero"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:6: error: random.integer upper bound must be greater than zero\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 2,
+          "stdout": "",
+          "stderr": "panic: random.integer upper bound must be greater than zero\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error: random.integer upper bound must be greater than zero\n"
+        }
+      }
+    },
+    {
+      "id": "random-reject-type",
+      "title": "Random.integer requires an Integer",
+      "declarations": "import trb/std/random\n",
+      "body": "puts(Random.integer(1.5))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:21: error[TRB3000]: argument 1 to integer() has type Float, expected Integer\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:21: error[TRB3000]: argument 1 to integer() has type Float, expected Integer\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:21: error[TRB3000]: argument 1 to integer() has type Float, expected Integer\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: expected Integer, found Float\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: expected Integer, found Float\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error[TRBN4004]: expected Integer, found Float\n"
+        }
+      }
+    },
+    {
+      "id": "math-exponential-logarithm",
+      "title": "Exponential and logarithm functions",
+      "declarations": "import trb/std/math\n",
+      "body": "puts(Math.exp(0))\nputs(Math.log(1))\nputs(Math.log2(8))\nputs(Math.log10(1000))\nputs(Math.log(Math.exp(2.0)) > 1.99)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1.0\n0.0\n3.0\n3.0\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1.0\n0.0\n3.0\n3.0\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1.0\n0.0\n3.0\n3.0\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1.0\n0.0\n3.0\n3.0\ntrue\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "math-logarithm-special-values",
+      "title": "Exponential and logarithm special values",
+      "declarations": "import trb/std/math\n",
+      "body": "zero := 0.0\nputs(Math.log(zero))\nputs(Math.log2(-zero))\nputs(Math.log10(zero))\nputs(Math.log(-1).nan?())\nputs(Math.log2(-1).nan?())\nputs(Math.log10(-1).nan?())\ninfinity := -Math.log(zero)\nputs(Math.log(infinity))\nputs(Math.exp(infinity))\nputs(Math.exp(-infinity))\nputs(Math.exp(1000))\nputs(Math.log(infinity - infinity).nan?())\nputs(Math.exp(infinity - infinity).nan?())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "-Infinity\n-Infinity\n-Infinity\ntrue\ntrue\ntrue\nInfinity\nInfinity\n0.0\nInfinity\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0 : Float\n-Infinity\n-Infinity\n-Infinity\ntrue\ntrue\ntrue\n+Inf : Float\nInfinity\nInfinity\n0.0\nInfinity\ntrue\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "-Infinity\n-Infinity\n-Infinity\ntrue\ntrue\ntrue\nInfinity\nInfinity\n0.0\nInfinity\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0 : Float\n-Infinity\n-Infinity\n-Infinity\ntrue\ntrue\ntrue\n+Inf : Float\nInfinity\nInfinity\n0.0\nInfinity\ntrue\ntrue\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "math-reject-logarithm-type",
+      "title": "Math.log requires a number",
+      "declarations": "import trb/std/math\n",
+      "body": "puts(Math.log(\"1\"))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:15: error[TRB3000]: argument 1 to log() has type String, expected Float\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:15: error[TRB3000]: argument 1 to log() has type String, expected Float\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:15: error[TRB3000]: argument 1 to log() has type String, expected Float\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: expected Float, found String\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: expected Float, found String\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error[TRBN4004]: expected Float, found String\n"
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-query",
+      "title": "Query fields wrap newtypes",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype ItemId = Integer\nnewtype Rating = Float\nnewtype Flag = Boolean\nnewtype Label = String do\ndef loud(): String\nreturn value().upcase()\nend\nend\nrecord Sample\nid: ItemId\nrating: Rating\nflag: Flag\nname: Label\nend\n",
+      "body": "case request(\"id=7&rating=4.5&flag=true&name=Ada+Lovelace\").query<Sample>()\nwhen Result::Ok(value)\nputs(value.id.value())\nputs(value.rating.value())\nputs(value.flag.value())\nputs(value.name.loud())\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n4.5\ntrue\nADA LOVELACE\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n4.5\ntrue\nADA LOVELACE\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n4.5\ntrue\nADA LOVELACE\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n4.5\ntrue\nADA LOVELACE\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-path",
+      "title": "Path fields wrap newtypes",
+      "declarations": "import { Request, Context, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\ndef context(values: Hash<String, String>): Context\nreturn Context.new(request: request(\"\"), path_parameters: values)\nend\nnewtype ItemId = Integer\nnewtype Rating = Float\nnewtype Flag = Boolean\nnewtype Label = String do\ndef loud(): String\nreturn value().upcase()\nend\nend\nrecord Sample\nid: ItemId\nrating: Rating\nflag: Flag\nname: Label\nend\n",
+      "body": "case context({\"id\": \"7\", \"rating\": \"4.5\", \"flag\": \"false\", \"name\": \"Ada\"}).params<Sample>()\nwhen Result::Ok(value)\nputs(value.id.value())\nputs(value.rating.value())\nputs(value.flag.value())\nputs(value.name.loud())\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n4.5\nfalse\nADA\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n4.5\nfalse\nADA\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n4.5\nfalse\nADA\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n4.5\nfalse\nADA\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-invalid",
+      "title": "Newtype conversion failure names the representation",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype ItemId = Integer\nrecord Sample\nid: ItemId\nend\n",
+      "body": "case request(\"id=nine\").query<Sample>()\nwhen Result::Ok(value)\nputs(value.id.value())\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "invalid:query:id:nine:Integer\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "invalid:query:id:nine:Integer\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "invalid:query:id:nine:Integer\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "invalid:query:id:nine:Integer\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-missing",
+      "title": "Required newtype field is missing",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype ItemId = Integer\nrecord Sample\nid: ItemId\nend\n",
+      "body": "case request(\"other=1\").query<Sample>()\nwhen Result::Ok(value)\nputs(value.id.value())\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "missing:query:id\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "missing:query:id\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "missing:query:id\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "missing:query:id\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-nullable",
+      "title": "Nullable newtype fields",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype ItemId = Integer\nrecord Sample\nid: ItemId?\nparent: ItemId?\nend\n",
+      "body": "case request(\"id=7\").query<Sample>()\nwhen Result::Ok(value)\nid := value.id\nif id != nil\nputs(id.value())\nend\nputs(value.parent == nil)\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\ntrue\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-array",
+      "title": "Array of newtypes",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype ItemId = Integer\nrecord Sample\nid: Array<ItemId>\nend\n",
+      "body": "case request(\"id=7&id=8\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.each { |id| puts(id.value()) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-array-representation",
+      "title": "Newtype over an Array",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype ItemIds = Array<Integer>\nrecord Sample\nid: ItemIds\nend\n",
+      "body": "case request(\"id=7&id=8\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.value().each { |id| puts(id) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n8\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-nested",
+      "title": "Newtype over a newtype",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype Base = Integer\nnewtype ItemId = Base\nrecord Sample\nid: ItemId\nend\n",
+      "body": "case request(\"id=7\").query<Sample>()\nwhen Result::Ok(value)\nputs(value.id.value().value())\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-enum",
+      "title": "Newtype over a raw enum",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nenum Kind\nA = \"a\"\nB = \"b\"\nend\nnewtype KindBox = Kind\nrecord Sample\nid: KindBox\nend\n",
+      "body": "case request(\"id=b\").query<Sample>()\nwhen Result::Ok(value)\nputs(value.id.value().raw_value())\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "b\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "b\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "b\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "b\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-reject-closed-newtype",
+      "title": "Closed newtype parameter",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype ItemId = Integer do\nprivate new\ndef self.make(): ItemId\nreturn self.new(1)\nend\nend\nrecord Sample\nid: ItemId\nend\n",
+      "body": "case request(\"id=7\").query<Sample>()\nwhen Result::Ok(value)\nputs(value.id.value())\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:38:6: error[TRB3000]: generic inbound representation boundary cannot construct closed newtype: Sample.id -> ItemId; decode a representation DTO and call a public factory explicitly\n<case>/main.trb:38:6: error[TRB3000]: generic inbound representation boundary cannot construct closed newtype: Result -> Sample.id -> ItemId; decode a representation DTO and call a public factory explicitly\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:38:6: error[TRB3000]: generic inbound representation boundary cannot construct closed newtype: Sample.id -> ItemId; decode a representation DTO and call a public factory explicitly\n<case>/main.trb:38:6: error[TRB3000]: generic inbound representation boundary cannot construct closed newtype: Result -> Sample.id -> ItemId; decode a representation DTO and call a public factory explicitly\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):36:6: error[TRB3000]: generic inbound representation boundary cannot construct closed newtype: Sample.id -> ItemId; decode a representation DTO and call a public factory explicitly\n(trb):36:6: error[TRB3000]: generic inbound representation boundary cannot construct closed newtype: Result -> Sample.id -> ItemId; decode a representation DTO and call a public factory explicitly\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:38: error[TRBN4003]: web parameter field id cannot construct closed newtype ItemId\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:38: error[TRBN4003]: web parameter field id cannot construct closed newtype ItemId\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):36: error[TRBN4003]: web parameter field id cannot construct closed newtype ItemId\n"
+        }
+      }
+    },
+    {
+      "id": "web-binding-reject-record-newtype",
+      "title": "Newtype over a record",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nrecord Inner\nid: Integer\nend\nnewtype Boxed = Inner\nrecord Sample\nid: Boxed\nend\n",
+      "body": "case request(\"id=7\").query<Sample>()\nwhen Result::Ok(value)\nputs(1)\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:36:6: error[TRB3000]: web parameter field id has unsupported type Boxed\n<case>/main.trb:37:17: error[TRB3002]: pattern binding value is not used\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:36:6: error[TRB3000]: web parameter field id has unsupported type Boxed\n<case>/main.trb:37:17: error[TRB3002]: pattern binding value is not used\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):34:6: error[TRB3000]: web parameter field id has unsupported type Boxed\n(trb):35:17: error[TRB3002]: pattern binding value is not used\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:36: error[TRBN4003]: web parameter field id has unsupported type Boxed\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:36: error[TRBN4003]: web parameter field id has unsupported type Boxed\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):34: error[TRBN4003]: web parameter field id has unsupported type Boxed\n"
+        }
+      }
+    },
+    {
+      "id": "web-input-newtypes",
+      "title": "Combined path and query inputs wrap newtypes",
+      "files": {},
+      "declarations": "import { Context, Request, EndpointInputError, ParameterError, ParameterSource, RequestError } from trb/web\nimport { Body, Header, Headers, HttpMethod } from trb/http\nimport trb/std/result\ndef location(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef parameter(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + location(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + location(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + location(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request_error(error: RequestError): String\ncase error\nwhen RequestError::MissingContentType\nreturn \"missing-content-type\"\nwhen RequestError::DuplicateContentType\nreturn \"duplicate-content-type\"\nwhen RequestError::UnsupportedContentType(value)\nreturn \"unsupported-content-type:\" + value\nwhen RequestError::InvalidUtf8\nreturn \"invalid-utf8\"\nwhen RequestError::InvalidJson(error)\nreturn \"json:\" + error.path\nend\nend\ndef render(error: EndpointInputError): String\ncase error\nwhen EndpointInputError::Params(error)\nreturn \"params:\" + parameter(error)\nwhen EndpointInputError::Query(error)\nreturn \"query:\" + parameter(error)\nwhen EndpointInputError::Body(error)\nreturn \"body:\" + request_error(error)\nend\nend\ndef context(id: String = \"7\", query: String = \"name=kept\", body: String = \"{\\\"title\\\":\\\"new\\\"}\", content_type: String = \"application/json\"): Context\nreturn Context.new(request: Request.new(method: HttpMethod.get(), path: \"/items/7\", query_string: query, headers: Headers.new([Header.new(name: \"content-type\", value: content_type)]), body: Body.new(body.to_bytes())), path_parameters: {\"id\": id})\nend\nnewtype ItemId = Integer\nnewtype Label = String\nrecord PathInput\nid: ItemId\nend\nrecord QueryInput\nname: Label\nend\nrecord Payload\ntitle: String\nend\nrecord Input\nparams: PathInput\nquery: QueryInput\nend\n",
+      "body": "case context().bind<Input>()\nwhen Result::Ok(value)\nputs(value.params.id.value())\nputs(value.query.name.value())\nwhen Result::Err(error)\nputs(render(error))\nend\ncase context(\"bad\").bind<Input>()\nwhen Result::Ok(value)\nputs(value.params.id.value())\nwhen Result::Err(error)\nputs(render(error))\nend\n",
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\nkept\nparams:invalid:path:id:bad:Integer\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\nkept\nparams:invalid:path:id:bad:Integer\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\nkept\nparams:invalid:path:id:bad:Integer\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\nkept\nparams:invalid:path:id:bad:Integer\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "io-puts-own-function",
+      "title": "IO.puts stays the builtin beside a function named puts",
+      "declarations": "import trb/std/io as Output\ndef puts(value: Integer): Integer\nreturn value + 1\nend\n",
+      "body": "Output.puts(3)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-time-array",
+      "title": "Array of portable dates",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nrecord Sample\nid: Array<Date>\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.each { |day| puts(day.to_s()) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-time-array",
+      "title": "Array of newtypes over a date",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype Day = Date\nrecord Sample\nid: Array<Day>\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.each { |day| puts(day.value().to_s()) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-time-array-optional",
+      "title": "Nullable Array of date newtypes",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype Day = Date\ndef show(days: Array<Day>?)\nif days != nil\ndays.each { |day| puts(day.value().to_s()) }\nend\nend\nrecord Sample\nid: Array<Day>?\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nshow(value.id)\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "web-binding-newtype-time-array-container",
+      "title": "Newtype over an Array of date newtypes",
+      "declarations": "import { Request, ParameterError, ParameterSource } from trb/web\nimport { Body, Headers, HttpMethod } from trb/http\nimport trb/std/result\nimport { Date } from trb/std/time\ndef source_name(source: ParameterSource): String\ncase source\nwhen ParameterSource::Path\nreturn \"path\"\nwhen ParameterSource::Query\nreturn \"query\"\nend\nend\ndef render_error(error: ParameterError): String\ncase error\nwhen ParameterError::MalformedQuery(error)\nreturn \"malformed:\" + error.input\nwhen ParameterError::Missing(source: source, name: name)\nreturn \"missing:\" + source_name(source) + \":\" + name\nwhen ParameterError::Duplicate(source: source, name: name)\nreturn \"duplicate:\" + source_name(source) + \":\" + name\nwhen ParameterError::Invalid(source: source, name: name, value: value, expected: expected)\nreturn \"invalid:\" + source_name(source) + \":\" + name + \":\" + value + \":\" + expected\nend\nend\ndef request(query: String): Request\nreturn Request.new(method: HttpMethod.get(), path: \"/items\", query_string: query, headers: Headers.new(), body: Body.empty())\nend\nnewtype Day = Date\nnewtype Days = Array<Day>\nrecord Sample\nid: Days\nend\n",
+      "body": "case request(\"id=2024-03-04&id=2025-01-02\").query<Sample>()\nwhen Result::Ok(value)\nvalue.id.value().each { |day| puts(day.value().to_s()) }\nwhen Result::Err(error)\nputs(render_error(error))\nend\ncase request(\"id=2024-02-30\").query<Sample>()\nwhen Result::Ok(_value)\nputs(\"unexpected\")\nwhen Result::Err(error)\nputs(render_error(error))\nend\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
           "stderr": ""
         }
       }

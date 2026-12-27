@@ -108,6 +108,11 @@ def script_math_call(member: String, call: String, ruby: Boolean): String
 	elsif member == "sqrt"
 		return "->(x) { x < 0 ? Float::NAN : Math.sqrt(x) }.call" + call
 	end
+	if member == "exp"
+		return "->(x) { Math.exp(x) }.call" + call
+	elsif member.start_with?("log")
+		return "->(x) { if x < 0 || x.nan?; Float::NAN; elsif x.zero?; -Float::INFINITY; else; Math." + member + "(x); end }.call" + call
+	end
 	return "->(x) { x.finite? ? Math." + member + "(x) : Float::NAN }.call" + call
 end
 
