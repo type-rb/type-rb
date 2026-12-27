@@ -57,6 +57,18 @@ def offers(id: Integer, derived: Boolean): DbResult<Integer>
 	return derived ? Offer.where(id: query.order(id: :asc).select(:id)).limit(5).destroy_all() : query.destroy_all()
 end
 
+def change_offers(id: Integer, derived: Boolean, deleting: Boolean): DbResult<Integer>
+	found := try Rate.find(id)
+	if found == nil
+		return DbResult<Integer>::Ok(-1)
+	end
+	mut query := found.offers_query()
+	if derived
+		query = Offer.where(note: "none").or(Offer.where(id: query.select(:id)))
+	end
+	return deleting ? query.delete_all() : query.update_all(note: "changed")
+end
+
 # Another session adds a member after this transaction took its snapshot.
 def committed_later(): DbResult<Boolean>
 	return Database.transaction() do |tx|
@@ -111,5 +123,11 @@ def main()
 	count("rows", rows())
 	count("rounded", offers(1, false))
 	count("rounded subquery", offers(1, true))
+	count("rounded delete", change_offers(1, false, true))
+	count("rounded delete subquery", change_offers(1, true, true))
+	count("rounded update", change_offers(1, false, false))
+	count("rounded update subquery", change_offers(1, true, false))
+	count("unchanged", Offer.where(note: "new").count())
+	count("changed", Offer.update_all(note: "changed"))
 	count("offers", Offer.destroy_all())
 end

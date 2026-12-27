@@ -404,6 +404,8 @@ def first_visit(mut visited: Hash<String, Integer>, table: String, key: SQLite::
 	return Result<Boolean, DbError>::Ok(true)
 end
 
+# MySQL's DECIMAL is read as a Float. Rows selected through such a key can belong
+# to another parent, so only reads accept this query.
 def rounded_rows(query: OrmSql::Selection): OrmSql::Selection
 	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct, rounded: true)
 end
@@ -586,6 +588,8 @@ def change_rows(database: String, environment: String, query: OrmSql::Selection,
 		invalid = " requires at least one value"
 	elsif _modified(query, preloaded)
 		invalid = " does not accept distinct, joins, order, limit, offset, lock, or preload"
+	elsif query.rounded
+		invalid = " requires an exact association key"
 	end
 	if invalid != ""
 		return Result<Integer, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: operation + invalid))
