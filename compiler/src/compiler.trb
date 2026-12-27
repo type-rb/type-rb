@@ -1130,16 +1130,6 @@ def project_append_source_names(
 	return true
 end
 
-def load_configured_sources(
-		config: ProjectConfig,
-		config_path: String,
-		source_root: String,
-		out_root: String,
-		bundle: CompilerProjectSources,
-	): CompilerState
-	return load_configured_sources_with_mode(config, config_path, source_root, out_root, bundle, true, false)
-end
-
 def load_configured_sources_with_mode(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, require_entry: Boolean, interactive: Boolean): CompilerState
 	return load_configured_sources_with_tests(config, config_path, source_root, out_root, bundle, require_entry, interactive, [])
 end
