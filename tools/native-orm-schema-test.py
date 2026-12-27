@@ -1633,6 +1633,15 @@ INSERT INTO books VALUES (1,1,'a1',10,1), (2,1,'a2',20,1), (3,2,'b1',5,0), (4,NU
 INSERT INTO reviews VALUES (1,1,5), (2,1,3), (3,2,1), (4,3,4);
 """
 JOIN_PEOPLE = "with students = 1,3\nwithout students = 2,4\nwith mentor = 2,3\nmentor of = 1,3\nrenamed = 2\nmentors = 1,3\n"
+JOIN_LABELS = """label join = 2
+label exists = 2
+label missing = 1
+sticker join = 1
+sticker label =\x20
+label key = 1
+label destroy = 1
+labels = 1
+"""
 JOIN_OUTPUT = """join = 1,1,2,3
 join predicate = 1,1,3
 join base = 1
@@ -1724,6 +1733,12 @@ def check_model_joins(cli, root, mode, *, diagnostics=True, reference=False):
         run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
     with sqlite3.connect(database) as db:
         db.executescript(JOIN_ROWS)
+        db.executescript("""
+            CREATE TABLE labels(id INTEGER PRIMARY KEY, trb_key TEXT NOT NULL UNIQUE);
+            CREATE TABLE stickers(id INTEGER PRIMARY KEY, label_key TEXT NOT NULL COLLATE NOCASE);
+            INSERT INTO labels VALUES (1,'a'), (2,'A');
+            INSERT INTO stickers VALUES (1,'A');
+        """)
     predicate = "ORM association predicate query "
     unmodified = predicate + "accepts only where, not, and or"
     for operation, message in {
@@ -1733,8 +1748,10 @@ def check_model_joins(cli, root, mode, *, diagnostics=True, reference=False):
         run(application_command(binary), root, dict(environment, ORM_TEST_OPERATION=operation), message)
     expect_output(binary, root, environment, JOIN_OUTPUT)
     if not reference:
-        # The pinned reference compares the inner table with itself here.
+        # The pinned reference compares the inner table with itself for people.
+        # Its joins and existence conditions use different collations for labels.
         expect_output(binary, root, dict(environment, ORM_TEST_OPERATION="people"), JOIN_PEOPLE)
+        expect_output(binary, root, dict(environment, ORM_TEST_OPERATION="labels"), JOIN_LABELS)
 
 
 def main():

@@ -1,4 +1,4 @@
-import { Author, Book, Review } from models/library
+import { Author, Book, Label, Review, Sticker } from models/library
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 import trb/std/process
 
@@ -107,6 +107,20 @@ def people()
 	ids("mentors", Author.where(name: "mentor").order(id: :asc).ids())
 end
 
+# The referenced key distinguishes case, but the column that refers to it does
+# not. Every operation must select the same label.
+def labels()
+	joined := Label.join(:stickers)
+	ids("label join", joined.distinct().order(id: :asc).limit(1).ids())
+	ids("label exists", Label.where_exists(:stickers).where("trb_key", "!=", "none").order(id: :asc).ids())
+	ids("label missing", Label.where_not_exists(:stickers).order(id: :asc).ids())
+	ids("sticker join", Sticker.join(:label).order(id: :asc).ids())
+	ids("sticker label", Sticker.where_exists(:label, Label.where(id: 1)).ids())
+	count("label key", joined.where(trb_key: "A").count())
+	count("label destroy", joined.distinct().order(id: :asc).limit(1).destroy_all())
+	ids("labels", Label.order(id: :asc).ids())
+end
+
 def other_scope(): DbResult<Integer>
 	return Database.transaction() do |tx|
 		try Author.join(:books, Book.using(tx).where(active: true)).count()
@@ -138,6 +152,8 @@ def main()
 	operation := requested == nil ? "" : requested
 	if operation == "people"
 		people()
+	elsif operation == "labels"
+		labels()
 	elsif operation != ""
 		rejected(operation)
 	else

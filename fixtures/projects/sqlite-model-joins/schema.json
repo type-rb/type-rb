@@ -99,6 +99,59 @@
           "referencedColumn": "id"
         }
       }
+    },
+    "labels": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "trb_key": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:trb_key": {
+          "primary": false,
+          "columns": [
+            "trb_key"
+          ]
+        }
+      }
+    },
+    "stickers": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "label_key": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "label_key->labels.trb_key": {
+          "column": "label_key",
+          "referencedTable": "labels",
+          "referencedColumn": "trb_key"
+        }
+      }
     }
   }
 }

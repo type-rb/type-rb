@@ -431,7 +431,7 @@ def in_scope(query: OrmSql::Selection, scope: Integer): OrmSql::Selection
 			end
 		end
 	end
-	return OrmSql::Selection.new(scope: scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: false, rounded: query.rounded, joins: query.distinct ? [] : query.joins, existence: query.existence)
+	return OrmSql::Selection.new(scope: scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: false, rounded: query.rounded, joins: query.distinct ?[] : query.joins, existence: query.existence)
 end
 
 # Read keys as stored. Converting one to its model type and back could select a
@@ -530,6 +530,8 @@ module OrmSql
 	# become ambiguous, even when both sides are the same table.
 	record Join
 		left: Boolean
+		# Whether the related table holds the key that the foreign key names.
+		parent: Boolean
 		source: String
 		related: String
 		values: Array<SQLite::Parameter>
@@ -624,15 +626,22 @@ def association_predicate(query: OrmSql::Selection, preloaded: Boolean): OrmSql:
 	return query
 end
 
-def _exists_clause(join: OrmSql::Join): String
-	return "EXISTS (SELECT 1 FROM (" + join.related + ") AS trb_related WHERE trb_related.trb_key = " + join.source + ")"
+# SQLite compares columns with the collation of the left one. Foreign keys use
+# the collation of the key they name, so every comparison puts that key first.
+def _related_match(join: OrmSql::Join, name: String): String
+	key := name + ".\"trb key\""
+	return join.parent ? key + " = " + join.source : join.source + " = " + key
 end
 
-# Select rows by their related rows. The projection names the related key
-# trb_key. Only the conditions of the related query apply, not its order.
-def associated(query: OrmSql::Selection, operation: String, source: String, projection: String, related: OrmSql::Selection): OrmSql::Selection
+def _exists_clause(join: OrmSql::Join): String
+	return "EXISTS (SELECT 1 FROM (" + join.related + ") AS \"trb related\" WHERE " + _related_match(join, "\"trb related\"") + ")"
+end
+
+# Select rows by their related rows. The projection gives the related key a name
+# that no model column can have. Only the conditions of the related query apply, not its order.
+def associated(query: OrmSql::Selection, operation: String, parent: Boolean, source: String, projection: String, related: OrmSql::Selection): OrmSql::Selection
 	where := related.predicate.empty?() ? "" : " WHERE " + related.predicate
-	join := OrmSql::Join.new(left: operation == "left_join", source: source, related: projection + where, values: related.values)
+	join := OrmSql::Join.new(left: operation == "left_join", parent: parent, source: source, related: projection + where, values: related.values)
 	selected := operation == "join" || operation == "left_join" ? _joined(query, join) : _existence_rows(_filter_clause(query, (operation == "where_exists" ? "" : "NOT ") + _exists_clause(join), join.values))
 	return related.rounded ? rounded_rows(selected) : selected
 end
@@ -772,8 +781,8 @@ def read_statement(query: OrmSql::Selection, project: String, first: Boolean): S
 	mut index := 0
 	while index < query.joins.size()
 		join := query.joins[index]
-		name := "trb_join_" + index.to_s()
-		sql += (join.left ? " LEFT" : " INNER") + " JOIN (" + join.related + ") AS " + name + " ON " + join.source + " = " + name + ".trb_key"
+		name := "\"trb join " + index.to_s() + "\""
+		sql += (join.left ? " LEFT" : " INNER") + " JOIN (" + join.related + ") AS " + name + " ON " + _related_match(join, name)
 		index += 1
 	end
 	if !query.predicate.empty?()

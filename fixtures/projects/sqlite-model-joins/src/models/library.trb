@@ -17,3 +17,11 @@ end
 class Review < Model
 	belongs_to(Book)
 end
+
+class Label < Model
+	has_many(Sticker, foreign_key: :label_key, references: :trb_key)
+end
+
+class Sticker < Model
+	belongs_to(Label, foreign_key: :label_key, references: :trb_key)
+end

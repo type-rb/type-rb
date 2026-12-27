@@ -294,12 +294,16 @@ def orm_preload_method(kind: String, name: String, cache: String, scope: String,
 end
 
 # The key of the related table is the only column that a join can see.
-def orm_relate_method(source: OrmTable, source_key: String, target: OrmTable, target_key: String, scope: String): String
+def orm_relate_method(inward: Boolean, source: OrmTable, source_key: String, target: OrmTable, target_key: String, scope: String): String
 	key := web_dispatch_quote("\"" + source.name + "\".\"" + source_key + "\"")
-	projection := web_dispatch_quote("SELECT \"" + target_key + "\" AS trb_key FROM \"" + target.name + "\"")
+	projection := web_dispatch_quote("SELECT \"" + target_key + "\" AS \"trb key\" FROM \"" + target.name + "\"")
+	mut parent := "false"
+	if inward
+		parent = "true"
+	end
 	mut body := "def orm_relate(target: OrmRelatedQuery, operation: String): OrmOwnerQuery\n"
 	body += "related := OrmRelatedQuery.new(OrmSql.association_predicate(target._query, target._preloads.size() > 0))" + scope + "\n"
-	return body + "return OrmOwnerQuery.new(OrmSql.associated(@_query, operation, " + key + ", " + projection + ", related._query), @_preloads)\nend\n"
+	return body + "return OrmOwnerQuery.new(OrmSql.associated(@_query, operation, " + parent + ", " + key + ", " + projection + ", related._query), @_preloads)\nend\n"
 end
 
 def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, directive: ObjectDirective, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
@@ -464,7 +468,7 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	if web_route_has(["Boolean", "Float", "Integer", "String"], key_type)
 		preload = orm_preload_method(kind, name, cache, scope, key_type, owner_key, target_key)
 	end
-	plans.push(OrmAssociation.new(kind: kind, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, preload: preload, relate: orm_relate_method(source_table, owner_key.name, target_table, target_key.name, scope), enums: orm_enum_owners(target_table), source_key: owner_key.name, dependent: options.dependent, target_key: target_key.name, scope: scope))
+	plans.push(OrmAssociation.new(kind: kind, owner: owner, target: target, origin: origin, name: name, cache: cache, query: query, preload: preload, relate: orm_relate_method(inward, source_table, owner_key.name, target_table, target_key.name, scope), enums: orm_enum_owners(target_table), source_key: owner_key.name, dependent: options.dependent, target_key: target_key.name, scope: scope))
 end
 
 def orm_association_plans(mut state: CompilerState, models: Array<OrmAssociationModel>, model: OrmAssociationModel, mut plans: Array<OrmAssociation>, mut caches: Array<String>)
