@@ -12,6 +12,11 @@ def _default_values(): String
 	return " DEFAULT VALUES"
 end
 
+# A SQLite write transaction already excludes other writers.
+def _row_lock(): String
+	return ""
+end
+
 def _offset_limit(): String
 	return " LIMIT -1"
 end

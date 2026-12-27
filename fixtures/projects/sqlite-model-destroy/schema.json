@@ -1,0 +1,681 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "rooms": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "name": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "books": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "room_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "room_id->rooms.id": {
+          "column": "room_id",
+          "referencedTable": "rooms",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "pages": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "book_id": {
+          "type": "Integer"
+        },
+        "draft": {
+          "type": "Boolean"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "book_id->books.id": {
+          "column": "book_id",
+          "referencedTable": "books",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "covers": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "book_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "book_id->books.id": {
+          "column": "book_id",
+          "referencedTable": "books",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "notes": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "book_id": {
+          "type": "Integer",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "book_id->books.id": {
+          "column": "book_id",
+          "referencedTable": "books",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "loans": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "book_id": {
+          "type": "Integer"
+        },
+        "returned": {
+          "type": "Boolean"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "book_id->books.id": {
+          "column": "book_id",
+          "referencedTable": "books",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "tickets": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "room_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "room_id->rooms.id": {
+          "column": "room_id",
+          "referencedTable": "rooms",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "persons": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "leader_id": {
+          "type": "Integer",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "leader_id->persons.id": {
+          "column": "leader_id",
+          "referencedTable": "persons",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "folders": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "memos": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "folder_id": {
+          "type": "Integer",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "folder_id->folders.id": {
+          "column": "folder_id",
+          "referencedTable": "folders",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "depots": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "parcels": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "depot_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "depot_id->depots.id": {
+          "column": "depot_id",
+          "referencedTable": "depots",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "audits": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "parcel_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "parcel_id->parcels.id": {
+          "column": "parcel_id",
+          "referencedTable": "parcels",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "purses": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "safes": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "coins": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "purse_id": {
+          "type": "Integer",
+          "nullable": true
+        },
+        "safe_id": {
+          "type": "Integer",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "purse_id->purses.id": {
+          "column": "purse_id",
+          "referencedTable": "purses",
+          "referencedColumn": "id"
+        },
+        "safe_id->safes.id": {
+          "column": "safe_id",
+          "referencedTable": "safes",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "assets": {
+      "columns": {
+        "id": {
+          "type": "Bytes",
+          "primaryKey": true
+        },
+        "label": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "lamps": {
+      "columns": {
+        "id": {
+          "type": "Boolean",
+          "primaryKey": true
+        },
+        "label": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "tags": {
+      "columns": {
+        "id": {
+          "type": "String",
+          "primaryKey": true,
+          "nullable": true
+        },
+        "label": {
+          "type": "String"
+        },
+        "parent_id": {
+          "type": "String",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "parent_id->tags.id": {
+          "column": "parent_id",
+          "referencedTable": "tags",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "points": {
+      "columns": {
+        "id": {
+          "type": "Float",
+          "primaryKey": true
+        },
+        "origin_id": {
+          "type": "Float",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "origin_id->points.id": {
+          "column": "origin_id",
+          "referencedTable": "points",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "moments": {
+      "columns": {
+        "id": {
+          "type": "DateTime",
+          "primaryKey": true
+        },
+        "label": {
+          "type": "String"
+        },
+        "opened": {
+          "type": "DateTime"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:opened": {
+          "columns": [
+            "opened"
+          ]
+        }
+      }
+    },
+    "events": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "moment_id": {
+          "type": "DateTime"
+        },
+        "state": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "moment_id->moments.id": {
+          "column": "moment_id",
+          "referencedTable": "moments",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "ledgers": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "visits": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "opened": {
+          "type": "DateTime"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "opened->moments.opened": {
+          "column": "opened",
+          "referencedTable": "moments",
+          "referencedColumn": "opened"
+        }
+      }
+    },
+    "windows": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "opened": {
+          "type": "DateTime"
+        },
+        "opened_": {
+          "type": "DateTime"
+        },
+        "_orm_stored_1": {
+          "type": "DateTime"
+        },
+        "_orm_stored_opened": {
+          "type": "DateTime"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:opened": {
+          "columns": [
+            "opened"
+          ]
+        },
+        "unique:opened_": {
+          "columns": [
+            "opened_"
+          ]
+        }
+      }
+    },
+    "marks": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "opened": {
+          "type": "DateTime"
+        },
+        "closed": {
+          "type": "DateTime"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "opened->windows.opened": {
+          "column": "opened",
+          "referencedTable": "windows",
+          "referencedColumn": "opened"
+        },
+        "closed->windows.opened_": {
+          "column": "closed",
+          "referencedTable": "windows",
+          "referencedColumn": "opened_"
+        }
+      }
+    }
+  }
+}
