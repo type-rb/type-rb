@@ -30,7 +30,8 @@ describe("Machine stack exhaustion") do
 		stack_overflow_status(" storel 1, 8\n", " %signal =w and %code, 127\n %segment =w ceqw %signal, 11\n %darwin_bus =w ceqw %signal, 10\n %linux_bus =w ceqw %signal, 7\n %either =w or %segment, %darwin_bus\n %ok =w or %either, %linux_bus\n")
 	end
 	test("ends the program for a signal without a faulting instruction") do
-		[10, 11].each do |signal|
+		# SIGBUS is 7 on Linux and 10 on Darwin. The other number has no handler.
+		[7, 10, 11].each do |signal|
 			number := signal.to_s()
 			stack_overflow_status(" %raised =w call $raise(w " + number + ")\n", " %signal =w and %code, 127\n %ok =w ceqw %signal, " + number + "\n")
 		end

@@ -39,6 +39,7 @@ end
 JOBS = '''import { Job, queue, priority } from trb/jobs
 import { File, FileMode } from trb/std/file
 import trb/std/path
+import trb/std/process
 import trb/std/result
 
 def release_exists(path: String): Boolean
@@ -74,8 +75,15 @@ class SampleJob < Job
     end
 end
 
+def descend(depth: Integer): Integer
+    return descend(depth + 1) + 1
+end
+
 class OtherJob < Job
     def perform()
+        if Process.environment("JOBS_PROBE_RECURSE") != nil
+            puts(descend(0))
+        end
         puts("other")
     end
 end
@@ -441,6 +449,16 @@ def verify(fixture, quick):
         return
 
     verify_administration(fixture)
+
+    if not fixture.go:
+        fixture.case("handler-stack-overflow", other=True)
+        result = subprocess.run([fixture.binary, "jobs", "start", "--once", "--queue", "default"], cwd=fixture.root,
+                                env=dict(fixture.env, JOBS_PROBE_RECURSE="1"), capture_output=True, text=True, timeout=45)
+        assert "panic: stack overflow\n" in result.stderr and not result.stdout, result
+        with sqlite3.connect(fixture.database) as connection:
+            assert connection.execute("SELECT attempts, last_error FROM trb_jobs WHERE job_name='OtherJob'").fetchall() == [
+                (1, "handler process exited with status 2")]
+        fixture.passed("handler stack exhaustion reported as a panic")
 
     for group in (False, True):
         fixture.case("foreground-stop" if group else "targeted-stop")

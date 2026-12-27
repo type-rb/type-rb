@@ -5,7 +5,8 @@ import { QbeOutput, qbe_output_line } from backend/qbe/output
 # signal is raised again with the default action, which takes effect when the
 # handler returns: a signal sent by another process has no faulting instruction
 # to repeat. Entry points call the initializer first, so its frame bounds the
-# stack from above. Darwin and Linux lay out the shared POSIX structures
+# stack from above. A forked child calls it again because Darwin does not keep
+# the alternate stack across fork. Darwin and Linux lay out the shared POSIX structures
 # differently.
 def emit_stack_overflow_runtime(mut output: QbeOutput)
 	qbe_output_line(output, "data $trbn_stack_darwin = { b \"Darwin\", b 0 }\ndata $trbn_stack_error = { b \"panic: stack overflow\", b 10 }\ndata $trbn_stack_signal = align 16 { z 65536 }\ndata $trbn_stack_low = align 8 { l 0 }\ndata $trbn_stack_high = align 8 { l 0 }\ndata $trbn_stack_address_offset = align 8 { l 16 }\n")
