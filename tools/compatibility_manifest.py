@@ -173,6 +173,9 @@ REFERENCE_WORKFLOWS = {
     "weekly-performance.yml": ("derived", 1),
     "representative-performance.yml": ("derived", 1),
 }
+# These use the Go companion for its site generator or its release, not as the
+# reference compiler.
+COMPANION_WORKFLOWS = {"pages.yml", "release-native-alpha.yml"}
 
 
 def _reference_refs(source: str, name: str) -> list[str]:
@@ -184,7 +187,7 @@ def _reference_refs(source: str, name: str) -> list[str]:
     lines = source.splitlines()
     refs: list[str] = []
     for index, line in enumerate(lines):
-        match = re.fullmatch(r"( +)repository: *['\"]?type-rb/type-rb['\"]? *(?:#.*)?", line)
+        match = re.fullmatch(r"( +)repository: *['\"]?type-rb/type-rb-go['\"]? *(?:#.*)?", line)
         if match is None:
             continue
         indent = len(match[1])
@@ -208,7 +211,8 @@ def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
     sources = {name: _without_comment_lines(source) for name, source in sources.items()}
     # Catch an added literal consumer, including an unrecognized mapping shape.
     observed = {name for name, source in sources.items()
-                if re.search(r"type-rb/type-rb(?![-\w/])", source)}
+                if re.search(r"type-rb/type-rb(?:-go)?(?![-\w])(?!/)", source)
+                and name not in COMPANION_WORKFLOWS}
     expected = set(REFERENCE_WORKFLOWS)
     if observed != expected:
         raise ValidationError("reference checkout inventory differs: missing=" +
@@ -223,7 +227,7 @@ def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
         elif mode == "derived":
             expected_ref = "${{ steps.reference.outputs.revision }}"
             producer = 'run: echo "revision=$(cat TYPE_RB_REVISION)" >> "$GITHUB_OUTPUT"'
-            checkout = source.find("repository: type-rb/type-rb")
+            checkout = source.find("repository: type-rb/type-rb-go")
             if (len(re.findall(r"(?m)^ +id: reference$", source)) != 1 or
                     _command_count(source, producer) != 1 or
                     checkout < 0 or source.index(producer) > checkout):

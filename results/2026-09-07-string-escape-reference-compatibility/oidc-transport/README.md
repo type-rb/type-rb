@@ -59,7 +59,20 @@ unchanged binaries from the qualified Linux-link correction. All source/test
 inputs and both Native binary hashes remained unchanged during this validation.
 Both reference corrections also passed their covering main workflows.
 
-The current shared reference is `cc8c734f73f5149464838825cdbb2165058ed26d`,
+The shared reference then advanced to `cc8c734f73f5149464838825cdbb2165058ed26d`,
 which includes the accepted Process launch and UTF-8 decoding correction in
 [type-rb PR 866](https://github.com/type-rb/type-rb/pull/866). The transport
+observations above retain their original reference identities.
+
+## Go companion reference
+
+The current shared reference is TypeRB `0.5.0-alpha.6` at
+[`a1565ffd3fbde6be4791ab78b44442e2e6b0161d`](https://github.com/type-rb/type-rb-go/commit/a1565ffd3fbde6be4791ab78b44442e2e6b0161d)
+in `type-rb/type-rb-go`, the maintained Go implementation. It continues the
+history of the previous reference. The abstract syntax and bundled official
+packages are unchanged except for the Go module path.
+
+All 2,796 shared language cases that existed before this update match it without
+changing an expected result, and the compiler source remains inside bootstrap
+snapshot v4. The implementing PR records hosted validation. The transport
 observations above retain their original reference identities.

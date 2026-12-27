@@ -192,7 +192,7 @@ class ReferenceCheckoutTest(unittest.TestCase):
             path = self.root / ".github/workflows" / name
             source = self.files[path]
             refs = list(re.finditer(
-                r"(?m)^ +repository: type-rb/type-rb\n +ref: ([^\n]+)", source))
+                r"(?m)^ +repository: type-rb/type-rb-go\n +ref: ([^\n]+)", source))
             self.assertEqual(len(refs), count)
             for ref in refs:
                 for value in ("main", "a" * 40, ""):
@@ -256,14 +256,14 @@ class ReferenceCheckoutTest(unittest.TestCase):
 
     def test_added_and_duplicate_checkout_consumers_require_registration(self) -> None:
         path = self.root / ".github/workflows/new.yml"
-        for source in ('repository: type-rb/type-rb\nref: main\n',
+        for source in ('repository: type-rb/type-rb-go\nref: main\n',
                        'env:\n  ORACLE_REPOSITORY: type-rb/type-rb\n'):
             path.write_text(source)
             with self.assertRaisesRegex(ValidationError, "inventory differs"):
                 self.validate()
         path.unlink()
         known = self.root / ".github/workflows/native-validation.yml"
-        self.reject(known, self.files[known] + '\n      - with:\n          repository: type-rb/type-rb\n          ref: ' + self.revision + '\n')
+        self.reject(known, self.files[known] + '\n      - with:\n          repository: type-rb/type-rb-go\n          ref: ' + self.revision + '\n')
 
 
 if __name__ == "__main__":
