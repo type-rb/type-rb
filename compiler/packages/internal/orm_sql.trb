@@ -15,8 +15,16 @@ end
 def transaction(operation: Integer, source: String, scope: Integer): Integer
 end
 
+# A model made with `new` has no row. Its key is only a default, which can match
+# another row.
+def unsaved_scope(): Integer
+	return -2
+end
+
 def _orm_database(database: String, environment: String, scope: Integer = 0): Result<String, DbError>
-	if scope != 0
+	if scope == unsaved_scope()
+		return Result<String, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database operation requires a saved model"))
+	elsif scope != 0
 		return Result<String, DbError>::Ok("")
 	end
 	if environment == ""
@@ -329,6 +337,131 @@ def _returning(source: String, statement: String, values: Array<SQLite::Paramete
 	return Result<Array<SQLite::Parameter>, DbError>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "database insert failed"))
 end
 
+# Read the rows that a destroy handles, and keep them locked until it ends. An
+# ordinary MySQL read could return them as they were when the transaction began.
+def locked_rows(database: String, environment: String, query: OrmSql::Selection, projection: String, width: Integer): Result<Array<Array<SQLite::Parameter>>, DbError>
+	return _read_page_rows(database, environment, query, read_statement(query, projection, false) + _row_lock(), width, "database query failed")
+end
+
+def destroy_together(database: String, environment: String, scope: Integer, action: (Transaction) -> Result<Integer, DbError>): Result<Integer, DbError>
+	_source := try _orm_database(database, environment, scope)
+	return _write_together(database, environment, scope, action)
+end
+
+# Some drivers round an Integer outside the portable range to another key.
+def _exact_key(key: SQLite::Parameter): Result<Boolean, DbError>
+	case key
+	when SQLite::Parameter::Integer(value)
+		if value < -9007199254740991 || value > 9007199254740991
+			return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database Integer is outside the portable range"))
+		end
+	else
+	end
+	return Result<Boolean, DbError>::Ok(true)
+end
+
+# SQL NULL never identifies a related row, including one with a null key.
+def stored_rows(scope: Integer, column: String, key: SQLite::Parameter): OrmSql::Selection
+	case key
+	when SQLite::Parameter::Null
+		return empty_selection(scope)
+	else
+		return filter(selection(scope), column, "=", key)
+	end
+end
+
+def related_rows(scope: Integer, column: String, key: SQLite::Parameter): Result<OrmSql::Selection, DbError>
+	_exact := try _exact_key(key)
+	return Result<OrmSql::Selection, DbError>::Ok(stored_rows(scope, column, key))
+end
+
+# Report whether a row is new to this destroy. Circular rules reach a row again.
+def first_visit(mut visited: Hash<String, Integer>, table: String, key: SQLite::Parameter): Result<Boolean, DbError>
+	mut identity := table + ":"
+	_exact := try _exact_key(key)
+	case key
+	when SQLite::Parameter::Null
+		return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database destroy requires a primary key value"))
+	when SQLite::Parameter::Integer(value)
+		identity += "i" + value.to_s()
+	when SQLite::Parameter::Float(value)
+		# Adding zero gives both signed zeros the same text.
+		identity += "f" + (value + 0.0).to_s()
+	when SQLite::Parameter::Text(value)
+		identity += "t" + value
+	when SQLite::Parameter::Blob(value)
+		identity += "b"
+		mut index := 0
+		while index < value.size()
+			identity += value.at(index).to_s() + ","
+			index += 1
+		end
+	end
+	if visited.key?(identity)
+		return Result<Boolean, DbError>::Ok(false)
+	end
+	visited[identity] = 1
+	return Result<Boolean, DbError>::Ok(true)
+end
+
+# MySQL's DECIMAL is read as a Float. Rows selected through such a key can belong
+# to another parent, so only reads accept this query.
+def rounded_rows(query: OrmSql::Selection): OrmSql::Selection
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct, rounded: true)
+end
+
+def exact_rows(query: OrmSql::Selection): Result<Boolean, DbError>
+	if query.rounded
+		return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "database destroy requires an exact association key"))
+	end
+	return Result<Boolean, DbError>::Ok(true)
+end
+
+# Rows with a primary key are already distinct, and MySQL cannot order distinct
+# keys by another column.
+def in_scope(query: OrmSql::Selection, scope: Integer): OrmSql::Selection
+	return OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: false, rounded: query.rounded)
+end
+
+# Read keys as stored. Converting one to its model type and back could select a
+# row that SQLite compares as different.
+def locked_keys(database: String, environment: String, query: OrmSql::Selection, projection: String): Result<Array<SQLite::Parameter>, DbError>
+	rows := try locked_rows(database, environment, query, projection, 1)
+	return Result<Array<SQLite::Parameter>, DbError>::Ok(rows.map { |row| row[0] })
+end
+
+# Delete the related rows, or set their key to NULL when a column is given. A
+# trigger can skip or undo a change, so no row may still match afterwards. An
+# association can order its rows, which does not change which rows it selects.
+def change_related(database: String, environment: String, related: OrmSql::Selection, table: String, column: String): Result<Integer, DbError>
+	query := OrmSql::Selection.new(scope: related.scope, predicate: related.predicate, values: related.values, ordering: "", row_limit: related.row_limit, row_offset: related.row_offset, distinct: related.distinct, rounded: related.rounded)
+	mut columns: Array<String> := []
+	mut values: Array<SQLite::Parameter> := []
+	if !column.empty?()
+		columns.push(column)
+		values.push(SQLite::Parameter::Null)
+	end
+	changed := try change_rows(database, environment, query, false, table, !column.empty?(), columns, values)
+	remaining := try locked_rows(database, environment, limited(query, 1), "SELECT 1 FROM " + table, 1)
+	if !remaining.empty?()
+		return Result<Integer, DbError>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "database destroy did not change every related row"))
+	end
+	return Result<Integer, DbError>::Ok(changed)
+end
+
+# A foreign key action can remove the row first, which is not a failure. A
+# trigger can keep it, and then the changes to its related rows must not stay.
+def destroy_row(database: String, environment: String, table: String, column: String, key: SQLite::Parameter, scope: Integer): Result<Boolean, DbError>
+	removed := try delete_row(database, environment, "DELETE FROM " + table + " WHERE " + column + " = ?", key, scope)
+	if !removed
+		remaining := try locked_rows(database, environment, filter(selection(scope), column, "=", key), "SELECT 1 FROM " + table, 1)
+		if !remaining.empty?()
+			return Result<Boolean, DbError>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "database destroy did not remove the row"))
+		end
+	end
+	return Result<Boolean, DbError>::Ok(removed)
+end
+
 def _row_shape(width: Integer): Array<Integer>
 	mut shape: Array<Integer> := []
 	while shape.size() < width
@@ -390,6 +523,8 @@ module OrmSql
 		row_limit: Integer?
 		row_offset: Integer?
 		distinct: Boolean
+		# Whether a MySQL key was rounded, so the rows may belong to another one.
+		rounded: Boolean
 	end
 	enum Subquery<T>
 		Projected(query: Selection, projection: String)
@@ -401,14 +536,14 @@ def selection(scope: Integer): OrmSql::Selection
 end
 
 def _conditions(scope: Integer, predicate: String, values: Array<SQLite::Parameter>): OrmSql::Selection
-	return OrmSql::Selection.new(scope: scope, predicate: predicate, values: values, ordering: "", row_limit: nil, row_offset: nil, distinct: false)
+	return OrmSql::Selection.new(scope: scope, predicate: predicate, values: values, ordering: "", row_limit: nil, row_offset: nil, distinct: false, rounded: false)
 end
 
 def _filter_clause(query: OrmSql::Selection, clause: String, parameters: Array<SQLite::Parameter>): OrmSql::Selection
 	predicate := query.predicate.empty?() ? clause : query.predicate + " AND " + clause
 	mut values := query.values.dup()
 	parameters.each { |value| values.push(value) }
-	return OrmSql::Selection.new(scope: query.scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: predicate, values: values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct, rounded: query.rounded)
 end
 
 # A missing foreign key stays unsatisfiable when the caller replaces a limit.
@@ -436,11 +571,12 @@ def either(left: OrmSql::Selection, right: OrmSql::Selection, preloaded: Boolean
 	end
 	mut values := left.values.dup()
 	right.values.each { |value| values.push(value) }
-	return _conditions(left.scope, "((" + left.predicate + ") OR (" + right.predicate + "))", values)
+	combined := _conditions(left.scope, "((" + left.predicate + ") OR (" + right.predicate + "))", values)
+	return left.rounded || right.rounded ? rounded_rows(combined) : combined
 end
 
 def distinct_rows(query: OrmSql::Selection): OrmSql::Selection
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: true)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: true, rounded: query.rounded)
 end
 
 # Update or delete the selected rows with one statement. The result excludes
@@ -452,6 +588,8 @@ def change_rows(database: String, environment: String, query: OrmSql::Selection,
 		invalid = " requires at least one value"
 	elsif _modified(query, preloaded)
 		invalid = " does not accept distinct, joins, order, limit, offset, lock, or preload"
+	elsif query.rounded
+		invalid = " requires an exact association key"
 	end
 	if invalid != ""
 		return Result<Integer, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: operation + invalid))
@@ -516,7 +654,7 @@ def preload_target(query: OrmSql::Selection, scope: Integer): Result<OrmSql::Sel
 	if message != ""
 		return Result<OrmSql::Selection, DbError>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: message))
 	end
-	return Result<OrmSql::Selection, DbError>::Ok(OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: nil, row_offset: nil, distinct: query.distinct))
+	return Result<OrmSql::Selection, DbError>::Ok(OrmSql::Selection.new(scope: scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: nil, row_offset: nil, distinct: query.distinct, rounded: query.rounded))
 end
 
 def filter_subquery(query: OrmSql::Selection, column: String, operator: String, inner: OrmSql::Selection, projection: String): OrmSql::Selection
@@ -524,26 +662,27 @@ def filter_subquery(query: OrmSql::Selection, column: String, operator: String, 
 		return Runtime.fail<OrmSql::Selection>("ORM subquery transaction scope must match the base query")
 	end
 	clause := column + (operator == "!=" ? " NOT IN (" : " IN (") + read_statement(inner, projection, false) + ")"
-	return _filter_clause(query, clause, inner.values)
+	filtered := _filter_clause(query, clause, inner.values)
+	return inner.rounded ? rounded_rows(filtered) : filtered
 end
 
 def ordered(query: OrmSql::Selection, column: String, direction: String): OrmSql::Selection
 	ordering := query.ordering + (query.ordering.empty?() ? " ORDER BY " : ", ") + column + (direction == "asc" ? " ASC" : " DESC")
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: ordering, row_limit: query.row_limit, row_offset: query.row_offset, distinct: query.distinct, rounded: query.rounded)
 end
 
 def limited(query: OrmSql::Selection, count: Integer): OrmSql::Selection
 	if count < 0
 		return Runtime.fail<OrmSql::Selection>("ORM limit must be non-negative")
 	end
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: count, row_offset: query.row_offset, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: count, row_offset: query.row_offset, distinct: query.distinct, rounded: query.rounded)
 end
 
 def skipped(query: OrmSql::Selection, count: Integer): OrmSql::Selection
 	if count < 0
 		return Runtime.fail<OrmSql::Selection>("ORM offset must be non-negative")
 	end
-	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: count, distinct: query.distinct)
+	return OrmSql::Selection.new(scope: query.scope, predicate: query.predicate, values: query.values, ordering: query.ordering, row_limit: query.row_limit, row_offset: count, distinct: query.distinct, rounded: query.rounded)
 end
 
 def read_statement(query: OrmSql::Selection, project: String, first: Boolean): String
