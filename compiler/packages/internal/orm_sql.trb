@@ -361,14 +361,18 @@ def _exact_key(key: SQLite::Parameter): Result<Boolean, DbError>
 end
 
 # SQL NULL never identifies a related row, including one with a null key.
-def related_rows(scope: Integer, column: String, key: SQLite::Parameter): Result<OrmSql::Selection, DbError>
-	_exact := try _exact_key(key)
+def stored_rows(scope: Integer, column: String, key: SQLite::Parameter): OrmSql::Selection
 	case key
 	when SQLite::Parameter::Null
-		return Result<OrmSql::Selection, DbError>::Ok(empty_selection(scope))
+		return empty_selection(scope)
 	else
-		return Result<OrmSql::Selection, DbError>::Ok(filter(selection(scope), column, "=", key))
+		return filter(selection(scope), column, "=", key)
 	end
+end
+
+def related_rows(scope: Integer, column: String, key: SQLite::Parameter): Result<OrmSql::Selection, DbError>
+	_exact := try _exact_key(key)
+	return Result<OrmSql::Selection, DbError>::Ok(stored_rows(scope, column, key))
 end
 
 # Report whether a row is new to this destroy. Circular rules reach a row again.

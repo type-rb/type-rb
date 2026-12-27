@@ -10,6 +10,12 @@ class Moment < Model
 	has_many(Event, dependent: :delete) do |events|
 		events.where(state: EventState::Open)
 	end
+	has_many(Event, name: :all_events)
+	has_many(Visit, foreign_key: :opened, references: :opened, dependent: :delete)
+end
+
+class Visit < Model
+	belongs_to(Moment, foreign_key: :opened, references: :opened)
 end
 
 class Event < Model

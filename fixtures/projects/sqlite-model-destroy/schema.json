@@ -510,6 +510,9 @@
         },
         "label": {
           "type": "String"
+        },
+        "opened": {
+          "type": "DateTime"
         }
       },
       "uniqueConstraints": {
@@ -517,6 +520,11 @@
           "primary": true,
           "columns": [
             "id"
+          ]
+        },
+        "unique:opened": {
+          "columns": [
+            "opened"
           ]
         }
       }
@@ -565,6 +573,33 @@
           "columns": [
             "id"
           ]
+        }
+      }
+    },
+    "visits": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "opened": {
+          "type": "DateTime"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "opened->moments.opened": {
+          "column": "opened",
+          "referencedTable": "moments",
+          "referencedColumn": "opened"
         }
       }
     }

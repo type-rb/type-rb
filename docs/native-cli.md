@@ -761,7 +761,8 @@ Your database still checks its foreign keys. With `dependent: :destroy` or
 `:delete` on `belongs_to`, or with circular rules, a related row is deleted
 while another still refers to it. MySQL allows that only if the foreign key
 uses `ON DELETE SET NULL` or `ON DELETE CASCADE`. Models need a single primary
-key for `destroy`. See the
+key for `destroy`. MySQL can store `DECIMAL` keys that a Float rounds, so Float
+columns cannot be primary keys or rule keys for `destroy` there. See the
 [SQLite destroy example](../fixtures/projects/sqlite-model-destroy).
 
 `build` checks the same named values as `create` but does not write them. The

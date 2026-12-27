@@ -1478,8 +1478,12 @@ text circle = true
 nameless = invalid: database destroy requires a primary key value
 tags left = 2
 points = 2
+visited = first
+related query = 2
+  events 2,3,4,5
 selected moment = 1
   events 2,3,4,5
+  visits 2
 one moment = true
   events 2,4,5
 ledgers = invalid: database Integer is outside the portable range
@@ -1561,14 +1565,18 @@ def check_model_destroy(cli, root, mode, *, diagnostics=True):
             CREATE TABLE lamps(id BOOLEAN PRIMARY KEY, label TEXT NOT NULL);
             CREATE TABLE tags(id TEXT PRIMARY KEY, label TEXT NOT NULL, parent_id TEXT REFERENCES tags(id));
             CREATE TABLE points(id REAL PRIMARY KEY, origin_id REAL REFERENCES points(id));
-            CREATE TABLE moments(id DATETIME PRIMARY KEY, label TEXT NOT NULL);
+            CREATE TABLE moments(id DATETIME PRIMARY KEY, label TEXT NOT NULL, opened DATETIME NOT NULL UNIQUE);
+            CREATE TABLE visits(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL REFERENCES moments(opened));
             CREATE TABLE events(id INTEGER PRIMARY KEY, moment_id DATETIME NOT NULL REFERENCES moments(id), state TEXT NOT NULL);
             CREATE TABLE ledgers(id INTEGER PRIMARY KEY);
-            INSERT INTO moments VALUES ('2025-03-08T12:34:56.123456','first'), ('2025-03-08 12:34:56.123456','second'),
-                                       ('2025-03-09T12:34:56','third'), ('2025-03-09 12:34:56','fourth');
+            INSERT INTO moments VALUES ('2025-03-08T12:34:56.123456','first','2025-04-01T00:00:00'),
+                                       ('2025-03-08 12:34:56.123456','second','2025-04-01 00:00:00'),
+                                       ('2025-03-09T12:34:56','third','2025-04-02T00:00:00'),
+                                       ('2025-03-09 12:34:56','fourth','2025-04-02 00:00:00');
+            INSERT INTO visits VALUES (1,'2025-04-01T00:00:00'), (2,'2025-04-01 00:00:00');
             INSERT INTO events VALUES (1,'2025-03-08T12:34:56.123456','open'), (2,'2025-03-08 12:34:56.123456','open'),
                                       (3,'2025-03-09T12:34:56','open'), (4,'2025-03-09 12:34:56','open'),
-                                      (5,'2025-03-09T12:34:56','closed');
+                                      (5,'2025-03-09T12:34:56','closed'), (6,'2025-03-08T12:34:56.123456','closed');
             INSERT INTO ledgers VALUES (1), (9007199254740993);
             CREATE TRIGGER keep_memo BEFORE UPDATE ON memos WHEN old.id = 1 BEGIN
                 SELECT RAISE(IGNORE);

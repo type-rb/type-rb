@@ -212,6 +212,16 @@ def drafts(cli, project, env, query, client):
 def destroy(cli, project, env, query):
     """Dependent rules see current rows and start again after a deadlock."""
     shutil.copytree(FIXTURE.parent / "mysql-destroy", project)
+    # DECIMAL is read as a Float, which can round two keys to the same value.
+    lock = project / "db/schema.lock.json"
+    original = lock.read_text()
+    rounded = json.loads(original)
+    rounded["tables"]["teams"]["columns"]["id"]["type"] = "Float"
+    for table in ("members", "holds"):
+        rounded["tables"][table]["columns"]["team_id"]["type"] = "Float"
+    lock.write_text(json.dumps(rounded))
+    run([cli, "check"], project, env, "MySQL Float column teams.id can round it")
+    lock.write_text(original)
     query((project / "db/schema.sql").read_text())
     binary = project / "program"
     run([cli, "build", "--compile", "--outfile", binary], project, env)

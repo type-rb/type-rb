@@ -10,6 +10,17 @@ import { compiler_reserve_source } from state/source_capacity
 import { CompilerState, add_module, find_module, has_diagnostic } from state/state
 import { integer_string } from support/literals
 
+# MySQL's DECIMAL is read as a Float, so two exact keys can become one value.
+def orm_inexact_key(state: CompilerState, table: OrmTable, name: String): Boolean
+	mut inexact := false
+	table.columns.each do |column|
+		if column.name == name && column.type_name == "Float" && state.module_graph.orm_mysql[0]
+			inexact = true
+		end
+	end
+	return inexact
+end
+
 def orm_single_key(table: OrmTable): String
 	mut key := ""
 	mut count := 0
@@ -89,7 +100,8 @@ def orm_install_destroy(mut state: CompilerState, models: Array<OrmAssociationMo
 	connection := web_dispatch_quote(database) + ", " + web_dispatch_quote(environment)
 	models.each do |model|
 		name := integer_string(model.object_id)
-		if orm_single_key(model.table) != "" && find_module(state, "$orm:" + name) >= 0
+		key := orm_single_key(model.table)
+		if key != "" && !orm_inexact_key(state, model.table, key) && find_module(state, "$orm:" + name) >= 0
 			generated := add_module(state, "$orm-destroy:" + name, "<ORM destroy " + state.nominal.objects[model.object_id].name + ">")
 			state.module_graph.orm_model_modules.push(generated)
 		end
@@ -123,7 +135,9 @@ def orm_install_model_destroy(mut state: CompilerState, model: OrmAssociationMod
 	plans.each do |plan|
 		if plan.owner == owner && plan.dependent != "" && !has_diagnostic(state)
 			state.module_graph.active_module[0] = row.source_id
-			if generated < 0
+			if orm_inexact_key(state, model.table, plan.source_key)
+				orm_association_error(state, plan.origin, "dependent requires an exact key, but MySQL Float column " + model.table.name + "." + plan.source_key + " can round it")
+			elsif generated < 0
 				orm_association_error(state, plan.origin, "dependent requires one primary key on " + row.name)
 			elsif plan.dependent == "destroy" && orm_destroy_module(state, plan.target) < 0
 				orm_association_error(state, plan.origin, "dependent destroy requires one primary key on " + state.nominal.objects[plan.target].name)

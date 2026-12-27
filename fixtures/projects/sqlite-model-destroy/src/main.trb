@@ -1,4 +1,4 @@
-import { Asset, Coin, Depot, Event, Folder, Lamp, Ledger, Memo, Moment, Parcel, Point, Purse, Safe, Tag } from models/archive
+import { Asset, Coin, Depot, Event, Folder, Lamp, Ledger, Memo, Moment, Parcel, Point, Purse, Safe, Tag, Visit } from models/archive
 import { Book, Cover, Loan, Note, Page, Person, Room, Ticket } from models/library
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 
@@ -170,6 +170,29 @@ def lamp(label: String): DbResult<Boolean>
 	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
 end
 
+def events(label: String): DbResult<Integer>
+	found := try Moment.find_by(label: label)
+	return found == nil ? DbResult<Integer>::Ok(-1) : found.all_events_query().destroy_all()
+end
+
+def visited(id: Integer): DbResult<String>
+	found := try Visit.find(id)
+	if found == nil
+		return DbResult<String>::Ok("none")
+	end
+	labels := try found.moment_query().pluck(:label)
+	return DbResult<String>::Ok(labels.join(","))
+end
+
+def text(name: String, result: DbResult<String>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + value)
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
 def moment(label: String): DbResult<Boolean>
 	found := try Moment.find_by(label: label)
 	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
@@ -208,8 +231,12 @@ def archive()
 	count("nameless", Tag.order(label: :asc).destroy_all())
 	count("tags left", Tag.count())
 	count("points", Point.destroy_all())
+	text("visited", visited(1))
+	count("related query", events("first"))
+	ids("events", Event.order(id: :asc).ids())
 	count("selected moment", Moment.where(label: "first").destroy_all())
 	ids("events", Event.order(id: :asc).ids())
+	ids("visits", Visit.order(id: :asc).ids())
 	flag("one moment", moment("third"))
 	ids("events", Event.order(id: :asc).ids())
 	count("ledgers", Ledger.destroy_all())
