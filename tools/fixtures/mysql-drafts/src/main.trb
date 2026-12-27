@@ -1,4 +1,4 @@
-import { Entry } from models/entry
+import models/entry
 import { Database, DbErrorKind, DbResult } from trb/orm
 import trb/std/process
 
@@ -69,6 +69,15 @@ def batch(): DbResult<Integer>
 	end
 end
 
+# A restarted write must not disturb another transaction in the same process.
+def guarded(code: String): DbResult<Integer>
+	return Database.transaction() do |tx|
+		_guard := try Entry.using(tx).build(code: code, score: 1).save()
+		contend()
+		1
+	end
+end
+
 def contend()
 	mut index := 0
 	while index < 25
@@ -79,6 +88,18 @@ def contend()
 		index += 1
 	end
 	puts("done")
+end
+
+# Another session holds the row until this write times out.
+def waiting()
+	result := Database.transaction() do |tx|
+		entries := Entry.using(tx)
+		_early := try entries.build(code: "early", score: 1).save()
+		ignored := wrote(entries.build(code: "b", score: 9).upsert(unique_by: [:code], update: [:score]))
+		late := wrote(entries.build(code: "after", score: 1).save())
+		(ignored ? 1 : 0) + (late ? 1 : 0)
+	end
+	count("waiting", result)
 end
 
 def wrote(result: DbResult<Entry>): Boolean
@@ -115,8 +136,11 @@ end
 
 def main()
 	operation := Process.environment("DRAFT_OPERATION")
-	if operation != nil && operation == "contend"
-		contend()
+	if operation != nil && operation.start_with?("guard")
+		count("guard", guarded(operation))
+		return
+	elsif operation != nil && operation == "waiting"
+		waiting()
 		return
 	elsif operation != nil && operation == "swallow"
 		swallow("left", "right", 100)
@@ -139,6 +163,7 @@ def main()
 	entry("upsert other", Entry.build(code: "z", email: "b@x", score: 6).upsert(unique_by: [:code], update: [:score]))
 	entry("upsert taken", Entry.build(code: "a", email: "b@x", score: 6).upsert(unique_by: [:code], update: [:email]))
 	entry("upsert check", Entry.build(code: "a", score: -1).upsert(unique_by: [:code], update: [:score]))
+	entry("upsert renamed", Entry.build(code: "d", score: 9, label: "rename").upsert(unique_by: [:code], update: [:label]))
 	count("insert all", Entry.insert_all([Entry.build(code: "e", score: 1), Entry.build(code: "f", score: 1), Entry.build(code: "g", score: 1, label: "own")]))
 	count("insert failed", Entry.insert_all([Entry.build(code: "h", score: 1), Entry.build(code: "a", score: 1)]))
 	count("upsert all", Entry.upsert_all([Entry.build(code: "e", score: 1), Entry.build(code: "i", score: 1), Entry.build(code: "i", score: 2)], unique_by: [:code], update: [:score]))

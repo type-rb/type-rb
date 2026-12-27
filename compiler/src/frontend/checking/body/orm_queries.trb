@@ -240,16 +240,47 @@ def orm_method_choices(state: CompilerState, type_name: String, prefix: String):
 	return choices
 end
 
+def orm_conflict_method(state: CompilerState, type_name: String, class_member: Boolean, member: String): Boolean
+	if class_member && member != "insert_if_absent" && member != "upsert_all"
+		return false
+	elsif !class_member && member != "upsert"
+		return false
+	end
+	return orm_method_choices(state, type_name, "$" + member + ":").size() > 0
+end
+
+def orm_has_comma(column: String): Boolean
+	mut index := 0
+	while index < column.size()
+		if column[index] == ","
+			return true
+		end
+		index += 1
+	end
+	return false
+end
+
 def orm_literal_columns(state: CompilerState, mut position: Array<Integer>): Array<String>
 	mut columns: Array<String> := []
-	if !token_is(state, position[0], "[")
+	if token_is(state, position[0], "(")
+		advance(position)
+		skip_newlines(state, position)
+		columns = orm_literal_columns(state, position)
+		skip_newlines(state, position)
+		if !token_is(state, position[0], ")")
+			return []
+		end
+		advance(position)
+		return columns
+	elsif !token_is(state, position[0], "[")
 		return columns
 	end
 	advance(position)
 	skip_newlines(state, position)
 	while !token_is(state, position[0], "]")
 		column := orm_query_literal(state, position)
-		if column == ""
+		# A comma would match the joined form of several columns.
+		if column == "" || orm_has_comma(column)
 			return []
 		end
 		columns.push(column)
@@ -311,7 +342,7 @@ def check_orm_conflict(mut state: CompilerState, mut position: Array<Integer>, m
 			return type_diagnostic(state, line, member + " options must be supplied by name")
 		elsif label != "unique_by" && (label != "update" || member == "insert_if_absent")
 			return type_diagnostic(state, line, "unknown named argument " + label)
-		elsif (label == "unique_by" && selected != "") || (label == "update" && update != "")
+		elsif(label == "unique_by" && selected != "") || (label == "update" && update != "")
 			return type_diagnostic(state, line, "duplicate " + member + " argument " + label)
 		end
 		skip_newlines(state, position)

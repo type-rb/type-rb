@@ -80,15 +80,12 @@ def _driver_change(source: String, statement: String, parameters: Array<SQLite::
 	return SQLite.change_count(rows)
 end
 
-def _unique_filter(unique: String): String
-	return " WHERE " + unique.split(",").map { |column| column + " = ?" }.join(" AND ")
-end
-
 # MySQL's own conflict clause also changes a row that matches another unique
 # constraint. Insert first, then look only for the row the caller named. A
 # locking read also sees rows committed after the transaction's snapshot.
-def _mysql_existing(source: String, table: String, draft: OrmSql::Draft, unique: String, projection: String, width: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
-	return _driver_rows(source, "SELECT " + projection + " FROM " + table + _unique_filter(unique) + " LIMIT 1 FOR UPDATE", _draft_values(draft, unique), width, draft.scope)
+def _mysql_locked(source: String, table: String, columns: String, values: Array<SQLite::Parameter>, projection: String, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	filter := columns.split(",").map { |column| column + " = ?" }.join(" AND ")
+	return _driver_rows(source, "SELECT " + projection + " FROM " + table + " WHERE " + filter + " LIMIT 1 FOR UPDATE", values, width, scope)
 end
 
 def _duplicate_key(error: SQLite::Error): Boolean
@@ -105,7 +102,7 @@ def _driver_insert_absent(source: String, table: String, draft: OrmSql::Draft, u
 			return inserted
 		end
 	end
-	found := try _mysql_existing(source, table, draft, unique, "1", 1)
+	found := try _mysql_locked(source, table, unique, _draft_values(draft, unique), "1", 1, draft.scope)
 	return found.empty?() ? inserted : Result<Integer, SQLite::Error>::Ok(0)
 end
 
@@ -124,15 +121,16 @@ def _driver_upsert(source: String, table: String, draft: OrmSql::Draft, unique: 
 			return inserted
 		end
 	end
-	found := try _mysql_existing(source, table, draft, unique, "1", 1)
+	found := try _mysql_locked(source, table, unique, _draft_values(draft, unique), key, 1, draft.scope)
 	if found.empty?()
 		return inserted
 	end
 	assignments := update.split(",").map { |column| column + " = ?" }.join(", ")
 	mut values := _draft_values(draft, update)
-	_draft_values(draft, unique).each { |value| values.push(value) }
-	_changed := try _driver_change(source, "UPDATE " + table + " SET " + assignments + _unique_filter(unique), values, draft.scope)
-	rows := try _mysql_existing(source, table, draft, unique, projection, width)
+	values.push(found[0][0])
+	_changed := try _driver_change(source, "UPDATE " + table + " SET " + assignments + " WHERE " + key + " = ?", values, draft.scope)
+	# A trigger can change the unique columns, so read the row by its key.
+	rows := try _mysql_locked(source, table, key, found[0], projection, width, draft.scope)
 	if rows.empty?()
 		return inserted
 	end

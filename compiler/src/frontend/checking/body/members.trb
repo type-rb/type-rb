@@ -1,7 +1,7 @@
 import { math_adapter } from mir/model/math_contract
 import { mir_adapter_none } from mir/model/call_kinds
 import { mir_checked_call } from mir/lowering/calls
-import { check_orm_conflict, check_orm_either, check_orm_query, orm_association_control, orm_literal_column_method, orm_method_choices } from frontend/checking/body/orm_queries
+import { check_orm_conflict, check_orm_either, check_orm_query, orm_association_control, orm_conflict_method, orm_literal_column_method } from frontend/checking/body/orm_queries
 import { concurrent_mutation, concurrent_value } from frontend/checking/body/concurrency
 import { check_orm_transaction } from frontend/checking/body/orm_transactions
 import { check_file_acquisition } from frontend/checking/body/file_acquisition
@@ -524,8 +524,7 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 			return check_orm_either(state, position, locals, receiver)
 		end
 	end
-	conflict_owner := member == "insert_if_absent" || member == "upsert_all"
-	if (conflict_owner || member == "upsert") && conflict_owner == class_member && method_arguments.size() == 0 && orm_method_choices(state, receiver.type_name, "$" + member + ":").size() > 0
+	if method_arguments.size() == 0 && orm_conflict_method(state, receiver.type_name, class_member, member)
 		return check_orm_conflict(state, position, locals, receiver, class_member, member)
 	end
 	if (member == "where" || member == "order" || member == "preload" || member == "find_by" || member == "exists?" || member == "ids" || orm_literal_column_method(member)) && method_arguments.size() == 0

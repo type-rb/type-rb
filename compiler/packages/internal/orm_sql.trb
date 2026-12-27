@@ -58,16 +58,16 @@ def insert_row(database: String, environment: String, table: String, columns: Ar
 	return _returning(source, statement, values, width, false, scope, projection, table, predicate, _column_index(columns, predicate))
 end
 
-def _insert_statement(table: String, columns: Array<String>, rows: Integer): String
+def _insert_statement(table: String, columns: Array<String>, rows: Integer, policy: String = ""): String
 	if columns.empty?()
-		return "INSERT INTO " + table + _default_values()
+		return "INSERT" + policy + " INTO " + table + _default_values()
 	end
 	group := "(" + columns.map { |_column| "?" }.join(", ") + ")"
 	mut groups: Array<String> := []
 	while groups.size() < rows
 		groups.push(group)
 	end
-	return "INSERT INTO " + table + " (" + columns.join(", ") + ") VALUES " + groups.join(", ")
+	return "INSERT" + policy + " INTO " + table + " (" + columns.join(", ") + ") VALUES " + groups.join(", ")
 end
 
 def _column_index(columns: Array<String>, column: String): Integer
@@ -172,40 +172,41 @@ def _draft_batch(drafts: Array<OrmSql::Draft>, start: Integer): Integer
 	return finish
 end
 
-def _insert_batch(source: String, table: String, drafts: Array<OrmSql::Draft>, start: Integer, finish: Integer, scope: Integer): Result<Integer, DbError>
+def _insert_batch(table: String, drafts: Array<OrmSql::Draft>, start: Integer, finish: Integer, scope: Integer): Result<Integer, DbError>
 	mut values: Array<SQLite::Parameter> := []
 	mut index := start
 	while index < finish
 		drafts[index].values.each { |value| values.push(value) }
 		index += 1
 	end
-	case _driver_change(source, _insert_statement(table, drafts[start].columns, finish - start), values, scope)
+	mut code := 0
+	case _driver_change("", _insert_statement(table, drafts[start].columns, finish - start), values, scope)
 	when Result::Ok(count)
-		return Result<Integer, DbError>::Ok(count)
+		# A schema can tell SQLite to skip a row without reporting an error.
+		if count == finish - start
+			return Result<Integer, DbError>::Ok(count)
+		end
 	when Result::Err(error)
-		return Result<Integer, DbError>::Err(_write_failure(error.code, "database bulk insert failed"))
+		code = error.code
 	end
+	return Result<Integer, DbError>::Err(_write_failure(code, "database bulk insert failed"))
 end
 
+# Always use a transaction or savepoint. A failed statement can keep its first
+# rows when a trigger asks for it.
 def insert_rows(database: String, environment: String, table: String, drafts: Array<OrmSql::Draft>): Result<Integer, DbError>
 	if drafts.empty?()
 		return Result<Integer, DbError>::Ok(0)
 	end
 	scope := try _drafts_scope(drafts)
-	# A trigger can keep the first rows of a failed statement in an open transaction.
-	if scope == 0 && _draft_batch(drafts, 0) == drafts.size()
-		source := try _orm_database(database, environment, scope)
-		return _insert_batch(source, table, drafts, 0, drafts.size(), scope)
-	end
 	return _write_together(database, environment, scope, fn(tx: Transaction): Result<Integer, DbError>
-		mut count := 0
 		mut start := 0
 		while start < drafts.size()
 			finish := _draft_batch(drafts, start)
-			count += try _insert_batch("", table, drafts, start, finish, scope_id(tx))
+			_count := try _insert_batch(table, drafts, start, finish, scope_id(tx))
 			start = finish
 		end
-		return Result<Integer, DbError>::Ok(count)
+		return Result<Integer, DbError>::Ok(start)
 	end)
 end
 
@@ -218,11 +219,11 @@ def insert_absent(database: String, environment: String, table: String, draft: O
 		inserted := try _transact<Integer>(nil, database, environment, fn(tx: Transaction): Result<Integer, DbError>
 			return _inserted_absent("", table, _draft_in(draft, tx), unique)
 		end, _write_retries())
-		return Result<Boolean, DbError>::Ok(inserted > 0)
-	end
-	source := try _orm_database(database, environment, draft.scope)
-	added := try _inserted_absent(source, table, draft, unique)
-	return Result<Boolean, DbError>::Ok(added > 0)
+	return Result<Boolean, DbError>::Ok(inserted > 0)
+end
+source := try _orm_database(database, environment, draft.scope)
+added := try _inserted_absent(source, table, draft, unique)
+return Result<Boolean, DbError>::Ok(added > 0)
 end
 
 def _inserted_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, DbError>
@@ -243,9 +244,9 @@ def upsert_row(database: String, environment: String, table: String, draft: OrmS
 		return _transact<Array<SQLite::Parameter>>(nil, database, environment, fn(tx: Transaction): Result<Array<SQLite::Parameter>, DbError>
 			return _upserted("", table, _draft_in(draft, tx), unique, update, key, projection, width, "database upsert failed")
 		end, _write_retries())
-	end
-	source := try _orm_database(database, environment, draft.scope)
-	return _upserted(source, table, draft, unique, update, key, projection, width, "database upsert failed")
+end
+source := try _orm_database(database, environment, draft.scope)
+return _upserted(source, table, draft, unique, update, key, projection, width, "database upsert failed")
 end
 
 def _draft_in(draft: OrmSql::Draft, tx: Transaction): OrmSql::Draft

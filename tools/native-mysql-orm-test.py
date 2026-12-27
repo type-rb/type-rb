@@ -29,6 +29,7 @@ upsert equal = a:-:5:none
 upsert other = constraint: database upsert failed
 upsert taken = constraint: database upsert failed
 upsert check = constraint: database upsert failed
+upsert renamed = d2:-:4:rename
 insert all = 3
 insert failed = constraint: database bulk insert failed
 upsert all = 3
@@ -36,7 +37,7 @@ later = 0 false late:-:1:none late:-:3:none
 batch = constraint: database bulk insert failed
 batch upsert = constraint: database bulk upsert failed
 kept = 10
-rows = a:-:5:none b:b@x:2:own c:-:3:none d:-:4:none e:-:1:none f:-:1:none g:-:1:own i:-:2:none late:-:3:none kept:-:1:none
+rows = a:-:5:none b:b@x:2:own c:-:3:none d2:-:4:rename e:-:1:none f:-:1:none g:-:1:own i:-:2:none late:-:3:none kept:-:1:none
 """
 SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
 
@@ -157,7 +158,7 @@ def interrupted(binary, project, env, query, disconnect):
     query("DROP TABLE attempts;")
 
 
-def drafts(cli, project, env, query):
+def drafts(cli, project, env, query, client):
     """Conflicts change only the row that unique_by names, whatever a snapshot shows."""
     shutil.copytree(FIXTURE.parent / "mysql-drafts", project)
     query((project / "db/schema.sql").read_text())
@@ -172,13 +173,25 @@ def drafts(cli, project, env, query):
                    for operation in operations]
         return [writer.communicate(timeout=120)[0] for writer in writers]
 
-    results = compete(*["contend"] * 4)
-    assert results == ["done\n"] * 4, results
+    results = compete(*(f"guard{index}" for index in range(4)))
+    assert results == ["done\nguard = 1\n"] * 4, results
+    assert query("SELECT COUNT(*) FROM entries WHERE code LIKE 'guard%';") == "4"
     assert query("SELECT COUNT(*), MAX(score) < 25 FROM entries WHERE code = 'shared';") == "1\t1"
     # An application's transaction is lost as a whole, even when it ignores the failure.
     results = compete("swallow", "reverse", "swallow", "reverse")
     assert "some\n" in results and set(results) <= {"some\n", "none\n"}, results
     assert query("SELECT COUNT(*), COUNT(DISTINCT score) FROM entries WHERE code IN ('left', 'right');") == "2\t1"
+    # So is one that waited too long for a lock.
+    query("SET GLOBAL innodb_lock_wait_timeout = 1;")
+    holder = subprocess.Popen(client, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        holder.stdin.write("BEGIN; SELECT id FROM entries WHERE code = 'b' FOR UPDATE;\n")
+        holder.stdin.flush()
+        assert holder.stdout.readline().strip().isdigit()
+        assert compete("waiting") == ["waiting = other: database transaction failed to commit\n"]
+    finally:
+        holder.communicate("ROLLBACK;\n", timeout=30)
+    assert query("SELECT COUNT(*) FROM entries WHERE code IN ('early', 'after') OR score = 9;") == "0"
 
 
 def integration(cli, project, binary, offline_env):
@@ -193,7 +206,7 @@ def integration(cli, project, binary, offline_env):
         port = run(["docker", "port", container, "3306/tcp"], project, env).strip().removeprefix("127.0.0.1:")
         assert port.isdigit()
         client = ["docker", "exec", "-i", "-e", "MYSQL_PWD", container, "mysql",
-                  "-uroot", "-h127.0.0.1", "--default-character-set=utf8mb4", "-N", "-B", "reports"]
+                  "-uroot", "-h127.0.0.1", "--default-character-set=utf8mb4", "-N", "-B", "-n", "reports"]
 
         def query(sql):
             return run(client, project, env, sql=sql).strip()
@@ -215,7 +228,7 @@ def integration(cli, project, binary, offline_env):
             assert out == EXPECTED, out
             assert query("SELECT id,title FROM reports ORDER BY id;") == "1\t見本\n2\t確定 ✓"
         assert "0 failure" in run([cli, "test"], project, env)
-        drafts(cli, project.parent / "drafts", env, query)
+        drafts(cli, project.parent / "drafts", env, query, client)
         module = project / "out"
         shutil.copy(FIXTURE.parent / "mysql-session_test.go", module / "trb/application/session_test.go")
         run(["go", "test", "-mod=readonly", "-count=1", "./trb/application"], module, env)

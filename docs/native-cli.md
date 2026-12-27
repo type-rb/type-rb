@@ -746,7 +746,12 @@ symbols or strings. Only the named constraint counts as a conflict; breaking
 any other one returns a `Constraint` error. SQL NULL never conflicts. The draft
 must supply every column in `unique_by` and `update`, and `update` cannot
 repeat a `unique_by` column. Otherwise the result is an `InvalidData` error.
-The drafts in one call must share a transaction scope. See the
+The drafts in one call must share a transaction scope.
+
+Single-row writes read the stored row back into the model. If it holds a value
+that the model cannot represent, such as a database default outside an enum,
+the call returns an error although the row was written. Inside
+`Database.transaction` you can still roll it back. See the
 [SQLite draft example](../fixtures/projects/sqlite-model-drafts).
 
 `find`, `find_by`, `where`, `exists?`, `build`, `create`, `update`, `with` and

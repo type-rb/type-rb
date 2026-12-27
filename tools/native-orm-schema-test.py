@@ -1287,6 +1287,7 @@ insert mixed = 3
 insert failed = constraint: database bulk insert failed
 insert repeated = constraint: database bulk insert failed
 insert defaults = 3
+insert skipped = constraint: database bulk insert failed
 insert many = 12000
 upsert none = 0
 upsert all = 3
@@ -1332,8 +1333,7 @@ def check_model_drafts(cli, root, mode, *, diagnostics=True):
     choices = "unique_by must be one of [:id], [:email], [:name]"
     columns = "update must list distinct columns from [:active, :email, :name, :note, :score]"
     rejected = [
-        (build, 'Item.build(name: "a").save()', "missing"),
-        (build, 'Item.build(name: "a", score: 1, doubled: 2).save()', ""),
+        (build, 'Item.build(name: "a").save()', "call argument count does not match"),
         (build, 'Item.build(name: "a", score: 1, other: 2).save()', "unknown named argument other"),
         (build, 'Item.build(name: "a", score: nil).save()', "found Nil"),
         (build, 'Item.build("a", 1).save()', "must be supplied by name"),
@@ -1355,6 +1355,12 @@ def check_model_drafts(cli, root, mode, *, diagnostics=True):
         (every, every.replace("[:name]", "[:name], unique_by: [:id]"), "duplicate upsert_all argument unique_by"),
         (every, "Item.upsert_all(unique_by: [:name], update: [:score])", "upsert_all expects an Array of drafts first"),
         (every, every.replace("[]", '[Note.build(label: "x")]'), "expected"),
+        (single, 'Item.build(name: "g", score: 6)._draft', "private"),
+        (single, 'Item.build(name: "g", score: 6).score', "unknown class field"),
+        (single, 'Item.build(name: "g", score: 6).orm_upsert_u0("x")', "unknown class method orm_upsert_u0"),
+        (single, 'NoteDraft.new(nil)', "NoteDraft"),
+        ("unique_by: [:number, :row], update: [:state, :held_on]", 'unique_by: ["number,row"], update: [:state]',
+         "unique_by must be one of [:id], [:number, :row]"),
         ("Seat.build(number: number,", 'Seat.build(number: "1",', "found String")]
     for old, replacement, expected in rejected if diagnostics else []:
         assert old in original, old
@@ -1370,7 +1376,7 @@ def check_model_drafts(cli, root, mode, *, diagnostics=True):
     assert not database.exists(), "compilation must use the schema lock offline"
     with sqlite3.connect(database) as db:
         db.executescript("""
-            CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, email TEXT UNIQUE,
+            CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, email TEXT UNIQUE ON CONFLICT IGNORE,
                                score INTEGER NOT NULL CHECK(score >= 0), note TEXT, active BOOLEAN NOT NULL DEFAULT 1,
                                doubled INTEGER GENERATED ALWAYS AS (score * 2));
             CREATE TABLE seats(id INTEGER PRIMARY KEY, number INTEGER NOT NULL, row TEXT NOT NULL, state TEXT NOT NULL,
@@ -1378,6 +1384,9 @@ def check_model_drafts(cli, root, mode, *, diagnostics=True):
             CREATE TABLE notes(id INTEGER PRIMARY KEY, label TEXT NOT NULL DEFAULT 'none');
             CREATE TRIGGER keep_partial BEFORE INSERT ON notes WHEN new.label = 'fail' BEGIN
                 SELECT RAISE(FAIL, 'keeps the rows before this one');
+            END;
+            CREATE TRIGGER skip_row BEFORE INSERT ON notes WHEN new.label = 'skip' BEGIN
+                SELECT RAISE(IGNORE);
             END;
         """)
     expect_output(binary, root, environment, DRAFT_OUTPUT)

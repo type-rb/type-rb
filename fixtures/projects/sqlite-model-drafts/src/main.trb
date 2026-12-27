@@ -63,7 +63,7 @@ def seats(): DbResult<String>
 	held := Date.parse("2026-01-02")
 	_first := try Seat.build(number: number, row: "a", state: SeatState::Free, held_on: held).save()
 	again := try Seat.build(number: number, row: "a", state: SeatState::Held, held_on: nil).upsert(unique_by: [:number, :row], update: [:state, :held_on])
-	other := try Seat.build(number: 2, row: "a", state: SeatState::Free).upsert(unique_by: [:number, :row], update: [:state])
+	other := try Seat.build(number: 2, row: "a", state: SeatState::Free).upsert(unique_by: [:number, :row], update: ([:state]))
 	return DbResult<String>::Ok([again.id.to_s(), again.state == SeatState::Held ? "held" : "free", again.held_on == nil ? "-" : "date", other.id.to_s()].join(" "))
 end
 
@@ -98,6 +98,7 @@ def bulk()
 	count("insert failed", Item.insert_all([Item.build(name: "m", score: 1), Item.build(name: "a", score: 1, note: "x"), Item.build(name: "g", score: 3)]))
 	count("insert repeated", Item.insert_all([Item.build(name: "n", score: 1), Item.build(name: "n", score: 1)]))
 	count("insert defaults", Note.insert_all([Note.build(), Note.build(), Note.build(label: "own")]))
+	count("insert skipped", Note.insert_all([Note.build(label: "own"), Note.build(label: "skip")]))
 	count("insert many", Seat.insert_all((10...12010).to_a().map { |value| Seat.build(number: value, row: "z", state: SeatState::Free) }))
 	count("upsert none", Item.upsert_all([], unique_by: [:name], update: [:score]))
 	count("upsert all", Item.upsert_all([
