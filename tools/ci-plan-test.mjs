@@ -137,7 +137,7 @@ test('compatibility checks remain in quick and standalone validation', () => {
   assert(quick, 'quick stage must exist');
   const build = quick.indexOf('python3 tools/build-reference.py .type-rb');
   const formatting = quick.indexOf('Check formatting and core types');
-  const checkout = quick.indexOf('repository: type-rb/type-rb');
+  const checkout = quick.indexOf('repository: type-rb/type-rb-go');
   const preflight = quick.indexOf('Validate every reference checkout before toolchain setup');
   assert(preflight >= 0 && preflight < checkout && checkout < build);
   const bundleCheck = 'python3 tools/official-sources.py --reference-checkout .type-rb --check';
@@ -677,7 +677,7 @@ test('synthetic project and policy tests retain Linux without building the refer
   assert(ownership.includes("if: needs.plan.outputs.registry_only != 'true'"),
     'Compiler ownership needs only Python, including for synthetic tool edits');
   for (const step of steps) {
-    if (step.includes('repository: type-rb/type-rb') || step.includes('actions/setup-go') ||
+    if (step.includes('repository: type-rb/type-rb-go') || step.includes('actions/setup-go') ||
       step.startsWith('name: Build the pinned') ||
       (step.startsWith('name: Check ') && step !== recoveryImports && step !== ownership) ||
       step.startsWith('name: Run root')) assert(step.includes(compilerCondition), step);
@@ -965,7 +965,7 @@ test('registry quick retains the reference oracle and views while skipping unrel
     const step = steps.find(step => step.startsWith(`name: ${name}\n`));
     assert(step?.includes("needs.plan.outputs.registry_only != 'true'"), name);
   }
-  for (const step of steps.filter(step => step.includes('repository: type-rb/type-rb') ||
+  for (const step of steps.filter(step => step.includes('repository: type-rb/type-rb-go') ||
     step.includes('actions/setup-go') || step.startsWith('name: Build the pinned') ||
     step.startsWith('name: Check canonical compatibility') || step.startsWith('name: Verify language fixtures') ||
     step.startsWith('name: Retain reference language') ||

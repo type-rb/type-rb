@@ -174,18 +174,23 @@ REFERENCE_WORKFLOWS = {
     "representative-performance.yml": ("derived", 1),
 }
 # These use the Go companion for its site generator or its release, not as the
-# reference compiler.
-COMPANION_WORKFLOWS = {"pages.yml", "release-native-alpha.yml"}
+# reference compiler. Each names the only checkout paths it may use.
+COMPANION_WORKFLOWS = {
+    "pages.yml": [".site-generator"],
+    "release-native-alpha.yml": [],
+}
+# The history that preceded the move of the Go implementation to type-rb-go.
+FORMER_REFERENCE = re.compile(r"type-rb/type-rb(?![-\w/])")
 
 
-def _reference_refs(source: str, name: str) -> list[str]:
-    """Read the supported checkout-with mapping without a YAML dependency.
+def _reference_values(source: str, name: str, key: str) -> list[str]:
+    """Read one key of each supported checkout mapping without a YAML dependency.
 
     These maintained workflows use block mappings. Unknown/ambiguous spellings
     fail closed rather than guessing at an equivalent checkout expression.
     """
     lines = source.splitlines()
-    refs: list[str] = []
+    found: list[str] = []
     for index, line in enumerate(lines):
         match = re.fullmatch(r"( +)repository: *['\"]?type-rb/type-rb-go['\"]? *(?:#.*)?", line)
         if match is None:
@@ -197,11 +202,11 @@ def _reference_refs(source: str, name: str) -> list[str]:
         while finish < len(lines) and (not lines[finish].strip() or len(lines[finish]) - len(lines[finish].lstrip()) >= indent):
             finish += 1
         values = [m[1] for text in lines[start:finish]
-                  if (m := re.fullmatch(r" {" + str(indent) + r"}ref: *(.*?) *", text))]
+                  if (m := re.fullmatch(r" {" + str(indent) + r"}" + key + r": *(.*?) *", text))]
         if len(values) != 1:
-            raise ValidationError(f"reference checkout {name}: expected one ref per checkout")
-        refs.append(values[0])
-    return refs
+            raise ValidationError(f"reference checkout {name}: expected one {key} per checkout")
+        found.append(values[0])
+    return found
 
 
 def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
@@ -209,9 +214,21 @@ def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
     sources = {path.name: _require_text(path, [], "reference checkout")
                for pattern in ("*.yml", "*.yaml") for path in sorted(directory.glob(pattern))}
     sources = {name: _without_comment_lines(source) for name, source in sources.items()}
+    for name, source in sorted(sources.items()):
+        if FORMER_REFERENCE.search(source):
+            raise ValidationError(f"reference checkout {name}: former reference repository")
+    for name, paths in COMPANION_WORKFLOWS.items():
+        if name not in sources:
+            raise ValidationError(f"reference checkout {name}: companion workflow is missing")
+        source = sources[name]
+        mentions = len(re.findall(r"repository\b.*type-rb/type-rb-go(?![-\w/])", source, re.IGNORECASE))
+        if _reference_values(source, name, "path") != paths or mentions != len(paths):
+            raise ValidationError(f"reference checkout {name}: companion checkouts differ")
+        if any(not re.fullmatch(r"[0-9a-f]{40}", ref) for ref in _reference_values(source, name, "ref")):
+            raise ValidationError(f"reference checkout {name}: companion checkout must be pinned")
     # Catch an added literal consumer, including an unrecognized mapping shape.
     observed = {name for name, source in sources.items()
-                if re.search(r"type-rb/type-rb(?:-go)?(?![-\w])(?!/)", source)
+                if re.search(r"type-rb/type-rb-go(?![-\w/])", source)
                 and name not in COMPANION_WORKFLOWS}
     expected = set(REFERENCE_WORKFLOWS)
     if observed != expected:
@@ -220,7 +237,7 @@ def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
                               ",".join(sorted(observed - expected)))
     for name, (mode, count) in REFERENCE_WORKFLOWS.items():
         source = sources[name]
-        refs = _reference_refs(source, name)
+        refs = _reference_values(source, name, "ref")
         if mode == "direct":
             expected_ref = revision
             identities = ['test "$(cat TYPE_RB_REVISION)" = "$(git -C .type-rb rev-parse HEAD)"']
