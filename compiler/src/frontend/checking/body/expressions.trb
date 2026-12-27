@@ -4,7 +4,7 @@ import { test_dsl_function, test_provider_kind } from frontend/providers/test_de
 import { check_inferred_test_expectation } from frontend/checking/builtins/test_expectations
 import { checked_resource_use } from frontend/checking/body/resources
 import { scoped_resource_name } from frontend/types/resource_types
-import { checked_category_enum, checked_category_function, checked_category_newtype, checked_category_object, checked_category_record, checked_category_value } from frontend/types/value_categories
+import { checked_category_enum, checked_category_function, checked_category_io, checked_category_math, checked_category_newtype, checked_category_object, checked_category_record, checked_category_value } from frontend/types/value_categories
 import { provisional_collection_nil_test } from frontend/checking/collections/context_analysis
 import { json_provider_encode, json_provider_kind } from frontend/providers/json_declarations
 import { check_inferred_json_encoding } from frontend/checking/builtins/json_codecs
@@ -44,7 +44,7 @@ import { float_literal_in_range, integer_literal_in_range, number_is_float } fro
 import { mir_logical_begin, mir_logical_join } from mir/build/logical
 import { mir_checked_string_binary, mir_checked_string_literal } from mir/lowering/strings
 import { binary_operator_id, parse_argument_label, syntax_expression_precedence } from frontend/syntax/syntax_forms
-import { standard_package_import, standard_package_root } from frontend/resolution/import_resolution
+import { standard_package_import, standard_package_io, standard_package_root } from frontend/resolution/import_resolution
 import { find_record_type, resolve_type_name } from frontend/resolution/type_resolution
 import { CompilerState, has_diagnostic } from state/state
 import { CheckedLocals, local_find } from state/local_state
@@ -283,8 +283,11 @@ def check_primary(
 		end
 		standard_package := standard_package_import(state, state.module_graph.active_module[0], name)
 		if standard_package < -1
-			# Virtual targets -2/-3 become Process/Math receiver categories 4/5.
-			return checked_value(standard_package_root(standard_package), 2 - standard_package, origin, 0)
+			mut category := checked_category_math()
+			if standard_package == standard_package_io()
+				category = checked_category_io()
+			end
+			return checked_value(standard_package_root(standard_package), category, origin, 0)
 		end
 		if token_is(state, position[0], "(") && sparse_integer_at(state.callables.checked[0].generic_calls, position[0]) > 0
 			return checked_value("", checked_category_function(), origin, 0)

@@ -28,6 +28,9 @@ def checked_object_field(mut state: CompilerState, mut locals: CheckedLocals, re
 		binding = true
 		if object_initializer_owner(state, locals.mir_state[mir_state_function_slot()]) == owner
 			readonly = false
+		elsif readonly
+			# A readonly field is an immutable root for destructive operations.
+			mutable = 0
 		end
 	elsif row.name.size() > 1 && row.name[1] == "_" && !(row.name == "@_orm_lease" && sparse_integer_at(state.standard_modules, state.module_graph.active_module[0]) == standard_source_orm_sql())
 		diagnostic(state, "TRBN4004", row.line, "private class field cannot be accessed externally")

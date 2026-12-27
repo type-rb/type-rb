@@ -14,6 +14,22 @@ def math_adapter_pow(): Integer
 	return 70
 end
 
+def math_adapter_exp(): Integer
+	return 110
+end
+
+def math_adapter_log(): Integer
+	return 111
+end
+
+def math_adapter_log2(): Integer
+	return 112
+end
+
+def math_adapter_log10(): Integer
+	return 113
+end
+
 def math_adapter(member: String): Integer
 	if member == "sqrt"
 		return mir_adapter_sqrt()
@@ -23,6 +39,14 @@ def math_adapter(member: String): Integer
 		return math_adapter_cos()
 	elsif member == "pow"
 		return math_adapter_pow()
+	elsif member == "exp"
+		return math_adapter_exp()
+	elsif member == "log"
+		return math_adapter_log()
+	elsif member == "log2"
+		return math_adapter_log2()
+	elsif member == "log10"
+		return math_adapter_log10()
 	end
 	return mir_adapter_none()
 end
@@ -36,6 +60,14 @@ def math_member(adapter: Integer): String
 		return "cos"
 	elsif adapter == math_adapter_pow()
 		return "pow"
+	elsif adapter == math_adapter_exp()
+		return "exp"
+	elsif adapter == math_adapter_log()
+		return "log"
+	elsif adapter == math_adapter_log2()
+		return "log2"
+	elsif adapter == math_adapter_log10()
+		return "log10"
 	end
 	return ""
 end

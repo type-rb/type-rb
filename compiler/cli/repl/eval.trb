@@ -67,7 +67,7 @@ import { select_checked_body } from state/state
 import { result_projection } from frontend/checking/nominal/results
 import { token_is, parse_type, skip_newlines } from frontend/syntax/syntax_tokens
 import { repl_absent, repl_none, repl_payload, repl_nullable_read } from repl/nullable
-import { standard_package_import } from frontend/resolution/import_resolution
+import { standard_package_import, standard_package_io, standard_package_math } from frontend/resolution/import_resolution
 import { enum_argument_bindings, enum_type, find_enum_type, find_enum_variant } from frontend/types/enum_types
 import { ArgumentBindings, argument_binding_slot, function_argument_bindings, record_argument_bindings } from frontend/resolution/argument_binding
 import { default_call_arguments } from frontend/resolution/default_arguments
@@ -538,8 +538,15 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 			end
 		end
 	end
+	# IO.puts is the builtin even when the module declares its own puts.
+	mut builtin := false
+	if token_is(state, position[0], ".") && standard_package_import(state, state.module_graph.active_module[0], text) == standard_package_io()
+		text = load_string(state.source_tokens.token_texts, position[0] + 1)
+		position[0] += 2
+		builtin = true
+	end
 	if token_is(state, position[0], "(")
-		mut function := find_visible_function(state, state.module_graph.active_module[0], text)
+		mut function := builtin ? -1 : find_visible_function(state, state.module_graph.active_module[0], text)
 		encoded := sparse_integer_at(state.callables.checked[0].generic_calls, position[0])
 		if encoded > 0
 			function = encoded - 1
@@ -700,7 +707,7 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 			store.error[0] = "raw enum conversion has no checked result"
 			return repl_reference(0)
 		end
-		if standard_package_import(state, state.module_graph.active_module[0], text) == -3
+		if standard_package_import(state, state.module_graph.active_module[0], text) == standard_package_math()
 			argument := repl_expression(state, position, store, environment, 1, "Float")
 			if environment.flow[repl_flow_kind_slot()] != repl_flow_normal()
 				return repl_reference(environment.flow[repl_flow_value_slot()])
@@ -724,6 +731,14 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 				return repl_reference(repl_float(store, Math.sin(store.floats[value])))
 			elsif member == "cos"
 				return repl_reference(repl_float(store, Math.cos(store.floats[value])))
+			elsif member == "exp"
+				return repl_reference(repl_float(store, Math.exp(store.floats[value])))
+			elsif member == "log"
+				return repl_reference(repl_float(store, Math.log(store.floats[value])))
+			elsif member == "log2"
+				return repl_reference(repl_float(store, Math.log2(store.floats[value])))
+			elsif member == "log10"
+				return repl_reference(repl_float(store, Math.log10(store.floats[value])))
 			elsif member == "sqrt"
 				return repl_reference(repl_float(store, Math.sqrt(store.floats[value])))
 			end
