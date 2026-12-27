@@ -1,0 +1,41 @@
+import { Model, belongs_to, has_many, has_one } from trb/orm
+
+class Room < Model
+	has_many(Book, dependent: :destroy)
+end
+
+# The restricted loans come last, so a failure must restore everything before them.
+class Book < Model
+	belongs_to(Room)
+	has_many(Page, dependent: :delete) do |pages|
+		pages.where(draft: true).order(id: :desc)
+	end
+	has_one(Cover, dependent: :destroy)
+	has_many(Note, dependent: :nullify)
+	has_many(Loan, name: :open_loans, dependent: :restrict) do |loans|
+		loans.where(returned: false)
+	end
+end
+
+class Page < Model
+end
+
+class Cover < Model
+end
+
+class Note < Model
+end
+
+class Loan < Model
+end
+
+# Each ticket removes its current room, but not the books in it.
+class Ticket < Model
+	belongs_to(Room, dependent: :delete)
+end
+
+# Both directions follow the same column, so any chain of people is circular.
+class Person < Model
+	belongs_to(Person, name: :leader, dependent: :destroy)
+	has_many(Person, name: :followers, foreign_key: :leader_id, dependent: :destroy)
+end

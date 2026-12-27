@@ -1,0 +1,258 @@
+{
+  "formatVersion": 1,
+  "adapter": "mysql",
+  "tables": {
+    "teams": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "name": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "members": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "team_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "team_id->teams.id": {
+          "column": "team_id",
+          "referencedTable": "teams",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "badges": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "member_id": {
+          "type": "Integer",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "member_id->members.id": {
+          "column": "member_id",
+          "referencedTable": "members",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "passes": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "member_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "member_id->members.id": {
+          "column": "member_id",
+          "referencedTable": "members",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "holds": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "team_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "team_id->teams.id": {
+          "column": "team_id",
+          "referencedTable": "teams",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "projects": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "tasks": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "project_id": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "project_id->projects.id": {
+          "column": "project_id",
+          "referencedTable": "projects",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "partners": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true
+        },
+        "other_id": {
+          "type": "Integer",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "other_id->partners.id": {
+          "column": "other_id",
+          "referencedTable": "partners",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "rates": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "code": {
+          "type": "Float"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:code": {
+          "columns": [
+            "code"
+          ]
+        }
+      }
+    },
+    "offers": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "rate_code": {
+          "type": "Float"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "rate_code->rates.code": {
+          "column": "rate_code",
+          "referencedTable": "rates",
+          "referencedColumn": "code"
+        }
+      }
+    }
+  }
+}

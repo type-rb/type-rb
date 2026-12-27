@@ -1,0 +1,115 @@
+import { Badge, Hold, Member, Offer, Partner, Pass, Project, Rate, Task, Team } from models/team
+import { Database, DbError, DbErrorKind, DbResult } from trb/orm
+import trb/std/process
+
+def failure(error: DbError): String
+	kind := error.kind == DbErrorKind::InvalidData ? "invalid: " : (error.kind == DbErrorKind::Constraint ? "constraint: " : "other: ")
+	return kind + error.message
+end
+
+def flag(name: String, result: DbResult<Boolean>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + (value ? "true" : "false"))
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
+def count(name: String, result: DbResult<Integer>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + value.to_s())
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
+def rows(): DbResult<Integer>
+	teams := try Team.count()
+	members := try Member.count()
+	passes := try Pass.count()
+	loose := try Badge.where(member_id: nil).count()
+	return DbResult<Integer>::Ok(teams * 1000 + members * 100 + passes * 10 + loose)
+end
+
+def team(id: Integer): DbResult<Boolean>
+	found := try Team.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def hold(id: Integer): DbResult<Boolean>
+	found := try Hold.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def task(id: Integer): DbResult<Boolean>
+	found := try Task.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def offers(id: Integer, derived: Boolean): DbResult<Integer>
+	found := try Rate.find(id)
+	if found == nil
+		return DbResult<Integer>::Ok(-1)
+	end
+	query := found.offers_query()
+	return derived ? Offer.where(id: query.order(id: :asc).select(:id)).limit(5).destroy_all() : query.destroy_all()
+end
+
+# Another session adds a member after this transaction took its snapshot.
+def committed_later(): DbResult<Boolean>
+	return Database.transaction() do |tx|
+		found := try Team.using(tx).find(3)
+		before := try Member.using(tx).where(team_id: 3).count()
+		_added := try Member.create(team_id: 3)
+		seen := try Member.using(tx).where(team_id: 3).count()
+		removed := found == nil ? false : try found.destroy()
+		removed && before == 1 && seen == 1
+	end
+end
+
+# Every pair disappears, whichever session has to start again.
+def pairs(start: Integer): DbResult<Integer>
+	mut index := start
+	mut removed := 0
+	while index <= 200
+		found := try Partner.find(index)
+		if found != nil
+			deleted := try found.destroy()
+			removed += deleted ? 1 : 0
+		end
+		index += 2
+	end
+	return DbResult<Integer>::Ok(removed)
+end
+
+def main()
+	operation := Process.environment("DESTROY_OPERATION")
+	if operation != nil
+		case pairs(operation == "odd" ? 1 : 2)
+		when DbResult::Ok(_removed)
+			puts("done")
+		when DbResult::Err(error)
+			puts(failure(error))
+		end
+		return
+	end
+	flag("levels", team(1))
+	count("rows", rows())
+	flag("restricted", team(2))
+	flag("referenced", hold(1))
+	count("rows", rows())
+	flag("later", committed_later())
+	count("rows", rows())
+	flag("cascade", task(1))
+	count("tasks", Task.count())
+	count("projects", Project.count())
+	count("holds", Hold.where(id: 1).delete_all())
+	count("limited", Team.order(id: :desc).limit(1).destroy_all())
+	count("all", Team.destroy_all())
+	count("rows", rows())
+	count("rounded", offers(1, false))
+	count("rounded subquery", offers(1, true))
+	count("offers", Offer.destroy_all())
+end

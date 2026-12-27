@@ -1395,6 +1395,233 @@ def check_model_drafts(cli, root, mode, *, diagnostics=True):
         assert db.execute("SELECT count(*), count(DISTINCT number) FROM seats WHERE row = 'z'").fetchall() == [(12000, 12000)]
 
 
+DESTROY_OUTPUT = """levels = true
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+restricted = constraint: dependent association restricts destroy
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+continued = 204
+renamed = 1
+closed = invalid: database transaction is closed
+kept by a trigger = constraint: database destroy did not remove the row
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+removed by a trigger = false
+  rooms 2,3,4,5,6,7
+  books 3,5,8,9
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+moved ticket = true
+  rooms 2,3,4,5,7
+  books 3,5,8,9
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+missing = false
+limited = 1
+  rooms 2,3,4,5,7
+  books 3,5,8
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+discarded = invalid: discarded 1
+circle = true
+  people 4,5,6,7
+counted once = 3
+loans = 2
+all or none = constraint: database destroy did not remove the row
+  rooms 2,3,4,5,7
+  books 3,5,8
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+selected = 2
+  rooms 3,5,7
+  books 5
+  pages 2,5
+  covers 4
+  loose notes 1,2,3
+kept related = constraint: database destroy did not change every related row
+  tickets 2
+kept memo = constraint: database destroy did not change every related row
+  folders 0,1,2
+  loose memos\x20
+moved parcel = true
+  depots 1
+delete first = true
+restrict first = constraint: dependent association restricts destroy
+  coins 2
+unsaved = invalid: database operation requires a saved model
+unsaved delete = invalid: database operation requires a saved model
+  folders 0,1,2
+bad preload = invalid: ORM preload query does not accept limit, offset, or lock
+preload = 1
+read text asset = invalid: database row was invalid
+read bytes lamp = invalid: database row was invalid
+text asset = 1
+assets = 1
+bytes lamp = 1
+assets left = 1
+lamps left = 1
+text circle = true
+nameless = invalid: database destroy requires a primary key value
+tags left = 2
+points = 2
+visited = first
+related query = 2
+  events 2,3,4,5
+selected moment = 1
+  events 2,3,4,5
+  visits 2
+one moment = true
+  events 2,4,5
+closings = 1
+  marks 2
+ledgers = invalid: database Integer is outside the portable range
+ledgers left = 2
+"""
+
+
+def check_model_destroy(cli, root, mode, *, diagnostics=True):
+    """Dependent rules change every related row, or none of them."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-destroy"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/destroy"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/models/library.trb"
+    original = source.read_text()
+    lock = root / "schema.json"
+    schema = lock.read_text()
+    choices = "dependent must be destroy, delete, nullify, or restrict"
+    pages = "has_many(Page, dependent: :delete)"
+    leader = "belongs_to(Person, name: :leader, dependent: :destroy)"
+    rejected = [
+        (pages, "has_many(Page, dependent: :remove)", choices),
+        (pages, "has_many(Page, dependent: true)", "expected a literal"),
+        (pages, "has_many(Page, dependent: :delete, dependent: :destroy)", "unsupported or repeated option dependent"),
+        (pages, "has_many(Page, dependent: :nullify)", "dependent nullify requires nullable column pages.book_id"),
+        (leader, leader.replace(":destroy", ":nullify"), "belongs_to does not support dependent nullify")]
+    for old, replacement, expected in rejected if diagnostics else []:
+        assert old in original, old
+        source.write_text(original.replace(old, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if diagnostics:
+        for table, expected in [("covers", "dependent destroy requires one primary key on Cover"),
+                                ("tickets", "dependent requires one primary key on Ticket")]:
+            changed = json.loads(schema)
+            del changed["tables"][table]["columns"]["id"]["primaryKey"]
+            lock.write_text(json.dumps(changed))
+            run([cli, "check"], root, environment, expected)
+        lock.write_text(schema)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "destroy-rows"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE rooms(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE books(id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id));
+            CREATE TABLE pages(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id), draft BOOLEAN NOT NULL);
+            CREATE TABLE covers(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id));
+            CREATE TABLE notes(id INTEGER PRIMARY KEY, book_id INTEGER REFERENCES books(id));
+            CREATE TABLE loans(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id), returned BOOLEAN NOT NULL);
+            CREATE TABLE tickets(id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id));
+            CREATE TABLE persons(id INTEGER PRIMARY KEY, leader_id INTEGER REFERENCES persons(id));
+            CREATE TRIGGER keep_room BEFORE DELETE ON rooms WHEN old.name = 'kept' BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+            CREATE TRIGGER remove_book AFTER DELETE ON covers WHEN old.book_id = 7 BEGIN
+                DELETE FROM books WHERE id = 7;
+            END;
+            CREATE TABLE folders(id INTEGER PRIMARY KEY);
+            CREATE TABLE memos(id INTEGER PRIMARY KEY, folder_id INTEGER REFERENCES folders(id));
+            CREATE TABLE depots(id INTEGER PRIMARY KEY);
+            CREATE TABLE parcels(id INTEGER PRIMARY KEY, depot_id INTEGER NOT NULL REFERENCES depots(id));
+            CREATE TABLE audits(id INTEGER PRIMARY KEY, parcel_id INTEGER NOT NULL REFERENCES parcels(id));
+            CREATE TABLE purses(id INTEGER PRIMARY KEY);
+            CREATE TABLE safes(id INTEGER PRIMARY KEY);
+            CREATE TABLE coins(id INTEGER PRIMARY KEY, purse_id INTEGER REFERENCES purses(id), safe_id INTEGER REFERENCES safes(id));
+            CREATE TABLE assets(id BLOB PRIMARY KEY, label TEXT NOT NULL);
+            CREATE TABLE lamps(id BOOLEAN PRIMARY KEY, label TEXT NOT NULL);
+            CREATE TABLE tags(id TEXT PRIMARY KEY, label TEXT NOT NULL, parent_id TEXT REFERENCES tags(id));
+            CREATE TABLE points(id REAL PRIMARY KEY, origin_id REAL REFERENCES points(id));
+            CREATE TABLE moments(id DATETIME PRIMARY KEY, label TEXT NOT NULL, opened DATETIME NOT NULL UNIQUE);
+            CREATE TABLE visits(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL REFERENCES moments(opened));
+            CREATE TABLE events(id INTEGER PRIMARY KEY, moment_id DATETIME NOT NULL REFERENCES moments(id), state TEXT NOT NULL);
+            CREATE TABLE windows(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL UNIQUE, opened_ DATETIME NOT NULL UNIQUE,
+                                 _orm_stored_1 DATETIME NOT NULL, _orm_stored_opened DATETIME NOT NULL);
+            CREATE TABLE marks(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL REFERENCES windows(opened),
+                               closed DATETIME NOT NULL REFERENCES windows(opened_));
+            INSERT INTO windows VALUES (1,'2025-05-01T00:00:00','2025-05-02T00:00:00','2025-05-03T00:00:00','2025-05-03T00:00:00'),
+                                       (2,'2025-05-02T00:00:00','2025-05-01T00:00:00','2025-05-03T00:00:00','2025-05-03T00:00:00');
+            INSERT INTO marks VALUES (1,'2025-05-01T00:00:00','2025-05-02T00:00:00'), (2,'2025-05-02T00:00:00','2025-05-01T00:00:00');
+            CREATE TABLE ledgers(id INTEGER PRIMARY KEY);
+            INSERT INTO moments VALUES ('2025-03-08T12:34:56.123456','first','2025-04-01T00:00:00'),
+                                       ('2025-03-08 12:34:56.123456','second','2025-04-01 00:00:00'),
+                                       ('2025-03-09T12:34:56','third','2025-04-02T00:00:00'),
+                                       ('2025-03-09 12:34:56','fourth','2025-04-02 00:00:00');
+            INSERT INTO visits VALUES (1,'2025-04-01T00:00:00'), (2,'2025-04-01 00:00:00');
+            INSERT INTO events VALUES (1,'2025-03-08T12:34:56.123456','open'), (2,'2025-03-08 12:34:56.123456','open'),
+                                      (3,'2025-03-09T12:34:56','open'), (4,'2025-03-09 12:34:56','open'),
+                                      (5,'2025-03-09T12:34:56','closed'), (6,'2025-03-08T12:34:56.123456','closed');
+            INSERT INTO ledgers VALUES (1), (9007199254740993);
+            CREATE TRIGGER keep_memo BEFORE UPDATE ON memos WHEN old.id = 1 BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+            CREATE TRIGGER move_parcel AFTER DELETE ON audits BEGIN
+                UPDATE parcels SET depot_id = 2 WHERE id = old.parcel_id;
+            END;
+            INSERT INTO folders VALUES (0), (1), (2);
+            INSERT INTO memos VALUES (1,1), (2,1), (3,2);
+            INSERT INTO depots VALUES (1), (2);
+            INSERT INTO parcels VALUES (1,1);
+            INSERT INTO audits VALUES (1,1);
+            INSERT INTO purses VALUES (1);
+            INSERT INTO safes VALUES (1);
+            INSERT INTO coins VALUES (1,1,NULL), (2,NULL,1);
+            INSERT INTO assets VALUES ('A','text'), (X'41','other'), (X'00FF','bytes');
+            INSERT INTO lamps VALUES (X'31','bytes'), (1,'number');
+            INSERT INTO tags VALUES ('a','1','b'), ('b','2','a'), ('c','3',NULL), (NULL,'4',NULL);
+            INSERT INTO points VALUES (0.0,-0.0), (1.5,0.0), (2.5,2.5);
+            INSERT INTO rooms VALUES (1,'a'), (2,'b'), (3,'kept'), (4,'d'), (5,'e'), (6,'f'), (7,'g');
+            INSERT INTO books VALUES (1,1), (2,1), (3,2), (5,3), (7,7), (8,4), (9,4);
+            INSERT INTO pages VALUES (1,1,1), (2,1,0), (3,2,1), (4,3,1), (5,5,1), (6,7,1);
+            INSERT INTO covers VALUES (1,1), (2,1), (3,3), (4,5), (5,7);
+            INSERT INTO notes VALUES (1,1), (2,3), (3,NULL), (4,5);
+            INSERT INTO loans VALUES (1,3,0), (2,1,1);
+            INSERT INTO tickets VALUES (1,5), (2,3);
+            INSERT INTO persons VALUES (1,NULL), (2,1), (3,2), (4,4), (5,6), (6,5), (7,NULL);
+        """)
+    expect_output(binary, root, environment, DESTROY_OUTPUT)
+    with sqlite3.connect(database) as db:
+        # Each equal-looking key belongs to a row that was not selected.
+        assert db.execute("SELECT id, label FROM assets").fetchall() == [(b"A", "other")]
+        assert db.execute("SELECT id, label FROM lamps").fetchall() == [(1, "number")]
+        assert db.execute("SELECT label FROM moments ORDER BY id").fetchall() == [("second",), ("fourth",)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -1415,6 +1642,7 @@ def main():
                 check_model_keys(cli, Path(directory) / "keys", mode)
                 check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
                 check_model_drafts(cli, Path(directory) / "drafts", mode, diagnostics=False)
+                check_model_destroy(cli, Path(directory) / "destroy", mode, diagnostics=False)
                 check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
                 check_model_stored_bytes(cli, Path(directory) / "stored-bytes", mode)
         return
@@ -1427,6 +1655,7 @@ def main():
             check_model_keys(cli, Path(directory) / "keys", "go")
             check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
             check_model_drafts(cli, Path(directory) / "drafts", "go", diagnostics=False)
+            check_model_destroy(cli, Path(directory) / "destroy", "go", diagnostics=False)
             check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
             check_model_stored_bytes(cli, Path(directory) / "stored-bytes", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
@@ -1560,6 +1789,7 @@ end
         check_model_keys(cli, root / "keys", "trb")
         check_model_writes(cli, root / "writes", "trb")
         check_model_drafts(cli, root / "drafts", "trb")
+        check_model_destroy(cli, root / "destroy", "trb")
         check_model_newtypes(cli, root / "newtypes", "trb")
         check_model_stored_bytes(cli, root / "stored-bytes", "trb")
         if reference:
