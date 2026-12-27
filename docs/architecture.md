@@ -167,8 +167,9 @@ boundaries, so a failed handler returns through the root middleware's `Next`
 while a failed root middleware abandons its remaining statements. HEAD response
 suppression remains part of the dispatcher.
 
-The QBE runtime isolates libc `setjmp`/`longjmp` in a callback trampoline;
-ordinary functions have no returns-twice call. Its immutable frame records the
+The QBE runtime isolates libc `_setjmp`/`_longjmp` in a callback trampoline;
+ordinary functions have no returns-twice call. These forms leave the signal mask
+alone, so entering a recovery makes no system call. No signal handler unwinds. Its immutable frame records the
 previous scope, caller root count, closure and fallback before entering the
 callback. Both completion paths restore the scope and root count without saving
 a movable root-buffer pointer. Integer/pointer and Float callbacks have distinct

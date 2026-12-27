@@ -145,6 +145,53 @@ end
         assert result.stdout == expected_output, result
         assert statistics(result)['collections'] >= 5
 
+    # ASCII text is converted and copied in words. Place each exceptional unit at
+    # every position of every short length, so it meets each word and the tail.
+    (root / 'main.trb').write_text('''import trb/std/process
+def main()
+Process.argv().each do |text|
+size := text.size()
+puts(text.upcase())
+puts(text.downcase())
+puts(text.slice(0...size))
+if size > 0
+puts(text.slice(1...size))
+puts(text.slice(0...(size - 1)))
+end
+puts(text.codepoints().map { |point| point.to_s() }.join(","))
+puts(text.chars().join("|"))
+end
+end
+''')
+    il = run([binary, '--internal-driver', 'emit-qbe', root / 'main.trb']).stdout
+    program = assemble(il)
+
+    def mapped(units, table):
+        return ''.join(chr(table.get(ord(unit), ord(unit))) for unit in units).encode()
+
+    letters = b'aZ@[`{zA 09mM~Yq'
+    texts = [bytes(range(1, 10)) + bytes(range(11, 128))]
+    for length in range(41):
+        plain = bytes(letters[(length + index) % len(letters)] for index in range(length))
+        texts.append(plain)
+        for index in range(length):
+            texts += [plain[:index] + unit + plain[index + 1:]
+                      for unit in (b'\x80', b'\xff', 'é'.encode(), '漢'.encode())]
+    for start in range(0, len(texts), 400):
+        batch = texts[start:start + 400]
+        lines = []
+        for text in batch:
+            units = [unit if not 0xdc80 <= ord(unit) <= 0xdcff else '\ufffd'
+                     for unit in text.decode('utf-8', errors='surrogateescape')]
+            whole = ''.join(units).encode()
+            lines += [mapped(units, maps['upper']), mapped(units, maps['lower']), whole]
+            if units:
+                lines += [''.join(units[1:]).encode(), ''.join(units[:-1]).encode()]
+            lines += [','.join(str(ord(unit)) for unit in units).encode(), '|'.join(units).encode()]
+        result = run([program, *batch], stats=True)
+        assert result.stdout == b'\n'.join(lines) + b'\n'
+        statistics(result)
+
     program = compile_source('''def main()
 text := "a\\x00b\\x00"
 puts(text.split("\\x00").join("/"))

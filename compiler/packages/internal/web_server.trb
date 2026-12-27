@@ -44,6 +44,14 @@ def serve(config: Web::ServerConfig)
 	return
 end
 
+# Letters, digits and !$%&'()*+,-.:;=[]_~
+def host_character(point: Integer): Boolean
+	if point < 65
+		return point == 33 || (point >= 36 && point <= 46) || (point >= 48 && point <= 59) || point == 61
+	end
+	return point <= 91 || point == 93 || point == 95 || (point >= 97 && point <= 122) || point == 126
+end
+
 # The parser pauses at the end of the headers, before reading the body.
 # Validate Host and Expect here. Other fields, the target and the Request
 # belong to the completed message and need no managed copies in this phase.
@@ -59,9 +67,8 @@ def accept_headers(connection: Integer, version: String, raw_headers: String)
 			if name == "host"
 				host_count += 1
 				value := line.slice(colon + 1...line.size()).strip()
-				punctuation := "!$%&()*+,-.:;=[]'_~".codepoints()
 				value.codepoints().each do |point|
-					if !(point >= 65 && point <= 90) && !(point >= 97 && point <= 122) && !(point >= 48 && point <= 57) && !punctuation.include?(point)
+					if !host_character(point)
 						host_valid = false
 					end
 				end

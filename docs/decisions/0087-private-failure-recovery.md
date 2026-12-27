@@ -27,7 +27,9 @@ allocation/mutation/I/O/failure effects. The independent verifier checks this
 contract before source-erased emission. Ordinary TypeRB dispatch code selects
 where to invoke recovery; the backend has no route or middleware policy.
 
-A small QBE runtime trampoline owns libc `setjmp` and `longjmp`. Only that
+A small QBE runtime trampoline owns libc `_setjmp` and `_longjmp`. They do not
+save the signal mask, which no recovery changes: libuv delivers signals through
+its loop, and no signal handler unwinds. Only that
 trampoline has a returns-twice call. Before it, an aligned stack frame records the
 parent scope, root count, closure and fallback. Those fields are not modified by
 the callback. After either return, the trampoline restores the previous scope and

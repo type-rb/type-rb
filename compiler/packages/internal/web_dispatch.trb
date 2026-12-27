@@ -30,6 +30,14 @@ def protocol(status: Integer, error: String): Response
 	return Response.new(status: status, headers: Headers.new([Header.new(name: "content-type", value: "application/json; charset=utf-8")]), body: Body.new(("{\"error\":\"" + error + "\"}").to_bytes()))
 end
 
+# Letters, digits and !#$%&'*+-.^_`|~
+def token_character(point: Integer): Boolean
+	if point < 65
+		return point == 33 || (point >= 35 && point <= 39) || point == 42 || point == 43 || point == 45 || point == 46 || (point >= 48 && point <= 57)
+	end
+	return point <= 90 || (point >= 94 && point <= 122) || point == 124 || point == 126
+end
+
 def valid_response(response: Response): Boolean
 	if response.status < 100 || response.status > 999
 		return false
@@ -39,11 +47,11 @@ def valid_response(response: Response): Boolean
 			return false
 		end
 		header.name.codepoints().each do |point|
-			if !(point >= 65 && point <= 90) && !(point >= 97 && point <= 122) && !(point >= 48 && point <= 57) && !"!#$%&'*+-.^_`|~".codepoints().include?(point)
+			if !token_character(point)
 				return false
 			end
 		end
-		if header.value.codepoints().include?(10) || header.value.codepoints().include?(13)
+		if header.value.include?("\n") || header.value.include?("\r")
 			return false
 		end
 	end
@@ -66,14 +74,14 @@ def normalized_request(request: Request): Request
 end
 
 def normalized_path(path: String): String?
-	if !path.start_with?("/") || path.codepoints().include?(92)
+	if !path.start_with?("/") || path.include?("\\")
 		return nil
 	end
 	mut parts: Array<String> := []
 	path.split("/").each do |part|
 		case URL.decode_component(part)
 		when Result::Ok(value)
-			if value == "." || value == ".." || value.codepoints().include?(47) || value.codepoints().include?(92)
+			if value == "." || value == ".." || value.include?("/") || value.include?("\\")
 				return nil
 			end
 			parts.push(value)
