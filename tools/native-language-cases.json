@@ -2889,7 +2889,22 @@
         "web-routing-field-comparison-less",
         "web-routing-field-comparison-mixed",
         "web-routing-field-comparison-grouped",
-        "web-routing-field-comparison-reverse"
+        "web-routing-field-comparison-reverse",
+        "object-readonly-field-push",
+        "object-readonly-field-pop",
+        "object-readonly-field-shift",
+        "object-readonly-field-unshift",
+        "object-readonly-field-index-write",
+        "object-readonly-field-index-compound",
+        "object-readonly-field-nested-push",
+        "object-readonly-field-nested-index-write",
+        "object-readonly-field-hash-write",
+        "object-readonly-field-hash-delete",
+        "object-readonly-field-object-write",
+        "object-readonly-field-object-compound",
+        "object-readonly-field-object-push",
+        "object-readonly-field-block-push",
+        "object-readonly-field-allowed-mutation"
       ],
       "pending": [
         "Initialized superclass storage and constructor chaining; inherited overrides (TypeRB #797)"
@@ -138613,6 +138628,659 @@
         "repl": {
           "code": 0,
           "stdout": "base\nexponent\ntrue\nvalue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-push",
+      "title": "Readonly field rejects push",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@items.push(2)\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: push receiver is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-pop",
+      "title": "Readonly field rejects pop",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@items.pop()\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use pop()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use pop()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use pop()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: pop receiver is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: pop receiver is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: pop receiver is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-shift",
+      "title": "Readonly field rejects shift",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@items.shift()\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use shift()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use shift()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use shift()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: shift receiver is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: shift receiver is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: shift receiver is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-unshift",
+      "title": "Readonly field rejects unshift",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@items.unshift(0)\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use unshift()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use unshift()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use unshift()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: unshift receiver is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: unshift receiver is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: unshift receiver is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-index-write",
+      "title": "Readonly field rejects an element write",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@items[0] = 2\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: assignment target is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-index-compound",
+      "title": "Readonly field rejects a compound element write",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@items[0] += 2\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: assignment target is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-nested-push",
+      "title": "Readonly field rejects push on a nested Array",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@rows[0].push(2)\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @rows is immutable; declare it with mut to use push()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @rows is immutable; declare it with mut to use push()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @rows is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: push receiver is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-nested-index-write",
+      "title": "Readonly field rejects a nested element write",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@rows[0][0] = 2\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @rows is immutable; declare it with mut to use assignment\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @rows is immutable; declare it with mut to use assignment\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @rows is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: assignment target is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-hash-write",
+      "title": "Readonly field rejects a Hash write",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@totals[\"b\"] = 2\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @totals is immutable; declare it with mut to use assignment\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @totals is immutable; declare it with mut to use assignment\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @totals is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: assignment target is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-hash-delete",
+      "title": "Readonly field rejects Hash delete",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@totals.delete(\"a\")\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @totals is immutable; declare it with mut to use delete()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @totals is immutable; declare it with mut to use delete()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @totals is immutable; declare it with mut to use delete()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: Hash mutation requires a mutable binding\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: Hash mutation requires a mutable binding\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: Hash mutation requires a mutable binding\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-object-write",
+      "title": "Readonly field rejects a nested field write",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@item.count = 5\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: assignment target is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-object-compound",
+      "title": "Readonly field rejects a nested compound field write",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@item.count += 5\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: assignment target is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: assignment target is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-object-push",
+      "title": "Readonly field rejects push through a nested object",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n@item.values.push(5)\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @item is immutable; declare it with mut to use push()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24:1: error[TRB3000]: @item is immutable; declare it with mut to use push()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:24: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):24: error[TRBN4004]: push receiver is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-block-push",
+      "title": "Readonly field rejects push inside a block",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n\nend\ndef change()\n[1].each do |value|\n@items.push(value)\nend\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\n\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:25:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:25:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):25:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:25: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:25: error[TRBN4004]: push receiver is immutable\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):25: error[TRBN4004]: push receiver is immutable\n(trb):12: error[TRBN4003]: unresolved record Box\n(trb):11: error[TRBN4003]: unresolved function object_probe\n"
+        }
+      }
+    },
+    {
+      "id": "object-readonly-field-allowed-mutation",
+      "title": "Readonly field allows initializer, method and reference mutation",
+      "declarations": "def grow(mut values: Array<Integer>)\nvalues.push(3)\nend\nclass Item\n@count: Integer := 1\n@values: Array<Integer> := [1]\ndef add()\n@count += 1\nend\nend\nclass Box\nreadonly @items: Array<Integer>\nreadonly @rows: Array<Array<Integer>>\nreadonly @totals: Hash<String, Integer>\nreadonly @item: Item\ndef initialize()\n@items = [1]\n@rows = [[1]]\n@totals = {\"a\": 1}\n@item = Item.new()\n@items.push(2)\n@items[0] = 7\n@totals[\"b\"] = 2\n@rows[0].push(2)\n@item.count = 5\nend\ndef change()\n@item.add()\ngrow(@items)\nmut values := @items\nvalues.push(4)\nend\ndef size(): Integer\nreturn @items.size() + @rows[0].size() + @totals.size() + @item.count\nend\nend\ndef object_probe()\nmut box := Box.new()\nbox.change()\nbox.items.push(5)\nbox.item.count += 1\nputs(box.size())\nend\n",
+      "body": "object_probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "16\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "16\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "16\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "16\n",
           "stderr": ""
         }
       }
