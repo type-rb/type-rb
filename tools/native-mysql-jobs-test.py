@@ -139,7 +139,7 @@ def operations(cli, project, binary, env, query):
     run([cli, "jobs", "discard", job], project, env, failure="not found or currently running")
     query("UPDATE trb_jobs SET state='ready';")
     # The table's collation treats these as the same ID.
-    for other in (job.upper(), job + "\u0301"):
+    for other in {job.upper(), job + "\u0301"} - {job}:
         run([cli, "jobs", "discard", other], project, env, failure="not found or currently running")
     run([cli, "jobs", "discard", job], project, env)
     enqueue("long")

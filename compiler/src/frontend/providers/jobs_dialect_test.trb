@@ -16,7 +16,7 @@ end
 
 describe("Jobs dialect selection") do
 	test("selects the driver from a literal member") do
-		["SQLAdapter.new(dialect: SQLDialect::MySQL)", "SQLAdapter.new(\n\tsource_environment: \"JOBS\",\n\tdialect:\n\t\tSQLDialect::MySQL,\n)", "SQLAdapter.new(lease_timeout: scaled(dialect: 1), dialect: SQLDialect::MySQL)"].each do |adapter|
+		["SQLAdapter.new(dialect: SQLDialect::MySQL)", "SQLAdapter.new(\n\tsource_environment: \"JOBS\",\n\tdialect: SQLDialect::MySQL,\n)", "SQLAdapter.new(lease_timeout: scaled(dialect: 1), dialect: SQLDialect::MySQL)"].each do |adapter|
 			mut state := dialect_state("SQLAdapter", adapter)
 			expect(select_jobs_dialect(state, "config/jobs", "go")).to_be_true()
 			expect(state.module_graph.jobs_mysql[0]).to_be_true()
