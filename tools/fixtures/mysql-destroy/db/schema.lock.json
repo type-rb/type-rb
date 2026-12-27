@@ -236,6 +236,9 @@
         },
         "rate_code": {
           "type": "Float"
+        },
+        "note": {
+          "type": "String"
         }
       },
       "uniqueConstraints": {

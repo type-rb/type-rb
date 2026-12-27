@@ -55,6 +55,12 @@ all = 1
 rows = 3
 rounded = invalid: database destroy requires an exact association key
 rounded subquery = invalid: database destroy requires an exact association key
+rounded delete = invalid: database bulk delete requires an exact association key
+rounded delete subquery = invalid: database bulk delete requires an exact association key
+rounded update = invalid: database bulk update requires an exact association key
+rounded update subquery = invalid: database bulk update requires an exact association key
+unchanged = 2
+changed = 2
 offers = 2
 """
 SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
