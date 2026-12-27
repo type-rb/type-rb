@@ -141,7 +141,7 @@ def web_parameter_parse(field: WebParameterField, index: Integer, query: Boolean
 		if field.time_type == "TimeZone"
 			method = "try_get"
 		end
-		return "case Scalar" + suffix + "." + method + "(" + raw + ")\nwhen Result::Ok(parsed" + suffix + ")\n" + prefix + web_parameter_wrap(wrapped, field.wrappers.size(), "parsed" + suffix) + suffix_text + "\nwhen Result::Err(_time_error" + suffix + ")\n" + invalid + "end\n"
+		return "case Scalar" + suffix + "." + method + "(" + raw + ")\nwhen Result::Ok(moment" + suffix + ")\n" + prefix + web_parameter_wrap(wrapped, field.wrappers.size(), "moment" + suffix) + suffix_text + "\nwhen Result::Err(_time_error" + suffix + ")\n" + invalid + "end\n"
 	end
 	if scalar == "Boolean"
 		body += "if " + raw + " != \"true\" && " + raw + " != \"false\"\n" + invalid + "end\n"

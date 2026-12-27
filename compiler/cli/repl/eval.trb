@@ -538,13 +538,15 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 			end
 		end
 	end
-	# IO.puts and the builtin are one operation.
+	# IO.puts is the builtin even when the module declares its own puts.
+	mut builtin := false
 	if token_is(state, position[0], ".") && standard_package_import(state, state.module_graph.active_module[0], text) == standard_package_io()
 		text = load_string(state.source_tokens.token_texts, position[0] + 1)
 		position[0] += 2
+		builtin = true
 	end
 	if token_is(state, position[0], "(")
-		mut function := find_visible_function(state, state.module_graph.active_module[0], text)
+		mut function := builtin ? -1 : find_visible_function(state, state.module_graph.active_module[0], text)
 		encoded := sparse_integer_at(state.callables.checked[0].generic_calls, position[0])
 		if encoded > 0
 			function = encoded - 1
