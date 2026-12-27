@@ -1,3 +1,7 @@
+def standard_source_random(): Integer
+	return 55
+end
+
 def standard_source_web_logger(): Integer
 	return 54
 end
@@ -295,6 +299,9 @@ def standard_source_root(kind: Integer): String
 	if kind == standard_source_secure_random()
 		return "SecureRandom"
 	end
+	if kind == standard_source_random()
+		return "Random"
+	end
 	if kind == standard_source_entropy()
 		return "Entropy"
 	end
@@ -456,6 +463,9 @@ def standard_source_function(kind: Integer, name: String): Boolean
 	end
 	if kind == standard_source_secure_random()
 		return name == "::bytes"
+	end
+	if kind == standard_source_random()
+		return name == "::float" || name == "::integer"
 	end
 	if kind == standard_source_entropy()
 		return name == "::read"

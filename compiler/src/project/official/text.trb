@@ -25,6 +25,10 @@ def native_secure_random_source(): String
 	return "import trb/internal/entropy as Entropy\nimport trb/internal/runtime as Runtime\n\nmodule SecureRandom\nend\n\n# The public bound is checked TypeRB behavior. The private host bridge only\n# transfers OS entropy; it never substitutes a deterministic or weak generator.\ndef bytes(value: Integer): Bytes\n\tlength := value\n\tif length < 0 || length > 65536\n\t\treturn Runtime.fail<Bytes>(\"secure_random.bytes length must be between 0 and 65536\")\n\tend\n\tdata := Entropy.read(length).to_bytes()\n\tif data.size() != length\n\t\treturn Runtime.fail<Bytes>(\"secure_random.bytes could not read operating system entropy\")\n\tend\n\treturn data\nend\n"
 end
 
+def native_random_source(): String
+	return "import trb/internal/entropy as Entropy\nimport trb/internal/runtime as Runtime\n\nmodule Random\nend\n\n# Every value is drawn from the host, so forked workers never share a sequence.\ndef _sample(): Integer\n\tdata := Entropy.read(7).to_bytes()\n\tif data.size() != 7\n\t\treturn Runtime.fail<Integer>(\"random could not read operating system entropy\")\n\tend\n\t# Five bits and six octets cover the nonnegative portable Integer range.\n\tmut value := data.at(0) % 32\n\tmut index := 1\n\twhile index < 7\n\t\tvalue = value * 256 + data.at(index)\n\t\tindex += 1\n\tend\n\treturn value\nend\n\ndef float(): Float\n\treturn _sample().to_f() / 9007199254740992.0\nend\n\n# Discard the incomplete final group so that every result is equally likely.\ndef integer(value: Integer): Integer\n\tif value <= 0\n\t\treturn Runtime.fail<Integer>(\"random.integer upper bound must be greater than zero\")\n\tend\n\tgreatest := 9007199254740991\n\tlast := greatest - (greatest % value + 1) % value\n\tmut sample := _sample()\n\twhile sample > last\n\t\tsample = _sample()\n\tend\n\treturn sample % value\nend\n"
+end
+
 def native_entropy_source(): String
 	return "# Only the loader-owned SecureRandom wrapper can import this declaration.\nmodule Entropy\nend\n\ndef read(length: Integer): String\nend\n"
 end
