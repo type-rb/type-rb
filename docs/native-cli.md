@@ -899,6 +899,42 @@ owner before loading the payload from SQLite. The CLI never passes payloads
 on the command line. The SQLite driver uses the same module versions and
 checksums as generated Go applications.
 
+### MySQL Jobs in generated Go
+
+In Go mode, `SQLDialect::MySQL` keeps the queue in MySQL 8.4. Give
+`source_environment` a variable that holds the kind of source described in
+[MySQL models in generated Go](#mysql-models-in-generated-go). The `trbn jobs`
+commands work as they do with SQLite. The queue and the ORM choose their
+databases separately.
+
+```trb
+JOBS_ADAPTER: JobAdapter := SQLAdapter.new(
+    dialect: SQLDialect::MySQL,
+    source_environment: "JOBS_DATABASE_URL",
+)
+```
+
+The dialect selects the driver during checking, so write it as a member of
+`SQLDialect`. A computed dialect, PostgreSQL, and MySQL in any other mode are
+errors in `check` and `build`.
+
+- Several workers can share one queue. Each claims a job in a short transaction
+  that passes over jobs that another worker is claiming. The handler starts
+  after that transaction commits.
+- Delivery is at least once. A worker that disappears leaves its job running
+  until the lease expires, and another worker then runs it again. Workers that
+  share a queue need the same `lease_timeout`.
+- Enqueueing uses its own connection. It is not part of a
+  `Database.transaction` block and remains if that block rolls back.
+- A connection failure during enqueue can leave the outcome unknown. The
+  driver does not repeat the insert.
+- Times are stored in UTC, whatever the server's time zone is. When the `trb`
+  compiler's programs share the table, their sessions must also use UTC.
+- The first enqueue creates `trb_jobs` if it is missing. Where the application
+  lacks the privilege to create tables, create it in advance.
+
+### SQLite in Native mode
+
 In Native mode, SQLite Jobs links the pinned static bundle beside QBE in `sqlite/` or from
 `TRBN_SQLITE_LIB_DIR`. A development checkout can build the bundle with
 `python3 tools/build-sqlite-dependencies.py --output bin/sqlite`.

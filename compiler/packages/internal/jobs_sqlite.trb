@@ -1,0 +1,85 @@
+def _driver_dialect(): SQLDialect
+	return SQLDialect::SQLite
+end
+
+def _now(): String
+	return "CURRENT_TIMESTAMP"
+end
+
+def _schema_statements(): Array<SQLite::WriteStatement>
+	return [
+		SQLite::WriteStatement.new(sql: "CREATE TABLE IF NOT EXISTS trb_jobs (id TEXT PRIMARY KEY, queue_name TEXT NOT NULL, job_name TEXT NOT NULL, payload TEXT NOT NULL, payload_version INTEGER NOT NULL, priority INTEGER NOT NULL, run_at TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, maximum_attempts INTEGER NOT NULL, claimed_by TEXT, claimed_at TEXT, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)", parameters: []),
+		SQLite::WriteStatement.new(sql: "CREATE INDEX IF NOT EXISTS trb_jobs_ready ON trb_jobs (state, priority, run_at, id)", parameters: []),
+	]
+end
+
+def _create_table(source: String): Result<Integer, SQLite::Error>
+	return SQLite.execute_writes(source, _schema_statements(), true, 0)
+end
+
+def _insert_job(source: String, statement: String, parameters: Array<SQLite::Parameter>): Result<Integer, SQLite::Error>
+	mut statements := _schema_statements()
+	statements.push(SQLite::WriteStatement.new(sql: statement, parameters: parameters))
+	return SQLite.execute_writes(source, statements, true, 0)
+end
+
+def _read_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	return SQLite.query_rows(source, statement, parameters, width, 0)
+end
+
+def claim(source: String, worker: String, queue: String): Result<SQL::Claim?, SQLite::Error>
+	mut parameters := [SQLite::Parameter::Text(worker)]
+	mut selection := "SELECT id FROM trb_jobs WHERE state = 'ready' AND run_at <= strftime('%Y-%m-%d %H:%M:%f', 'now')"
+	if queue != ""
+		selection += " AND queue_name = ?"
+		parameters.push(SQLite::Parameter::Text(queue))
+	end
+	selection += " ORDER BY priority ASC, run_at ASC, id ASC LIMIT 1"
+	statement := "UPDATE trb_jobs SET state = 'running', attempts = attempts + 1, claimed_by = ?, claimed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = (" + selection + ") AND state = 'ready' RETURNING id, job_name, payload, payload_version, attempts, maximum_attempts"
+	row := SQLite.query_one(source, statement, parameters, [3, 3, 3, 1, 1, 1], SQLite::QueryMode::WriteReturning, 0) catch |error|
+		return Result<SQL::Claim?, SQLite::Error>::Err(error)
+	end
+	if row == nil
+		return Result<SQL::Claim?, SQLite::Error>::Ok(nil)
+	end
+	return _decode_claim(row)
+end
+
+# RETURNING identifies the job affected by this statement, independently of
+# side effects from application-defined SQLite triggers.
+def _changed_job(source: String, statement: String, parameters: Array<SQLite::Parameter>): Result<Boolean, SQLite::Error>
+	row := SQLite.query_one(source, statement + " RETURNING id", parameters, [3], SQLite::QueryMode::WriteReturning, 0) catch |error|
+		return Result<Boolean, SQLite::Error>::Err(error)
+	end
+	return Result<Boolean, SQLite::Error>::Ok(row != nil)
+end
+
+def _seconds_rounded_up(duration: Duration): Integer
+	mut seconds := duration.whole_seconds()
+	if duration.nanosecond() > 0
+		seconds += 1
+	end
+	if seconds < 1
+		return 1
+	end
+	return seconds
+end
+
+def recover_stale(source: String, lease: Duration): Result<Integer, SQLite::Error>
+	statement := SQLite::WriteStatement.new(sql: "UPDATE trb_jobs SET state = 'ready', claimed_by = NULL, claimed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE state = 'running' AND claimed_at < datetime(CURRENT_TIMESTAMP, ?)", parameters: [
+			SQLite::Parameter::Text("-" + _seconds_rounded_up(lease).to_s() + " seconds"),
+		])
+	return SQLite.execute_writes(source, [statement], false, 0)
+end
+
+def _retry_time(): String
+	return "datetime(CURRENT_TIMESTAMP, '+' || (attempts * ?) || ' seconds')"
+end
+
+def _retry_delay(base: Duration): Integer
+	return _seconds_rounded_up(base)
+end
+
+def _error_text(): String
+	return "?"
+end

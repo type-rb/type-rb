@@ -5,15 +5,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import secrets
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
 
+from mysql_server import run, server
+
 FIXTURE = Path(__file__).resolve().parent / "fixtures/mysql-reports"
-IMAGE = "mysql@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378"
 EXPECTED = "見本\ntrue\n1\nO'Brien ? 予定\n確定 ✓\n確定 ✓\ntrue\nConstraint\n0\n2\n0\n1\n2\n2\n"
 DRAFTS = """save = a:-:1:none
 nil = b:b@x:2:own
@@ -64,18 +64,6 @@ changed = 2
 offers = 2
 """
 SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
-
-
-def run(cmd, root, env, failure=None, sql=None):
-    result = subprocess.run(cmd, cwd=root, env=env, text=True, input=sql, capture_output=True, timeout=180)
-    for key in ("MYSQL_ROOT_PASSWORD", "DATABASE_URL"):
-        if env.get(key) and env[key] in result.stdout + result.stderr:
-            raise AssertionError("database source leaked to process output")
-    if failure is not None:
-        assert result.returncode and failure in result.stderr, result.stderr
-    elif result.returncode:
-        raise AssertionError(f"{cmd[0]} exited {result.returncode}: {result.stderr[-1600:]} {result.stdout[-900:]}")
-    return result.stdout
 
 
 def offline(cli, project, env):
@@ -256,29 +244,7 @@ def destroy(cli, project, env, query):
 
 
 def integration(cli, project, binary, offline_env):
-    password = secrets.token_hex(24)
-    env = dict(offline_env, MYSQL_ROOT_PASSWORD=password, MYSQL_PWD=password)
-    name = "trb-mysql-orm-" + secrets.token_hex(8)
-    container = run(["docker", "run", "--rm", "-d", "--name", name,
-                     "--label", "org.type-rb.fixture=" + name, "-p", "127.0.0.1::3306",
-                     "--tmpfs", "/var/lib/mysql:rw,size=768m", "-e", "MYSQL_ROOT_PASSWORD",
-                     "-e", "MYSQL_ROOT_HOST=%", "-e", "MYSQL_DATABASE=reports", IMAGE], project, env).strip()
-    try:
-        port = run(["docker", "port", container, "3306/tcp"], project, env).strip().removeprefix("127.0.0.1:")
-        assert port.isdigit()
-        client = ["docker", "exec", "-i", "-e", "MYSQL_PWD", container, "mysql",
-                  "-uroot", "-h127.0.0.1", "--default-character-set=utf8mb4", "-N", "-B", "-n", "reports"]
-
-        def query(sql):
-            return run(client, project, env, sql=sql).strip()
-
-        for _ in range(100):
-            ready = subprocess.run(client, input="SELECT VERSION();", text=True, env=env,
-                                   timeout=10, capture_output=True)
-            if ready.returncode == 0:
-                break
-            time.sleep(1)
-        assert ready.returncode == 0 and ready.stdout.startswith("8.4.13")
+    with server(project, offline_env, "reports") as (env, port, password, client, query):
         query((project / "db/schema.sql").read_text())
         dsn = f"root:{password}@tcp(127.0.0.1:{port})/reports?parseTime=true"
         url = f"mysql://root:{password}@127.0.0.1:{port}/reports?allowPublicKeyRetrieval=true&timeout=3s"
@@ -306,11 +272,6 @@ def integration(cli, project, binary, offline_env):
         assert query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE "
                      "DB='reports' AND ID != CONNECTION_ID();") == "0"
         print("MySQL 8.4.13 DSN, URL, CRUD, drafts, destroy, rollback, disconnect and interrupted write passed")
-    finally:
-        owner = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.type-rb.fixture"}}',
-                     container], project, env).strip()
-        assert owner == name
-        run(["docker", "stop", "--time", "5", container], project, env)
 
 
 def main():

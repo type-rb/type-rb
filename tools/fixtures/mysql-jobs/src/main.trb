@@ -1,0 +1,41 @@
+import { FailingJob, MailJob, OrderNumber, RecordJob, SlowJob } from jobs/sample
+import { EnqueueError, JobReference } from trb/jobs
+import trb/std/process
+import trb/std/result
+import { Duration } from trb/std/time
+
+def report(result: Result<JobReference, EnqueueError>)
+	case result
+	when Result::Ok(receipt)
+		puts(receipt.id)
+	when Result::Err(error)
+		puts("error: " + error.message)
+	end
+end
+
+def main()
+	selected := Process.environment("JOBS_TEST_OPERATION")
+	operation := selected == nil ? "record" : selected
+	if operation == "record"
+		report(RecordJob.perform_later("見本 'x' ?", OrderNumber.new(42), 2.0, true))
+	elsif operation == "later"
+		report(RecordJob.perform_in(Duration.seconds(3), "later", OrderNumber.new(1), 0.5, false))
+	elsif operation == "mixed"
+		report(RecordJob.perform_later("first", OrderNumber.new(1), 1.5, false))
+		report(MailJob.perform_later("second"))
+	elsif operation == "slow"
+		report(SlowJob.perform_later("a", 3500))
+	elsif operation == "short"
+		report(SlowJob.perform_later("b", 1200))
+	elsif operation == "fail"
+		report(FailingJob.perform_later(2))
+	elsif operation == "long"
+		report(FailingJob.perform_later(40000))
+	else
+		mut index := 0
+		while index < 40
+			report(MailJob.perform_later("batch" + index.to_s()))
+			index += 1
+		end
+	end
+end

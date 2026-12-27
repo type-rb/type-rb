@@ -1,0 +1,59 @@
+import { select_jobs_dialect } from frontend/providers/jobs_dialect
+import { lex } from frontend/syntax/lexer
+import { parse_module } from frontend/syntax/parser
+import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
+import { load_string } from support/storage
+import { describe, expect, test } from trb/std/test
+
+def dialect_state(binding: String, adapter: String): CompilerState
+	source := "import { JobAdapter } from trb/jobs\nimport { " + binding + ", SQLDialect } from trb/jobs/sql\n\nJOBS_ADAPTER: JobAdapter := " + adapter + "\n"
+	mut state := compiler_new(source.size() + 1)
+	config := add_module(state, "config/jobs", "config/jobs.trb")
+	expect(lex(state, source)).to_be_true()
+	expect(parse_module(state, 0, config)).to_be_true()
+	return state
+end
+
+describe("Jobs dialect selection") do
+	test("selects the driver from a literal member") do
+		["SQLAdapter.new(dialect: SQLDialect::MySQL)", "SQLAdapter.new(\n\tsource_environment: \"JOBS\",\n\tdialect:\n\t\tSQLDialect::MySQL,\n)", "SQLAdapter.new(lease_timeout: scaled(dialect: 1), dialect: SQLDialect::MySQL)"].each do |adapter|
+			mut state := dialect_state("SQLAdapter", adapter)
+			expect(select_jobs_dialect(state, "config/jobs", "go")).to_be_true()
+			expect(state.module_graph.jobs_mysql[0]).to_be_true()
+		end
+	end
+
+	test("keeps SQLite for an omitted dialect and unrelated configurations") do
+		["SQLAdapter.new()", "SQLAdapter.new(dialect: SQLDialect::SQLite)", "SQLAdapter.new(source: scaled(dialect: SQLDialect::MySQL))", "Custom.new(dialect: SQLDialect::MySQL)"].each do |adapter|
+			mut state := dialect_state("SQLAdapter", adapter)
+			expect(select_jobs_dialect(state, "config/jobs", "trb")).to_be_true()
+			expect(state.module_graph.jobs_mysql[0]).to_be_false()
+		end
+		mut other := dialect_state("SQLError", "SQLAdapter.new(dialect: SQLDialect::MySQL)")
+		expect(select_jobs_dialect(other, "config/jobs", "go")).to_be_true()
+		expect(select_jobs_dialect(other, "", "go")).to_be_true()
+		expect(select_jobs_dialect(other, "config/missing", "go")).to_be_true()
+		expect(other.module_graph.jobs_mysql[0]).to_be_false()
+	end
+
+	test("rejects computed and unavailable dialects") do
+		messages := {
+			"SQLAdapter.new(dialect: selected)" => "SQLAdapter.new dialect must be a SQLDialect member",
+			"SQLAdapter.new(dialect: true ? SQLDialect::MySQL : SQLDialect::SQLite)" => "SQLAdapter.new dialect must be a SQLDialect member",
+			"SQLAdapter.new(dialect: SQLDialect::MySQL.itself())" => "SQLAdapter.new dialect must be a SQLDialect member",
+			"SQLAdapter.new(dialect: SQLDialect::PostgreSQL)" => "trb/jobs does not support SQLDialect::PostgreSQL yet",
+		}
+		messages.each do |adapter, message|
+			mut state := dialect_state("SQLAdapter", adapter)
+			expect(select_jobs_dialect(state, "config/jobs", "go")).to_be_false()
+			expect(has_diagnostic(state)).to_be_true()
+			expect(load_string(state.diagnostics.messages, 0)).to_equal(message)
+		end
+		["trb", "ruby", "typescript"].each do |mode|
+			mut state := dialect_state("SQLAdapter", "SQLAdapter.new(dialect: SQLDialect::MySQL)")
+			expect(select_jobs_dialect(state, "config/jobs", mode)).to_be_false()
+			expect(load_string(state.diagnostics.messages, 0)).to_equal("trb/jobs MySQL requires mode: go")
+			expect(state.module_graph.jobs_mysql[0]).to_be_false()
+		end
+	end
+end

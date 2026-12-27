@@ -25,9 +25,9 @@ STDLIB_SOURCES["test"] = "internal/stdlib/registry.go"
 STDLIB_SOURCES["process"] = "internal/stdlib/process.go"
 NATIVE_ADAPTERS.append("process")
 NATIVE_ADAPTERS.append("sqlite")
-NATIVE_ADAPTERS.append("jobs_sql")
+NATIVE_ADAPTERS.extend(["jobs_sql", "jobs_sqlite", "jobs_mysql"])
 NATIVE_ADAPTERS.append("jobs_worker")
-NATIVE_ADAPTERS.extend(["orm_sql", "orm_mysql", "orm_sqlite"])
+NATIVE_ADAPTERS.extend(["orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"])
 NATIVE_ADAPTERS.append("unicode_ranges")
 NATIVE_ADAPTERS.append("web_logger")
 # Embedded sources live in one generated module per family. The compiler checks
@@ -40,8 +40,8 @@ NATIVE_FAMILIES = {
     "time": ["time", "time_calendar", "time_parse", "time_zones", "time_host"],
     "web": ["web_context", "web_dispatch", "web_timeout", "web_server", "web_logger", "network_host"],
     "oidc": ["oidc", "oidc_json", "oidc_host", "oidc_http"],
-    "orm": ["sqlite", "orm_sql", "orm_mysql", "orm_sqlite"],
-    "jobs": ["jobs_sql", "jobs_worker"],
+    "orm": ["sqlite", "orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"],
+    "jobs": ["jobs_sql", "jobs_sqlite", "jobs_mysql", "jobs_worker"],
 }
 REPOSITORY = "https://github.com/type-rb/type-rb"
 

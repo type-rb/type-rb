@@ -443,11 +443,12 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["project/official/web", "\\\"content-type\\\"", "\\\"content-type~\\\""],
 		["project/official/standard", "\\\"invalid percent escape in URL query component\\\"", "\\\"invalid percent escape in URL query component~\\\""],
 		["project/official/text", "\\\"invalid percent escape in URL component\\\"", "\\\"invalid percent escape in URL component~\\\""],
-		["project/official/jobs", "\\\"Native SQL Jobs requires the SQLite dialect\\\"", "\\\"Native SQL Jobs requires the SQLite dialect~\\\""],
+		["project/official/jobs", "\\\"jobs adapter must use the dialect of JOBS_ADAPTER\\\"", "\\\"jobs adapter must use the dialect of JOBS_ADAPTER~\\\""],
 		["project/official/orm", "\\\"invalid SQLite change count\\\"", "\\\"invalid SQLite change count~\\\""],
 		["project/official/oidc", "\\\" response is too large\\\"", "\\\" response is too large~\\\""],
 		["project/official/time", "\\\"invalid Date: \\\"", "\\\"invalid Date: ~\\\""],
 		["project/official/json", "\\\"invalid character \\\"", "\\\"invalid character ~\\\""],
 		["frontend/providers/orm_destroy", "\"._query\"", "\"._query~\""],
+		["frontend/providers/jobs_dialect", "\"trb/jobs/sql\"", "\"trb/jobs/sql~\""],
 	]
 end
