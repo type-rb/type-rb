@@ -1,0 +1,69 @@
+name: macOS validation
+
+on:
+  workflow_call:
+    inputs:
+      tooling:
+        type: boolean
+        default: false
+      network:
+        type: boolean
+        default: false
+      cache:
+        type: boolean
+        default: false
+      compiler_units:
+        type: boolean
+        default: false
+    outputs:
+      checks:
+        description: Checks that actually succeeded in this allocation
+        value: ${{ jobs.verify.outputs.checks }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    # Original deadlines total 185 minutes. Leave room for checkout and reporting.
+    timeout-minutes: 195
+    outputs:
+      checks: ${{ steps.report.outputs.checks }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify CI tooling
+        id: tooling
+        if: ${{ !cancelled() && inputs.tooling }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-tooling
+      - name: Qualify Darwin arm64 network artifacts
+        id: network
+        if: ${{ !cancelled() && inputs.network }}
+        continue-on-error: true
+        timeout-minutes: 25
+        uses: ./.github/actions/ci-network
+        with:
+          platform: darwin-arm64
+      - name: Verify Darwin arm64 CLI cache invalidation
+        id: cache
+        if: ${{ !cancelled() && inputs.cache }}
+        continue-on-error: true
+        timeout-minutes: 90
+        uses: ./.github/actions/ci-cache
+        with:
+          platform: darwin-arm64
+      - name: Complete compiler units
+        id: compiler_units
+        if: ${{ !cancelled() && inputs.compiler_units }}
+        continue-on-error: true
+        timeout-minutes: 60
+        uses: ./.github/actions/ci-compiler-units
+      - name: Require every planned macOS check
+        id: report
+        if: always()
+        env:
+          MACOS_PLAN: ${{ toJSON(inputs) }}
+          MACOS_STEPS: ${{ toJSON(steps) }}
+        run: node tools/ci-plan.mjs report-macos

@@ -8,6 +8,10 @@ on:
         description: complete, or pull-request to leave cache invalidation to main
         type: string
         default: complete
+      grouped_macos:
+        description: The caller schedules Darwin arm64 archives and cache with its other macOS checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +23,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  # Standalone CLI validation has no outer planner to provide the macOS checks.
+  macos:
+    if: github.event_name == 'workflow_dispatch' || !inputs.grouped_macos
+    uses: ./.github/workflows/ci-macos.yml
+    with:
+      network: true
+      cache: ${{ inputs.scope != 'pull-request' }}
+
   network-artifacts:
     # Archive ABI qualification does not claim an ordinary compiler/seed for
     # darwin-amd64. Keep that release-host gap visible independently.
@@ -26,8 +38,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            platform: darwin-arm64
           - runner: macos-15-intel
             platform: darwin-amd64
           - runner: ubuntu-24.04-arm
@@ -39,98 +49,9 @@ jobs:
     timeout-minutes: ${{ matrix.platform == 'darwin-amd64' && 45 || 25 }}
     steps:
       - uses: actions/checkout@v5
-      - name: Set up Go for the independent HTTP/2 test server
-        uses: actions/setup-go@v6
+      - uses: ./.github/actions/ci-network
         with:
-          go-version-file: .go-version
-          cache: false
-      - name: Qualify platform filesystem layouts and header-selected symbols
-        run: |
-          mkdir -p dist
-          python3 tools/native-filesystem-abi-harness-test.py
-          python3 tools/native-filesystem-abi-test.py --receipt dist/filesystem-abi.json
-      - name: Retain filesystem ABI qualification
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: filesystem-abi-${{ matrix.platform }}
-          path: dist/filesystem-abi.json
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Qualify portable Float decimal arithmetic
-        run: |
-          python3 tools/qbe_toolchain.py "$RUNNER_TEMP/qbe-1.3"
-          python3 tools/float-decimal-powers.py
-          python3 tools/native-float-decimal-test.py --qbe "$RUNNER_TEMP/qbe-1.3/qbe" --receipt dist/float-decimal.json
-          python3 tools/native-float-parsing-test.py --qbe "$RUNNER_TEMP/qbe-1.3/qbe" --receipt dist/float-parsing.json
-      - name: Qualify time environment and byte-range adapters
-        run: python3 tools/native-time-host-test.py --qbe "$RUNNER_TEMP/qbe-1.3/qbe" --receipt dist/time-host.json
-      - name: Retain time adapter qualification
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: time-host-${{ matrix.platform }}
-          path: dist/time-host.json
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Retain Float arithmetic qualification
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: float-decimal-${{ matrix.platform }}
-          path: dist/float-decimal.json
-          if-no-files-found: warn
-          retention-days: 30
-      - name: Test artifact integrity and bounded extraction
-        run: |
-          python3 tools/network_artifacts_test.py
-          python3 tools/compression_artifacts_test.py
-          python3 tools/crypto_artifacts_test.py
-          python3 tools/oidc_artifacts_test.py
-          python3 tools/oidc_builder_test.py
-      - name: Build and qualify host archives
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          mkdir -p dist
-          python3 tools/build-network-dependencies.py --archives "$RUNNER_TEMP/network-sources" \
-            --output "$RUNNER_TEMP/network"
-          python3 tools/network_artifacts.py verify "$RUNNER_TEMP/network" --target "$PLATFORM" > "dist/network-build.json"
-          python3 tools/network_artifact_smoke.py "$RUNNER_TEMP/network" --receipt dist/static-link.json
-          python3 tools/network_artifacts.py pack "$RUNNER_TEMP/network" "dist/network-$PLATFORM.tar.gz"
-          cp tools/network-dependencies.json dist/source-pins.json
-          cp "$RUNNER_TEMP/network-sources/"*.tar.gz dist/
-          python3 tools/build-compression-dependencies.py --archives "$RUNNER_TEMP/compression-sources" \
-            --output "$RUNNER_TEMP/compression"
-          python3 tools/compression_artifacts.py verify "$RUNNER_TEMP/compression" --target "$PLATFORM" > dist/compression-build.json
-          python3 tools/compression_artifact_smoke.py "$RUNNER_TEMP/compression" --receipt dist/compression-static-link.json
-          python3 tools/compression_artifacts.py pack "$RUNNER_TEMP/compression" "dist/compression-$PLATFORM.tar.gz"
-          cp tools/compression-dependencies.json dist/compression-source-pins.json
-          cp "$RUNNER_TEMP/compression-sources/"*.tar.gz dist/
-          python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/crypto-sources" \
-            --output "$RUNNER_TEMP/crypto"
-          python3 tools/crypto_artifacts.py verify "$RUNNER_TEMP/crypto" --target "$PLATFORM" > dist/crypto-build.json
-          python3 tools/crypto_artifact_smoke.py "$RUNNER_TEMP/crypto" --receipt dist/crypto-static-link.json
-          python3 tools/crypto_artifacts.py pack "$RUNNER_TEMP/crypto" "dist/crypto-$PLATFORM.tar.gz"
-          cp tools/crypto-dependencies.json dist/crypto-source-pins.json
-          cp "$RUNNER_TEMP/crypto-sources/"*.tar.gz dist/
-          python3 tools/build-oidc-dependencies.py --archives "$RUNNER_TEMP/oidc-sources" \
-            --crypto-archives "$RUNNER_TEMP/crypto-sources" --crypto "$RUNNER_TEMP/crypto" --output "$RUNNER_TEMP/oidc"
-          python3 tools/oidc_artifacts.py verify "$RUNNER_TEMP/oidc" --target "$PLATFORM" > dist/oidc-build.json
-          python3 tools/oidc_artifact_smoke.py "$RUNNER_TEMP/oidc" --crypto "$RUNNER_TEMP/crypto" --receipt dist/oidc-static-link.json
-          python3 tools/oidc_artifacts.py pack "$RUNNER_TEMP/oidc" "dist/oidc-$PLATFORM.tar.gz"
-          cp tools/oidc-dependencies.json dist/oidc-source-pins.json
-          cp "$RUNNER_TEMP/oidc-sources/"*.tar.* dist/
-          python3 tools/build-sqlite-dependencies.py --output "$RUNNER_TEMP/sqlite"
-          python3 tools/sqlite_artifacts.py verify "$RUNNER_TEMP/sqlite" --target "$PLATFORM" > dist/sqlite-build.json
-          python3 tools/sqlite_artifacts.py pack "$RUNNER_TEMP/sqlite" "dist/sqlite-$PLATFORM.tar.gz"
-          cp tools/sqlite-dependencies.json dist/sqlite-source-pins.json
-      - uses: actions/upload-artifact@v6
-        with:
-          name: network-${{ matrix.platform }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 30
+          platform: ${{ matrix.platform }}
 
   build:
     strategy:
@@ -477,8 +398,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            platform: darwin-arm64
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
     runs-on: ${{ matrix.runner }}
@@ -486,30 +405,6 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - name: Verify Linux linker
-        if: runner.os == 'Linux'
-        run: python3 tools/ci-linux-prerequisites.py linker --bin-dir "$RUNNER_TEMP/native-ci-bin" --receipt "$RUNNER_TEMP/linux-prerequisites.json"
-      - name: Retain Linux prerequisite evidence
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v6
+      - uses: ./.github/actions/ci-cache
         with:
-          name: linux-prerequisites-cache
-          path: ${{ runner.temp }}/linux-prerequisites.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Build from the pinned native seed and verify fixed points
-        run: |
-          python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/crypto-sources" --output bin/crypto
-          ./trbn --version
-      - name: Exercise checkout cache invalidation
-        run: |
-          set -o pipefail
-          python3 tools/native-bootstrap-test.py 2>&1 | tee "$RUNNER_TEMP/native-bootstrap-cache.log"
-      - name: Retain cache-invalidation evidence
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: native-cli-cache-${{ matrix.platform }}
-          path: ${{ runner.temp }}/native-bootstrap-cache.log
-          if-no-files-found: error
-          retention-days: 30
+          platform: ${{ matrix.platform }}

@@ -96,6 +96,13 @@ test('the controller reruns unacquired jobs once and leaves every other run alon
   };
   const accepted = await run(scenario(jobs, { 2: [lost] }));
   assert.deepEqual(accepted, { unacquired: ['tooling / verify'], failed: [], reason: '', posts: [post] });
+  for (const [event, gate] of [['pull_request', 'Native CI acceptance'], ['push', 'Main validation acceptance']]) {
+    const grouped = [waiting(2, 'macos / verify'), job(3, gate, 'failure')];
+    assert.deepEqual(await run(scenario(grouped, { 2: [lost] }, { event })),
+      { unacquired: ['macos / verify'], failed: [], reason: '', posts: [post] });
+    grouped[0] = job(2, 'macos / verify', 'failure');
+    assert.deepEqual((await run(scenario(grouped, {}, { event }))).posts, []);
+  }
   // Another repository's branch of the same name is unrelated work.
   const unrelated = { runs: [{ id: 30, head_repository: { full_name: 'owner/project' } }, { id: 20 }] };
   assert.deepEqual((await run(scenario(jobs, { 2: [lost] }, unrelated))).posts, [post]);

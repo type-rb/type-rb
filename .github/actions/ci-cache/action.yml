@@ -1,0 +1,42 @@
+name: Verify CLI cache invalidation
+description: Verify CLI cache invalidation
+inputs:
+  platform:
+    description: Target operating system and architecture
+    required: true
+runs:
+  using: composite
+  steps:
+    # The grouped Darwin job has already used this checkout for another check.
+    - uses: actions/checkout@v5
+      if: inputs.platform == 'darwin-arm64'
+    - name: Verify Linux linker
+      if: runner.os == 'Linux'
+      shell: bash
+      run: python3 tools/ci-linux-prerequisites.py linker --bin-dir "$RUNNER_TEMP/native-ci-bin" --receipt "$RUNNER_TEMP/linux-prerequisites.json"
+    - name: Retain Linux prerequisite evidence
+      if: always() && runner.os == 'Linux'
+      uses: actions/upload-artifact@v6
+      with:
+        name: linux-prerequisites-cache
+        path: ${{ runner.temp }}/linux-prerequisites.json
+        if-no-files-found: error
+        retention-days: 14
+    - name: Build from the pinned native seed and verify fixed points
+      shell: bash
+      run: |
+        python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/crypto-sources" --output bin/crypto
+        ./trbn --version
+    - name: Exercise checkout cache invalidation
+      shell: bash
+      run: |
+        set -o pipefail
+        python3 tools/native-bootstrap-test.py 2>&1 | tee "$RUNNER_TEMP/native-bootstrap-cache.log"
+    - name: Retain cache-invalidation evidence
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: native-cli-cache-${{ inputs.platform }}
+        path: ${{ runner.temp }}/native-bootstrap-cache.log
+        if-no-files-found: error
+        retention-days: 30

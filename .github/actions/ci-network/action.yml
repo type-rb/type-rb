@@ -1,0 +1,110 @@
+name: Qualify network and platform artifacts
+description: Qualify network and platform artifacts
+inputs:
+  platform:
+    description: Target operating system and architecture
+    required: true
+runs:
+  using: composite
+  steps:
+    # The grouped Darwin job has already used this checkout for another check.
+    - uses: actions/checkout@v5
+      if: inputs.platform == 'darwin-arm64'
+    - name: Set up Go for the independent HTTP/2 test server
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: .go-version
+        cache: false
+    - name: Qualify platform filesystem layouts and header-selected symbols
+      shell: bash
+      run: |
+        mkdir -p dist
+        python3 tools/native-filesystem-abi-harness-test.py
+        python3 tools/native-filesystem-abi-test.py --receipt dist/filesystem-abi.json
+    - name: Retain filesystem ABI qualification
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: filesystem-abi-${{ inputs.platform }}
+        path: dist/filesystem-abi.json
+        if-no-files-found: warn
+        retention-days: 14
+    - name: Qualify portable Float decimal arithmetic
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/network-qbe"
+        python3 tools/qbe_toolchain.py "$RUNNER_TEMP/network-qbe/qbe-1.3"
+        python3 tools/float-decimal-powers.py
+        python3 tools/native-float-decimal-test.py --qbe "$RUNNER_TEMP/network-qbe/qbe-1.3/qbe" --receipt dist/float-decimal.json
+        python3 tools/native-float-parsing-test.py --qbe "$RUNNER_TEMP/network-qbe/qbe-1.3/qbe" --receipt dist/float-parsing.json
+    - name: Qualify time environment and byte-range adapters
+      shell: bash
+      run: python3 tools/native-time-host-test.py --qbe "$RUNNER_TEMP/network-qbe/qbe-1.3/qbe" --receipt dist/time-host.json
+    - name: Retain time adapter qualification
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: time-host-${{ inputs.platform }}
+        path: dist/time-host.json
+        if-no-files-found: warn
+        retention-days: 14
+    - name: Retain Float arithmetic qualification
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: float-decimal-${{ inputs.platform }}
+        path: dist/float-decimal.json
+        if-no-files-found: warn
+        retention-days: 30
+    - name: Test artifact integrity and bounded extraction
+      shell: bash
+      run: |
+        python3 tools/network_artifacts_test.py
+        python3 tools/compression_artifacts_test.py
+        python3 tools/crypto_artifacts_test.py
+        python3 tools/oidc_artifacts_test.py
+        python3 tools/oidc_builder_test.py
+    - name: Build and qualify host archives
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      shell: bash
+      run: |
+        mkdir -p dist
+        python3 tools/build-network-dependencies.py --archives "$RUNNER_TEMP/network-sources" \
+          --output "$RUNNER_TEMP/network"
+        python3 tools/network_artifacts.py verify "$RUNNER_TEMP/network" --target "$PLATFORM" > "dist/network-build.json"
+        python3 tools/network_artifact_smoke.py "$RUNNER_TEMP/network" --receipt dist/static-link.json
+        python3 tools/network_artifacts.py pack "$RUNNER_TEMP/network" "dist/network-$PLATFORM.tar.gz"
+        cp tools/network-dependencies.json dist/source-pins.json
+        cp "$RUNNER_TEMP/network-sources/"*.tar.gz dist/
+        python3 tools/build-compression-dependencies.py --archives "$RUNNER_TEMP/compression-sources" \
+          --output "$RUNNER_TEMP/compression"
+        python3 tools/compression_artifacts.py verify "$RUNNER_TEMP/compression" --target "$PLATFORM" > dist/compression-build.json
+        python3 tools/compression_artifact_smoke.py "$RUNNER_TEMP/compression" --receipt dist/compression-static-link.json
+        python3 tools/compression_artifacts.py pack "$RUNNER_TEMP/compression" "dist/compression-$PLATFORM.tar.gz"
+        cp tools/compression-dependencies.json dist/compression-source-pins.json
+        cp "$RUNNER_TEMP/compression-sources/"*.tar.gz dist/
+        python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/network-crypto-sources" \
+          --output "$RUNNER_TEMP/crypto"
+        python3 tools/crypto_artifacts.py verify "$RUNNER_TEMP/crypto" --target "$PLATFORM" > dist/crypto-build.json
+        python3 tools/crypto_artifact_smoke.py "$RUNNER_TEMP/crypto" --receipt dist/crypto-static-link.json
+        python3 tools/crypto_artifacts.py pack "$RUNNER_TEMP/crypto" "dist/crypto-$PLATFORM.tar.gz"
+        cp tools/crypto-dependencies.json dist/crypto-source-pins.json
+        cp "$RUNNER_TEMP/network-crypto-sources/"*.tar.gz dist/
+        python3 tools/build-oidc-dependencies.py --archives "$RUNNER_TEMP/oidc-sources" \
+          --crypto-archives "$RUNNER_TEMP/network-crypto-sources" --crypto "$RUNNER_TEMP/crypto" --output "$RUNNER_TEMP/oidc"
+        python3 tools/oidc_artifacts.py verify "$RUNNER_TEMP/oidc" --target "$PLATFORM" > dist/oidc-build.json
+        python3 tools/oidc_artifact_smoke.py "$RUNNER_TEMP/oidc" --crypto "$RUNNER_TEMP/crypto" --receipt dist/oidc-static-link.json
+        python3 tools/oidc_artifacts.py pack "$RUNNER_TEMP/oidc" "dist/oidc-$PLATFORM.tar.gz"
+        cp tools/oidc-dependencies.json dist/oidc-source-pins.json
+        cp "$RUNNER_TEMP/oidc-sources/"*.tar.* dist/
+        python3 tools/build-sqlite-dependencies.py --output "$RUNNER_TEMP/sqlite"
+        python3 tools/sqlite_artifacts.py verify "$RUNNER_TEMP/sqlite" --target "$PLATFORM" > dist/sqlite-build.json
+        python3 tools/sqlite_artifacts.py pack "$RUNNER_TEMP/sqlite" "dist/sqlite-$PLATFORM.tar.gz"
+        cp tools/sqlite-dependencies.json dist/sqlite-source-pins.json
+    - uses: actions/upload-artifact@v6
+      with:
+        name: network-${{ inputs.platform }}
+        path: dist/
+        if-no-files-found: error
+        retention-days: 30
