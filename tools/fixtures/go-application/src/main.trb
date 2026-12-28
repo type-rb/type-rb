@@ -1,0 +1,18 @@
+import { LoanId } from ids
+import { receipt, signature, signed? } from receipts
+import receipt_job
+import trb/std/digest
+import trb/std/encoding/hex
+
+def main()
+	puts(receipt("Maps"))
+	puts(Hex.encode(Digest.md5("Maps".to_bytes())))
+	puts(Hex.encode(Digest.sha1("Maps".to_bytes())))
+	puts(Hex.encode(Digest.sha512("Maps".to_bytes())))
+	puts(signed?("library", "ada", signature("library", "ada")))
+	puts(signed?("library", "ada", signature("library", "bob")))
+	_queued := ReceiptJob.perform_later(LoanId.new(1)) catch |error|
+		puts(error.message)
+		return
+	end
+end

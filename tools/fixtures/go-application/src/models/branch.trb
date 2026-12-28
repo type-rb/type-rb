@@ -1,0 +1,6 @@
+import models/loan
+import { Model, has_many } from trb/orm
+
+class Branch < Model
+	has_many(Loan)
+end

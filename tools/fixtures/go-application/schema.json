@@ -1,0 +1,63 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "branches": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "name": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      }
+    },
+    "loans": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "branch_id": {
+          "type": "Integer"
+        },
+        "title": {
+          "type": "String"
+        },
+        "reader": {
+          "type": "String",
+          "nullable": true
+        },
+        "receipt": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "branch_id->branches.id": {
+          "column": "branch_id",
+          "referencedTable": "branches",
+          "referencedColumn": "id"
+        }
+      }
+    }
+  }
+}
