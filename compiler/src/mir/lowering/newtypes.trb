@@ -26,14 +26,12 @@ end
 
 # Equality compares the underlying scalar or enum of one nominal type.
 def mir_newtype_underlying(mut state: CompilerState, mut locals: CheckedLocals, value: CheckedValue, origin: Integer): CheckedValue
-	mut result := value
-	mut owner := find_newtype_type(state, result.type_name)
-	while owner >= 0
-		representation := state.nominal.newtypes[owner].representation
-		result = mir_newtype_operation(state, locals, mir_op_newtype_project(), result, owner, representation, origin)
-		owner = find_newtype_type(state, representation)
+	owner := find_newtype_type(state, value.type_name)
+	if owner < 0
+		return value
 	end
-	return result
+	projected := mir_newtype_operation(state, locals, mir_op_newtype_project(), value, owner, state.nominal.newtypes[owner].representation, origin)
+	return mir_newtype_underlying(state, locals, projected, origin)
 end
 
 # Follow newtypes from source to result in one direction. Only nullable and
