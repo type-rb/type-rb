@@ -54,6 +54,13 @@ def rejected(root, compiler, reference):
             file.write_text('import { mount } from trb/platform/typescript/react\ndef main()\n mount(<p />, "root")\nend\n')
             text = run(path, compiler, "check", error=True)
             assert ("react" in text.lower() or "typescript" in text.lower()), (mode, text)
+    for value, line in [(r'"x\q"', 5), (r'{"x\q"}', 5), ('{\n "x\\q"}', 6),
+                        ('"x\ny"', 5), (r'{<b id="x\q" />}', 5)]:
+        file.write_text('import { ReactNode } from trb/platform/typescript/react\n\n'
+                        'def Page(): ReactNode\n return <div>\n'
+                        f'  <p title={value} />\n </div>\nend\n')
+        text = run(path, compiler, "check", error=True)
+        assert f"main.trb:{line}:" in text and "String" in text, (value, text)
     src = program(path)
     good = (src / "main.trb").read_text()
     run(path, compiler, "check")

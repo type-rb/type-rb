@@ -64,6 +64,19 @@ describe("JSX grammar") do
 		expect(load_integer(state.source_tokens.token_columns, 7)).to_equal(14)
 	end
 
+	test("reports lexical errors on the authored line inside attributes and nested expressions") do
+		prefix := "<section>\n\t<p\n\t\ttitle="
+		values := ["\"x\\q\"", "{\"x\\q\"}", "{\n\"x\\q\"}", "\"x\ny\"", "{<b id=\"x\\q\" />}"]
+		lines := [3, 3, 4, 3, 3]
+		values.each.with_index do |value, i|
+			mut state := compiler_new(64)
+			mut offsets: Array<Integer> := []
+			source := prefix + value + " />\n</section>"
+			expect(lex_source_offsets(state, source, token_kind_end_of_input(), offsets, true)).to_be_false()
+			expect(load_integer(state.diagnostics.lines, 0)).to_equal(lines[i])
+		end
+	end
+
 	test("rejects missing and mismatched delimiters") do
 		["<p>", "<a></b>", "<p>{1</p>", "<p x={} />", "<><p></>", "<p x=\"a>"].each do |input|
 			mut parts: Array<JsxPart> := []
