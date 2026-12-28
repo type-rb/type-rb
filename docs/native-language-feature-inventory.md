@@ -37,7 +37,7 @@ Each count describes registered probes, not language coverage percentages.
 | Target source interop | toolchain | 0 / 0 | Go/Ruby/TypeScript source emission and platform interop | NativeStatement, NativeBlock, NativeExpression |
 | Portable HTTP values | packages | 0 / 29 | Networking, streaming, transport adapters and Web semantic/type providers |  |
 | Web values and middleware | packages | 0 / 71 | HTTP serving, whole-buffer gzip, OIDC and ordinary Web deadlines have dedicated runtime acceptance; logger and full deadline execution in the retained REPL remain incomplete. |  |
-| JSX and web bindings | packages | 0 / 0 | Typed JSX and official web-package boundaries | JSXElement |
+| JSX and web bindings | packages | 0 / 0 | External component adapters, declaration indexing and complete language.jsx qualification | JSXElement |
 | Package capability activation | packages | 0 / 0 | Package-owned activation and resolution | ActivateStatement |
 | Retired authored attempt syntax | retired | 0 / 0 | none registered | AttemptExpression |
 | JSON values and comments | packages | 0 / 33 | Generic record schemas remain incomplete; Deterministic precedence for multiple invalid object members requires the decision in #1138 |  |

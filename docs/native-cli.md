@@ -417,6 +417,70 @@ A discovered configuration selects the project. `--config PATH` explicitly
 selects one. `--mode` may select a standalone mode; it cannot override a
 configured build. `repl --mode trb` can explicitly select a REPL mode.
 
+### React and JSX in TypeScript projects
+
+Use a TypeScript project with the browser runtime. Import the React platform
+package in each file containing JSX. Run `trb install` and `trb build`, then
+point the browser bundler at `trb/entry/application/main.ts` under `outDir`.
+
+```trb
+import { ReactNode, mount } from trb/platform/typescript/react
+
+record CardProps
+	label: String
+end
+
+def Card(props: CardProps): ReactNode
+	return <strong>{props.label}</strong>
+end
+
+def main()
+	mount(<Card label="Hello" />, "root")
+end
+```
+
+Provide an element with the selected id in the host page. Managed projects
+request `react` and `react-dom` plus development declarations `@types/react`
+and `@types/react-dom`. The official package specifies `latest`. Use the
+application's package manager lockfile for repeatable installations.
+
+Lowercase tags denote intrinsic elements. Capitalized tags resolve to local
+or imported TypeRB functions returning `ReactNode` with zero parameters or
+one props record. Nullable fields may be omitted. A component receiving
+nested JSX needs a `children` field. Public components receive named props
+in TypeScript. A public props record defined alongside the component is
+available to consumers as an exported type. Props support scalar values,
+React nodes and events, nullable values, arrays, and unions whose alternatives
+can be distinguished in JavaScript. Callback arguments and results must be
+directly usable in JavaScript. The compiler rejects nested record storage,
+ambiguous unions and a props field named `key`, which React reserves.
+
+Attribute names keep their spelling, including `className`, `onClick`,
+`onChange`, `onSubmit`, `onKeyDown` and `onKeyUp`. The event types are
+`MouseEvent`, `ChangeEvent`, `FormEvent` and `KeyboardEvent`. The callback
+receives the original event. `use_state(initial)` provides `value` and
+`set(next)`. Follow React's Rules of Hooks. TypeRB preserves the call sites
+and does not diagnose conditional hook calls.
+
+The application driver loads one self-contained `bundle.tsx` when the entry
+reaches JSX. All components in that bundle share one initialization of the
+application globals. A directly loaded module still has its own state.
+The reference compiler imports other generated modules. Native instead
+bundles reachable functions in each output, so a module calling a function
+that contains JSX can also have the `.tsx` extension. Ordinary TypeScript
+modules keep `.ts`.
+
+The CLI records output checksums under the project's `.trb` directory. If a
+module changes extension, the previous file must match the recorded bytes.
+Move any hand-written files outside the generated paths before rebuilding.
+A missing receipt or a local edit prevents automatic removal.
+
+Automatic declaration indexing and native compound components such as
+`Table.Row` need an external component adapter. The current provider checks
+TypeRB components and emits a diagnostic for unresolved component names.
+The React project tests cover a subset of `language.jsx`. Complete shared
+contract and release qualification remain open.
+
 ### MySQL models in generated Go
 
 The [reports project](../tools/fixtures/mysql-reports/trbconfig.jsonc) uses
@@ -1058,7 +1122,8 @@ The emitted module imports each reachable function from its declared package.
 Rerun install after editing a catalog. Even a frozen installation can refresh
 the local declaration checksums without changing the portable package lock.
 Automatic declaration-file indexing, imported object and generic signatures,
-JSX, Promise conversion and runtime adapters remain separate work.
+JSX declaration adapters for npm components, Promise conversion and runtime
+adapters remain separate work.
 
 Git requirements accept exact semantic-version tags, `latest` (the greatest
 semantic-version tag), or a commit revision. Exact refs retain short versions
@@ -1206,7 +1271,7 @@ editor it remains unchanged for normal diagnostics. File indentation uses tabs;
 the REPL uses two spaces.
 
 Full reference formatting remains incomplete: project-aware import
-canonicalization, native-language islands, percent/heredoc/JSX literals and
+canonicalization, native-language islands, percent and heredoc literals and
 spellings not accepted by the Native parser still need qualification. In
 particular, raw multiline quoted strings, exponent/base numeric spellings and
 keyword Hash labels

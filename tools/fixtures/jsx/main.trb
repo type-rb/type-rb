@@ -1,0 +1,30 @@
+import { ReactNode, mount } from trb/platform/typescript/react
+import { Card } from card
+import { Lines } from lines
+import { Editor } from events
+import { Counters } from counters
+import { Panel } from panel
+import { Right } from right
+
+def contents(value: Integer | String, hint: String?): ReactNode
+	labels: Array<String?> := ["one", nil, "two"]
+	optional: Array<String?>? := labels
+	return <Card label="Panel:" hint={hint}><Lines labels={optional} last={value} /></Card>
+end
+
+def App(): ReactNode
+	return <>
+		<main>
+			<Panel />
+			<Right />
+			<Counters />
+			<Editor />
+			{contents(7, "tip")}
+			<Card label="empty" />
+		</main>
+	</>
+end
+
+def main()
+	mount(<App />, "root")
+end

@@ -1,0 +1,26 @@
+import { MouseEvent, ReactNode, ReactState, use_state } from trb/platform/typescript/react
+
+def use_extra(value: Integer): ReactState<Integer>
+	return use_state(value)
+end
+
+def Counters(): ReactNode
+	base := 2
+	first := use_state(base + 1)
+	second := use_state(first.value > 1 ? 10 : 20)
+	initial := first.value > 3 ? 1 : 2
+	third := use_extra(initial)
+	increment := fn(event: MouseEvent)
+		if event.currentTarget.id == "first" && event.button == 0
+			first.set(first.value + 1)
+		end
+	end
+	next_counter := fn(_event: MouseEvent)
+		second.set(second.value + 1)
+	end
+	return <section>
+		<button id="first" onClick={increment}>{first.value}</button>
+		<button id="second" onClick={next_counter}>{second.value}</button>
+		<span id="third">{third.value}</span>
+	</section>
+end

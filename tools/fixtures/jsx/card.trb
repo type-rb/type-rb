@@ -1,0 +1,14 @@
+import { ReactNode } from trb/platform/typescript/react
+
+record CardProps
+	label: String
+	hint: String?
+	children: ReactNode?
+end
+
+def Card(props: CardProps): ReactNode
+	return <aside className="card" data-hint={props.hint}>
+		{props.label}
+		{props.children}
+	</aside>
+end

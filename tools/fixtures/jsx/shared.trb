@@ -1,0 +1,8 @@
+mut number := 0
+
+def allocate(): Integer
+	number += 1
+	return number
+end
+
+INITIAL := allocate()
