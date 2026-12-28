@@ -21,11 +21,12 @@ import { token_is } from frontend/syntax/syntax_tokens
 def checked_object_field(mut state: CompilerState, mut locals: CheckedLocals, receiver: CheckedValue, field: Integer, origin: Integer, next_token: Integer, internal: Boolean): CheckedValue
 	owner := find_object_type(state, receiver.type_name)
 	row := state.nominal.object_instances[owner].fields[field]
-	implicit := internal && load_string(state.source_tokens.token_texts, origin) == row.name
+	mut implicit := false
 	mut readonly := row.readonly
 	mut mutable := receiver.mutable
 	mut binding := receiver.binding
 	if internal
+		implicit = load_string(state.source_tokens.token_texts, origin) == row.name
 		mutable = 1
 		binding = true
 		if implicit && object_initializer_owner(state, locals.mir_state[mir_state_function_slot()]) == owner
