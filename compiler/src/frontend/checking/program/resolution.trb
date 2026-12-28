@@ -119,6 +119,7 @@ def resolve_declarations_with_entry(mut state: CompilerState, require_entry: Boo
 		return false
 	end
 	mut main_count := 0
+	mut main_module := -1
 	mut declared_functions: Hash<String, Integer> := {}
 	mut declared_module := -1
 	mut function_index := 0
@@ -131,6 +132,10 @@ def resolve_declarations_with_entry(mut state: CompilerState, require_entry: Boo
 		state.module_graph.active_module[0] = module_index
 		# An imported main cannot start the program, but keeps the entry signature.
 		if load_string(state.declarations.function_names, function_index) == "main"
+			if main_module >= 0 && main_module != module_index
+				diagnostic(state, "TRBN4003", load_integer(state.declarations.function_lines, function_index), "program has more than one top-level main function")
+			end
+			main_module = module_index
 			if require_entry && module_index == state.module_graph.entry_module[0]
 				main_count += 1
 			end

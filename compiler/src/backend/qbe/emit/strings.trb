@@ -1,4 +1,4 @@
-import { mir_convert_boolean_to_string, mir_convert_float_to_integer, mir_convert_float_to_string, mir_convert_parsed_float, mir_convert_string_float_status, mir_convert_string_integer_status, mir_convert_string_to_float, mir_convert_string_to_integer, mir_puts_any_mode, mir_puts_integer_mode, mir_string_compare_before, mir_string_compare_not_equal, mir_string_sequence_reverse } from mir/model/operation_modes
+import { mir_convert_boolean_to_string, mir_convert_float_to_integer, mir_convert_float_to_string, mir_convert_parsed_float, mir_convert_string_float_status, mir_convert_string_integer_status, mir_convert_string_to_float, mir_convert_string_to_integer, mir_puts_any_mode, mir_puts_array_base, mir_puts_integer_mode, mir_string_compare_before, mir_string_compare_not_equal, mir_string_sequence_reverse } from mir/model/operation_modes
 import { qbe_runtime_boolean_output_slot, qbe_runtime_float_string_slot, qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { mir_type_boolean } from mir/model/type_ids
 import { mir_op_array_join, mir_op_puts, mir_op_scalar_conversion, mir_op_string_case, mir_op_string_compare, mir_op_string_index, mir_op_string_literal, mir_op_string_query, mir_op_string_replace, mir_op_string_sequence, mir_op_string_size, mir_op_string_slice, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
@@ -30,7 +30,9 @@ end
 
 def emit_mir_puts(mode: Integer, type_id: Integer, operand: String, mut output: QbeOutput): QbeValue
 	mut runtime := "$trbn_puts"
-	if mode == mir_puts_any_mode()
+	if mode >= mir_puts_array_base()
+		runtime = "$trbn_puts_array_" + integer_string(type_id)
+	elsif mode == mir_puts_any_mode()
 		runtime = "$trbn_puts_any"
 		output.runtime_flags[qbe_runtime_process_slot()] = 1
 		output.runtime_flags[qbe_runtime_float_string_slot()] = 1

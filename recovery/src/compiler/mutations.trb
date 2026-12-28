@@ -450,5 +450,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["project/official/json", "\\\"invalid character \\\"", "\\\"invalid character ~\\\""],
 		["backend/qbe/runtime/stack_overflow", "\\\"Darwin\\\"", "\\\"Darwin~\\\""],
 		["frontend/providers/orm_destroy", "\"._query\"", "\"._query~\""],
+		["backend/qbe/emit/array_output", "== 0", "== 1"],
 	]
 end

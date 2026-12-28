@@ -22,6 +22,23 @@ describe("Object field initialization and storage") do
 		object_execution_run(state, "yes\nno\n")
 	end
 
+	test("narrows only the guarded readonly field of the same binding") do
+		prefix := "class Box\nreadonly @value: String?\ndef initialize(value: String?)\n@value = value\nend\ndef read(): String\n"
+		suffix := "\nreturn \"none\"\nend\nend\ndef main()\nputs(Box.new(\"ok\").read())\nend\n"
+		["@value", "self.value"].each do |field|
+			mut state := object_execution_state(prefix + "if " + field + " != nil\nreturn " + field + "\nend" + suffix)
+			object_execution_run(state, "ok\n")
+		end
+		[
+			"if @value != nil\nreturn self.value\nend",
+			"mut box := Box.new(\"ok\")\nif box.value != nil\nbox = Box.new(nil)\nreturn box.value\nend",
+			"if Box.new(\"ok\").value != nil\nreturn Box.new(nil).value\nend",
+		].each do |body|
+			mut state := logical_checked_source(prefix + body + suffix)
+			expect(check(state)).to_be_false()
+		end
+	end
+
 	test("traces partial and recursive managed storage during allocation") do
 		mut state := object_execution_state("class Link\n@value: String\n@next: Link?\ndef initialize(value: String, following: Link?)\n@value = value + \"!\"\n@next = following\nend\nend\ndef main()\nfirst := Link.new(\"first\", Link.new(\"second\", nil))\nputs(first.value)\nitem := first.next\nif item != nil\nputs(item.value)\nend\nend\n")
 		object_execution_run(state, "first!\nsecond!\n")

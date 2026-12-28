@@ -291,6 +291,34 @@ end
         for command in ([recursion_binary], [binary, 'run', recursion_source]):
             failed = subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=30)
             assert (failed.returncode, failed.stdout, failed.stderr) == (2, '', recursion_expected), failed
+    # Config discovery starts at the named source, even with parent segments.
+    caller = root / 'caller'
+    (caller / 'src').mkdir(parents=True)
+    (caller / 'trbconfig.jsonc').write_text('{"name":"caller","mode":"trb","sourceDir":"src"}')
+    (caller / 'src/main.trb').write_text('def main()\n\tputs("caller")\nend\n')
+    external = root / 'external'
+    external.mkdir()
+    selected = external / 'selected.trb'
+    selected.write_text('def main()\n\tputs("selected")\nend\n')
+    relative = '../external/selected.trb'
+    assert run('run', relative, cwd=caller) == 'selected\n'
+    assert run(relative, cwd=caller) == 'selected\n'
+    (caller / 'src/main_test.trb').write_text('import { test } from trb/std/test\n')
+    assert 'outside configured' in run('test', relative, cwd=caller, success=False)
+    compiled = root / 'selected'
+    run('build', '--compile', '--outfile', compiled, relative, cwd=caller)
+    assert subprocess.check_output([compiled], text=True) == 'selected\n'
+    selected.write_text('def main()\n\tmissing_function()\nend\n')
+    assert 'missing_function' in run('check', relative, cwd=caller, success=False)
+    assert run('run', '--config', 'trbconfig.jsonc', relative, cwd=caller) == 'caller\n'
+
+    # The entry and a transitive import cannot both declare a top-level main.
+    (external / 'other.trb').write_text('def main()\nend\ndef value(): Integer\n\treturn 1\nend\n')
+    (external / 'helper.trb').write_text('import { value } from other\ndef read(): Integer\n\treturn value()\nend\n')
+    selected.write_text('import { read } from helper\ndef main()\n\tputs(read())\nend\n')
+    for command in ('check', 'run', 'build'):
+        assert 'more than one top-level main' in run(command, selected, success=False)
+
     # Checking accepts a library; executable commands still require its entry.
     library = root / 'library'
     (library / 'src').mkdir(parents=True)

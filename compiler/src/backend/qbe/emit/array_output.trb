@@ -1,0 +1,89 @@
+import { mir_op_puts } from mir/model/instructions
+import { MirModule } from mir/model/module
+import { mir_type_boolean, mir_type_float, mir_type_string } from mir/model/type_ids
+import { mir_element_type } from mir/model/types
+import { mir_puts_array_base } from mir/model/operation_modes
+import { qbe_runtime_boolean_output_slot, qbe_runtime_float_string_slot, qbe_runtime_process_slot } from backend/qbe/runtime_slots
+import { integer_string } from support/literals
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+
+def array_writer_seen(ids: Array<Integer>, target: Integer): Boolean
+	ids.each do |id|
+		if id == target
+			return true
+		end
+	end
+	return false
+end
+
+# Only materialize writers for arrays that reach a statically typed puts.
+# The outer array roots all backing stores while scalar conversions allocate.
+def emit_array_output(m: MirModule, mut output: QbeOutput)
+	mut roots: Array<Integer> := []
+	m.instructions.each do |instruction|
+		if instruction.kind == mir_op_puts() && instruction.payload >= mir_puts_array_base()
+			id := instruction.payload - mir_puts_array_base()
+			if !array_writer_seen(roots, id)
+				roots.push(id)
+			end
+		end
+	end
+	if roots.size() == 0
+		return
+	end
+	qbe_output_line(output, "data $trbn_output_open = { b 91 }\ndata $trbn_output_close = { b 93 }\ndata $trbn_output_separator = { b 44, b 32 }\ndata $trbn_output_newline = { b 10 }")
+	mut emitted: Array<Integer> := []
+	mut strings := false
+	roots.each do |root|
+		suffix := integer_string(root)
+		qbe_output_line(output, "function $trbn_puts_array_" + suffix + "(l %value) {\n@start\n %roots =l loadl $trbn_gc_temp_count\n call $trbn_gc_temp_push(l %value)\n call $trbn_output_array_" + suffix + "(l %value)\n call $write(w 1, l $trbn_output_newline, l 1)\n storel %roots, $trbn_gc_temp_count\n ret\n}")
+		mut id := root
+		while mir_element_type(m, id) > 0 && !array_writer_seen(emitted, id)
+			emitted.push(id)
+			element := mir_element_type(m, id)
+			if element == mir_type_string() && !strings
+				emit_quoted_output(output)
+				strings = true
+			end
+			emit_array_writer(m, id, element, output)
+			id = element
+		end
+	end
+end
+
+def emit_array_writer(m: MirModule, id: Integer, element: Integer, mut output: QbeOutput)
+	qbe_output_line(output, "function $trbn_output_array_" + integer_string(id) + "(l %value) {")
+	qbe_output_line(output, "@start\n call $write(w 1, l $trbn_output_open, l 1)\n %lenp =l add %value, 8\n %length =l loadl %lenp\n %datap =l add %value, 24\n %data =l loadl %datap\n jmp @loop")
+	qbe_output_line(output, "@loop\n %index =l phi @start 0, @item %next\n %done =w ceql %index, %length\n jnz %done, @close, @test\n@test\n %first =w ceql %index, 0\n jnz %first, @item, @separator\n@separator\n call $write(w 1, l $trbn_output_separator, l 2)\n jmp @item")
+	qbe_output_line(output, "@item\n %offset =l mul %index, 8\n %slot =l add %data, %offset")
+	if mir_element_type(m, element) > 0
+		qbe_output_line(output, " %child =l loadl %slot\n call $trbn_output_array_" + integer_string(element) + "(l %child)")
+	elsif element == mir_type_string()
+		qbe_output_line(output, " %string =l loadl %slot\n call $trbn_output_quoted(l %string)")
+	else
+		if element == mir_type_float()
+			output.runtime_flags[qbe_runtime_float_string_slot()] = 1
+			qbe_output_line(output, " %number =d loadd %slot\n %text =l call $trbn_float_to_string(d %number)")
+		elsif element == mir_type_boolean()
+			output.runtime_flags[qbe_runtime_boolean_output_slot()] = 1
+			qbe_output_line(output, " %flag =l loadl %slot\n %text =l call $trbn_boolean_to_string(l %flag)")
+		else
+			output.runtime_flags[qbe_runtime_process_slot()] = 1
+			qbe_output_line(output, " %number =l loadl %slot\n %text =l call $trbn_integer_to_string(l %number)")
+		end
+		qbe_output_line(output, " %sizep =l add %text, 8\n %size =l loadl %sizep\n %bytes =l add %text, 24\n call $write(w 1, l %bytes, l %size)")
+	end
+	qbe_output_line(output, " %next =l add %index, 1\n jmp @loop\n@close\n call $write(w 1, l $trbn_output_close, l 1)\n ret\n}")
+end
+
+# Flush unchanged UTF-8 spans together. Escape quotes, backslashes and
+# control bytes without imposing the test inspector's truncation limits.
+def emit_quoted_output(mut output: QbeOutput)
+	qbe_output_line(output, "data $trbn_output_quote = { b 34 }\ndata $trbn_output_escapes = { b \"abtnvfr\" }\ndata $trbn_output_hex = { b \"0123456789abcdef\" }")
+	qbe_output_line(output, "function $trbn_output_quoted(l %value) {\n@start\n call $write(w 1, l $trbn_output_quote, l 1)\n %lenp =l add %value, 8\n %length =l loadl %lenp\n %data =l add %value, 24\n %limit =l add %data, %length\n %escape =l alloc4 4\n storeb 92, %escape\n %tail =l add %escape, 1\n jmp @scan")
+	qbe_output_line(output, "@scan\n %cursor =l phi @start %data, @advance %next\n %begin =l phi @start %data, @advance %base\n %done =w ceql %cursor, %limit\n jnz %done, @finish, @read")
+	qbe_output_line(output, "@read\n %byte =w loadub %cursor\n %after =l add %cursor, 1\n %quote =w ceqw %byte, 34\n %slash =w ceqw %byte, 92\n %literal =w or %quote, %slash\n %low =w cultw %byte, 32\n %del =w ceqw %byte, 127\n %control =w or %low, %del\n %special =w or %literal, %control\n jnz %special, @flush, @advance")
+	qbe_output_line(output, "@flush\n %count =l sub %cursor, %begin\n call $write(w 1, l %begin, l %count)\n jnz %literal, @short, @test\n@test\n %index =w sub %byte, 7\n %named =w cultw %index, 7\n jnz %named, @named, @hex\n@named\n %offset =l extuw %index\n %address =l add $trbn_output_escapes, %offset\n %name =w loadub %address\n jmp @short\n@short\n %letter =w phi @flush %byte, @named %name\n storeb %letter, %tail\n call $write(w 1, l %escape, l 2)\n jmp @advance")
+	qbe_output_line(output, "@hex\n storeb 120, %tail\n %wide =l extuw %byte\n %upper =l shr %wide, 4\n %lower =l and %wide, 15\n %hp =l add $trbn_output_hex, %upper\n %lp =l add $trbn_output_hex, %lower\n %high =w loadub %hp\n %low_digit =w loadub %lp\n %e2 =l add %escape, 2\n %e3 =l add %escape, 3\n storeb %high, %e2\n storeb %low_digit, %e3\n call $write(w 1, l %escape, l 4)\n jmp @advance")
+	qbe_output_line(output, "@advance\n %base =l phi @read %begin, @short %after, @hex %after\n %next =l copy %after\n jmp @scan\n@finish\n %rest =l sub %limit, %begin\n call $write(w 1, l %begin, l %rest)\n call $write(w 1, l $trbn_output_quote, l 1)\n ret\n}")
+end

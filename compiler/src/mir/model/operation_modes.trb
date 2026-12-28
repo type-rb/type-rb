@@ -56,6 +56,11 @@ def mir_puts_integer_mode(): Integer
 	return 2
 end
 
+# Array output carries its verified concrete type ID above the fixed modes.
+def mir_puts_array_base(): Integer
+	return 3
+end
+
 # compare
 
 def mir_string_compare_equal(): Integer

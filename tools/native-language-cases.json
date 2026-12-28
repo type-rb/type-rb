@@ -1020,7 +1020,9 @@
         "type-alias-target-literal-nullable",
         "type-alias-target-record-nullable",
         "nullable-field-mutable-check",
-        "nullable-field-local-check"
+        "nullable-field-local-check",
+        "nullable-readonly-field",
+        "nullable-readonly-receiver"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120)",
@@ -3161,7 +3163,8 @@
         "math-exponential-logarithm",
         "math-logarithm-special-values",
         "math-reject-logarithm-type",
-        "io-puts-own-function"
+        "io-puts-own-function",
+        "io-puts-arrays"
       ],
       "pending": [
         "Bare/named aliases, graph conflicts, missing/unused imports and file/project/REPL identity"
@@ -140985,6 +140988,159 @@
         "repl": {
           "code": 0,
           "stdout": "3\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-readonly-field",
+      "title": "Narrow a readonly instance field after a nil check",
+      "declarations": "class Box\nreadonly @value: String?\ndef initialize(value: String?)\n@value = value\nend\ndef label(): String\nif @value != nil\nreturn @value\nend\nreturn \"none\"\nend\nend\n",
+      "body": "puts(Box.new(\"ok\").label())\nputs(Box.new(nil).label())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-readonly-receiver",
+      "title": "Narrow a readonly field on a local receiver",
+      "declarations": "class Box\nreadonly @value: String?\ndef initialize(value: String?)\n@value = value\nend\ndef label(): String\nif @value != nil\nreturn \"yes\"\nend\nreturn \"none\"\nend\nend\ndef label(box: Box): String\nif box.value == nil\nreturn \"none\"\nelse\nreturn box.value\nend\nend\n",
+      "body": "puts(label(Box.new(\"ok\")))\nputs(label(Box.new(nil)))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "io-puts-arrays",
+      "title": "Print scalar arrays with puts and an IO alias",
+      "declarations": "import trb/std/io as Output\n",
+      "body": "puts([1, 2])\nOutput.puts([\"a\", \"b\"])\nputs([true, false])\nputs([1.5, 2.0])",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2]\n",
           "stderr": ""
         }
       }
