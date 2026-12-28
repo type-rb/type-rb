@@ -92,7 +92,8 @@ def check_enum_patterns(mut state: CompilerState, control: ControlSyntax, owner:
 				binding := position[0]
 				name := expect_identifier(state, position)
 				previous = 0
-				while previous < bindings.values.size()
+				# The discard introduces no binding, so a pattern may repeat it.
+				while name != "_" && previous < bindings.values.size()
 					if bindings.values[previous] >= 0 && load_string(state.source_tokens.token_texts, bindings.values[previous]) == name
 						diagnostic(state, "TRBN4004", line, "enum pattern binding is duplicated")
 						return false

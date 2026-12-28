@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "repository": "https://github.com/type-rb/type-rb",
-  "revision": "cc8c734f73f5149464838825cdbb2165058ed26d",
+  "repository": "https://github.com/type-rb/type-rb-go",
+  "revision": "a1565ffd3fbde6be4791ab78b44442e2e6b0161d",
   "sourceRoot": "internal/official/packages",
   "files": [
     {
@@ -235,14 +235,14 @@
     {
       "path": "stdlib/dir.go",
       "source": "internal/stdlib/dir.go",
-      "bytes": 1717,
-      "sha256": "b776fae4aa9c72ab3f71c103481add62469830595233d72cdf2dd8d0bca66baa"
+      "bytes": 1720,
+      "sha256": "72aa2a9634ac79442504351441b7efff81efa277a474b531f980c510bb10759d"
     },
     {
       "path": "stdlib/errors.go",
       "source": "internal/stdlib/errors.go",
-      "bytes": 1389,
-      "sha256": "3a488847cab1a2a5cfbc7a83aa647aa7d2c3e17170e7a6054da7657e69914ab0"
+      "bytes": 1395,
+      "sha256": "f9b6a707fc1aad2b9539bad01ccacecdf18ad7ad74b16298cbf7c046505a0a27"
     },
     {
       "path": "stdlib/file.go",
@@ -283,8 +283,8 @@
     {
       "path": "stdlib/path.go",
       "source": "internal/stdlib/path.go",
-      "bytes": 3687,
-      "sha256": "38c3fe22a47a9f52b017e8e9a36d0167ad0abd557f7d85f105c86e4da2a17b1e"
+      "bytes": 3693,
+      "sha256": "c54b3f81097b59f2bfe916305007a31d58fe35d4a7481b67bd58cf3a7f9a957b"
     },
     {
       "path": "stdlib/process.go",
@@ -295,14 +295,14 @@
     {
       "path": "stdlib/test.go",
       "source": "internal/stdlib/registry.go",
-      "bytes": 75410,
-      "sha256": "8038ee19c03bb6ea62a70d1a2718dbb7d0b0755165eb9bd5f4cf12da298218d5"
+      "bytes": 75416,
+      "sha256": "ba972364556561eeab325ca0b9953d36b23383698d53ba7b011495cd525ecb37"
     },
     {
       "path": "stdlib/time.go",
       "source": "internal/stdlib/time.go",
-      "bytes": 14589,
-      "sha256": "dd52b86e3a83202cf5566655a122217791ce3dae4ad0276bec65628db3e8fdfb"
+      "bytes": 14592,
+      "sha256": "94f9f2c658a391c734e2fd8414585fde2c9e9dee463701174448b1b20737771e"
     },
     {
       "path": "stdlib/unicode.go",
