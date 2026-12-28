@@ -456,8 +456,20 @@ in TypeScript. A public props record defined alongside the component is
 available to consumers as an exported type. Props support scalar values,
 React nodes and events, nullable values, arrays, and unions whose alternatives
 can be distinguished in JavaScript. Callback arguments and results must be
-directly usable in JavaScript. The compiler rejects nested record storage,
-ambiguous unions and a props field named `key`, which React reserves.
+directly usable in JavaScript at this public boundary. A library build rejects
+unsupported public signatures. An application omits them from module exports.
+
+Within an application, components can also pass records, lists of records,
+enums, state handles, string literal choices and callbacks taking records or
+nullable values. React reserves `key`. A component cannot declare it as a
+props field. Unions with ambiguous alternatives such as two array types are
+unsupported.
+
+Quoted attributes use TypeRB string escapes. For example, `title="a&amp;b"`
+passes the seven characters `a&amp;b`. Child text follows JSX rules instead.
+Intrinsic attributes such as `style` convert records and string-keyed hashes
+to JavaScript objects, including nested values. Unsupported representations
+such as user classes, enums and non-string hash keys cause a build error.
 
 Attribute names keep their spelling, including `className`, `onClick`,
 `onChange`, `onSubmit`, `onKeyDown` and `onKeyUp`. The event types are
@@ -477,11 +489,15 @@ modules keep `.ts`.
 The CLI records output checksums under the project's `.trb` directory. If a
 module changes extension, the previous file must match the recorded bytes.
 Move any hand-written files outside the generated paths before rebuilding.
-A missing receipt or a local edit prevents automatic removal.
+A missing receipt or a local edit prevents automatic removal. Rebuilding the
+same output path can overwrite it even if the metadata has been cleared.
+On an extension change, move any occupied destination out of the way too.
 
 Automatic declaration indexing and native compound components such as
 `Table.Row` need an external component adapter. The current provider checks
 TypeRB components and emits a diagnostic for unresolved component names.
+The formatter may preserve braces on a string attribute or a separate closing
+tag for an empty child expression where the reference formatter simplifies it.
 The React project tests cover a subset of `language.jsx`. Complete shared
 contract and release qualification remain open.
 

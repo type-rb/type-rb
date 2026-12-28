@@ -4,10 +4,12 @@ import { mir_signature_ordinary } from mir/model/call_kinds
 import { MirInstruction, MirModule, MirSignature } from mir/model/module
 import { mir_object_id } from mir/model/objects
 import { mir_test_value_id } from mir/model/test_contract
-import { mir_element_type, mir_nullable_element, mir_record_id, mir_storage_type_name, mir_union_id } from mir/model/types
+import { literal_type_base, literal_type_payload } from frontend/types/literal_types
+import { mir_element_type, mir_hash_key_type, mir_hash_value_type, mir_semantic_type_name, mir_nullable_element, mir_record_id, mir_storage_type_name, mir_union_id } from mir/model/types
+import { package_json_quote } from project/package_json
 import { script_type } from script_runtime
 import { source_operand } from source_operands
-import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_open, token_jsx_string } from state/token_kinds
+import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_open } from state/token_kinds
 import { integer_string } from support/literals
 import { jsx_component_name } from frontend/syntax/jsx
 
@@ -90,23 +92,50 @@ end
 # Cross the boundary recursively, without using JS truthiness or mistaking
 # an ordinary Array for a nullable payload.
 def script_react_out(m: MirModule, id: Integer, value: String): String
+	return script_react_value(m, id, value, false, [])
+end
+
+# Only intrinsic elements cross into host code with arbitrary attributes.
+# Reject cyclic layouts and values without a JS representation.
+def script_react_value(m: MirModule, id: Integer, value: String, host: Boolean, mut stack: Array<Integer>): String
+	if stack.include?(id)
+		return ""
+	end
+	stack.push(id)
+	result := script_react_field(m, id, value, host, stack)
+	stack.pop()
+	return result
+end
+
+def script_react_field(m: MirModule, id: Integer, value: String, host: Boolean, mut stack: Array<Integer>): String
 	optional := mir_nullable_element(m, id)
 	if optional > 0
-		return "(" + value + " === null ? null : " + script_react_out(m, optional, value + "[0]") + ")"
+		inner := script_react_value(m, optional, value + "[0]", host, stack)
+		if inner == ""
+			return ""
+		end
+		return "(" + value + " === null ? null : " + inner + ")"
 	end
 	element := mir_element_type(m, id)
 	if element > 0
-		inner := script_react_out(m, element, "item")
-		if inner != "item"
-			return value + ".map(item => " + inner + ")"
+		inner := script_react_value(m, element, "item", host, stack)
+		if inner == ""
+			return ""
 		end
+		if inner == "item"
+			return value
+		end
+		return value + ".map(item => " + inner + ")"
 	end
 	union := mir_union_id(m, id)
 	if union >= 0
 		mut choices: Array<String> := []
 		alternatives := m.unions[union].alternatives
 		alternatives.each.with_index do |alternative, i|
-			mut choice := script_react_out(m, alternative, value + "[1]")
+			mut choice := script_react_value(m, alternative, value + "[1]", host, stack)
+			if choice == ""
+				return ""
+			end
 			if i + 1 < alternatives.size()
 				choice = value + "[0] === " + integer_string(alternative) + " ? " + choice
 			end
@@ -114,7 +143,33 @@ def script_react_out(m: MirModule, id: Integer, value: String): String
 		end
 		return "(" + choices.join(" : ") + ")"
 	end
-	return value
+	if !host || script_react_node(m, id) || script_prop_kind(m, id) != "" || (mir_callable_id(m, id) >= 0 && script_prop_valid(m, id))
+		return value
+	end
+	record_id := mir_record_id(m, id)
+	if record_id >= 0
+		row := m.records[record_id]
+		mut properties: Array<String> := []
+		mut i := 0
+		while i < row.field_count
+			field := m.fields[row.field_start + i]
+			inner := script_react_value(m, field.type_id, value + "[" + integer_string(i) + "]", true, stack)
+			if inner == ""
+				return ""
+			end
+			properties.push("[" + package_json_quote(field.name) + "]: " + inner)
+			i += 1
+		end
+		return "({" + properties.join(", ") + "})"
+	end
+	key := mir_hash_key_type(m, id)
+	if key > 0 && mir_storage_type_name(m, key) == "String"
+		inner := script_react_value(m, mir_hash_value_type(m, id), "item", true, stack)
+		if inner != ""
+			return "Object.fromEntries(Array.from(" + value + ", ([key, item]) => [key, " + inner + "] as const))"
+		end
+	end
+	return ""
 end
 
 # A component is callable from plain TypeScript too. Only recover a union
@@ -180,6 +235,41 @@ def script_prop_direct(m: MirModule, id: Integer): Boolean
 	return script_prop_valid(m, id) && script_react_out(m, id, "v") == "v"
 end
 
+# Only safe JS signatures may cross a module export. Inside a bundle
+# both sides of a component invocation share the same record, enum,
+# state and closure representations.
+def script_public_component(m: MirModule, sig: MirSignature): Boolean
+	if sig.parameter_types.size() == 0
+		return true
+	end
+	row := m.records[mir_record_id(m, mir_test_value_id(m, sig.parameter_types[0]))]
+	mut i := 0
+	while i < row.field_count
+		field := m.fields[row.field_start + i]
+		if field.name == "key" || !script_prop_valid(m, field.type_id)
+			return false
+		end
+		i += 1
+	end
+	return true
+end
+
+# Literal names hold the UTF-8 bytes in hex. Compare the actual text, not
+# the underlying String type shared by all members of the union.
+def script_literal_match(name: String, value: String): String
+	if literal_type_base(name) == "Integer"
+		return value + " === " + literal_type_payload(name)
+	end
+	hex := literal_type_payload(name)
+	mut encoded := ""
+	mut i := 0
+	while i < hex.size()
+		encoded += "%" + hex[i] + hex[i + 1]
+		i += 2
+	end
+	return value + " === decodeURIComponent('" + encoded + "')"
+end
+
 def script_react_in(m: MirModule, id: Integer, value: String): String
 	optional := mir_nullable_element(m, id)
 	if optional > 0
@@ -201,7 +291,10 @@ def script_react_in(m: MirModule, id: Integer, value: String): String
 			if i + 1 < alternatives.size()
 				kind := script_prop_kind(m, alternative)
 				mut test := "typeof " + value + " === '" + kind + "'"
-				if kind == "null"
+				name := mir_semantic_type_name(m, alternative)
+				if literal_type_base(name) != ""
+					test = script_literal_match(name, value)
+				elsif kind == "null"
 					test = value + " === null"
 				elsif kind == "array"
 					test = "Array.isArray(" + value + ")"
@@ -235,6 +328,29 @@ def script_prop_type(m: MirModule, id: Integer, mut layouts: Array<Integer>): St
 	return script_type(m, mir_storage_type_name(m, id), layouts)
 end
 
+# A generated component can accept opaque TypeRB fields directly. For
+# untagged JS unions the wrapper still needs a unique discriminator.
+def script_component_field(m: MirModule, id: Integer): Boolean
+	optional := mir_nullable_element(m, id)
+	if optional > 0
+		return script_component_field(m, optional)
+	end
+	element := mir_element_type(m, id)
+	if element > 0
+		return script_component_field(m, element)
+	end
+	union := mir_union_id(m, id)
+	if union < 0 || script_prop_valid(m, id)
+		return true
+	end
+	m.unions[union].alternatives.each do |alternative|
+		if literal_type_base(mir_semantic_type_name(m, alternative)) == ""
+			return false
+		end
+	end
+	return true
+end
+
 def script_component_wrapper(m: MirModule, sig: MirSignature, mut layouts: Array<Integer>): String
 	mut parameters := ""
 	mut argument := ""
@@ -245,7 +361,7 @@ def script_component_wrapper(m: MirModule, sig: MirSignature, mut layouts: Array
 		mut i := 0
 		while i < row.field_count
 			field := m.fields[row.field_start + i]
-			if field.name == "key" || !script_prop_valid(m, field.type_id)
+			if field.name == "key" || !script_component_field(m, field.type_id)
 				return ""
 			end
 			optional := mir_nullable_element(m, field.type_id) > 0
@@ -264,8 +380,10 @@ def script_jsx(m: MirModule, op: MirInstruction): String
 	mut tags: Array<String> := []
 	mut index := 0
 	mut attribute := false
+	mut intrinsic := false
 	m.jsx[op.payload].each do |part|
 		if part.kind == token_jsx_open()
+			intrinsic = part.component < 0
 			mut name := part.text
 			if part.component >= 0
 				name = script_component_name(m, part.component)
@@ -275,13 +393,16 @@ def script_jsx(m: MirModule, op: MirInstruction): String
 			tags.push(name)
 		elsif part.kind == token_jsx_attribute()
 			result += " " + part.text
-		elsif part.kind == token_jsx_string()
-			result += "=" + part.text
 		elsif part.kind == token_jsx_begin()
 			if attribute
 				result += "="
 			end
-			result += "{" + script_react_out(m, part.type_id, source_operand(m.arguments[op.first + index])) + "}"
+			value := source_operand(m.arguments[op.first + index])
+			expression := script_react_value(m, part.type_id, value, attribute && intrinsic, [])
+			if expression == ""
+				return ""
+			end
+			result += "{" + expression + "}"
 			index += 1
 		elsif part.kind == token_jsx_close()
 			result += "</" + tags[tags.size() - 1] + ">"

@@ -18,7 +18,7 @@ import { mir_checked_call } from mir/lowering/calls
 import { JsxTemplate, jsx_operand, jsx_static, mir_checked_jsx } from mir/lowering/jsx
 import { CheckedLocals } from state/local_state
 import { CompilerState, diagnostic_at, has_diagnostic } from state/state
-import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_open, token_jsx_string, token_jsx_text } from state/token_kinds
+import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_open, token_jsx_text } from state/token_kinds
 import { load_integer, load_string, store_integer } from support/storage
 import { jsx_component_name } from frontend/syntax/jsx
 
@@ -183,11 +183,7 @@ def check_jsx_element(mut state: CompilerState, mut position: Array<Integer>, mu
 		end
 		mut actual := "Boolean"
 		kind := load_integer(state.source_tokens.token_kinds, position[0])
-		if kind == token_jsx_string()
-			jsx_static(template, kind, load_string(state.source_tokens.token_texts, position[0]))
-			advance(position)
-			actual = "String"
-		elsif kind == token_jsx_begin()
+		if kind == token_jsx_begin()
 			mut hint := expected
 			if expected == node || nullable_element(expected) == node
 				hint = ""

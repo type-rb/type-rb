@@ -18,6 +18,18 @@ async function render() {
   assert.deepEqual(Array.from(cards, card => card.textContent), ["Panel:onetwo7", "empty"]);
   assert.equal(cards[0].dataset.hint, "tip");
   assert.equal(cards[1].hasAttribute("data-hint"), false);
+  const quote = get('q"z');
+  assert.equal(quote.title, "a\nb");
+  assert.equal(quote.style.color, "red");
+  assert.equal(get("palette").title, "a&amp;b");
+  assert.equal(get("palette").style.color, "blue");
+  assert.equal(quote.textContent, "start");
+  assert.equal(text("selected"), "gray");
+  assert.equal(text("choose"), "greenS+0");
+  await act(async () => get("choose").click());
+  assert.equal(text("selected"), "green");
+  assert.equal(text("choose"), "greenS+1");
+  assert.equal(quote.textContent, "done");
   const counts = () => ["first", "second", "third"].map(text);
   assert.deepEqual(counts(), ["3", "10", "2"]);
   await act(async () => get("first").click());

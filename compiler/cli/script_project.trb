@@ -182,7 +182,15 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			return 1
 		end
 		if !ruby && script_is_tsx(text)
-			artifacts.push(ScriptArtifact.new(path: "trb/entry/application/bundle.tsx", text: text))
+			# The extensionless driver import must resolve to exactly one
+			# bundle, including when a partial build omits that source file.
+			bootstrap := "trb/entry/application/bundle"
+			script_source_modules(state, authored, "").each do |id|
+				if load_string(state.module_graph.module_names, id) == bootstrap
+					return cli_error("source output conflicts with the application bundle: " + bootstrap)
+				end
+			end
+			artifacts.push(ScriptArtifact.new(path: bootstrap + ".tsx", text: text))
 			artifacts.push(ScriptArtifact.new(path: entry, text: "import \"./bundle\";\n"))
 		else
 			artifacts.push(ScriptArtifact.new(path: entry, text: text))

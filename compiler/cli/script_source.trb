@@ -60,6 +60,9 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	if kind == mir_op_jsx() && !ruby
 		functions.jsx[0] = true
 		expression = script_jsx(m, op)
+		if expression == ""
+			return ""
+		end
 	elsif kind == mir_op_string_literal() || (kind == mir_op_singleton_literal() && op.first == mir_type_string())
 		if ruby
 			expression = go_source_string(m.literal_data[op.payload].bytes)
@@ -422,6 +425,10 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 				position += 1
 			else
 				line = script_instruction(m, op, ruby, functions, floats)
+			end
+			if line == "" && op.kind == mir_op_jsx()
+				source_output_error(state, op.source_id, op.line, "unsupported JSX intrinsic attribute type")
+				return ""
 			end
 			if line == ""
 				source_output_error(state, op.source_id, op.line, "source output does not support operation " + integer_string(op.kind))

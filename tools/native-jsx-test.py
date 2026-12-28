@@ -65,6 +65,11 @@ def rejected(root, compiler, reference):
         text = run(path, compiler, "check", error=True)
         assert "JSX" in text or "expected" in text or "expression syntax" in text, (replacement, text)
     file.write_text(good)
+    choices = src / "choices.trb"
+    source = choices.read_text()
+    choices.write_text(source.replace('tone="info"', 'tone="invalid"'))
+    run(path, compiler, "check", error=True)
+    choices.write_text(source)
     counter = src / "counters.trb"
     body = counter.read_text()
     for change in [body.replace("onClick", "onChange"), body.replace("first.value + 1", '"bad"')]:
@@ -162,6 +167,45 @@ export const element = <Card {...props}>text</Card>;
     assert (dist / "main.ts").is_file()
 
 
+def intrinsic_props(root, compiler):
+    src = project(root)
+    file = src / "main.trb"
+    file.write_text('''import { ReactNode, mount } from trb/platform/typescript/react
+record Detail
+ label: String?
+end
+record Box
+ tones: Hash<String, Array<Detail>>
+end
+def Preview(): ReactNode
+ items := [Detail.new(label: "left"), Detail.new(label: nil)]
+ box := Box.new(tones: {"items" => items})
+ return <p data-box={box} />
+end
+def main()
+ mount(<Preview />, "root")
+end
+''')
+    run(root, compiler, "build")
+    typecheck(root, [root / "dist/main.tsx"])
+    run(root, "bun", "build", "dist/main.tsx", "--target=node", "--format=cjs",
+        "--external", "react", "--external", "react-dom", "--outfile=view.cjs")
+    run(root, "node", "-e",
+        'const node = require("./view.cjs").Preview();'
+        'require("node:assert/strict").deepEqual(node.props["data-box"], '
+        '{tones: {items: [{label: "left"}, {label: null}]}})')
+    for declaration, value in [
+        ("enum Format\n Small\n Large\nend", "Format::Small"),
+        ("class Custom\nend", "Custom.new()"),
+        ("", '{1 => "red"}'),
+    ]:
+        file.write_text('import { mount } from trb/platform/typescript/react\n'
+                        f'{declaration}\ndef main()\n mount(<p data-box={{{value}}} />, "root")\nend\n')
+        run(root, compiler, "check")
+        error = run(root, compiler, "build", error=True)
+        assert "unsupported JSX intrinsic attribute type" in error, error
+
+
 def unsupported_props(root, compiler):
     src = project(root)
     for field in ("key: String", "value: Array<Integer> | Array<String>"):
@@ -170,7 +214,7 @@ def unsupported_props(root, compiler):
             f'record Props\n {field}\nend\n'
             'def View(_props: Props): ReactNode\n return <p />\nend\n')
         error = run(root, compiler, "build", error=True)
-        assert "unsupported public React props" in error, error
+        assert "unsupported public" in error, error
 
 
 def incremental(root, compiler):
@@ -195,12 +239,51 @@ def incremental(root, compiler):
     file.write_text('def number(): Integer\n return 1\nend\n')
     run(root, compiler, "build")
     assert not tsx.exists() and ts.read_bytes() == original
-    # A matching file without an ownership record must not get adopted
-    # and then silently deleted on a later extension change.
-    ledger, = (root / ".trb").glob("typescript-*.txt")
-    ledger.unlink()
-    assert "unrecognized" in run(root, compiler, "build", error=True)
-    assert ts.read_bytes() == original and not ledger.exists()
+    # Rebuild an ordinary project after cleaning its metadata, including
+    # when upgrading from a compiler that never wrote ownership receipts.
+    shutil.rmtree(root / ".trb")
+    run(root, compiler, "build")
+    assert ts.read_bytes() == original
+    shutil.rmtree(root / ".trb")
+    ts.write_text("// output from a prior compiler")
+    run(root, compiler, "build")
+    assert ts.read_bytes() == original
+    shutil.rmtree(root / ".trb")
+    file.write_text('import { ReactNode } from trb/platform/typescript/react\ndef View(): ReactNode\n return <p />\nend\n')
+    message = run(root, compiler, "build", error=True)
+    assert str(ts) in message and "Move or remove" in message, message
+    assert ts.read_bytes() == original and not tsx.exists()
+    ts.unlink()
+    run(root, compiler, "build")
+    shutil.rmtree(root / ".trb")
+    run(root, compiler, "build")
+    assert tsx.is_file() and not ts.exists()
+
+
+def entry_changes(root, compiler):
+    src = project(root)
+    file = src / "main.trb"
+    file.write_text('import { mount } from trb/platform/typescript/react\n'
+                    'def main()\n mount(<p />, "root")\nend\n')
+    shadow = src / "trb/entry/application/bundle.trb"
+    shadow.parent.mkdir(parents=True)
+    shadow.write_text('def price(): Integer\n return 1\nend\n')
+    bundle = root / "dist/trb/entry/application/bundle.tsx"
+    for selection in ([], [str(file)]):
+        message = run(root, compiler, "build", *selection, error=True)
+        assert "conflicts with the application bundle" in message, message
+        assert not bundle.exists() and not bundle.with_suffix(".ts").exists()
+    shadow.unlink()
+    run(root, compiler, "build")
+    original = bundle.read_bytes()
+    bundle.write_text("// edited")
+    file.write_text('def main()\n puts("done")\nend\n')
+    message = run(root, compiler, "build", error=True)
+    assert str(bundle) in message and "Move or remove" in message, message
+    assert bundle.read_text() == "// edited"
+    bundle.write_bytes(original)
+    run(root, compiler, "build")
+    assert not bundle.exists()
 
 
 def library(root, compiler):
@@ -250,8 +333,10 @@ def main():
                 run(root, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
             render(root / "app", compiler)
             library(root / "library", compiler)
+            intrinsic_props(root / "intrinsic", compiler)
             unsupported_props(root / "unsupported", compiler)
             incremental(root / "changes", compiler)
+            entry_changes(root / "entry-changes", compiler)
             editor(root / "editor", compiler)
     print("PASS JSX provider, syntax, components and " + ("reference generation" if args.reference else "DOM interaction"))
 

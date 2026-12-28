@@ -1,4 +1,4 @@
-import { script_component, script_component_name } from script_react
+import { script_component, script_component_name, script_public_component } from script_react
 import { mir_record_id } from mir/model/types
 import { compiler_source_slice } from frontend/syntax/lexer
 import { mir_signature_ordinary } from mir/model/call_kinds
@@ -140,7 +140,7 @@ end
 
 def script_export_signature(state: CompilerState, sig: MirSignature): Boolean
 	if script_component(state.scalar_mir, sig)
-		return true
+		return script_public_component(state.scalar_mir, sig)
 	end
 	if !script_export_type(state, sig.result_type)
 		return false

@@ -211,15 +211,24 @@ def lex_jsx(mut state: CompilerState, source: String, mut position: Array<Intege
 			cursor += 1
 		end
 		state.source_tokens.lexer_column[0] = column
+		# A quoted prop is a TypeRB string expression. Retain its original
+		# spelling for formatting, but use the ordinary lexer to decode it
+		# and preserve literal types, just as for a braced expression.
+		mut kind := part.kind
 		mut spelling := part.text
-		if part.kind == token_jsx_begin()
+		mut opening := 1
+		if kind == token_jsx_string()
+			kind = token_jsx_begin()
+			opening = 0
+		end
+		if kind == token_jsx_begin()
 			spelling = "{"
 		end
-		push_token(state, part.kind, spelling, line)
+		push_token(state, kind, spelling, line)
 		if capture
 			jsx_offset(offsets, state.source_tokens.token_count[0], cursor)
 		end
-		if part.kind == token_jsx_begin()
+		if kind == token_jsx_begin()
 			first := state.source_tokens.token_count[0]
 			lex_source_offsets(state, part.text, token_jsx_end(), offsets, capture)
 			# lex_source_offsets omits the terminal position. This terminal
@@ -232,10 +241,10 @@ def lex_jsx(mut state: CompilerState, source: String, mut position: Array<Intege
 				row := load_integer(state.source_tokens.token_lines, index)
 				store_integer(state.source_tokens.token_lines, index, row + line - 1)
 				if row == 1
-					store_integer(state.source_tokens.token_columns, index, column + load_integer(state.source_tokens.token_columns, index))
+					store_integer(state.source_tokens.token_columns, index, column + opening - 1 + load_integer(state.source_tokens.token_columns, index))
 				end
 				if capture
-					offsets[index] += cursor + 1
+					offsets[index] += cursor + opening
 				end
 				index += 1
 			end

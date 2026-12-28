@@ -50,6 +50,20 @@ describe("JSX grammar") do
 		expect(load_integer(state.source_tokens.token_columns, 6)).to_equal(10)
 	end
 
+	test("keeps quoted attributes and the following expression at their source offsets") do
+		source := "<p id=\"界\" n={v} />"
+		mut state := compiler_new(64)
+		mut offsets: Array<Integer> := []
+		expect(lex_source_offsets(state, source, token_kind_end_of_input(), offsets, true)).to_be_true()
+		expect(offsets.size() + 1).to_equal(state.source_tokens.token_count[0])
+		expect(offsets[3]).to_equal(6)
+		expect(load_integer(state.source_tokens.token_columns, 3)).to_equal(7)
+		expect(offsets[4]).to_equal(9)
+		expect(load_string(state.source_tokens.token_texts, 7)).to_equal("v")
+		expect(offsets[7]).to_equal(13)
+		expect(load_integer(state.source_tokens.token_columns, 7)).to_equal(14)
+	end
+
 	test("rejects missing and mismatched delimiters") do
 		["<p>", "<a></b>", "<p>{1</p>", "<p x={} />", "<><p></>", "<p x=\"a>"].each do |input|
 			mut parts: Array<JsxPart> := []

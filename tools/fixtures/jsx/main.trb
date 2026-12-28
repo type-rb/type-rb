@@ -5,6 +5,7 @@ import { Editor } from events
 import { Counters } from counters
 import { Panel } from panel
 import { Right } from right
+import { Board } from choices
 
 def contents(value: Integer | String, hint: String?): ReactNode
 	labels: Array<String?> := ["one", nil, "two"]
@@ -19,6 +20,7 @@ def App(): ReactNode
 			<Right />
 			<Counters />
 			<Editor />
+			<Board />
 			{contents(7, "tip")}
 			<Card label="empty" />
 		</main>
