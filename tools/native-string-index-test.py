@@ -37,14 +37,22 @@ names = ['trbn_terminal', 'trbn_panic_detail', 'trbn_panic_number', 'trbn_panic_
          'trbn_string_is_utf8', 'trbn_string_query', 'trbn_string_codepoint_query',
          'trbn_string_search_probe', 'trbn_string_find_bytes', 'trbn_string_bounds_fail', 'trbn_failure_notice',
          'trbn_unwind', 'trbn_fail', 'trbn_fatal', 'trbn_resource_unwind', 'trbn_resource_close']
+# Keep the same work counter usable with the uncached runtime as a control.
+if 'function l $trbn_utf8_seek(' in decoded:
+    names.append('trbn_utf8_seek')
 bodies = []
 for name in names:
     matches = re.findall(r'^function (?:l |w )?\$' + name + r'\([^\n]*\) \{.*?^\}', decoded, re.M | re.S)
     assert len(matches) == 1, name
-    bodies.append('export ' + matches[0])
+    body = matches[0]
+    if name == 'trbn_utf8_width':
+        body = body.replace('@start\n', '@start\n call $observe_width()\n', 1)
+    bodies.append('export ' + body)
 data_names = ['trbn_newline', 'trbn_at', 'trbn_quote', 'trbn_index_label', 'trbn_key_label', 'trbn_colon',
               'string_byte_values', 'trbn_bounds_error', 'trbn_string_caught_bounds',
               'trbn_recovery_scope', 'trbn_resource_scope', 'trbn_resource_error']
+if '$trbn_utf8_cursor' in '\n'.join(bodies):
+    data_names.append('trbn_utf8_cursor')
 data = []
 for name in data_names:
     matches = re.findall(r'^data \$' + name + r' = [^\n]+', decoded, re.M)
@@ -69,10 +77,13 @@ extern struct string *trbn_string_index(struct string *, int64_t, int64_t);
 extern struct string *trbn_string_from_codepoint(int64_t);
 extern struct string *trbn_source_slice(struct string *, int64_t, int64_t);
 extern int64_t trbn_utf8_count(const unsigned char *, int64_t);
+extern int64_t trbn_string_offset(struct string *, int64_t);
 extern int64_t trbn_utf8_scalar(const unsigned char *, int64_t);
 extern int64_t trbn_string_query(struct string *, struct string *, int64_t);
 extern int64_t trbn_string_find_bytes(struct string *, struct string *, int64_t);
 static unsigned allocations;
+static unsigned width_calls;
+void observe_width(void) { ++width_calls; }
 void *trbn_string_alloc(int64_t size) { ++allocations; return calloc(1, (size_t)size + 8); }
 static struct string *make(const unsigned char *data, size_t size) {
     struct string *s = calloc(1, 25 + size); assert(s);
@@ -154,6 +165,36 @@ static void expect_ascii_positions(struct string *value, const unsigned char *pa
     assert(trbn_string_query(value, pattern, 0) == first);
     assert(trbn_string_query(value, pattern, 1) == last);
     free(pattern);
+}
+/* Walk scalar boundaries in both directions. Each 16-byte group has ten
+   scalars, including a stray tail, an overlong encoding and a truncated one. */
+static void check_offset_walk(void) {
+    const unsigned char group[16] = {
+        'a', 0xc2, 0xa2, 0xe3, 0x81, 0x82, 0xf0, 0x9f, 0x98, 0x80,
+        0x80, 0xe0, 0x80, 0x80, 0xe3, 0x81
+    };
+    const int offset[] = {0, 1, 3, 6, 10, 11, 12, 13, 14, 15};
+    unsigned char bytes[1024];
+    for (size_t i = 0; i < sizeof bytes; i += sizeof group)
+        memcpy(bytes + i, group, sizeof group);
+    struct guarded input = guard(bytes, sizeof bytes);
+    assert(input.value->points == 640);
+    for (int direction = 1; direction >= -1; direction -= 2) {
+        width_calls = 0;
+        for (int i = direction > 0 ? 0 : 640; i >= 0 && i <= 640; i += direction)
+            assert(trbn_string_offset(input.value, i) == 16 * (i / 10) + offset[i % 10]);
+        /* Bound actual decoder work, independent of the host's clock. */
+        assert(width_calls > 0 && width_calls <= 4 * 640);
+    }
+    memset(bytes, 'a', sizeof bytes);
+    bytes[0] = 0xc2; bytes[1] = 0xa2;
+    struct guarded other = guard(bytes, sizeof bytes);
+    assert(trbn_string_offset(input.value, 600) == 960);
+    assert(trbn_string_offset(other.value, 600) == 601);
+    assert(trbn_string_offset(input.value, 600) == 960);
+    assert(trbn_string_offset(input.value, 40) == 64);
+    assert(munmap(other.region, other.size) == 0);
+    assert(munmap(input.region, input.size) == 0);
 }
 int main(int argc, char **argv) {
     unsigned char ascii[128];
@@ -416,6 +457,7 @@ int main(int argc, char **argv) {
             assert(munmap(span.region, span.size) == 0);
         }
     }
+    check_offset_walk();
     assert(allocations == before_queries);
     puts("String indexing, Unicode lifetime, allocation-free queries and guarded bounds passed");
     return 0;
