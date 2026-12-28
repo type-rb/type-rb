@@ -112,14 +112,48 @@ Each connection has an opaque checked identity. The transport bounds the read
 chunk, pipelined remainder, header storage and number of accepted connections.
 `body_limit_bytes` bounds each decoded body, including chunked input. A partial
 request does not prevent another connection from receiving a complete request.
-Only one managed handler executes at a time; this is not a general task scheduler
-or a claim of concurrent TypeRB handler execution.
+Only one managed handler executes at a time in a process; this is not a general
+task scheduler or a claim of concurrent TypeRB handler execution.
 
 SIGINT and SIGTERM stop accepting connections, close idle connections, and allow
 pending responses to drain until `shutdown_timeout_milliseconds`. Close callbacks
 run before the loop is released. Shutdown signals and drain deadlines are
 serviced by the event loop: interrupting an indefinitely running synchronous TypeRB handler requires
 execution cancellation and is not established by transport shutdown tests.
+
+### Several processes
+
+`TYPE_RB_WEB_PROCESSES` sets how many processes serve one address, from 1 to 256.
+Unset, empty and `1` keep the single process described above. The value belongs
+to a deployment, so it is read from the environment when `Web.serve` starts and
+adds nothing to the shared `ServerConfig` contract. A program built for the Go
+target reports an error for a value above 1.
+
+```sh
+TYPE_RB_WEB_PROCESSES=4 ./bin/application
+```
+
+The program runs once up to `Web.serve`, which binds the listener and then forks
+the workers. Each worker accepts from the inherited listener and has its own heap,
+event loop, connections and limits, including the accepted-connection limit. The
+original process closes its copy of the listener and only supervises.
+
+- Memory is not shared. A variable changed by one request is visible only to later
+  requests in the same worker. Keep shared state in a database or another service.
+  OIDC discovery and key caches are separate too: workers can briefly disagree
+  while a provider rotates its keys, as separate instances of a service do.
+- SIGINT or SIGTERM sent to the original process reaches every worker. Each drains
+  its responses under `shutdown_timeout_milliseconds`. `Web.serve` returns in the
+  original process after all workers have left; code after it runs only there.
+- A worker that crashes stops the group, and the program fails, also when it
+  crashes while draining. A worker that was itself told to stop drains and stops
+  the group without a failure. Workers are not restarted; leave that to the
+  service manager.
+- Workers check once a second that the original process is alive and shut down
+  when it is not.
+- A retained SQLite reader is closed before the fork, and `Web.serve` fails inside
+  an open transaction, because a SQLite connection cannot cross a fork. Workers
+  open their own connections, so allow for that number at the database.
 
 
 Per-request [Web deadlines](native-deadlines.md) use managed checkpoints,

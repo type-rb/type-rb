@@ -21,3 +21,8 @@ end
 
 def stop()
 end
+
+# Serve from several processes which share the listener. The caller becomes
+# their supervisor: next_request then waits for all of them and returns 0.
+def distribute(processes: Integer): String
+end

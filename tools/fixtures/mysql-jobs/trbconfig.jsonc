@@ -1,0 +1,12 @@
+{
+  "name": "mysql-jobs",
+  "mode": "go",
+  "sourceDir": "src",
+  "outDir": "out",
+  "go": {
+    "module": "example.com/mysql-jobs"
+  },
+  "jobs": {
+    "configuration": "config/jobs"
+  }
+}

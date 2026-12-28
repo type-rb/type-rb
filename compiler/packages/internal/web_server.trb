@@ -3,6 +3,7 @@ import trb/internal/runtime as Runtime
 import { protocol, checked_response } from trb/internal/web_dispatch
 import { Body, Header, Headers, HttpMethod } from trb/http
 import { Web, Request, Response } from trb/web
+import trb/std/process
 
 # This implementation is a project provider. Its router is generated from the
 # same bound route/middleware declarations as Web testing; host callbacks never
@@ -23,9 +24,17 @@ def serve(config: Web::ServerConfig)
 	if config.shutdown_timeout_milliseconds < 0
 		Runtime.fail<Integer>("trb/web ServerConfig.shutdown_timeout_milliseconds must not be negative")
 	end
+	processes := server_processes()
 	error := NetworkHost.start(config.host, config.port, config.body_limit_bytes, config.shutdown_timeout_milliseconds)
 	if error != ""
 		Runtime.fail<Integer>(error)
+	end
+	if processes > 1
+		failure := NetworkHost.distribute(processes)
+		if failure != ""
+			NetworkHost.stop()
+			Runtime.fail<Integer>(failure)
+		end
 	end
 	while true
 		connection := NetworkHost.next_request()
@@ -42,6 +51,26 @@ def serve(config: Web::ServerConfig)
 	end
 	NetworkHost.stop()
 	return
+end
+
+# One process serves by default. More processes share the port, but not memory.
+def server_processes(): Integer
+	value := Process.environment("TYPE_RB_WEB_PROCESSES")
+	if value == nil || value == ""
+		return 1
+	end
+	mut count := 0
+	value.codepoints().each do |point|
+		if point < 48 || point > 57 || count > 256
+			count = 257
+		else
+			count = count * 10 + point - 48
+		end
+	end
+	if count < 1 || count > 256
+		Runtime.fail<Integer>("TYPE_RB_WEB_PROCESSES must be between 1 and 256")
+	end
+	return count
 end
 
 # Letters, digits and !$%&'()*+,-.:;=[]_~
