@@ -1,0 +1,6 @@
+import models/branch
+import { Model, belongs_to } from trb/orm
+
+class Loan < Model
+	belongs_to(Branch)
+end

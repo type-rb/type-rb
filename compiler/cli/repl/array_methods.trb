@@ -1,6 +1,7 @@
 import { array_method_concat, array_method_count, array_method_empty, array_method_first, array_method_include, array_method_index, array_method_join, array_method_last, array_method_reverse, array_method_shift, array_method_slice, array_method_sort, array_method_sort_descending, array_method_uniq, array_method_unshift } from frontend/types/method_kinds
 import { union_parts } from frontend/types/union_types
 import { ReplStore, repl_boolean, repl_get, repl_integer, repl_string, repl_value, repl_variant } from repl/model
+import { string_starts_with } from support/path
 import { repl_array_sort } from repl/array_sorting
 
 def repl_array_method(mut store: ReplStore, kind: Integer, receiver: Integer, argument: Integer): Integer
@@ -81,14 +82,15 @@ def repl_array_method(mut store: ReplStore, kind: Integer, receiver: Integer, ar
 	return repl_value(store, store.types[receiver], 0, 0.0, "", children)
 end
 
-# The checker restricts equality queries to portable scalar/payloadless values.
+# The checker restricts equality queries to portable scalar/payloadless values
+# and requires the same newtype on both sides.
 def repl_array_query_equal(store: ReplStore, first_value: Integer, second_value: Integer): Boolean
 	mut first := first_value
 	mut second := second_value
-	if union_parts(store.types[first]).size() > 0
+	while union_parts(store.types[first]).size() > 0 || string_starts_with(store.types[first], "Newtype#")
 		first = store.children[first][0]
 	end
-	if union_parts(store.types[second]).size() > 0
+	while union_parts(store.types[second]).size() > 0 || string_starts_with(store.types[second], "Newtype#")
 		second = store.children[second][0]
 	end
 	if repl_get(store, first).type_name == "String"

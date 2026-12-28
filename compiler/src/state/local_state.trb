@@ -3,13 +3,20 @@ import { MirBlock, MirCall, MirControlLoop, MirIndexedTarget, MirInstruction, Mi
 import { IntegerStorage, StringStorage, integer_storage, load_integer, load_string, store_integer, store_string, string_storage } from support/storage
 
 # Persistent path facts make branch rollback constant time. Field -2 is a
-# binding replacement barrier; field -1 denotes the binding itself.
+# binding replacement barrier; field -1 denotes the binding itself. Smaller
+# fields denote nested read-only paths, interned in nullable_paths.
 record NullableFact
 	identity: Integer
 	field: Integer
 	type_name: String
 	version: Integer
 	previous: Integer
+end
+
+# One more field below a path which already names a field.
+record NullablePath
+	parent: Integer
+	field: Integer
 end
 
 record CheckedLocals
@@ -33,6 +40,7 @@ record CheckedLocals
 	binding_use_obligations: IntegerStorage
 	binding_use_counts: IntegerStorage
 	nullable_facts: Array<NullableFact>
+	nullable_paths: Array<NullablePath>
 	# Shared head/version cells; indices are named in state/local_slots.
 	nullable_state: Array<Integer>
 	lexical_loop: Array<Integer>
@@ -85,6 +93,7 @@ def locals_new(capacity: Integer): CheckedLocals
 		capture_parents: [], capture_uses: [], lambda_result: [], file_body: [false], transaction_body: [false], file_value: [-1, 0],
 		binding_use_obligations: integer_storage(capacity), binding_use_counts: integer_storage(capacity),
 		nullable_facts: [],
+		nullable_paths: [],
 		nullable_state: [-1, 0],
 		lexical_loop: [-1], value_block: [false],
 		hash_literal_origins: integer_storage(capacity),

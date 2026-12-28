@@ -1,0 +1,23 @@
+import { READER, Reader } from access
+import { BranchId } from ids
+import { signed? } from receipts
+import { Context, Next, Response } from trb/web
+import { Middleware, compose } from trb/web/middleware
+
+class Authentication implements Middleware
+	def call(context: Context, next_handler: Next): Response
+		names := context.request.header_values("x-reader")
+		signatures := context.request.header_values("x-signature")
+		if names.empty?() || signatures.empty?() || !signed?("library", names[0], signatures[0])
+			return Response.empty(401)
+		end
+		reader := Reader.new(name: names[0], branches: [BranchId.new(1), BranchId.new(3)])
+		return next_handler.call(context.with(READER, reader))
+	end
+end
+
+MIDDLEWARES: Array<Middleware> := [Authentication.new()]
+
+def call(context: Context, next_handler: Next): Response
+	return compose(context, next_handler, MIDDLEWARES)
+end

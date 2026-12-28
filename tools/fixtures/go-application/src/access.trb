@@ -1,0 +1,13 @@
+import { BranchId } from ids
+import { ContextKey } from trb/web
+
+record Reader
+	name: String
+	branches: Array<BranchId>
+end
+
+READER := ContextKey<Reader>.new("reader")
+
+def visits?(reader: Reader, id: BranchId): Boolean
+	return reader.branches.include?(id)
+end

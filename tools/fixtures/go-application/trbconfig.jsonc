@@ -1,0 +1,16 @@
+{
+  "name": "library-loans",
+  "mode": "go",
+  "sourceDir": "src",
+  "outDir": "generated",
+  "go": { "module": "example.com/library-loans" },
+  "db": { "adapter": "sqlite" },
+  "jobs": { "configuration": "config/jobs" },
+  "packageOptions": {
+    "trb/orm": {
+      "adapter": "sqlite",
+      "database": { "environment": "DATABASE_URL" },
+      "schemaLock": "schema.json"
+    }
+  }
+}

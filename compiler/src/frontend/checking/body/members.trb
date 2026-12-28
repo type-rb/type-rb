@@ -34,7 +34,7 @@ import { checked_reference_name, namespace_member_access } from frontend/resolut
 import { callable_parts } from frontend/types/callable_types
 import { advance, expect, expect_identifier, parse_type, skip_newlines, token_is } from frontend/syntax/syntax_tokens
 import { find_enum_type } from frontend/types/enum_types
-import { nullable_apply, nullable_finish, nullable_nil_condition, nullable_read } from frontend/checking/nominal/nullable_flow
+import { nullable_apply, nullable_field_read, nullable_finish, nullable_nil_condition } from frontend/checking/nominal/nullable_flow
 import { nullable_element, nullable_type } from frontend/types/nullable_types
 import { mir_value_complete, mir_value_exit, mir_value_join } from mir/build/value_control
 import { mir_checked_record_field } from mir/lowering/records
@@ -188,12 +188,8 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 					"unknown field " + member + " on " + type_display(state, value.type_name),
 				)
 			else
-				mut binding := -1
-				if value.nullable_field == -1
-					binding = value.nullable_binding
-				end
-				value = mir_checked_record_field(state, locals, value, field_index, load_string(state.declarations.field_types, field_index), position[0] - 1)
-				value = nullable_read(state, locals, value, binding, field_index, position[0] - 1)
+				loaded := mir_checked_record_field(state, locals, value, field_index, load_string(state.declarations.field_types, field_index), position[0] - 1)
+				value = nullable_field_read(state, locals, value, loaded, field_index, position[0] - 1)
 			end
 		end
 	end

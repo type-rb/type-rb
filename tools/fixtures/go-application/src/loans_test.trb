@@ -1,0 +1,38 @@
+import trb/std/json
+import { signed_request } from requests
+import { Body, Headers, HttpMethod } from trb/http
+import { Request, Response } from trb/web
+import { dispatch } from trb/web/testing
+import { describe, expect, test } from trb/std/test
+
+def read(path: String, query: String): Response
+	return dispatch(signed_request(HttpMethod.get(), path, query))
+end
+
+describe("Branch loans") do
+	test("lists the loans of a visible branch") do
+		response := read("/branches/1/loans", "")
+		expect(response.status).to_equal(200)
+		expect(response.header_values("x-request-id")).to_equal(["request-1"])
+		expect(JSON.parse(response.body.to_s())).to_equal(JSON.parse("{\"branch\":\"North\",\"requested_by\":\"ada\",\"loans\":[{\"id\":1,\"title\":\"Maps\",\"reader\":\"ada\"},{\"id\":2,\"title\":\"Tides\",\"reader\":null}]}"))
+	end
+	test("filters by reader and by loan") do
+		expect(JSON.parse(read("/branches/1/loans", "reader=ada").body.to_s())).to_equal(JSON.parse("{\"branch\":\"North for ada\",\"requested_by\":\"ada\",\"loans\":[{\"id\":1,\"title\":\"Maps\",\"reader\":\"ada\"}]}"))
+		expect(JSON.parse(read("/branches/1/loans", "id=2&id=9").body.to_s())).to_equal(JSON.parse("{\"branch\":\"North\",\"requested_by\":\"ada\",\"loans\":[{\"id\":2,\"title\":\"Tides\",\"reader\":null}]}"))
+	end
+	test("reports invalid, hidden and missing branches") do
+		expect(read("/branches/x/loans", "").body.to_s()).to_equal("invalid path")
+		expect(read("/branches/1/loans", "id=x").body.to_s()).to_equal("invalid query")
+		expect(read("/branches/2/loans", "").status).to_equal(403)
+		expect(read("/branches/3/loans", "").status).to_equal(404)
+	end
+	test("queues one receipt for each loan") do
+		response := dispatch(signed_request(HttpMethod.post(), "/branches/1/loans", ""))
+		expect(response.status).to_equal(202)
+		expect(response.body.to_s()).to_equal("2")
+	end
+	test("rejects an unsigned request") do
+		request := Request.new(method: HttpMethod.get(), path: "/branches/1/loans", query_string: "", headers: Headers.new(), body: Body.empty())
+		expect(dispatch(request).status).to_equal(401)
+	end
+end
