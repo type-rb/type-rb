@@ -282,15 +282,28 @@ def verify(binary, *, native=False):
             # removal of both the owned fetch tree and the capture file.
             slow_git = root / "slow-git"
             ready = root / "fetch-ready"
-            slow_git.write_text("#!" + sys.executable + "\nimport os,sys,time\nfrom pathlib import Path\n"
+            stopped = root / "fetch-descendant-status"
+            # The fetch waits for its descendant, so signaling only the Git
+            # leader cannot satisfy the group cancellation check.
+            slow_git.write_text("#!" + sys.executable + "\nimport os,signal,sys,time\nfrom pathlib import Path\n"
                                 "if 'fetch' in sys.argv[1:]:\n"
+                                " signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+                                " child = os.fork()\n"
+                                " if not child:\n"
+                                "  time.sleep(60)\n"
+                                "  os._exit(1)\n"
+                                " signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+                                " signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
                                 " Path(" + repr(str(ready)) + ").write_text(str(os.getpid()))\n"
-                                " time.sleep(60)\n"
+                                " _, status = os.waitpid(child, 0)\n"
+                                " Path(" + repr(str(stopped)) + ").write_text(str(os.waitstatus_to_exitcode(status)))\n"
+                                " sys.exit(1)\n"
                                 "os.execv(" + repr(real_git) + ", [" + repr(real_git) + "] + sys.argv[1:])\n")
             slow_git.chmod(0o755)
             before = state(config_file), state(lock_file)
             for stop_signal in (signal.SIGINT, signal.SIGTERM):
                 ready.unlink(missing_ok=True)
+                stopped.unlink(missing_ok=True)
                 interrupted = subprocess.Popen([str(binary), "install", "--frozen"], cwd=app, env=dict(env, TRB_REAL_GIT=str(slow_git)),
                                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
                 try:
@@ -301,6 +314,7 @@ def verify(binary, *, native=False):
                     interrupted.send_signal(stop_signal)
                     output = interrupted.communicate(timeout=15)
                     assert interrupted.returncode != 0, output
+                    assert int(stopped.read_text()) == -stop_signal, output
                     assert before == (state(config_file), state(lock_file)), "interrupt changed metadata"
                     assert not list((app / ".trb/packages").glob(".fetch-*")), "interrupted fetch retained"
                     assert not list((app / ".trb/packages").glob(".git-output.*")), "interrupted output retained"
@@ -337,9 +351,71 @@ def verify(binary, *, native=False):
             run("install", "--frozen", success=False, untouched=True, extra_env={"TRB_REAL_GIT": str(success_signal)})
             run("install", "--frozen", untouched=True)
             run("check", untouched=True, offline=True)
+            verify_capture_groups(binary, root)
             verify_collection_lifetimes(binary, root, env)
             count += 1
     return count
+
+
+def verify_capture_groups(binary, root):
+    """Exercise the CLI capture bridge with real forks and controlled group races."""
+    source = (Path(__file__).resolve().parents[1] / "compiler/cli/host.trb").read_text()
+    body = source.split("def native_cli_runtime_qbe(): String\n", 1)[1].split("\nend", 1)[0]
+    bridge = json.loads(body.strip().removeprefix("return "))
+    capture = "function l $native_cli_capture" + bridge.split("function l $native_cli_capture", 1)[1].split("\n}", 1)[0] + "\n}"
+    data = [line for line in bridge.splitlines() if line.startswith(
+        ("data $trbn_child ", "data $trbn_interrupted ", "data $trbn_capture_"))]
+    # Keep the bridge's fork, wait, error handling and child exit codes intact.
+    for name in ("setpgid", "getpgrp", "execvp"):
+        capture = capture.replace("call $" + name + "(", "call $probe_" + name + "(")
+    il, assembly, helper, probe = (root / name for name in ("group.ssa", "group.s", "group.c", "group"))
+    il.write_text("\n".join(data) + "\nexport " + capture + "\n")
+    helper.write_text(r'''
+#include <errno.h>
+#include <stdint.h>
+#include <unistd.h>
+
+extern int64_t native_cli_capture(void *, void *);
+static enum { REAL, LATE, RETRY, DENIED } scenario;
+static int attempts, checks;
+
+int probe_setpgid(pid_t pid, pid_t group) {
+    if (scenario == REAL) return setpgid(pid, group);
+    if (pid) return 0;
+    if (scenario == RETRY && attempts++ > 0) return setpgid(0, 0);
+    errno = EPERM;
+    return -1;
+}
+
+pid_t probe_getpgrp(void) {
+    if (scenario == LATE && ++checks > 1) return getpid();
+    return getpgrp();
+}
+
+void probe_execvp(const char *command, char **argv) {
+    if (scenario == LATE) _exit(checks > 1 ? 0 : 1);
+    _exit(getpgrp() == getpid() ? 0 : 1);
+}
+
+int main(void) {
+    // Empty argument array and a String with the runtime's three-word header.
+    uint64_t args[4] = {0};
+    struct { uint64_t header[3]; char path[10]; } output = {{0}, "/dev/null"};
+    for (int i = 0; i < 64; ++i)
+        if (native_cli_capture(args, &output) != 0) return 1;
+    scenario = LATE;
+    if (native_cli_capture(args, &output) != 0) return 2;
+    scenario = RETRY;
+    if (native_cli_capture(args, &output) != 0) return 3;
+    scenario = DENIED;
+    return native_cli_capture(args, &output) == 127 ? 0 : 4;
+}
+''')
+    subprocess.run([binary.with_name("qbe"), "-o", assembly, il], check=True, timeout=15)
+    subprocess.run(["/usr/bin/cc", assembly, helper, "-o", probe], check=True, timeout=30)
+    result = subprocess.run([probe], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result
+    assert result.stderr.count("create Git process group: ") == 1, result
 
 
 def verify_collection_lifetimes(binary, root, env):
