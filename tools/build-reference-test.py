@@ -36,7 +36,7 @@ class ReferenceBuildTests(unittest.TestCase):
     def test_release_source_embeds_stable_version(self):
         command = self.build()
         self.assertEqual(command[command.index("-ldflags") + 1],
-                         "-X github.com/type-rb/type-rb/internal/cli.Version=1.2.3")
+                         "-X github.com/type-rb/type-rb-go/internal/cli.Version=1.2.3")
         self.assertNotIn("-trimpath", command)
         self.assertIn("-trimpath", self.build(trimpath=True))
 

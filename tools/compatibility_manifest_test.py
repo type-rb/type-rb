@@ -17,6 +17,7 @@ ROOT = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
 
 from compatibility_manifest import (  # noqa: E402
+    COMPANION_WORKFLOWS,
     REFERENCE_WORKFLOWS,
     ValidationError,
     load_json_strict,
@@ -156,7 +157,7 @@ class ReferenceCheckoutTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.revision = (ROOT / "TYPE_RB_REVISION").read_text().strip()
         self.files = {}
-        for relative in [*(f".github/workflows/{name}" for name in REFERENCE_WORKFLOWS),
+        for relative in [*(f".github/workflows/{name}" for name in (*REFERENCE_WORKFLOWS, *COMPANION_WORKFLOWS)),
                          "tools/linux-amd64-targets.sh"]:
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,7 +193,7 @@ class ReferenceCheckoutTest(unittest.TestCase):
             path = self.root / ".github/workflows" / name
             source = self.files[path]
             refs = list(re.finditer(
-                r"(?m)^ +repository: type-rb/type-rb\n +ref: ([^\n]+)", source))
+                r"(?m)^ +repository: type-rb/type-rb-go\n +ref: ([^\n]+)", source))
             self.assertEqual(len(refs), count)
             for ref in refs:
                 for value in ("main", "a" * 40, ""):
@@ -228,6 +229,8 @@ class ReferenceCheckoutTest(unittest.TestCase):
 
     def test_identity_checks_cannot_be_removed_or_commented_out(self) -> None:
         for path, source in self.files.items():
+            if path.name in COMPANION_WORKFLOWS:
+                continue
             identities = list(re.finditer(
                 r"(?m)^([ \t]*(?:run: )?)(test [^\n]* = [^\n]*)$",
                 source))
@@ -256,14 +259,38 @@ class ReferenceCheckoutTest(unittest.TestCase):
 
     def test_added_and_duplicate_checkout_consumers_require_registration(self) -> None:
         path = self.root / ".github/workflows/new.yml"
-        for source in ('repository: type-rb/type-rb\nref: main\n',
-                       'env:\n  ORACLE_REPOSITORY: type-rb/type-rb\n'):
+        for source in ('repository: type-rb/type-rb-go\nref: main\n',
+                       'env:\n  ORACLE_REPOSITORY: type-rb/type-rb-go\n'):
             path.write_text(source)
             with self.assertRaisesRegex(ValidationError, "inventory differs"):
                 self.validate()
         path.unlink()
         known = self.root / ".github/workflows/native-validation.yml"
-        self.reject(known, self.files[known] + '\n      - with:\n          repository: type-rb/type-rb\n          ref: ' + self.revision + '\n')
+        self.reject(known, self.files[known] + '\n      - with:\n          repository: type-rb/type-rb-go\n          ref: ' + self.revision + '\n')
+
+    def test_former_reference_repository_is_rejected_in_every_workflow(self) -> None:
+        added = "\n      - with:\n          repository: type-rb/type-rb\n          ref: " + self.revision + "\n"
+        for name in (*REFERENCE_WORKFLOWS, *COMPANION_WORKFLOWS):
+            path = self.root / ".github/workflows" / name
+            source = self.files[path]
+            self.reject(path, source + added)
+            if "repository: type-rb/type-rb-go" in source:
+                self.reject(path, source.replace("repository: type-rb/type-rb-go", "repository: type-rb/type-rb", 1))
+
+    def test_companion_workflows_keep_only_their_registered_checkouts(self) -> None:
+        checkout = ("\n      - with:\n          repository: type-rb/type-rb-go\n          ref: " +
+                    self.revision + "\n          path: .type-rb\n")
+        for name in COMPANION_WORKFLOWS:
+            path = self.root / ".github/workflows" / name
+            source = self.files[path]
+            self.reject(path, source + checkout)
+            for variable in ("ORACLE_REPOSITORY", "GO_REPO", "SOURCE"):
+                self.reject(path, source + f"\nenv:\n  {variable}: type-rb/type-rb-go\n")
+                self.reject(path, source + f"\nenv:\n  {variable}: 'type-rb/type-rb-go'\n")
+        pages = self.root / ".github/workflows/pages.yml"
+        source = self.files[pages]
+        self.reject(pages, source.replace("path: .site-generator", "path: .type-rb", 1))
+        self.reject(pages, re.sub(r"(repository: type-rb/type-rb-go\n +ref: )[0-9a-f]{40}", r"\1main", source))
 
 
 if __name__ == "__main__":

@@ -64,7 +64,7 @@ jobs:
 
       - uses: actions/checkout@v5
         with:
-          repository: type-rb/type-rb
+          repository: type-rb/type-rb-go
           ref: ${{ steps.reference.outputs.revision }}
           path: .type-rb
 
