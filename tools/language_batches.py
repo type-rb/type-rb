@@ -15,6 +15,9 @@ import tempfile
 import time
 
 
+RUNNER_YIELD_SECONDS = 0.5
+
+
 def parse_args(parser):
     parser.add_argument("--batch-dir", type=Path, help="resume a complete local two-compiler run here")
     parser.add_argument("--batch-size", type=int, help="maximum cases per batch (default 200)")
@@ -67,6 +70,8 @@ def toolchain(native):
            if key.startswith(("GO", "CGO_", "TRBN_", "LC_", "DYLD_", "LD_"))
            or key in ("PATH", "CC", "CXX", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET",
                       "DEVELOPER_DIR", "LANG", "TZ", "CPATH", "LIBRARY_PATH")}
+    # A wrapper may supply the location of the content-addressed build cache.
+    env.pop("GOCACHE", None)
     # Do not write host paths, environment variables or tool output into the checkpoint.
     return sha(encode([sys.version, env, go, subprocess.check_output([cc, "--version"], timeout=30).hex(),
                        [(str(path), sha(path.read_bytes()) if path.is_file() else None) for path in tools]]))
@@ -233,7 +238,7 @@ def run(args, registry, cases, native, reference, report, run_cases, finish_repo
                     if ran:
                         # Give already waiting processes time to acquire the
                         # runner's lock. POSIX lock wakeups need not be FIFO.
-                        time.sleep(0.5)
+                        time.sleep(RUNNER_YIELD_SECONDS)
                     wrapped_batch(args, index, path, key, group)
                     ran = True
                 else:
@@ -246,6 +251,10 @@ def run(args, registry, cases, native, reference, report, run_cases, finish_repo
             results.extend((case, observations[case["id"]]) for case in group)
         verify_inputs()
         status = finish_report(report, results, args)
+        log = directory / "first-failures.json"
+        if log.exists():
+            affected = sorted(json.loads(log.read_bytes()))
+            print(f"Earlier language case failures ({', '.join(affected)}): {log.resolve()}", file=sys.stderr)
         if status == 0:
             for path, _ in parts:
                 path.unlink()

@@ -160,7 +160,8 @@ rules on every merge. Neither accepts a partial result as a full report.
 
 Only a successful comparison removes the checkpoints. The first transient
 failure per case remains in `first-failures.json` for diagnosis even after a
-successful retry. Retain that evidence with the failure log. Use a different
+successful retry. The merge prints the affected case IDs and log path to stderr.
+Retain that evidence with the failure log. Use a different
 empty directory for the next run.
 
 ## Feature delivery contract

@@ -370,10 +370,20 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(self.invoke("--merge-only"), first)
         self.assertEqual(self.calls, [])
         self.bad.clear()
-        self.assertEqual(self.invoke(), expected)
+        self.assertEqual(self.invoke()[:2], expected[:2])
         self.assertEqual(self.calls, ["second", "third"])
         self.assertEqual(list(self.directory.iterdir()), [log])
         self.assertEqual(json.loads(log.read_bytes()), evidence)
+
+    def test_successful_retry_reports_first_failures_on_stderr_only(self):
+        expected = self.invoke(batched=False)
+        self.bad.update(["second", "third"])
+        initial = self.invoke()
+        log = (self.directory / "first-failures.json").resolve()
+        notice = f"Earlier language case failures (second, third): {log}\n"
+        self.assertTrue(initial[2].endswith(notice))
+        self.bad.clear()
+        self.assertEqual(self.invoke(), (expected[0], expected[1], notice))
 
     def test_merge_reruns_comparison_and_parity_without_collecting(self):
         self.bad.add("first")
@@ -432,6 +442,8 @@ class BatchTests(unittest.TestCase):
                 patch.object(batches.subprocess, "check_output", return_value=json.dumps(tools).encode()), \
                 patch.object(batches.shutil, "which", return_value=str(self.compilers[0])):
             first = self.discover(self.compilers[0])
+            with patch.dict(os.environ, {"GOCACHE": str(self.root / "other-cache")}):
+                self.assertEqual(self.discover(self.compilers[0]), first)
             library = directory / "input.a"
             library.write_bytes(b"v1")
             second = self.discover(self.compilers[0])
@@ -489,6 +501,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(other.read_text(), "unrelated")
         self.assertEqual(self.calls, [])
 
+    @patch.object(batches, "RUNNER_YIELD_SECONDS", 2.0)
     def test_waiting_processes_run_between_batches(self):
         # Run real child processes and locks. Substitute only compiler output
         # and toolchain discovery so the test itself needs no compilers.
