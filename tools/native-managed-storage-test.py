@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='native-storage-emission-') as temporary
 GUARDED = ['trbn_heap_page', 'trbn_heap_large_new', 'trbn_heap_sweep_large', 'trbn_heap_trim']
 PLAIN = ['trbn_heap_refill', 'trbn_heap_release', 'trbn_heap_sweep_page', 'trbn_heap_sweep_class',
          'trbn_gc_sweep', 'trbn_gc_alloc', 'trbn_gc_cell', 'trbn_gc_update_peak', 'trbn_gc_mark',
-         'trbn_gc_mark_grow', 'trbn_gc_enqueue', 'trbn_gc_scan_fixed', 'trbn_gc_scan_array',
+         'trbn_gc_mark_grow', 'trbn_gc_enqueue', 'trbn_gc_scan_array',
          'trbn_array_backing_new', 'trbn_array_backing_release', 'trbn_array_backing_free_chain',
          'trbn_array_backing_flush']
 DATA = ['trbn_heap_free', 'trbn_heap_ready', 'trbn_heap_pages', 'trbn_heap_spare', 'trbn_heap_large',

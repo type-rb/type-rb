@@ -9,27 +9,24 @@ def gc_mark_inline_capacity(): Integer
 	return 64
 end
 
-# Mark one loaded reference and continue at the target only when the object has
-# references of its own. Absent values, permanent data and marked objects advance.
+# Mark before enqueueing so shared edges and cycles enter the worklist once.
+# Grow only when pushing a new owner. Growth can move the raw worklist but
+# cannot collect managed objects, so reload the buffer and keep the reference.
 # Fixed layouts keep their reference count in the second descriptor word, Arrays
 # their managed flag, and Strings a zero.
-def emit_gc_mark_reference(mut output: QbeOutput, references: String)
-	qbe_output_line(output, "\t%absent =w ceql %reference, 0\n\tjnz %absent, @advance, @word\n@word\n\t%word =l loadl %reference\n\t%permanent =w ceql %word, 0\n\tjnz %permanent, @advance, @unmarked\n@unmarked\n\t%mark =l and %word, 1\n\t%seen =w cnel %mark, 0\n\tjnz %seen, @advance, @mark\n@mark\n\t%marked =l add %word, 1\n\tstorel %marked, %reference\n\t%references_slot =l add %word, 8\n\t%references =l loadl %references_slot\n\t%owner =w cnel %references, 0\n\tjnz %owner, " + references + ", @advance")
+def emit_gc_mark_reference(mut output: QbeOutput)
+	qbe_output_line(output, "\t%absent =w ceql %reference, 0\n\tjnz %absent, @advance, @word\n@word\n\t%word =l loadl %reference\n\t%permanent =w ceql %word, 0\n\tjnz %permanent, @advance, @unmarked\n@unmarked\n\t%mark =l and %word, 1\n\t%seen =w cnel %mark, 0\n\tjnz %seen, @advance, @mark\n@mark\n\t%marked =l add %word, 1\n\tstorel %marked, %reference\n\t%references_slot =l add %word, 8\n\t%references =l loadl %references_slot\n\t%owner =w cnel %references, 0\n\tjnz %owner, @room, @advance")
+	qbe_output_line(output, "@room\n\t%capacity =l loadl %capacity_slot\n\t%full =w ceql %used, %capacity\n\tjnz %full, @grow, @push\n@grow\n\tstorel %used, %count_slot\n\tcall $trbn_gc_mark_grow(l %work)\n\tjmp @push")
+	qbe_output_line(output, "@push\n\t%buffer =l loadl %work\n\t%push_offset =l shl %used, 3\n\t%push_slot =l add %buffer, %push_offset\n\tstorel %reference, %push_slot\n\t%pushed =l add %used, 1\n\tjmp @advance\n@advance\n\t%next_used =l phi @visit %used, @word %used, @unmarked %used, @mark %used, @push %pushed")
 end
 
 def emit_gc_mark_runtime(mut output: QbeOutput)
 	inline_capacity := integer_string(gc_mark_inline_capacity())
 	inline_bytes := integer_string(gc_mark_inline_capacity() * 8)
-	# Every field may add one entry, so reserve them together before the loop.
-	qbe_output_line(output, "function $trbn_gc_scan_fixed(l %work, l %object, l %descriptor) {\n@start\n\t%count_address =l add %descriptor, 8\n\t%fields =l loadl %count_address\n\t%count_slot =l add %work, 8\n\t%count =l loadl %count_slot\n\t%required =l add %count, %fields\n\t%capacity_slot =l add %work, 16\n\tjmp @reserve\n@reserve\n\t%capacity =l loadl %capacity_slot\n\t%room =w cslel %required, %capacity\n\tjnz %room, @ready, @grow\n@grow\n\tcall $trbn_gc_mark_grow(l %work)\n\tjmp @reserve\n@ready\n\t%data =l loadl %work\n\t%used_bytes =l shl %count, 3\n\t%first =l add %data, %used_bytes\n\t%entries =l add %descriptor, 24\n\t%entry_bytes =l shl %fields, 3\n\t%entries_end =l add %entries, %entry_bytes\n\tjmp @loop")
-	qbe_output_line(output, "@loop\n\t%entry =l phi @ready %entries, @advance %next_entry\n\t%top =l phi @ready %first, @advance %next_top\n\t%more =w cultl %entry, %entries_end\n\tjnz %more, @visit, @finish\n@visit\n\t%offset =l loadl %entry\n\t%field =l add %object, %offset\n\t%reference =l loadl %field")
-	emit_gc_mark_reference(output, "@push")
-	qbe_output_line(output, "@push\n\tstorel %reference, %top\n\t%pushed =l add %top, 8\n\tjmp @advance\n@advance\n\t%next_top =l phi @visit %top, @word %top, @unmarked %top, @mark %top, @push %pushed\n\t%next_entry =l add %entry, 8\n\tjmp @loop\n@finish\n\t%top_bytes =l sub %top, %data\n\t%total =l shr %top_bytes, 3\n\tstorel %total, %count_slot\n\tret\n}\n")
-	# An Array can be much longer than the worklist ever becomes: check each entry.
-	qbe_output_line(output, "function $trbn_gc_scan_array(l %work, l %object, l %descriptor) {\n@start\n\t%length_address =l add %object, 8\n\t%length =l loadl %length_address\n\t%data_address =l add %object, 24\n\t%elements =l loadl %data_address\n\t%element_bytes =l shl %length, 3\n\t%elements_end =l add %elements, %element_bytes\n\t%count_slot =l add %work, 8\n\t%capacity_slot =l add %work, 16\n\tjmp @load\n@load\n\t%resumed =l phi @start %elements, @grow %element\n\t%data =l loadl %work\n\t%count =l loadl %count_slot\n\t%used_bytes =l shl %count, 3\n\t%first =l add %data, %used_bytes\n\t%capacity =l loadl %capacity_slot\n\t%capacity_bytes =l shl %capacity, 3\n\t%limit =l add %data, %capacity_bytes\n\tjmp @loop")
-	qbe_output_line(output, "@loop\n\t%element =l phi @load %resumed, @advance %next_element\n\t%top =l phi @load %first, @advance %next_top\n\t%more =w cultl %element, %elements_end\n\tjnz %more, @room, @finish\n@room\n\t%full =w ceql %top, %limit\n\tjnz %full, @grow, @visit\n@grow\n\t%full_bytes =l sub %top, %data\n\t%full_count =l shr %full_bytes, 3\n\tstorel %full_count, %count_slot\n\tcall $trbn_gc_mark_grow(l %work)\n\tjmp @load\n@visit\n\t%reference =l loadl %element")
-	emit_gc_mark_reference(output, "@push")
-	qbe_output_line(output, "@push\n\tstorel %reference, %top\n\t%pushed =l add %top, 8\n\tjmp @advance\n@advance\n\t%next_top =l phi @visit %top, @word %top, @unmarked %top, @mark %top, @push %pushed\n\t%next_element =l add %element, 8\n\tjmp @loop\n@finish\n\t%top_bytes =l sub %top, %data\n\t%total =l shr %top_bytes, 3\n\tstorel %total, %count_slot\n\tret\n}\n")
+	qbe_output_line(output, "function $trbn_gc_scan_array(l %work, l %object, l %descriptor) {\n@start\n\t%length_address =l add %object, 8\n\t%length =l loadl %length_address\n\t%data_address =l add %object, 24\n\t%elements =l loadl %data_address\n\t%element_bytes =l shl %length, 3\n\t%elements_end =l add %elements, %element_bytes\n\t%count_slot =l add %work, 8\n\t%capacity_slot =l add %work, 16\n\t%count =l loadl %count_slot\n\tjmp @loop")
+	qbe_output_line(output, "@loop\n\t%element =l phi @start %elements, @advance %next_element\n\t%used =l phi @start %count, @advance %next_used\n\t%more =w cultl %element, %elements_end\n\tjnz %more, @visit, @finish\n@visit\n\t%reference =l loadl %element")
+	emit_gc_mark_reference(output)
+	qbe_output_line(output, "\t%next_element =l add %element, 8\n\tjmp @loop\n@finish\n\tstorel %used, %count_slot\n\tret\n}\n")
 	qbe_output_line(output, "function $trbn_gc_mark_grow(l %work) {\n")
 	qbe_output_line(output, "@start\n\t%capacity_slot =l add %work, 16\n\t%capacity =l loadl %capacity_slot\n\t# Doubling pointer capacity must fit a signed 64-bit byte count.\n\t%overflow =w cugtl %capacity, 576460752303423487\n\tjnz %overflow, @fail, @grow\n")
 	qbe_output_line(output, "@grow\n\t%next_capacity =l mul %capacity, 2\n\t%bytes =l mul %next_capacity, 8\n\t%data =l loadl %work\n\t%inline =w ceql %capacity, " + inline_capacity + "\n\tjnz %inline, @first, @resize\n")
@@ -47,11 +44,17 @@ def emit_gc_mark_runtime(mut output: QbeOutput)
 	qbe_output_line(output, "@grow\n\tcall $trbn_gc_mark_grow(l %work)\n")
 	qbe_output_line(output, "@store\n\t%data =l loadl %work\n\t%offset =l mul %count, 8\n\t%slot =l add %data, %offset\n\tstorel %object, %slot\n\t%next_count =l add %count, 1\n\tstorel %next_count, %count_slot\n")
 	qbe_output_line(output, "@finish\n\tret\n}\n\nfunction $trbn_gc_mark(l %object) {\n")
-	qbe_output_line(output, "@start\n\t# The worklist owns raw storage only; growing it cannot collect or call users.\n\t%inline_data =l alloc8 " + inline_bytes + "\n\t%work =l alloc8 24\n\t%count_slot =l add %work, 8\n\t%capacity_slot =l add %work, 16\n\tstorel %inline_data, %work\n\tstorel 0, %count_slot\n\tstorel " + inline_capacity + ", %capacity_slot\n\tcall $trbn_gc_enqueue(l %work, l %object)\n\tjmp @loop\n")
-	qbe_output_line(output, "@loop\n\t%count =l loadl %count_slot\n\t%empty =w ceql %count, 0\n\tjnz %empty, @finish, @pop\n")
-	qbe_output_line(output, "@pop\n\t%next_count =l sub %count, 1\n\tstorel %next_count, %count_slot\n\t%data =l loadl %work\n\t%offset =l mul %next_count, 8\n\t%slot =l add %data, %offset\n\t%next =l loadl %slot\n\t%descriptor_mark =l loadl %next\n\t%descriptor =l and %descriptor_mark, -2\n\t%kind =l loadl %descriptor\n\t%fixed =w ceql %kind, 1\n\tjnz %fixed, @fixed, @array\n")
-	qbe_output_line(output, "@fixed\n\tcall $trbn_gc_scan_fixed(l %work, l %next, l %descriptor)\n\tjmp @loop\n")
-	qbe_output_line(output, "@array\n\tcall $trbn_gc_scan_array(l %work, l %next, l %descriptor)\n\tjmp @loop\n")
+	qbe_output_line(output, "@start\n\t# The worklist owns raw storage only; growing it cannot collect or call users.\n\t%inline_data =l alloc8 " + inline_bytes + "\n\t%work =l alloc8 24\n\t%count_slot =l add %work, 8\n\t%capacity_slot =l add %work, 16\n\tstorel %inline_data, %work\n\tstorel 0, %count_slot\n\tstorel " + inline_capacity + ", %capacity_slot\n\tcall $trbn_gc_enqueue(l %work, l %object)\n\tjmp @load\n")
+	# Keep the pending count local while following fixed objects. Only the Array
+	# scanner and worklist growth need a synchronized count in the work record.
+	qbe_output_line(output, "@load\n\t%initial =l loadl %count_slot\n\tjmp @loop\n@loop\n\t%count =l phi @load %initial, @advance %next_used\n\t%empty =w ceql %count, 0\n\tjnz %empty, @finish, @pop")
+	qbe_output_line(output, "@pop\n\t%remaining =l sub %count, 1\n\t%data =l loadl %work\n\t%offset =l shl %remaining, 3\n\t%slot =l add %data, %offset\n\t%next =l loadl %slot\n\t%descriptor_mark =l loadl %next\n\t%descriptor =l and %descriptor_mark, -2\n\t%kind =l loadl %descriptor\n\t%fixed =w ceql %kind, 1\n\tjnz %fixed, @fixed, @array")
+	qbe_output_line(output, "@array\n\tstorel %remaining, %count_slot\n\tcall $trbn_gc_scan_array(l %work, l %next, l %descriptor)\n\tjmp @load")
+	# Only objects with references enter the worklist, so the first field exists.
+	qbe_output_line(output, "@fixed\n\t%count_address =l add %descriptor, 8\n\t%fields =l loadl %count_address\n\t%entries =l add %descriptor, 24\n\t%entry_bytes =l shl %fields, 3\n\t%entries_end =l add %entries, %entry_bytes\n\tjmp @visit")
+	qbe_output_line(output, "@visit\n\t%entry =l phi @fixed %entries, @advance %next_entry\n\t%used =l phi @fixed %remaining, @advance %next_used\n\t%field_offset =l loadl %entry\n\t%field =l add %next, %field_offset\n\t%reference =l loadl %field")
+	emit_gc_mark_reference(output)
+	qbe_output_line(output, "\t%next_entry =l add %entry, 8\n\t%more =w cultl %next_entry, %entries_end\n\tjnz %more, @visit, @loop")
 	qbe_output_line(output, "@finish\n\t%final_data =l loadl %work\n\t%on_stack =w ceql %final_data, %inline_data\n\tjnz %on_stack, @return, @release\n")
 	qbe_output_line(output, "@release\n\tcall $free(l %final_data)\n")
 	qbe_output_line(output, "@return\n\tret\n}\n")

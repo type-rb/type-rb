@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix='native-root-buffer-') as temporary:
     text = emitted.stdout.decode()
     names = ['trbn_gc_temp_push', 'trbn_gc_temp_grow', 'trbn_gc_temp_reserve',
              'trbn_gc_alloc', 'trbn_gc_update_peak', 'trbn_gc_collect', 'trbn_gc_mark_roots',
-             'trbn_gc_mark', 'trbn_gc_enqueue', 'trbn_gc_mark_grow', 'trbn_gc_scan_fixed', 'trbn_gc_scan_array', 'trbn_gc_sweep',
+             'trbn_gc_mark', 'trbn_gc_enqueue', 'trbn_gc_mark_grow', 'trbn_gc_scan_array', 'trbn_gc_sweep',
              'trbn_heap_page', 'trbn_heap_refill', 'trbn_heap_large_new', 'trbn_heap_release',
              'trbn_heap_sweep_page', 'trbn_heap_sweep_class', 'trbn_heap_sweep_large', 'trbn_heap_trim',
              'trbn_array_backing_release',

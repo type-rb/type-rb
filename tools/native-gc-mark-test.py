@@ -133,6 +133,34 @@ static void breadth(void) {
     assert(literal[0] == 0);
     free(edges); free(nodes);
 }
+/* At capacity, nil, permanent, shared and scalar edges need no more slots.
+   Each pending owner points at a separate leaf so a lost entry is observable. */
+static void frontier(int array, size_t owners, size_t growths) {
+    enum { limit = 129, extra = 4 };
+    struct node nodes[limit], leaves[limit], tail = {(uintptr_t)scalar, NULL, 0};
+    size_t count = owners + extra;
+    uintptr_t layout[3 + limit + extra] = {1, count, count * 8};
+    struct { uintptr_t descriptor; void *fields[limit + extra]; } root = {(uintptr_t)layout, {0}};
+    for (size_t i = 0; i < count; ++i) layout[3+i] = 8 * (i+1);
+    for (size_t i = 0; i < owners; ++i) {
+        leaves[i] = (struct node){(uintptr_t)scalar, NULL, 0};
+        nodes[i] = (struct node){(uintptr_t)fixed, &leaves[i], 0};
+        root.fields[i] = &nodes[i];
+    }
+    root.fields[owners+1] = literal;
+    root.fields[owners+2] = &nodes[0];
+    root.fields[owners+3] = &tail;
+    struct array elements = {(uintptr_t)managed_array, count, count, root.fields, root.fields};
+    size_t before = allocations, freed = releases;
+    trbn_gc_mark(array ? (void *)&elements : (void *)&root);
+    assert(allocations - before == growths);
+    assert(!active && releases - freed == (growths != 0));
+    assert(literal[0] == 0 && tail.descriptor == ((uintptr_t)scalar | 1));
+    for (size_t i = 0; i < owners; ++i) {
+        assert(nodes[i].descriptor == ((uintptr_t)fixed | 1));
+        assert(leaves[i].descriptor == ((uintptr_t)scalar | 1));
+    }
+}
 static void grow_failure(struct work *work) {
     struct work before = *work;
     int previous = failures;
@@ -152,6 +180,11 @@ int main(void) {
     assert(numbers.descriptor == ((uintptr_t)scalar_array | 1));
     assert(text[0] == ((uintptr_t)string_descriptor | 1));
     depth(0); depth(1); breadth();
+    for (int array = 0; array <= 1; ++array) {
+        frontier(array, 64, 0);
+        frontier(array, 65, 1);
+        frontier(array, 129, 2);
+    }
     uintptr_t inline_data[64];
     for (size_t i = 0; i < 64; ++i) inline_data[i] = i + 42;
     struct work work = {inline_data, 64, 64};
@@ -187,8 +220,8 @@ with tempfile.TemporaryDirectory(prefix='native-gc-mark-') as temporary:
     assert not emitted.stderr, emitted
     decoded = emitted.stdout.decode()
     bodies = []
-    for name in ('trbn_gc_mark', 'trbn_gc_enqueue', 'trbn_gc_mark_grow',
-                 'trbn_gc_scan_fixed', 'trbn_gc_scan_array'):
+    scanners = re.findall(r'^function \$(trbn_gc_scan_\w+)\(', decoded, re.M)
+    for name in ('trbn_gc_mark', 'trbn_gc_enqueue', 'trbn_gc_mark_grow', *scanners):
         matches = re.findall(r'^function \$' + name + r'\([^\n]*\) \{.*?^\}', decoded, re.M | re.S)
         assert len(matches) == 1, name
         body = matches[0]
