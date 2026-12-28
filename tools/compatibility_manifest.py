@@ -163,7 +163,8 @@ def _expected_targets(seed_manifest: dict[str, Any]) -> list[dict[str, str]]:
 # source-era oracle; they must not follow a development pin update.
 REFERENCE_WORKFLOWS = {
     "native-validation.yml": ("direct", 1),
-    "pull-request.yml": ("direct", 2),
+    "pull-request.yml": ("direct", 1),
+    "actions/ci-compiler-units/action.yml": ("direct", 1),
     "runtime-worker-memory.yml": ("environment", 1),
     "benchmarksgame-formal.yml": ("environment", 1),
     "benchmarksgame-build-formal.yml": ("environment", 1),
@@ -213,6 +214,12 @@ def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
     directory = root / ".github/workflows"
     sources = {path.name: _require_text(path, [], "reference checkout")
                for pattern in ("*.yml", "*.yaml") for path in sorted(directory.glob(pattern))}
+    # Local actions can own a checkout just like the workflow that calls them.
+    # Keep the directory in each key because all actions use the same filename.
+    github = root / ".github"
+    for pattern in ("action.yml", "action.yaml"):
+        for path in sorted((github / "actions").rglob(pattern)):
+            sources[path.relative_to(github).as_posix()] = _require_text(path, [], "reference checkout")
     sources = {name: _without_comment_lines(source) for name, source in sources.items()}
     for name, source in sorted(sources.items()):
         if FORMER_REFERENCE.search(source):

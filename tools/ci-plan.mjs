@@ -173,7 +173,8 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
   const toolingInput = path => toolingTests.has(path) || dailyMeasurementInputs.has(path);
   const codePaths = executable.filter(path => !toolingInput(path) && !cliInputs.has(path));
   const code = codePaths.length > 0;
-  const routing = paths.some(path => path.startsWith('.github/workflows/') || path.startsWith('tools/ci-'));
+  const routing = paths.some(path => path.startsWith('.github/workflows/') ||
+    path.startsWith('.github/actions/') || path.startsWith('tools/ci-'));
   const compiler = codePaths.some(path => path.startsWith('compiler/')) &&
     !codePaths.every(path => compilerTestInputs.has(path));
   const policy = codePaths.some(path => path.startsWith('tools/native-mir-') ||
@@ -189,6 +190,68 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
     tooling: code || executable.some(toolingInput),
     cli, complete, registry_only: registryOnly,
   };
+}
+
+const macUploads = {
+  tooling: [],
+  network: ['network_abi', 'network_time', 'network_float', 'network_archive'],
+  cache: ['cache_log'],
+  compiler_units: ['compiler_log'],
+};
+const macChecks = Object.keys(macUploads);
+
+// Use the original outcome even when a failed check allowed the next one to run.
+export function macReport(inputs, steps) {
+  const passed = [];
+  const errors = [];
+  const rows = ['## macOS validation', '', '| Check | Planned | Outcome |', '|---|---|---|'];
+  function requireOutcome(id, planned) {
+    const actual = steps[id]?.outcome ?? 'missing';
+    const expected = planned ? 'success' : 'skipped';
+    rows.push(`| ${id} | ${planned} | ${actual} |`);
+    if (typeof planned !== 'boolean' || actual !== expected) {
+      errors.push(`${id}: expected ${expected}, got ${actual}`);
+    }
+  }
+  for (const check of macChecks) {
+    const planned = inputs[check];
+    const before = errors.length;
+    requireOutcome(check, planned);
+    for (const upload of macUploads[check]) {
+      // Partial receipts are useful on failure. Never publish incomplete archives.
+      const required = planned && (upload !== 'network_archive' || steps.network?.outcome === 'success');
+      requireOutcome(upload, required);
+    }
+    if (planned && errors.length === before) passed.push(check);
+  }
+  if (!passed.length && !errors.length) errors.push('No macOS checks planned');
+  return { checks: passed.join(','), errors, summary: rows.join('\n') + '\n' };
+}
+
+// Reconstruct the required checks from the caller's plan. A successful job
+// alone cannot establish that the workflow received all the required inputs.
+function macAcceptance(job, plan, main) {
+  const network = plan.cli === 'true' && (main || plan.draft === 'false');
+  const enabled = {
+    tooling: plan.tooling === 'true', network,
+    cache: network && (main || plan.complete === 'true'),
+    compiler_units: !main && plan.compiler_units === 'true',
+  };
+  const expected = macChecks.filter(key => enabled[key]).join(',');
+  const result = expected ? 'success' : 'skipped';
+  const checks = job?.outputs?.checks ?? '';
+  if (job?.result === result && checks === expected) return [];
+  return [`macos: expected ${result} [${expected}], got ${job?.result ?? 'missing'} [${checks}]`];
+}
+
+function checkJobs(needs, required, main) {
+  const errors = macAcceptance(needs.macos, needs.plan.outputs, main);
+  for (const [job, enabled] of Object.entries(required)) {
+    const expected = enabled === 'true' ? 'success' : 'skipped';
+    const actual = needs[job]?.result ?? 'missing';
+    if (actual !== expected) errors.push(`${job}: expected ${expected}, got ${actual}`);
+  }
+  return errors;
 }
 
 export function acceptance(needs) {
@@ -212,16 +275,12 @@ export function acceptance(needs) {
   }
   const draft = plan.draft === 'true';
   const required = {
-    quick: plan.quick, compiler_units: plan.compiler_units, documentation: plan.documentation,
+    quick: plan.quick, documentation: plan.documentation,
     native: draft || plan.complete === 'false' ? 'false' : plan.code, targets: draft ? 'false' : plan.code,
     memory: draft ? 'false' : plan.memory,
-    tooling: plan.tooling, cli: draft ? 'false' : plan.cli,
+    cli: draft ? 'false' : plan.cli,
   };
-  return Object.entries(required).flatMap(([job, enabled]) => {
-    const expected = enabled === 'true' ? 'success' : 'skipped';
-    return needs[job]?.result === expected ? [] :
-      [`${job}: expected ${expected}, got ${needs[job]?.result ?? 'missing'}`];
-  });
+  return checkJobs(needs, required, false);
 }
 
 // Main validation owns the complete lanes after a tiered PR merge. Its planner
@@ -234,14 +293,10 @@ export function mainAcceptance(needs) {
     return ['Main planning outputs are missing or malformed'];
   }
   const required = {
-    documentation: plan.documentation, tooling: plan.tooling, memory: plan.memory,
+    documentation: plan.documentation, memory: plan.memory,
     native: plan.code, targets: plan.code, cli: plan.cli,
   };
-  return Object.entries(required).flatMap(([job, enabled]) => {
-    const expected = enabled === 'true' ? 'success' : 'skipped';
-    return needs[job]?.result === expected ? [] :
-      [`${job}: expected ${expected}, got ${needs[job]?.result ?? 'missing'}`];
-  });
+  return checkJobs(needs, required, true);
 }
 
 export async function changedFiles(base, head, cwd, direct = false) {
@@ -278,7 +333,13 @@ export async function changedPaths(base, head, cwd, direct = false) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] === 'accept' || process.argv[2] === 'accept-main') {
+  if (process.argv[2] === 'report-macos') {
+    const report = macReport(JSON.parse(process.env.MACOS_PLAN), JSON.parse(process.env.MACOS_STEPS));
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, report.summary);
+    appendFileSync(process.env.GITHUB_OUTPUT, `checks=${report.checks}\n`);
+    for (const error of report.errors) console.error(error);
+    process.exitCode = report.errors.length ? 1 : 0;
+  } else if (process.argv[2] === 'accept' || process.argv[2] === 'accept-main') {
     const needs = JSON.parse(process.env.NEEDS_JSON ?? '{}');
     const errors = process.argv[2] === 'accept' ? acceptance(needs) : mainAcceptance(needs);
     for (const error of errors) console.error(error);

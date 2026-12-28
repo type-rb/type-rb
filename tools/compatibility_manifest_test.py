@@ -150,6 +150,10 @@ class CompatibilityManifestTest(unittest.TestCase):
                 self.validate(changed)
 
 
+def checkout_source(name: str) -> Path:
+    return Path(".github") / name if name.startswith("actions/") else Path(".github/workflows") / name
+
+
 class ReferenceCheckoutTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -157,7 +161,7 @@ class ReferenceCheckoutTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.revision = (ROOT / "TYPE_RB_REVISION").read_text().strip()
         self.files = {}
-        for relative in [*(f".github/workflows/{name}" for name in (*REFERENCE_WORKFLOWS, *COMPANION_WORKFLOWS)),
+        for relative in [*(checkout_source(name) for name in (*REFERENCE_WORKFLOWS, *COMPANION_WORKFLOWS)),
                          "tools/linux-amd64-targets.sh"]:
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -183,14 +187,14 @@ class ReferenceCheckoutTest(unittest.TestCase):
         for name, (mode, _) in REFERENCE_WORKFLOWS.items():
             if mode not in ("direct", "derived", "environment"):
                 continue
-            path = self.root / ".github/workflows" / name
+            path = self.root / checkout_source(name)
             source = self.files[path]
             self.reject(path, source.replace('tools/build-reference.py', 'tools/old-build-reference.py'))
 
     def test_each_checkout_ref_cannot_change_or_disappear(self) -> None:
         checked = 0
         for name, (_, count) in REFERENCE_WORKFLOWS.items():
-            path = self.root / ".github/workflows" / name
+            path = self.root / checkout_source(name)
             source = self.files[path]
             refs = list(re.finditer(
                 r"(?m)^ +repository: type-rb/type-rb-go\n +ref: ([^\n]+)", source))
@@ -207,7 +211,7 @@ class ReferenceCheckoutTest(unittest.TestCase):
         for name, (mode, _) in REFERENCE_WORKFLOWS.items():
             if mode in ("direct", "derived"):
                 continue
-            path = self.root / ".github/workflows" / name
+            path = self.root / checkout_source(name)
             source = self.files[path]
             for value in ("a" * 40, ""):
                 self.reject(path, re.sub(r"(?m)^( *TYPE_RB_REVISION: *)\S+", rf"\g<1>{value}", source))
@@ -219,7 +223,7 @@ class ReferenceCheckoutTest(unittest.TestCase):
         for name, (mode, _) in REFERENCE_WORKFLOWS.items():
             if mode != "derived":
                 continue
-            path = self.root / ".github/workflows" / name
+            path = self.root / checkout_source(name)
             source = self.files[path]
             for old, new in (("id: reference", "id: other"),
                              (producer, producer.replace("cat TYPE_RB_REVISION", "echo main")),
@@ -268,10 +272,22 @@ class ReferenceCheckoutTest(unittest.TestCase):
         known = self.root / ".github/workflows/native-validation.yml"
         self.reject(known, self.files[known] + '\n      - with:\n          repository: type-rb/type-rb-go\n          ref: ' + self.revision + '\n')
 
+    def test_action_checkouts_require_independent_registration(self) -> None:
+        units = self.root / ".github/actions/ci-compiler-units/action.yml"
+        source = self.files[units]
+        self.reject(units, source + source)
+        for file in ("ci-other/action.yml", "group/nested/action.yaml"):
+            path = self.root / ".github/actions" / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+            with self.assertRaisesRegex(ValidationError, "inventory differs"):
+                self.validate()
+            path.unlink()
+
     def test_former_reference_repository_is_rejected_in_every_workflow(self) -> None:
         added = "\n      - with:\n          repository: type-rb/type-rb\n          ref: " + self.revision + "\n"
         for name in (*REFERENCE_WORKFLOWS, *COMPANION_WORKFLOWS):
-            path = self.root / ".github/workflows" / name
+            path = self.root / checkout_source(name)
             source = self.files[path]
             self.reject(path, source + added)
             if "repository: type-rb/type-rb-go" in source:
@@ -281,7 +297,7 @@ class ReferenceCheckoutTest(unittest.TestCase):
         checkout = ("\n      - with:\n          repository: type-rb/type-rb-go\n          ref: " +
                     self.revision + "\n          path: .type-rb\n")
         for name in COMPANION_WORKFLOWS:
-            path = self.root / ".github/workflows" / name
+            path = self.root / checkout_source(name)
             source = self.files[path]
             self.reject(path, source + checkout)
             for variable in ("ORACLE_REPOSITORY", "GO_REPO", "SOURCE"):
