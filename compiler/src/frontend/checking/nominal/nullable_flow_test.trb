@@ -1,0 +1,58 @@
+import { check } from compiler
+import { lex } from frontend/syntax/lexer
+import { parse_module } from frontend/syntax/parser
+import { resolve } from frontend/checking/program/resolution
+import { compiler_new, has_diagnostic } from state/state
+import { describe, expect, test } from trb/std/test
+
+def nested_types(): String
+	return "record Query\nservice: String?\nend\nrecord Input\nquery: Query\nrows: Array<Query>\nend\nclass Fixed\nreadonly @input: Input\ndef initialize(input: Input)\n@input = input\nend\nend\nclass Loose\n@input: Input\ndef initialize(input: Input)\n@input = input\nend\nend\n"
+end
+
+def accepted?(source: String): Boolean
+	mut state := compiler_new(source.size() * 3 + 16)
+	expect(lex(state, source)).to_be_true()
+	expect(parse_module(state, 0, state.module_graph.entry_module[0])).to_be_true()
+	expect(resolve(state)).to_be_true()
+	if !check(state)
+		expect(has_diagnostic(state)).to_be_true()
+		return false
+	end
+	return true
+end
+
+describe("Nested nullable fields") do
+	test("narrows read-only paths of the same binding") do
+		bodies := [
+			"def label(value: Input): String\nif value.query.service != nil\nreturn value.query.service\nend\nreturn \"none\"\nend\n",
+			"def label(value: Input): String\nif value.query.service == nil\nreturn \"none\"\nend\nreturn value.query.service\nend\n",
+			"def label(value: Fixed): String\nif value.input.query.service != nil\nreturn value.input.query.service\nend\nreturn \"none\"\nend\n",
+		]
+		bodies.each do |body|
+			expect(accepted?(nested_types() + body + "def main()\nend\n")).to_be_true()
+		end
+	end
+
+	test("keeps replaceable, indexed and unrelated paths nullable") do
+		bodies := [
+			"def label(value: Loose): String\nif value.input.query.service != nil\nreturn value.input.query.service\nend\nreturn \"none\"\nend\n",
+			"def label(value: Input): String\nif value.rows[0].service != nil\nreturn value.rows[0].service\nend\nreturn \"none\"\nend\n",
+			"def label(value: Input, other: Input): String\nif value.query.service != nil\nreturn other.query.service\nend\nreturn \"none\"\nend\n",
+			"def label(source: Input, other: Input): String\nmut value := source\nif value.query.service == nil\nreturn \"none\"\nend\nvalue = other\nreturn value.query.service\nend\n",
+		]
+		bodies.each do |body|
+			expect(accepted?(nested_types() + body + "def main()\nend\n")).to_be_false()
+		end
+	end
+end
+
+describe("Array queries over newtypes") do
+	test("require the same nominal type and portable equality") do
+		types := "newtype TagId = Integer\nnewtype PageId = Integer\nnewtype Tags = Array<Integer>\n"
+		expect(accepted?(types + "def main()\nputs([TagId.new(1)].include?(TagId.new(1)))\nend\n")).to_be_true()
+		["1", "PageId.new(1)"].each do |needle|
+			expect(accepted?(types + "def main()\nputs([TagId.new(1)].include?(" + needle + "))\nend\n")).to_be_false()
+		end
+		expect(accepted?(types + "def main()\nputs([Tags.new([1])].include?(Tags.new([1])))\nend\n")).to_be_false()
+	end
+end

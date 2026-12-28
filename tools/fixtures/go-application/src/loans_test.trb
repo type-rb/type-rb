@@ -1,3 +1,4 @@
+import trb/std/json
 import { signed_request } from requests
 import { Body, Headers, HttpMethod } from trb/http
 import { Request, Response } from trb/web
@@ -13,11 +14,11 @@ describe("Branch loans") do
 		response := read("/branches/1/loans", "")
 		expect(response.status).to_equal(200)
 		expect(response.header_values("x-request-id")).to_equal(["request-1"])
-		expect(response.body.to_s()).to_equal("{\"branch\":\"North\",\"requested_by\":\"ada\",\"loans\":[{\"id\":1,\"title\":\"Maps\",\"reader\":\"ada\"},{\"id\":2,\"title\":\"Tides\",\"reader\":null}]}")
+		expect(JSON.parse(response.body.to_s())).to_equal(JSON.parse("{\"branch\":\"North\",\"requested_by\":\"ada\",\"loans\":[{\"id\":1,\"title\":\"Maps\",\"reader\":\"ada\"},{\"id\":2,\"title\":\"Tides\",\"reader\":null}]}"))
 	end
 	test("filters by reader and by loan") do
-		expect(read("/branches/1/loans", "reader=ada").body.to_s()).to_equal("{\"branch\":\"North for ada\",\"requested_by\":\"ada\",\"loans\":[{\"id\":1,\"title\":\"Maps\",\"reader\":\"ada\"}]}")
-		expect(read("/branches/1/loans", "id=2&id=9").body.to_s()).to_equal("{\"branch\":\"North\",\"requested_by\":\"ada\",\"loans\":[{\"id\":2,\"title\":\"Tides\",\"reader\":null}]}")
+		expect(JSON.parse(read("/branches/1/loans", "reader=ada").body.to_s())).to_equal(JSON.parse("{\"branch\":\"North for ada\",\"requested_by\":\"ada\",\"loans\":[{\"id\":1,\"title\":\"Maps\",\"reader\":\"ada\"}]}"))
+		expect(JSON.parse(read("/branches/1/loans", "id=2&id=9").body.to_s())).to_equal(JSON.parse("{\"branch\":\"North\",\"requested_by\":\"ada\",\"loans\":[{\"id\":2,\"title\":\"Tides\",\"reader\":null}]}"))
 	end
 	test("reports invalid, hidden and missing branches") do
 		expect(read("/branches/x/loans", "").body.to_s()).to_equal("invalid path")

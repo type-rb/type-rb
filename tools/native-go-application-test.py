@@ -2,6 +2,7 @@
 """Check, test and run one typed Web, ORM and jobs application in Go mode."""
 import argparse
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -41,7 +42,9 @@ def exercise(compiler, root):
     run([compiler, "build", "--compile", "--outfile", binary], root, environment)
     text = b"Maps"
     digests = [hashlib.new(name, text).hexdigest() for name in ("sha256", "md5", "sha1", "sha512")]
-    assert run([binary], root, environment).splitlines() == [*digests, "true", "false"]
+    assert run([binary], root, environment).splitlines() == [
+        *digests, "true", "false", hmac.new(b"library", b"ada", "sha512").hexdigest(), "true",
+        "Birds:3,Maps:2,Tides:4=9/2"]
 
     # The newtype argument survives the queue and reaches the handler.
     run([compiler, "jobs", "start", "--once"], root, environment)
@@ -54,9 +57,11 @@ def exercise(compiler, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("binary", type=Path, nargs="?")
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
+    if not (args.binary or args.reference):
+        parser.error("select a compiler")
     with tempfile.TemporaryDirectory(prefix="native-go-application-") as directory:
         for name, compiler in (("native", args.binary), ("reference", args.reference)):
             if compiler:

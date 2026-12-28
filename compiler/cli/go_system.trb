@@ -13,7 +13,8 @@ def go_crypto_call(kind: Integer, values: Array<String>, mut support: GoSourceSu
 		go_require(support.imports, "crypto/hmac")
 	end
 	if kind > 5
-		return "hmac.Equal(" + values.join(", ") + ")"
+		go_require(support.helpers, "func typeRBSecureEqual(left, right []byte) bool { return hmac.Equal(left, right) }")
+		return "typeRBSecureEqual(" + values.join(", ") + ")"
 	end
 	go_require(support.imports, "crypto/" + names[kind])
 	name := "typeRBCrypto" + integer_string(kind)
