@@ -1,0 +1,235 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "badges": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "code": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:code": {
+          "primary": false,
+          "columns": [
+            "code"
+          ]
+        }
+      }
+    },
+    "holders": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "badge_code": {
+          "type": "String"
+        },
+        "seen": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "badge_code->badges.code": {
+          "column": "badge_code",
+          "referencedTable": "badges",
+          "referencedColumn": "code"
+        }
+      }
+    },
+    "crates": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "code": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:code": {
+          "primary": false,
+          "columns": [
+            "code"
+          ]
+        }
+      }
+    },
+    "locks": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "crate_code": {
+          "type": "String"
+        },
+        "seen": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "crate_code->crates.code": {
+          "column": "crate_code",
+          "referencedTable": "crates",
+          "referencedColumn": "code"
+        }
+      }
+    },
+    "racks": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "code": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:code": {
+          "primary": false,
+          "columns": [
+            "code"
+          ]
+        }
+      }
+    },
+    "volumes": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "rack_code": {
+          "type": "String"
+        },
+        "seen": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "rack_code->racks.code": {
+          "column": "rack_code",
+          "referencedTable": "racks",
+          "referencedColumn": "code"
+        }
+      }
+    },
+    "slips": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "rack_code": {
+          "type": "String"
+        },
+        "seen": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "rack_code->racks.code": {
+          "column": "rack_code",
+          "referencedTable": "racks",
+          "referencedColumn": "code"
+        }
+      }
+    },
+    "notes": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "rack_code": {
+          "type": "String",
+          "nullable": true
+        },
+        "seen": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "rack_code->racks.code": {
+          "column": "rack_code",
+          "referencedTable": "racks",
+          "referencedColumn": "code"
+        }
+      }
+    }
+  }
+}

@@ -361,18 +361,53 @@ def _exact_key(key: SQLite::Parameter): Result<Boolean, DbError>
 end
 
 # SQL NULL never identifies a related row, including one with a null key.
-def stored_rows(scope: Integer, column: String, key: SQLite::Parameter): OrmSql::Selection
+def stored_rows(scope: Integer, table: String, column: String, owner: String, key: SQLite::Parameter): OrmSql::Selection
 	case key
 	when SQLite::Parameter::Null
 		return empty_selection(scope)
 	else
-		return filter(selection(scope), column, "=", key)
+		return owned_rows(selection(scope), table, column, owner, [key])
 	end
 end
 
-def related_rows(scope: Integer, column: String, key: SQLite::Parameter): Result<OrmSql::Selection, DbError>
+def related_rows(scope: Integer, table: String, column: String, owner: String, key: SQLite::Parameter): Result<OrmSql::Selection, DbError>
 	_exact := try _exact_key(key)
-	return Result<OrmSql::Selection, DbError>::Ok(stored_rows(scope, column, key))
+	return Result<OrmSql::Selection, DbError>::Ok(stored_rows(scope, table, column, owner, key))
+end
+
+# Select the rows whose foreign key names one of these keys. The owner reads the
+# referenced column, and is empty when the plain comparison is already right:
+# for the referenced table itself, and for MySQL.
+def owned_rows(query: OrmSql::Selection, table: String, column: String, owner: String, keys: Array<SQLite::Parameter>): OrmSql::Selection
+	mut collated := false
+	if !owner.empty?() && !keys.empty?()
+		case keys[0]
+		when SQLite::Parameter::Text(_value)
+			collated = true
+		else
+		end
+	end
+	if collated
+		return _filter_clause(query, _owned_clause(table, column, owner, keys.size()), keys)
+	elsif keys.size() == 1
+		return filter(query, column, "=", keys[0])
+	end
+	return filter_in(query, column, keys)
+end
+
+# SQLite gives a bound value the collation of the column beside it, but a foreign
+# key uses the collation of the column it names. The keys become rows of that
+# column without reading the owner, which can already be gone. The second value
+# keeps rows out that only match in the foreign key's own collation; the first
+# lets SQLite use an index.
+def _owned_clause(table: String, column: String, owner: String, count: Integer): String
+	mut slots: Array<String> := []
+	while slots.size() < count
+		slots.push("(?)")
+	end
+	keys := "(" + owner + " WHERE 0 UNION ALL VALUES " + slots.join(", ") + ") AS \"trb owner\""
+	owned := "\"trb owned\"." + column
+	return "(" + column + ", " + column + " COLLATE BINARY) IN (SELECT " + owned + ", " + owned + " FROM " + keys + " CROSS JOIN " + table + " AS \"trb owned\" ON \"trb owner\".\"trb key\" = " + owned + ")"
 end
 
 # Report whether a row is new to this destroy. Circular rules reach a row again.
