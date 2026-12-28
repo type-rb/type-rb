@@ -23,6 +23,8 @@ extern void trbn_gc_temp_push(void *);
 extern void trbn_gc_temp_reserve(int64_t);
 extern void *trbn_gc_alloc(void *, int64_t, int64_t);
 extern void *trbn_string_from_bytes(const void *, int64_t);
+extern int64_t trbn_string_offset(void *, int64_t);
+extern void *trbn_utf8_cursor[];
 extern void trbn_gc_collect(int);
 void **trbn_gc_temp_data;
 int64_t trbn_gc_temp_count, trbn_gc_temp_capacity;
@@ -190,6 +192,19 @@ int main(void) {
     trbn_gc_temp_count = 0; trbn_gc_collect(0);
     assert(trbn_gc_heap_bytes == 0 && trbn_gc_reclaimed_bytes == 130 * (24 + 35));
     reset();
+
+    /* A remembered boundary must neither root its String nor survive reuse
+       of the same storage for a different byte sequence. */
+    const char text[] = "\xc2\xa2" "0123456789012345678901234567890123456789";
+    for (int automatic = 0; automatic <= 1; ++automatic) {
+        void *value = trbn_string_from_bytes(text, sizeof text - 1);
+        assert(trbn_string_offset(value, 40) == 41);
+        assert(trbn_utf8_cursor[0] == value);
+        trbn_gc_temp_count = 0;
+        trbn_gc_collect(automatic);
+        assert(trbn_utf8_cursor[0] == NULL && trbn_gc_heap_bytes == 0);
+    }
+    reset();
     puts("Temporary roots, moving growth, failure ordering and collection passed");
     return 0;
 }
@@ -209,7 +224,8 @@ with tempfile.TemporaryDirectory(prefix='native-root-buffer-') as temporary:
              'trbn_heap_page', 'trbn_heap_refill', 'trbn_heap_large_new', 'trbn_heap_release',
              'trbn_heap_sweep_page', 'trbn_heap_sweep_class', 'trbn_heap_sweep_large', 'trbn_heap_trim',
              'trbn_array_backing_release',
-             'trbn_string_alloc', 'trbn_string_from_bytes', 'trbn_utf8_count', 'trbn_utf8_width']
+             'trbn_string_alloc', 'trbn_string_from_bytes', 'trbn_utf8_count', 'trbn_utf8_width',
+             'trbn_utf8_span', 'trbn_string_offset', 'trbn_utf8_seek']
     bodies = []
     for name in names:
         matches = re.findall(r'^function (?:l )?\$' + name + r'\([^\n]*\) \{.*?^\}', text, re.M | re.S)
@@ -218,10 +234,11 @@ with tempfile.TemporaryDirectory(prefix='native-root-buffer-') as temporary:
         if name != 'trbn_gc_mark_grow':
             body = body.replace('call $realloc(', 'call $observe_realloc(')
         bodies.append('export ' + body)
-    for name in ('trbn_allocation_error', 'trbn_heap_free', 'trbn_heap_ready', 'trbn_heap_pages', 'trbn_heap_spare', 'trbn_heap_large', 'trbn_array_backing_cache'):
+    for name in ('trbn_allocation_error', 'trbn_heap_free', 'trbn_heap_ready', 'trbn_heap_pages',
+                 'trbn_heap_spare', 'trbn_heap_large', 'trbn_array_backing_cache', 'trbn_utf8_cursor'):
         matches = re.findall(r'^data \$' + name + r' = [^\n]+', text, re.M)
         assert len(matches) == 1, name
-        bodies.append(matches[0])
+        bodies.append(('export ' if name == 'trbn_utf8_cursor' else '') + matches[0])
     (root / 'runtime.ssa').write_text('\n'.join(bodies))
     (root / 'observer.c').write_text(observer)
     for command in ([str(args.qbe.resolve()), '-o', str(root / 'runtime.s'), str(root / 'runtime.ssa')],
