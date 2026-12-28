@@ -22,7 +22,7 @@ runs:
         python3 tools/native-filesystem-abi-harness-test.py
         python3 tools/native-filesystem-abi-test.py --receipt dist/filesystem-abi.json
     - name: Retain filesystem ABI qualification
-      if: always()
+      if: always() && inputs.platform != 'darwin-arm64'
       uses: actions/upload-artifact@v6
       with:
         name: filesystem-abi-${{ inputs.platform }}
@@ -41,7 +41,7 @@ runs:
       shell: bash
       run: python3 tools/native-time-host-test.py --qbe "$RUNNER_TEMP/network-qbe/qbe-1.3/qbe" --receipt dist/time-host.json
     - name: Retain time adapter qualification
-      if: always()
+      if: always() && inputs.platform != 'darwin-arm64'
       uses: actions/upload-artifact@v6
       with:
         name: time-host-${{ inputs.platform }}
@@ -49,7 +49,7 @@ runs:
         if-no-files-found: warn
         retention-days: 14
     - name: Retain Float arithmetic qualification
-      if: always()
+      if: always() && inputs.platform != 'darwin-arm64'
       uses: actions/upload-artifact@v6
       with:
         name: float-decimal-${{ inputs.platform }}
@@ -102,7 +102,8 @@ runs:
         python3 tools/sqlite_artifacts.py verify "$RUNNER_TEMP/sqlite" --target "$PLATFORM" > dist/sqlite-build.json
         python3 tools/sqlite_artifacts.py pack "$RUNNER_TEMP/sqlite" "dist/sqlite-$PLATFORM.tar.gz"
         cp tools/sqlite-dependencies.json dist/sqlite-source-pins.json
-    - uses: actions/upload-artifact@v6
+    - if: inputs.platform != 'darwin-arm64'
+      uses: actions/upload-artifact@v6
       with:
         name: network-${{ inputs.platform }}
         path: dist/

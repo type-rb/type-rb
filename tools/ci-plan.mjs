@@ -192,23 +192,37 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
   };
 }
 
-const macChecks = ['tooling', 'network', 'cache', 'compiler_units'];
+const macUploads = {
+  tooling: [],
+  network: ['network_abi', 'network_time', 'network_float', 'network_archive'],
+  cache: ['cache_log'],
+  compiler_units: ['compiler_log'],
+};
+const macChecks = Object.keys(macUploads);
 
 // Use the original outcome even when a failed check allowed the next one to run.
 export function macReport(inputs, steps) {
   const passed = [];
   const errors = [];
   const rows = ['## macOS validation', '', '| Check | Planned | Outcome |', '|---|---|---|'];
+  function requireOutcome(id, planned) {
+    const actual = steps[id]?.outcome ?? 'missing';
+    const expected = planned ? 'success' : 'skipped';
+    rows.push(`| ${id} | ${planned} | ${actual} |`);
+    if (typeof planned !== 'boolean' || actual !== expected) {
+      errors.push(`${id}: expected ${expected}, got ${actual}`);
+    }
+  }
   for (const check of macChecks) {
     const planned = inputs[check];
-    const actual = steps[check]?.outcome ?? 'missing';
-    const expected = planned ? 'success' : 'skipped';
-    rows.push(`| ${check} | ${planned} | ${actual} |`);
-    if (typeof planned !== 'boolean' || actual !== expected) {
-      errors.push(`${check}: expected ${expected}, got ${actual}`);
-    } else if (planned) {
-      passed.push(check);
+    const before = errors.length;
+    requireOutcome(check, planned);
+    for (const upload of macUploads[check]) {
+      // Partial receipts are useful on failure. Never publish incomplete archives.
+      const required = planned && (upload !== 'network_archive' || steps.network?.outcome === 'success');
+      requireOutcome(upload, required);
     }
+    if (planned && errors.length === before) passed.push(check);
   }
   if (!passed.length && !errors.length) errors.push('No macOS checks planned');
   return { checks: passed.join(','), errors, summary: rows.join('\n') + '\n' };

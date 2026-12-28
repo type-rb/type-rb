@@ -33,7 +33,7 @@ runs:
         set -o pipefail
         python3 tools/native-bootstrap-test.py 2>&1 | tee "$RUNNER_TEMP/native-bootstrap-cache.log"
     - name: Retain cache-invalidation evidence
-      if: always()
+      if: always() && inputs.platform != 'darwin-arm64'
       uses: actions/upload-artifact@v6
       with:
         name: native-cli-cache-${{ inputs.platform }}

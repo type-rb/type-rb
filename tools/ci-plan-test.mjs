@@ -205,7 +205,8 @@ test('complete compiler units run for code and CLI and fail closed', () => {
   assert(!units.includes('TYPE_RB_NATIVE_RECOVERY_'));
   assert(units.includes('compiler-units.log') && units.includes('compile_seconds=')
     && units.includes('execution_seconds=') && units.includes('elapsed_seconds='));
-  assert(units.includes('actions/upload-artifact@v6'));
+  assert(!units.includes('actions/upload-artifact@v6'));
+  assert(macWorkflow.includes('${{ runner.temp }}/compiler-units.log'));
   for (const path of ['compiler/src/mir.trb', 'compiler/src/mir_test.trb', 'compiler/cli/main.trb', 'trbn']) {
     for (const draft of [false, true]) {
       const plan = classify([path], draft, 'tiered');
@@ -1075,8 +1076,11 @@ test('macOS validation preserves independent deadlines, evidence and standalone 
   assert(cli.includes("cache: ${{ inputs.scope != 'pull-request' }}"));
   assert(cli.includes('uses: ./.github/actions/ci-network'));
   const deadlines = { tooling: 10, network: 25, cache: 90, compiler_units: 60 };
-  const blocks = macWorkflow.split('\n      - name: ').slice(1);
-  assert.deepEqual(blocks.map(block => block.match(/\n        id: (\w+)/)[1]), [...Object.keys(deadlines), 'report']);
+  const steps = macWorkflow.split('\n      - name: ').slice(1);
+  const blocks = steps.filter(block => !block.includes('uses: actions/upload-artifact'));
+  const ids = steps.map(block => block.match(/\n        id: (\w+)/)[1]);
+  assert.deepEqual(ids, ['tooling', 'network', 'network_abi', 'network_time', 'network_float',
+    'network_archive', 'cache', 'cache_log', 'compiler_units', 'compiler_log', 'report']);
   for (const [index, [name, limit]] of Object.entries(deadlines).entries()) {
     const block = blocks[index];
     assert(block.includes('!cancelled() && inputs.' + name + ' }}'));
@@ -1086,20 +1090,81 @@ test('macOS validation preserves independent deadlines, evidence and standalone 
     if (name === 'network' || name === 'cache') assert(block.includes('platform: darwin-arm64'));
   }
   assert(Number(macWorkflow.match(/^    timeout-minutes: (\d+)$/m)[1]) >=
-    Object.values(deadlines).reduce((total, value) => total + value, 0));
+    steps.reduce((total, block) => total + Number(block.match(/timeout-minutes: (\d+)/)?.[1] ?? 0), 10));
   assert(blocks.at(-1).includes('if: always()'));
   assert(blocks.at(-1).includes('node tools/ci-plan.mjs report-macos'));
   assert(macWorkflow.includes('checks: ${{ steps.report.outputs.checks }}'));
   assert(macWorkflow.includes('value: ${{ jobs.verify.outputs.checks }}'));
-  const receipts = ['network', 'cache', 'compiler-units'].flatMap(name =>
-      [...action(name).matchAll(/uses: actions\/upload-artifact@v6\s+with:\s+name: (.+)\n[^]*?retention-days: (\d+)/g)]
-        .map(([, file, days]) => [file, Number(days)]));
-  assert.deepEqual(receipts, [
-    ['filesystem-abi-${{ inputs.platform }}', 14], ['time-host-${{ inputs.platform }}', 14],
-    ['float-decimal-${{ inputs.platform }}', 30], ['network-${{ inputs.platform }}', 30],
-    ['linux-prerequisites-cache', 14], ['native-cli-cache-${{ inputs.platform }}', 30],
-    ['compiler-units-${{ github.run_id }}-${{ github.run_attempt }}', 30],
-  ]);
+  // Receipts must start with a fresh deadline even when the composite timed out.
+  const uploads = steps.filter(block => block.includes('uses: actions/upload-artifact@v6'));
+  const evidence = [
+    ['network', 'filesystem-abi-darwin-arm64', 14],
+    ['network', 'time-host-darwin-arm64', 14],
+    ['network', 'float-decimal-darwin-arm64', 30],
+    ['network', 'network-darwin-arm64', 30],
+    ['cache', 'native-cli-cache-darwin-arm64', 30],
+    ['compiler_units', 'compiler-units-${{ github.run_id }}-${{ github.run_attempt }}', 30],
+  ];
+  assert.equal(uploads.length, evidence.length);
+  for (const [index, [input, name, days]] of evidence.entries()) {
+    const block = uploads[index];
+    const archive = name === 'network-darwin-arm64';
+    const guard = archive ? " && steps.network.outcome == 'success'" : '';
+    assert(block.includes(`if: always() && inputs.${input}${guard}\n`));
+    assert(block.includes('continue-on-error: true'));
+    assert(block.includes(`timeout-minutes: ${archive ? 10 : 5}\n`));
+    const options = block.split('        with:\n')[1].trim();
+    assert(options.startsWith('name: ' + name + '\n') && options.endsWith('retention-days: ' + days));
+    if (input === 'compiler_units') {
+      for (const path of ['qbe-1.3/build-info.json', 'compiler-units.log', 'compiler-units.status']) {
+        assert(options.includes('${{ runner.temp }}/' + path + '\n'));
+      }
+      continue;
+    }
+    // Matrix jobs retain the same artifact contracts and must not double-upload on Darwin arm64.
+    const matrix = action(input).split('\n    - ').find(step =>
+      step.includes('name: ' + name.replace('darwin-arm64', '${{ inputs.platform }}') + '\n'));
+    const condition = archive ? 'if: ' : 'if: always() && ';
+    assert(matrix.includes(condition + "inputs.platform != 'darwin-arm64'\n"));
+    const matrixOptions = matrix.split('      with:\n')[1].replace('${{ inputs.platform }}', 'darwin-arm64');
+    assert.deepEqual(matrixOptions.trim().split('\n').map(x => x.trim()), options.split('\n').map(x => x.trim()));
+  }
+  assert.match(action('cache'), /name: linux-prerequisites-cache\n[^]*?retention-days: 14/);
+});
+
+function macSteps(inputs) {
+  const steps = {};
+  for (const [name, ids] of Object.entries({
+    tooling: [], network: ['network_abi', 'network_time', 'network_float', 'network_archive'],
+    cache: ['cache_log'], compiler_units: ['compiler_log'],
+  })) {
+    for (const id of [name, ...ids]) steps[id] = { outcome: inputs[name] ? 'success' : 'skipped' };
+  }
+  return steps;
+}
+
+test('a timeout keeps partial evidence and later results but cannot pass or publish incomplete archives', () => {
+  const inputs = { tooling: true, network: true, cache: true, compiler_units: true };
+  const steps = macSteps(inputs);
+  steps.network = { outcome: 'failure', conclusion: 'success' };
+  steps.network_archive.outcome = 'skipped';
+  const report = macReport(inputs, steps);
+  assert.deepEqual(report.errors, ['network: expected success, got failure']);
+  assert.equal(report.checks, 'tooling,cache,compiler_units');
+  assert(report.summary.includes('| network_float | true | success |'));
+  assert(report.summary.includes('| compiler_log | true | success |'));
+  steps.network_archive.outcome = 'success';
+  assert(macReport(inputs, steps).errors.some(error => error.startsWith('network_archive:')));
+  for (const key of ['network_abi', 'network_time', 'network_float', 'network_archive', 'cache_log', 'compiler_log']) {
+    for (const outcome of ['failure', 'skipped', 'cancelled', undefined]) {
+      const changed = macSteps(inputs);
+      changed[key] = outcome && { outcome, conclusion: 'success' };
+      const failed = macReport(inputs, changed);
+      assert(failed.errors.some(error => error.startsWith(key + ':')));
+      const check = key === 'compiler_log' ? 'compiler_units' : key.split('_')[0];
+      assert(!failed.checks.split(',').includes(check));
+    }
+  }
 });
 
 test('macOS results must match the original PR or main plan even when the group succeeded', () => {
@@ -1123,7 +1188,7 @@ test('macOS results must match the original PR or main plan even when the group 
     const check = (checks, result = 'success') =>
       accept({ ...needs, macos: { result, outputs: { checks } } });
     const inputs = Object.fromEntries(phases.map(key => [key, expected.includes(key)]));
-    const steps = Object.fromEntries(phases.map(key => [key, { outcome: inputs[key] ? 'success' : 'skipped' }]));
+    const steps = macSteps(inputs);
     if (!expected.length) {
       assert.deepEqual(check('', 'skipped'), []);
       assert.notDeepEqual(check(''), []);
@@ -1153,8 +1218,8 @@ test('the macOS summary names every failure and still records later successes', 
     const output = join(directory, 'output');
     const env = { ...process.env, GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output,
       MACOS_PLAN: JSON.stringify({ tooling: true, network: true, cache: true, compiler_units: true }),
-      MACOS_STEPS: JSON.stringify({ tooling: { outcome: 'failure', conclusion: 'success' },
-        network: { outcome: 'success' }, compiler_units: { outcome: 'success' } }) };
+      MACOS_STEPS: JSON.stringify({ ...macSteps({ network: true, compiler_units: true, cache: true }),
+        tooling: { outcome: 'failure', conclusion: 'success' }, cache: undefined }) };
     const script = fileURLToPath(new URL('./ci-plan.mjs', import.meta.url));
     assert.throws(() => execFileSync(process.execPath, [script, 'report-macos'],
       { env, stdio: 'pipe' }), error => error.status === 1 && /tooling:.*failure\ncache:.*missing/.test(error.stderr));

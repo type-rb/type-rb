@@ -200,8 +200,11 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
 2. **Shared macOS runner.** `ci-macos.yml` runs the planned checks in order
    on one `macos-15` runner. The step limits are 10 minutes for tooling,
    25 for Darwin arm64 network artifacts, 90 for CLI cache invalidation and
-   60 for complete compiler units. The job allows 195 minutes including setup
-   and reporting. CLI builds, Intel archives, Native verification and worker
+   60 for complete compiler units. Each check's evidence uploads run outside
+   its timeout, before the next checkout. Partial receipts and logs survive
+   a check timeout. Only a successful network check publishes the archives.
+   The job allows 230 minutes including 35 for uploads and 10 for setup and
+   reporting. CLI builds, Intel archives, Native verification and worker
    memory keep their own runners. A complete PR or main run needs at most
    five macOS allocations. A retry of this job repeats every selected step,
    even when only tooling failed.
@@ -211,7 +214,8 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    invalidation runs on a complete CLI plan. Main omits the PR compiler unit
    step. Standalone CLI validation selects both Darwin arm64 CLI checks.
    Each step can fail without suppressing later checks. The summary records
-   the original outcomes and rejects failed, missing or unexpected checks.
+   the original outcomes and rejects failed, missing or unexpected checks
+   and uploads.
    PR and main acceptance independently compare the successful checks with
    their own plans. A missing runner follows the same retry rules as other jobs.
    Recovery-artifact consumers stay in the Native job after recovery joins.
