@@ -295,7 +295,8 @@ end
     caller = root / 'caller'
     (caller / 'src').mkdir(parents=True)
     (caller / 'trbconfig.jsonc').write_text('{"name":"caller","mode":"trb","sourceDir":"src"}')
-    (caller / 'src/main.trb').write_text('def main()\n\tputs("caller")\nend\n')
+    (caller / 'src/main.trb').write_text(
+        'def answer(): Integer\n\treturn 42\nend\ndef main()\n\tputs("caller")\nend\n')
     external = root / 'external'
     external.mkdir()
     selected = external / 'selected.trb'
@@ -303,7 +304,12 @@ end
     relative = '../external/selected.trb'
     assert run('run', relative, cwd=caller) == 'selected\n'
     assert run(relative, cwd=caller) == 'selected\n'
-    (caller / 'src/main_test.trb').write_text('import { test } from trb/std/test\n')
+    # Synthetic REPL and test entry points can coexist with a project main.
+    assert run('repl', cwd=caller, text='puts(answer())\n:quit\n') == '42\n'
+    (caller / 'src/main_test.trb').write_text(
+        'import { describe, test, expect } from trb/std/test\n'
+        'describe("project") do\n\ttest("entry") do\n\t\texpect(1).to_equal(1)\n\tend\nend\n')
+    assert '1 test(s), 0 failure(s)' in run('test', cwd=caller)
     assert 'outside configured' in run('test', relative, cwd=caller, success=False)
     compiled = root / 'selected'
     run('build', '--compile', '--outfile', compiled, relative, cwd=caller)

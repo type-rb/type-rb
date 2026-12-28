@@ -3,7 +3,7 @@ import { validate_web_routes } from frontend/checking/program/web_routes
 import { validate_web_endpoints } from frontend/checking/program/web_endpoints
 import { resolve_projected_types } from frontend/resolution/projected_types
 import { ProjectedType } from state/source_state
-import { standard_source_errors, standard_source_result, standard_source_unit, standard_source_unowned } from state/standard_source_kinds
+import { standard_source_errors, standard_source_jobs_worker, standard_source_result, standard_source_test_runner, standard_source_unit, standard_source_unowned } from state/standard_source_kinds
 import { declaration_function, declaration_namespace } from frontend/types/declaration_kinds
 import { resolution_local_add, resolve_body_names } from frontend/resolution/body_resolution
 import { object_initializer_owner } from frontend/types/object_types
@@ -20,13 +20,26 @@ import { resolve_type_name, type_display } from frontend/resolution/type_resolut
 import { validate_alias_declarations, validate_generic_declarations } from frontend/resolution/generic_validation
 import { CompilerState, diagnostic, has_diagnostic, select_checked_body } from state/state
 import { ResolutionLocals, resolution_locals_new } from state/resolution_locals
-import { load_integer, load_string, sparse_string_at, store_integer, store_string } from support/storage
+import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { declare_default_functions } from frontend/resolution/default_arguments
 import { import_path_value, resolve_bare_imports, validate_import_bindings } from frontend/resolution/import_resolution
 import { resolve_enum_declarations } from frontend/resolution/enum_resolution
 
 def resolve_declarations(mut state: CompilerState): Boolean
 	return resolve_declarations_with_entry(state, true)
+end
+
+# A generated entry runs beside the application. Only authored
+# declarations compete for the single application entry point.
+def authored_main_module(state: CompilerState, module_index: Integer): Boolean
+	if state.interactive && module_index == state.module_graph.entry_module[0]
+		return false
+	end
+	kind := sparse_integer_at(state.standard_modules, module_index)
+	if kind == standard_source_jobs_worker() || kind == standard_source_test_runner()
+		return false
+	end
+	return true
 end
 
 def resolve_declarations_with_entry(mut state: CompilerState, require_entry: Boolean): Boolean
@@ -132,10 +145,12 @@ def resolve_declarations_with_entry(mut state: CompilerState, require_entry: Boo
 		state.module_graph.active_module[0] = module_index
 		# An imported main cannot start the program, but keeps the entry signature.
 		if load_string(state.declarations.function_names, function_index) == "main"
-			if main_module >= 0 && main_module != module_index
-				diagnostic(state, "TRBN4003", load_integer(state.declarations.function_lines, function_index), "program has more than one top-level main function")
+			if authored_main_module(state, module_index)
+				if main_module >= 0 && main_module != module_index
+					diagnostic(state, "TRBN4003", load_integer(state.declarations.function_lines, function_index), "program has more than one top-level main function")
+				end
+				main_module = module_index
 			end
-			main_module = module_index
 			if require_entry && module_index == state.module_graph.entry_module[0]
 				main_count += 1
 			end
