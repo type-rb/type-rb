@@ -9,7 +9,7 @@ import { mir_hash_key_type, mir_managed_type } from mir/model/types
 
 # A false edge may forward the key through arbitrary block parameters.
 # Translate canonical live-ins along this edge before discarding the result.
-def mir_hash_concat_false_edge_dead(native_module: MirModule, function: MirFunction, flow: MirFlow, blocks: Hash<String, Integer>, incoming: Array<Array<Integer>>, plan: MirHashConcatProbe): Boolean
+def mir_hash_concat_false_edge_dead(native_module: MirModule, function: MirFunction, flow: MirFlow, incoming: Array<Array<Integer>>, plan: MirHashConcatProbe): Boolean
 	condition := native_module.instructions[plan.membership].result
 	owner := mir_flow_definition_block(flow, condition)
 	if owner < 0
@@ -20,7 +20,7 @@ def mir_hash_concat_false_edge_dead(native_module: MirModule, function: MirFunct
 		return false
 	end
 	mut live: Array<Integer> := []
-	mir_live_edge(native_module, function, blocks, block.second_target, block.second_argument_start, live, incoming)
+	mir_live_edge(native_module, function, flow.blocks, block.second_target, block.second_argument_start, live, incoming)
 	return !mir_managed_contains(live, native_module.instructions[plan.concat].result)
 end
 
@@ -75,7 +75,7 @@ def mir_hash_concat_plans(native_module: MirModule, value_groups: Array<Array<Mi
 			incoming := mir_live_incoming_with_concats(native_module, function, blocks, managed, [])
 			candidates.each do |plan|
 				if mir_string_concat_index(chains, plan.concat) < 0
-					omit := mir_hash_concat_false_edge_dead(native_module, function, flow, blocks, incoming, plan)
+					omit := mir_hash_concat_false_edge_dead(native_module, function, flow, incoming, plan)
 					plans.push(MirHashConcatProbe.new(function_id: plan.function_id, concat: plan.concat, membership: plan.membership, omit_key_on_miss: omit))
 				end
 			end

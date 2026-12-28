@@ -2,7 +2,7 @@ import { mir_function_control, mir_terminator_branch, mir_terminator_jump } from
 import { mir_op_scalar_literal } from mir/model/instructions
 import { mir_type_boolean } from mir/model/type_ids
 import { MirBlock, MirFunction, MirModule, MirValue, mir_value_type } from mir/model/module
-import { MirFlowAliases, mir_build_flow_with_values, mir_flow_alias, mir_flow_alias_store, mir_flow_aliases, mir_flow_blocks } from mir/analysis/flow
+import { MirBlockIndex, MirFlowAliases, mir_block_position, mir_build_flow_with_values, mir_flow_alias, mir_flow_alias_store, mir_flow_aliases, mir_flow_blocks } from mir/analysis/flow
 import { mir_live_add, mir_live_before, mir_managed_contains } from mir/analysis/liveness
 import { integer_string } from support/literals
 
@@ -50,12 +50,12 @@ end
 # a constant. Entry parameters stay unknown; a converged literal identity has
 # the same Boolean value on every incoming path, including cyclic forwarding.
 # Shortened edges keep earlier facts true, so later rounds only add to them.
-def mir_boolean_edge_known_literals(native_module: MirModule, function: MirFunction, blocks: Hash<String, Integer>, values: Array<MirValue>, mut facts: MirBooleanLiterals)
+def mir_boolean_edge_known_literals(native_module: MirModule, function: MirFunction, blocks: MirBlockIndex, values: Array<MirValue>, mut facts: MirBooleanLiterals)
 	if !facts.present
 		return
 	end
 	flow := mir_build_flow_with_values(native_module, function, blocks, values)
-	entry := native_module.blocks[function.block_start + blocks[integer_string(function.entry_block)]]
+	entry := native_module.blocks[function.block_start + flow.entry]
 	aliases := mir_flow_aliases(native_module, function, flow, entry)
 	mut literals := facts.values
 	mut index := function.block_start
@@ -113,7 +113,7 @@ record MirIncomingEdges
 	codes: Array<Integer>
 end
 
-def mir_boolean_edge_incoming(native_module: MirModule, function: MirFunction, blocks: Hash<String, Integer>): MirIncomingEdges
+def mir_boolean_edge_incoming(native_module: MirModule, function: MirFunction, blocks: MirBlockIndex): MirIncomingEdges
 	mut counts: Array<Integer> := []
 	mut codes: Array<Integer> := []
 	mut index := 0
@@ -122,17 +122,17 @@ def mir_boolean_edge_incoming(native_module: MirModule, function: MirFunction, b
 		codes.push(0)
 		index += 1
 	end
-	counts[blocks[integer_string(function.entry_block)]] = 2
+	counts[mir_block_position(blocks, function.entry_block)] = 2
 	index = 0
 	while index < function.block_count
 		block := native_module.blocks[function.block_start + index]
 		if block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch()
-			target := blocks[integer_string(block.first_target)]
+			target := mir_block_position(blocks, block.first_target)
 			counts[target] += 1
 			codes[target] += index * 2
 		end
 		if block.terminator == mir_terminator_branch()
-			target := blocks[integer_string(block.second_target)]
+			target := mir_block_position(blocks, block.second_target)
 			counts[target] += 1
 			codes[target] += index * 2 + 1
 		end
@@ -140,7 +140,7 @@ def mir_boolean_edge_incoming(native_module: MirModule, function: MirFunction, b
 		while position < block.instruction_start + block.instruction_count
 			failure := native_module.instructions[position].failure
 			if failure >= 0
-				counts[blocks[integer_string(failure)]] += 2
+				counts[mir_block_position(blocks, failure)] += 2
 			end
 			position += 1
 		end
@@ -297,7 +297,7 @@ end
 
 # Do not publish speculative argument spans. Each visited block has no
 # instructions, so substitution skips no effect, checked failure or definition.
-def mir_boolean_edge_path(native_module: MirModule, function: MirFunction, blocks: Hash<String, Integer>, literals: Hash<String, Integer>, known: MirBooleanKnown, mut marks: MirBooleanMarks, original: MirThreadedEdge): MirThreadedEdge
+def mir_boolean_edge_path(native_module: MirModule, function: MirFunction, blocks: MirBlockIndex, literals: Hash<String, Integer>, known: MirBooleanKnown, mut marks: MirBooleanMarks, original: MirThreadedEdge): MirThreadedEdge
 	mut target := original.target
 	mut arguments := original.arguments
 	mut resolved := false
@@ -306,7 +306,8 @@ def mir_boolean_edge_path(native_module: MirModule, function: MirFunction, block
 	mut known_value := known.value
 	while !mir_managed_contains(visited, target)
 		mir_live_add(visited, target)
-		block := native_module.blocks[function.block_start + blocks[integer_string(target)]]
+		position := mir_block_position(blocks, target)
+		block := native_module.blocks[function.block_start + position]
 		if block.instruction_count != 0
 			break
 		end
@@ -330,7 +331,7 @@ def mir_boolean_edge_path(native_module: MirModule, function: MirFunction, block
 		if known_value >= 0 && mir_boolean_edge_defines(native_module, block, known_value)
 			known_value = -1
 		end
-		skipped.push(blocks[integer_string(target)])
+		skipped.push(position)
 		if first
 			arguments = mir_boolean_edge_arguments(native_module, block, arguments, block.first_argument_start, block.first_argument_count)
 			target = block.first_target
@@ -368,7 +369,7 @@ end
 # Another incoming edge can belong to an otherwise unreachable cycle. Check
 # reachability from entry with exactly this edge removed, rather than counting
 # predecessors, so every skipped parameter block keeps a real incoming path.
-def mir_boolean_edge_target_retained(native_module: MirModule, function: MirFunction, blocks: Hash<String, Integer>, source: Integer, first_edge: Boolean, target: Integer): Boolean
+def mir_boolean_edge_target_retained(native_module: MirModule, function: MirFunction, blocks: MirBlockIndex, source: Integer, first_edge: Boolean, target: Integer): Boolean
 	mut pending := [function.entry_block]
 	mut visited: Array<Boolean> := []
 	mut cursor := 0
@@ -383,7 +384,7 @@ def mir_boolean_edge_target_retained(native_module: MirModule, function: MirFunc
 		if id == target
 			return true
 		end
-		position := blocks[integer_string(id)]
+		position := mir_block_position(blocks, id)
 		if !visited[position]
 			visited[position] = true
 			block := native_module.blocks[function.block_start + position]
@@ -410,7 +411,7 @@ def mir_boolean_edge_target_retained(native_module: MirModule, function: MirFunc
 	return false
 end
 
-def mir_boolean_edge_block(mut native_module: MirModule, function: MirFunction, blocks: Hash<String, Integer>, literals: Hash<String, Integer>, mut incoming: MirIncomingEdges, mut marks: MirBooleanMarks, block: MirBlock, first: Boolean): MirBlock
+def mir_boolean_edge_block(mut native_module: MirModule, function: MirFunction, blocks: MirBlockIndex, literals: Hash<String, Integer>, mut incoming: MirIncomingEdges, mut marks: MirBooleanMarks, block: MirBlock, first: Boolean): MirBlock
 	mut target := block.first_target
 	mut start := block.first_argument_start
 	mut count := block.first_argument_count
@@ -420,7 +421,8 @@ def mir_boolean_edge_block(mut native_module: MirModule, function: MirFunction, 
 		count = block.second_argument_count
 	end
 	# The first skipped block has to be empty.
-	if native_module.blocks[function.block_start + blocks[integer_string(target)]].instruction_count != 0
+	target_index := mir_block_position(blocks, target)
+	if native_module.blocks[function.block_start + target_index].instruction_count != 0
 		return block
 	end
 	mut arguments: Array<Integer> := []
@@ -430,21 +432,24 @@ def mir_boolean_edge_block(mut native_module: MirModule, function: MirFunction, 
 		index += 1
 	end
 	original := MirThreadedEdge.new(target: target, arguments: arguments, resolved: false)
-	threaded := mir_boolean_edge_path(native_module, function, blocks, literals, mir_boolean_edge_known(native_module, function, incoming, blocks[integer_string(block.id)], block, first), marks, original)
+	source_index := mir_block_position(blocks, block.id)
+	known := mir_boolean_edge_known(native_module, function, incoming, source_index, block, first)
+	threaded := mir_boolean_edge_path(native_module, function, blocks, literals, known, marks, original)
 	if !threaded.resolved
 		return block
 	end
-	if incoming.counts[blocks[integer_string(target)]] == 1 || !mir_boolean_edge_target_retained(native_module, function, blocks, block.id, first, target)
+	if incoming.counts[target_index] == 1 || !mir_boolean_edge_target_retained(native_module, function, blocks, block.id, first, target)
 		return block
 	end
-	mut code := blocks[integer_string(block.id)] * 2
+	mut code := source_index * 2
 	if !first
 		code += 1
 	end
-	incoming.counts[blocks[integer_string(target)]] -= 1
-	incoming.codes[blocks[integer_string(target)]] -= code
-	incoming.counts[blocks[integer_string(threaded.target)]] += 1
-	incoming.codes[blocks[integer_string(threaded.target)]] += code
+	new_index := mir_block_position(blocks, threaded.target)
+	incoming.counts[target_index] -= 1
+	incoming.codes[target_index] -= code
+	incoming.counts[new_index] += 1
+	incoming.codes[new_index] += code
 	replacement := native_module.arguments.size()
 	threaded.arguments.each do |value|
 		native_module.arguments.push(value)
@@ -503,7 +508,7 @@ def mir_thread_boolean_edges(mut native_module: MirModule, function_values: Arra
 					index += 1
 				end
 				identities.each do |id|
-					positions.push(function.block_start + blocks[integer_string(id)])
+					positions.push(function.block_start + mir_block_position(blocks, id))
 				end
 				# Stable identity order makes the retained path independent of
 				# physical storage. Revisit until no edge can be shortened:

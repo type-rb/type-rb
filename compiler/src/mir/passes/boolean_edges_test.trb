@@ -3,7 +3,7 @@ import { emit_qbe } from compiler
 import { MirBlock, MirFunction, MirInstruction, mir_function_index } from mir/model/module
 import { mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
 import { mir_terminator_branch, mir_terminator_jump } from mir/model/control
-import { mir_flow_blocks, mir_flow_parameter_slot, mir_function_value_groups } from mir/analysis/flow
+import { mir_block_position, mir_flow_blocks, mir_flow_parameter_slot, mir_function_value_groups } from mir/analysis/flow
 import { MirBooleanKnown, MirBooleanMarks, MirThreadedEdge, mir_boolean_edge_block, mir_boolean_edge_incoming, mir_boolean_edge_known_literals, mir_boolean_edge_literals, mir_boolean_edge_owners, mir_boolean_edge_path, mir_boolean_edge_private, mir_boolean_edge_target_retained } from mir/passes/boolean_edges
 import { optimize_verified_mir } from mir/passes/optimize
 import { mir_rewrite_function } from mir/passes/rewrite
@@ -55,8 +55,8 @@ describe("MIR Boolean edge threading") do
 		state := array_loop_mir_check("def count(limit: Integer): Integer\nmut running := true\nmut total := 0\nwhile running\ntotal += 1\nif total >= limit\nrunning = false\nend\nend\nreturn total\nend\ndef main()\nputs(count(1))\nputs(count(5))\nend\n")
 		function := state.scalar_mir.functions[0]
 		blocks := mir_flow_blocks(state.scalar_mir, function)
-		entry := state.scalar_mir.blocks[function.block_start + blocks[integer_string(function.entry_block)]]
-		header := state.scalar_mir.blocks[function.block_start + blocks[integer_string(entry.first_target)]]
+		entry := state.scalar_mir.blocks[function.block_start + mir_block_position(blocks, function.entry_block)]
+		header := state.scalar_mir.blocks[function.block_start + mir_block_position(blocks, entry.first_target)]
 		expect(header.terminator).to_equal(mir_terminator_branch())
 		values := mir_function_value_groups(state.scalar_mir)
 		mut facts := mir_boolean_edge_literals(state.scalar_mir, function)
@@ -71,8 +71,8 @@ describe("MIR Boolean edge threading") do
 		state := array_loop_mir_check("def count(flag: Boolean, limit: Integer): Integer\nmut running := flag\nmut total := 0\nwhile running\ntotal += 1\nif total >= limit\nrunning = false\nend\nend\nreturn total\nend\ndef main()\nputs(count(false, 5))\nputs(count(true, 5))\nend\n")
 		function := state.scalar_mir.functions[0]
 		blocks := mir_flow_blocks(state.scalar_mir, function)
-		entry := state.scalar_mir.blocks[function.block_start + blocks[integer_string(function.entry_block)]]
-		header := state.scalar_mir.blocks[function.block_start + blocks[integer_string(entry.first_target)]]
+		entry := state.scalar_mir.blocks[function.block_start + mir_block_position(blocks, function.entry_block)]
+		header := state.scalar_mir.blocks[function.block_start + mir_block_position(blocks, entry.first_target)]
 		expect(header.terminator).to_equal(mir_terminator_branch())
 		values := mir_function_value_groups(state.scalar_mir)
 		mut facts := mir_boolean_edge_literals(state.scalar_mir, function)
@@ -204,7 +204,7 @@ describe("MIR Boolean edge threading") do
 		while index < function.block_start + function.block_count && !found
 			block := state.scalar_mir.blocks[index]
 			if block.instruction_count == 0 && block.terminator == mir_terminator_branch()
-				body := state.scalar_mir.blocks[function.block_start + blocks[integer_string(block.first_target)]]
+				body := state.scalar_mir.blocks[function.block_start + mir_block_position(blocks, block.first_target)]
 				mut position := body.instruction_start
 				while position < body.instruction_start + body.instruction_count && !found
 					instruction := state.scalar_mir.instructions[position]
@@ -270,7 +270,7 @@ describe("MIR Boolean edge threading") do
 			header := state.scalar_mir.blocks[index]
 			slot := mir_flow_parameter_slot(state.scalar_mir, header, header.condition)
 			if header.instruction_count == 0 && header.terminator == mir_terminator_branch() && slot >= 0
-				position := function.block_start + blocks[integer_string(header.second_target)]
+				position := function.block_start + mir_block_position(blocks, header.second_target)
 				after := state.scalar_mir.blocks[position]
 				if after.instruction_count == 0 && after.terminator == mir_terminator_branch()
 					# Test the header's parameter directly, as reduced MIR may.
