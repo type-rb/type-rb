@@ -69,6 +69,15 @@ def change_offers(id: Integer, derived: Boolean, deleting: Boolean): DbResult<In
 	return deleting ? query.delete_all() : query.update_all(note: "changed")
 end
 
+def change_rates(id: Integer, joined: Boolean): DbResult<Integer>
+	found := try Rate.find(id)
+	if found == nil
+		return DbResult<Integer>::Ok(-1)
+	end
+	offers := found.offers_query()
+	return joined ? Rate.join(:offers, offers).destroy_all() : Rate.where_exists(:offers, offers).delete_all()
+end
+
 # Another session adds a member after this transaction took its snapshot.
 def committed_later(): DbResult<Boolean>
 	return Database.transaction() do |tx|
@@ -127,6 +136,8 @@ def main()
 	count("rounded delete subquery", change_offers(1, true, true))
 	count("rounded update", change_offers(1, false, false))
 	count("rounded update subquery", change_offers(1, true, false))
+	count("rounded existence", change_rates(1, false))
+	count("rounded join", change_rates(1, true))
 	count("unchanged", Offer.where(note: "new").count())
 	count("changed", Offer.update_all(note: "changed"))
 	count("offers", Offer.destroy_all())

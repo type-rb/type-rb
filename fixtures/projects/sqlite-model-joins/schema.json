@@ -1,0 +1,157 @@
+{
+  "formatVersion": 1,
+  "adapter": "sqlite",
+  "tables": {
+    "authors": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "name": {
+          "type": "String"
+        },
+        "mentor_id": {
+          "type": "Integer",
+          "nullable": true
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "mentor_id->authors.id": {
+          "column": "mentor_id",
+          "referencedTable": "authors",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "books": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "author_id": {
+          "type": "Integer",
+          "nullable": true
+        },
+        "title": {
+          "type": "String"
+        },
+        "price": {
+          "type": "Integer"
+        },
+        "active": {
+          "type": "Boolean"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "author_id->authors.id": {
+          "column": "author_id",
+          "referencedTable": "authors",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "reviews": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "book_id": {
+          "type": "Integer"
+        },
+        "stars": {
+          "type": "Integer"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "book_id->books.id": {
+          "column": "book_id",
+          "referencedTable": "books",
+          "referencedColumn": "id"
+        }
+      }
+    },
+    "labels": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "trb_key": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        },
+        "unique:trb_key": {
+          "primary": false,
+          "columns": [
+            "trb_key"
+          ]
+        }
+      }
+    },
+    "stickers": {
+      "columns": {
+        "id": {
+          "type": "Integer",
+          "primaryKey": true,
+          "generated": true
+        },
+        "label_key": {
+          "type": "String"
+        }
+      },
+      "uniqueConstraints": {
+        "primary:id": {
+          "primary": true,
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "foreignKeys": {
+        "label_key->labels.trb_key": {
+          "column": "label_key",
+          "referencedTable": "labels",
+          "referencedColumn": "trb_key"
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "referenceAstSha256": "c87666ee5f318b2a4880924504f1dc5211c3c665188589bb0c93da710bb9877b",
+  "referenceAstSha256": "a92e84d0a20c2e344ddbf7b6fcfbfb2c367514b6844e62a8782605602f8bb50f",
   "features": [
     {
       "id": "process",
@@ -1018,7 +1018,9 @@
         "nullable-collection-array-branch-local-scope",
         "nullable-collection-array-nested-literal",
         "type-alias-target-literal-nullable",
-        "type-alias-target-record-nullable"
+        "type-alias-target-record-nullable",
+        "nullable-field-mutable-check",
+        "nullable-field-local-check"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120)",
@@ -1210,7 +1212,12 @@
         "encoding-enum-output-once",
         "encoding-enum-output-generic",
         "encoding-enum-output-array",
-        "encoding-enum-output-import"
+        "encoding-enum-output-import",
+        "case-pattern-repeated-discard",
+        "case-pattern-discard-beside-binding",
+        "case-pattern-discard-labelled",
+        "case-pattern-discard-read",
+        "case-pattern-duplicate-underscore-name"
       ],
       "pending": [
         "Method-specific type parameters, attribute output-mode effects and remaining pattern/control combinations",
@@ -140645,6 +140652,339 @@
         "repl": {
           "code": 0,
           "stdout": "2024-03-04\n2025-01-02\ninvalid:query:id:2024-02-30:Date\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "case-pattern-repeated-discard",
+      "title": "Repeated discards evaluate every payload",
+      "declarations": "enum Shape\nRect(width: Integer, height: Integer)\nLine(size: Integer)\nend\ndef note(value: Integer): Integer\nputs(value)\nreturn value\nend\ndef probe(shape: Shape)\ncase shape\nwhen Shape::Rect(_, _)\nputs(\"rect\")\nwhen Shape::Line(_)\nputs(\"line\")\nend\nend\n",
+      "body": "probe(Shape::Rect(note(1), note(2)))\nprobe(Shape::Line(3))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1\n2\nrect\nline\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1\n2\nrect\nline\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1\n2\nrect\nline\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1\n2\nrect\nline\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "case-pattern-discard-beside-binding",
+      "title": "Discards beside a named binding",
+      "declarations": "enum Triple\nAll(first: Integer, second: Integer, third: Integer)\nend\ndef middle(value: Triple): Integer\nreturn case value\nwhen Triple::All(_, second, _)\nsecond\nend\nend\n",
+      "body": "puts(middle(Triple::All(1, 2, 3)))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "case-pattern-discard-labelled",
+      "title": "Discards for named-only payload fields",
+      "declarations": "enum Pair<A, B>\nValues(id: Integer, *, first: A, second: B)\nend\ndef probe(pair: Pair<String, Integer>)\ncase pair\nwhen Pair<String, Integer>::Values(_, second: _, first: text)\nputs(text)\nend\nend\n",
+      "body": "probe(Pair<String, Integer>::Values(1, first: \"left\", second: 2))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "left\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "left\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "left\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "left\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "case-pattern-discard-read",
+      "title": "A repeated discard cannot be read",
+      "declarations": "enum Shape\nRect(width: Integer, height: Integer)\nLine(size: Integer)\nend\ndef note(value: Integer): Integer\nputs(value)\nreturn value\nend\ndef probe(shape: Shape)\ncase shape\nwhen Shape::Rect(_, _)\nputs(_)\nwhen Shape::Line(size)\nputs(size)\nend\nend\n",
+      "body": "probe(Shape::Line(3))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:12:6: error[TRB3000]: blank binding _ cannot be used as a value\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:12:6: error[TRB3000]: blank binding _ cannot be used as a value\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):12:6: error[TRB3000]: blank binding _ cannot be used as a value\n(trb):9:1: error[TRB3000]: function probe is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:12: error[TRBN4004]: blank binding _ cannot be used as a value\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:12: error[TRBN4004]: blank binding _ cannot be used as a value\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):12: error[TRBN4004]: blank binding _ cannot be used as a value\n(trb):9: error[TRBN4003]: unresolved function probe\n"
+        }
+      }
+    },
+    {
+      "id": "case-pattern-duplicate-underscore-name",
+      "title": "Names starting with an underscore stay distinct bindings",
+      "declarations": "enum Shape\nRect(width: Integer, height: Integer)\nLine(size: Integer)\nend\ndef note(value: Integer): Integer\nputs(value)\nreturn value\nend\ndef probe(shape: Shape)\ncase shape\nwhen Shape::Rect(_side, _side)\nputs(\"rect\")\nwhen Shape::Line(size)\nputs(size)\nend\nend\n",
+      "body": "probe(Shape::Line(3))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:11:25: error[TRB3000]: enum pattern binding _side is duplicated\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:11:25: error[TRB3000]: enum pattern binding _side is duplicated\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):11:25: error[TRB3000]: enum pattern binding _side is duplicated\n(trb):9:1: error[TRB3000]: function probe is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:11: error[TRBN4004]: enum pattern binding is duplicated\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:11: error[TRBN4004]: enum pattern binding is duplicated\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):11: error[TRBN4004]: enum pattern binding is duplicated\n(trb):9: error[TRBN4003]: unresolved function probe\n"
+        }
+      }
+    },
+    {
+      "id": "nullable-field-mutable-check",
+      "title": "A check does not narrow a mutable field",
+      "declarations": "class Holder\n@name: String?\ndef initialize(name: String?)\n@name = name\nend\ndef size(): Integer\nif @name != nil\nreturn @name.size()\nend\nreturn 0\nend\nend\n",
+      "body": "puts(Holder.new(\"abc\").size())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:8:8: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:8:8: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):8:8: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n(trb):1:6: error: Holder is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:8: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:8: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):8: error[TRBN4004]: size is unavailable on String?\n(trb):1: error[TRBN4003]: unresolved record Holder\n"
+        }
+      }
+    },
+    {
+      "id": "nullable-field-local-check",
+      "title": "A local copy of a mutable field narrows",
+      "declarations": "class Holder\n@name: String?\ndef initialize(name: String?)\n@name = name\nend\ndef size(): Integer\nname := @name\nif name != nil\nreturn name.size()\nend\nreturn 0\nend\nend\n",
+      "body": "puts(Holder.new(\"abc\").size())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
           "stderr": ""
         }
       }
