@@ -1,3 +1,4 @@
+import { network_kind } from mir/model/network_contract
 import { standard_network_host } from frontend/resolution/network_intrinsics
 import { standard_source_web_server } from state/standard_source_kinds
 import { expect_compiler_phase, logical_checked_source } from testing/pipeline
@@ -16,7 +17,7 @@ import { describe, expect, test } from trb/std/test
 # Exercise only the owned host declarations. Socket acceptance executes the
 # complete Web provider separately, including the managed request lifecycle.
 def network_test_state(): CompilerState
-	source := "import trb/internal/network_host as NetworkHost\ndef main()\nputs(NetworkHost.start(\"127.0.0.1\", 8080, 32, 250))\nconnection := NetworkHost.next_request()\nputs(NetworkHost.read(connection, 0).size())\nputs(NetworkHost.status(connection))\nputs(NetworkHost.write(connection, \"ok\".to_bytes(), false))\nNetworkHost.stop()\nend\n"
+	source := "import trb/internal/network_host as NetworkHost\ndef main()\nputs(NetworkHost.start(\"127.0.0.1\", 8080, 32, 250))\nconnection := NetworkHost.next_request()\nputs(NetworkHost.read(connection, 0).size())\nputs(NetworkHost.status(connection))\nputs(NetworkHost.write(connection, \"ok\".to_bytes(), false))\nputs(NetworkHost.distribute(2))\nNetworkHost.stop()\nend\n"
 	mut state := compiler_new(1048576)
 	expect_compiler_phase(state, "lex", lex(state, source))
 	store_integer(state.standard_modules, 0, standard_source_web_server())
@@ -36,14 +37,15 @@ describe("Trusted network adapters") do
 			if kind >= 0
 				count += 1
 				expect(signature.kind).to_equal(3)
-				expect(signature.adapter).to_equal(19 + kind)
+				expect(signature.adapter).to_equal([19, 20, 21, 22, 23, 24, 96][kind])
+				expect(network_kind(signature.adapter)).to_equal(kind)
 				expect(mir_function_index(state.scalar_mir, signature.id)).to_equal(-1)
 				signature.parameter_mutable.each do |mutable|
 					expect(mutable).to_equal(0)
 				end
 			end
 		end
-		expect(count).to_equal(6)
+		expect(count).to_equal(7)
 		state.scalar_mir.calls.each do |call|
 			if state.scalar_mir.signatures[call.callee].adapter >= 19
 				expect(call.effects).to_equal(15)
