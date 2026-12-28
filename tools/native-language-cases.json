@@ -1022,7 +1022,10 @@
         "nullable-field-mutable-check",
         "nullable-field-local-check",
         "nullable-readonly-field",
-        "nullable-readonly-receiver"
+        "nullable-readonly-receiver",
+        "nullable-readonly-path",
+        "nullable-initializer-write",
+        "nullable-initializer-branch"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120)",
@@ -141142,6 +141145,143 @@
           "code": 0,
           "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2]\n",
           "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-readonly-path",
+      "title": "Narrow a readonly member of a guarded instance field",
+      "declarations": "class Link\nreadonly @label: String?\nreadonly @child: Link?\ndef initialize(label: String?, child: Link?)\n@label = label\n@child = child\nend\ndef text(): String\nif @child != nil\nif @child.label != nil\nreturn @child.label\nend\nend\nreturn \"none\"\nend\nend\n",
+      "body": "puts(Link.new(nil, Link.new(\"ok\", nil)).text())\nputs(Link.new(\"x\", Link.new(nil, nil)).text())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-initializer-write",
+      "title": "Reject stale readonly field narrowing after a direct write",
+      "declarations": "class Label\nreadonly @label: String?\ndef initialize(input: String?, flag: Boolean)\n@label = input\nif @label != nil\n@label = nil\nputs(@label.size())\nend\nend\nend\n",
+      "body": "Label.new(\"ok\", true)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type Nil has no member size\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type Nil has no member size\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):7:6: error[TRB3000]: type Nil has no member size\n(trb):1:1: error: Label is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7: error[TRBN4004]: size is unavailable on Nil\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7: error[TRBN4004]: size is unavailable on Nil\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):7: error[TRBN4004]: size is unavailable on Nil\n(trb):1: error[TRBN4003]: unresolved record Label\n"
+        }
+      }
+    },
+    {
+      "id": "nullable-initializer-branch",
+      "title": "Reject stale readonly field narrowing after a conditional write",
+      "declarations": "class Label\nreadonly @label: String?\ndef initialize(input: String?, flag: Boolean)\n@label = input\nif @label != nil\nif flag\n@label = input\nend\nputs(@label.size())\nend\nend\nend\n",
+      "body": "Label.new(\"ok\", true)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9:6: error[TRB3000]: type String? has no member size\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9:6: error[TRB3000]: type String? has no member size\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):9:6: error[TRB3000]: type String? has no member size\n(trb):1:1: error: Label is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):9: error[TRBN4004]: size is unavailable on String?\n(trb):1: error[TRBN4003]: unresolved record Label\n"
         }
       }
     }

@@ -1,4 +1,5 @@
-import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { qbe_runtime_array_output_slot } from backend/qbe/runtime_slots
+import { QbeOutput, qbe_has_feature, qbe_output_line } from backend/qbe/output
 import { integer_string } from support/literals
 import { emit_decimal_digits, emit_decimal_pair_table } from backend/qbe/runtime/decimal_digits
 
@@ -45,6 +46,10 @@ def emit_integer_to_string_runtime(mut output: QbeOutput, fragments: Array<Array
 	emit_integer_string_tables(output)
 	emit_integer_string_formatter(output, false)
 	qbe_output_line(output, "function $trbn_puts_integer(l %value) {\n@start\n %text =l call $trbn_integer_to_string(l %value)\n call $trbn_puts(l %text)\n ret\n}\n")
+	if qbe_has_feature(output, qbe_runtime_array_output_slot())
+		emit_integer_string_formatter(output, true)
+		return
+	end
 	fragments.each do |sites|
 		if sites.size() > 0
 			emit_integer_string_formatter(output, true)

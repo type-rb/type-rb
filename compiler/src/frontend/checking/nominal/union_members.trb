@@ -1,3 +1,4 @@
+import { nullable_element } from frontend/types/nullable_types
 import { concurrent_mutation } from frontend/checking/body/concurrency
 import { checked_category_value } from frontend/types/value_categories
 import { mir_control_parameter_count_slot, nullable_state_head_slot } from state/local_slots
@@ -8,12 +9,12 @@ import { literal_branch_types } from frontend/checking/nominal/literal_cases
 import { union_parts, union_type } from frontend/types/union_types
 import { mir_union_operation } from mir/lowering/unions
 import { mir_nullable_coerce } from mir/lowering/nullable
-import { nullable_fact, nullable_lookup } from frontend/checking/nominal/nullable_flow
+import { nullable_fact, nullable_lookup, nullable_path } from frontend/checking/nominal/nullable_flow
 import { mir_control_active, mir_control_allocate, mir_control_arguments, mir_control_branch, mir_control_enter, mir_control_jump, mir_control_jump_arguments, mir_control_prepare } from mir/build/control
 import { mir_checked_record_field } from mir/lowering/records
 import { mir_checked_object_field } from frontend/checking/nominal/object_fields
 import { find_object_type, object_field_index } from frontend/types/object_types
-import { CheckedValue, checked_bound_value, checked_mir_value, checked_view, mir_add_value, scalar_mir_disable, scalar_mir_instruction } from frontend/checking/body/values
+import { CheckedValue, checked_bound_value, checked_mir_value, checked_nullable_target, checked_view, mir_add_value, scalar_mir_disable, scalar_mir_instruction } from frontend/checking/body/values
 import { MirUnionTarget } from mir/model/module
 import { mir_semantic_type_id } from mir/model/types
 import { find_field, find_record_type } from frontend/resolution/type_resolution
@@ -121,6 +122,22 @@ def mir_checked_union_member(mut state: CompilerState, mut locals: CheckedLocals
 end
 
 def check_union_member(mut state: CompilerState, mut locals: CheckedLocals, value: CheckedValue, member: String, origin: Integer): CheckedValue
+	result := check_union_projection(state, locals, value, member, origin)
+	# A common union member cannot itself be narrowed. It can anchor a
+	# longer path only if every alternative exposes a readonly receiver.
+	if value.nullable_binding != -1 && nullable_element(result.type_name) == ""
+		union_parts(value.type_name).each do |alternative|
+			if union_member_field_type(state, alternative, member, true) == ""
+				return checked_nullable_target(result, -1, -1)
+			end
+		end
+		path := nullable_path(locals, value.nullable_field, member)
+		return checked_nullable_target(result, value.nullable_binding, path)
+	end
+	return checked_nullable_target(result, -1, -1)
+end
+
+def check_union_projection(mut state: CompilerState, mut locals: CheckedLocals, value: CheckedValue, member: String, origin: Integer): CheckedValue
 	expected := union_member_type(state, value.type_name, member)
 	line := load_integer(state.source_tokens.token_lines, origin)
 	if expected == ""

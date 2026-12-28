@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from native_collections import collect_at_allocations
+
 parser = argparse.ArgumentParser()
 parser.add_argument('binary', type=Path)
 parser.add_argument('--reference', type=Path)
@@ -75,5 +77,32 @@ puts(empty)
         repl = 'import trb/std/io\n' + arrays.split('empty:')[0] + ':quit\n'
         result = run(tool, 'repl', text=repl)
         assert result.stdout == repl_expected and not result.stderr, result
+
+    # A single puts call owns the newline and retries any partial writes.
+    emitted = run(binary, '--internal-driver', 'emit-qbe', source).stdout
+    write = 'call $writev(w 1, l %active, w %count)'
+    assert emitted.count(write) == 1
+    # Trace the line writer on stderr. Force short writes on a second run
+    # so only the first vector (and at most three bytes of it) is consumed.
+    for short in (False, True):
+        trace = 'call $write(w 2, l $trbn_newline, l 1)\n'
+        call = write
+        if short:
+            trace += (' %ptr =l loadl %active\n %lenp =l add %active, 8\n'
+                      ' %len =l loadl %lenp\n %small =w cultl %len, 3\n'
+                      ' jnz %small, @small_write, @capped_write\n'
+                      '@small_write\n jmp @write_chunk\n@capped_write\n jmp @write_chunk\n'
+                      '@write_chunk\n %chunk =l phi @small_write %len, @capped_write 3\n')
+            call = 'call $write(w 1, l %ptr, l %chunk)'
+        instrumented = collect_at_allocations(emitted).replace(
+            '%written =l ' + write, trace + ' %written =l ' + call)
+        (root / 'puts.ssa').write_text(instrumented)
+        run(binary.with_name('qbe'), '-o', 'puts.s', 'puts.ssa')
+        run('/usr/bin/cc', 'puts.s', '-lm', '-o', 'puts')
+        result = run(root / 'puts')
+        assert result.stdout == expected, result
+        lines = expected.splitlines()
+        calls = sum((len(line.encode()) + 2) // 3 + 1 for line in lines) if short else len(lines)
+        assert result.stderr == '\n' * calls, result
 
 print('Native scalar and array puts, reference output and strict argument checks passed')

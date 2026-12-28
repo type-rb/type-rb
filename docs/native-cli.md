@@ -1302,7 +1302,10 @@ Like the reference prelude, `puts` takes one value and writes its text followed
 by a newline. Both compiled programs and the REPL accept String, Integer,
 Float and Boolean values and arrays of these types, including nested arrays.
 For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
-and escaped. The REPL uses its value inspection format for array elements,
+with escapes only for double quotes, backslashes and ASCII control characters
+(including DEL). Other Unicode characters are written unchanged. Compiled
+programs assemble the full line before writing it through the same output
+routine as scalar values. The REPL uses its value inspection format for array elements,
 so a whole Float such as `2.0` appears as `2` in a REPL array. Arguments are
 evaluated once. This builtin output conversion does not invoke user-defined
 `to_s` methods or make ordinary String parameters accept other types.

@@ -33,6 +33,7 @@ record CheckedLocals
 	binding_use_obligations: IntegerStorage
 	binding_use_counts: IntegerStorage
 	nullable_facts: Array<NullableFact>
+	nullable_paths: Hash<String, Integer>
 	# Shared head/version cells; indices are named in state/local_slots.
 	nullable_state: Array<Integer>
 	lexical_loop: Array<Integer>
@@ -85,6 +86,7 @@ def locals_new(capacity: Integer): CheckedLocals
 		capture_parents: [], capture_uses: [], lambda_result: [], file_body: [false], transaction_body: [false], file_value: [-1, 0],
 		binding_use_obligations: integer_storage(capacity), binding_use_counts: integer_storage(capacity),
 		nullable_facts: [],
+		nullable_paths: {},
 		nullable_state: [-1, 0],
 		lexical_loop: [-1], value_block: [false],
 		hash_literal_origins: integer_storage(capacity),
