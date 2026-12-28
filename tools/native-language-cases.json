@@ -12053,8 +12053,50 @@
       "declarations": "record Query\nservice: String?\nend\nrecord Input\nquery: Query\nrows: Array<Query>\nend\ndef input(service: String?): Input\nreturn Input.new(query: Query.new(service: service), rows: [Query.new(service: service)])\nend\nclass Holder\nreadonly @input: Input\nreadonly @label: String?\ndef initialize(input: Input, label: String?)\n@input = input\n@label = label\nend\ndef own(): String\nif @label != nil\nif @input.query.service != nil\nreturn @label + @input.query.service\nend\nend\nreturn \"none\"\nend\nend\ndef guard(value: Input): String\nif value.query.service == nil\nreturn \"guard\"\nend\nreturn value.query.service\nend\ndef held(holder: Holder): String\nif holder.input.query.service != nil\nreturn holder.input.query.service\nend\nreturn \"none\"\nend\n",
       "body": "[input(\"we\" + \"b\"), input(nil)].each do |value|\nputs(guard(value))\nholder := Holder.new(value, value.query.service)\nputs(holder.own())\nputs(held(holder))\nend\n",
       "files": {},
-      "reference": null,
-      "native": null
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "web\nwebweb\nweb\nguard\nnone\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "web\nwebweb\nweb\nguard\nnone\nnone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "web\nwebweb\nweb\nguard\nnone\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "web\nwebweb\nweb\nguard\nnone\nnone\n",
+          "stderr": ""
+        }
+      }
     },
     {
       "id": "nullable-nested-field-replacement",
@@ -12062,8 +12104,42 @@
       "declarations": "record Query\nservice: String?\nend\nrecord Input\nquery: Query\nrows: Array<Query>\nend\ndef input(service: String?): Input\nreturn Input.new(query: Query.new(service: service), rows: [Query.new(service: service)])\nend\ndef label(): String\nmut value := input(\"web\")\nif value.query.service == nil\nreturn \"none\"\nend\nvalue = input(nil)\nreturn value.query.service\nend\n",
       "body": "puts(label())",
       "files": {},
-      "reference": null,
-      "native": null
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:17:1: error[TRB3000]: return type is String?, expected String\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:17:1: error[TRB3000]: return type is String?, expected String\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):17:1: error[TRB3000]: return type is String?, expected String\n(trb):11:6: error[TRB3000]: function label is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:17: error[TRBN4004]: expected String, found String?\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:17: error[TRBN4004]: expected String, found String?\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):17: error[TRBN4004]: expected String, found String?\n(trb):11: error[TRBN4003]: unresolved function label\n"
+        }
+      }
     },
     {
       "id": "nullable-nested-field-mutable",
@@ -12071,8 +12147,42 @@
       "declarations": "record Query\nservice: String?\nend\nrecord Input\nquery: Query\nrows: Array<Query>\nend\ndef input(service: String?): Input\nreturn Input.new(query: Query.new(service: service), rows: [Query.new(service: service)])\nend\nclass Holder\n@input: Input\ndef initialize(value: Input)\n@input = value\nend\nend\ndef label(holder: Holder): String\nif holder.input.query.service != nil\nreturn holder.input.query.service\nend\nreturn \"none\"\nend\n",
       "body": "puts(label(Holder.new(input(\"web\"))))",
       "files": {},
-      "reference": null,
-      "native": null
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:19:1: error[TRB3000]: return type is String?, expected String\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:19:1: error[TRB3000]: return type is String?, expected String\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):19:1: error[TRB3000]: return type is String?, expected String\n(trb):17:6: error[TRB3000]: function label is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:19: error[TRBN4004]: expected String, found String?\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:19: error[TRBN4004]: expected String, found String?\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):19: error[TRBN4004]: expected String, found String?\n(trb):17: error[TRBN4003]: unresolved function label\n"
+        }
+      }
     },
     {
       "id": "nullable-nested-field-index",
@@ -12080,8 +12190,42 @@
       "declarations": "record Query\nservice: String?\nend\nrecord Input\nquery: Query\nrows: Array<Query>\nend\ndef input(service: String?): Input\nreturn Input.new(query: Query.new(service: service), rows: [Query.new(service: service)])\nend\ndef label(value: Input): String\nif value.rows[0].service != nil\nreturn value.rows[0].service\nend\nreturn \"none\"\nend\n",
       "body": "puts(label(input(\"web\")))",
       "files": {},
-      "reference": null,
-      "native": null
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:13:1: error[TRB3000]: return type is String?, expected String\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:13:1: error[TRB3000]: return type is String?, expected String\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):13:1: error[TRB3000]: return type is String?, expected String\n(trb):11:6: error[TRB3000]: function label is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:13: error[TRBN4004]: expected String, found String?\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:13: error[TRBN4004]: expected String, found String?\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):13: error[TRBN4004]: expected String, found String?\n(trb):11: error[TRBN4003]: unresolved function label\n"
+        }
+      }
     },
     {
       "id": "nullable-repl-assignment",
@@ -28522,8 +28666,50 @@
       "declarations": "newtype TagId = Integer\nnewtype Code = String\nnewtype Inner = Code\nenum Mode\nOn\nOff\nend\nnewtype Switch = Mode\ndef probe()\nids := [TagId.new(1), TagId.new(2), TagId.new(1)]\nputs(ids.include?(TagId.new(2)))\nputs(ids.count(TagId.new(1)))\nputs(ids.uniq().size())\ncodes := [Inner.new(Code.new(\"a\")), Inner.new(Code.new(\"b\" + \"c\"))]\nfound := codes.index(Inner.new(Code.new(\"bc\")))\nif found != nil\nputs(found)\nend\nputs([Switch.new(Mode::On)].include?(Switch.new(Mode::Off)))\nend\n",
       "body": "probe()",
       "files": {},
-      "reference": null,
-      "native": null
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n2\n2\n1\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\n2\n2\n1\nfalse\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n2\n2\n1\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\n2\n2\n1\nfalse\n",
+          "stderr": ""
+        }
+      }
     },
     {
       "id": "array-query-newtype-raw-needle",
@@ -28531,8 +28717,42 @@
       "declarations": "newtype TagId = Integer\n",
       "body": "puts([TagId.new(1)].include?(1))",
       "files": {},
-      "reference": null,
-      "native": null
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:30: error[TRB3000]: argument 1 to include?() has type Integer, expected TagId\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:30: error[TRB3000]: argument 1 to include?() has type Integer, expected TagId\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:30: error[TRB3000]: argument 1 to include?() has type Integer, expected TagId\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: expected TagId, found Integer\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: expected TagId, found Integer\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error[TRBN4004]: expected TagId, found Integer\n"
+        }
+      }
     },
     {
       "id": "array-query-newtype-collection",
@@ -28540,8 +28760,42 @@
       "declarations": "newtype Tags = Array<Integer>\n",
       "body": "puts([Tags.new([1])].include?(Tags.new([1])))",
       "files": {},
-      "reference": null,
-      "native": null
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:6: error[TRB3000]: portable equality is not defined for Tags, required by include?()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:6: error[TRB3000]: portable equality is not defined for Tags, required by include?()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:6: error[TRB3000]: portable equality is not defined for Tags, required by include?()\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: include? requires portable equality for its Array element type\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: include? requires portable equality for its Array element type\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error[TRBN4004]: include? requires portable equality for its Array element type\n"
+        }
+      }
     },
     {
       "id": "array-query-fresh",

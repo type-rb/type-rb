@@ -559,8 +559,11 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
             assert result.returncode != 0 and f"{post}:{line}:" in result.stderr and expected in result.stderr, result.stderr
         post.write_text("import models/user\n" + original)
         run(check, root, environment)
+        profile = root / "src/models/profile.trb"
+        profile.write_text("class Profile\nend\n")
         post.write_text("import models/profile\n" + original)
         run(check, root, environment, "unused import Profile")
+        profile.unlink()
         post.write_text(original)
         lock = root / "schema.json"
         schema = json.loads(lock.read_text())
