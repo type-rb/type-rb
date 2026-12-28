@@ -188,6 +188,9 @@ end
 # The single mutator remembers one immutable String and a scalar/byte boundary.
 # Only compare the address. Collection clears it before storage can be reused.
 # Small lookups (including a token's first character) leave the cursor alone.
+# The 48-byte stack slot can be reused without GC because $trbn_integer_to_stack_string
+# emits ASCII and $trbn_builder_decimal stores at most 23 bytes there, so both
+# bypass @seek (non-ASCII, index >= 32).
 # Keep the seek loop in its own function so ASCII indexing does not save its
 # registers on every call.
 def emit_string_offset_runtime(mut output: QbeOutput)
