@@ -21,7 +21,7 @@ import { standard_compression } from frontend/resolution/compression_intrinsics
 import { mir_adapter_gzip } from mir/model/call_kinds
 import { standard_string_builder } from frontend/resolution/string_builder_intrinsics
 import { builder_adapter, builder_signature_name } from mir/model/string_builder_contract
-import { network_adapter_start, network_names } from mir/model/network_contract
+import { network_adapter, network_names } from mir/model/network_contract
 import { standard_network_host } from frontend/resolution/network_intrinsics
 import { standard_entropy } from frontend/resolution/secure_random_intrinsics
 import { mir_adapter_entropy } from mir/model/call_kinds
@@ -173,7 +173,7 @@ def mir_declare_signatures(mut state: CompilerState)
 		network := standard_network_host(state, index)
 		if network >= 0
 			kind = mir_signature_standard()
-			adapter = network_adapter_start() + network
+			adapter = network_adapter(network)
 			name = "trb/internal/network_host." + network_names()[network]
 		end
 		time_host := standard_time_host(state, index)

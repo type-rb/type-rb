@@ -17,6 +17,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["backend/qbe/runtime/network_buffers", "%small =w cultl %twice, 4096", "%small =w cultl %twice, 4097"],
 		["backend/qbe/runtime/network_parser", "%bad_major =w cnew %major, 1", "%bad_major =w cnew %major, 2"],
 		["backend/qbe/runtime/network_transport", "%excess =w cugtl %more, 1024", "%excess =w cugtl %more, 1025"],
+		["backend/qbe/runtime/network_processes", "%difference =w mul %is_darwin, 3", "%difference =w mul %is_darwin, 4"],
 		["backend/qbe/runtime/package_files", "w 32, w 1)", "w 31, w 1)"],
 		["frontend/providers/path_source", "parent.end_with?", "parent.start_with?"],
 		["mir/analysis/call_effects", "< 1", "< 2"],
