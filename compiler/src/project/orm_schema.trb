@@ -21,6 +21,8 @@ record OrmTable
 	name: String
 	columns: Array<OrmColumn>
 	foreign_keys: Array<String>
+	# Column lists in lock order, such as "code,name".
+	unique_keys: Array<String>
 end
 
 record OrmSchema
@@ -39,13 +41,20 @@ def orm_boolean(mut document: PackageJson, object: Integer, key: String): Boolea
 	return document.nodes[index].text == "true"
 end
 
-def orm_column(mut document: PackageJson, name: String, id: Integer): OrmColumn
+# MySQL cannot report a primary key that an insert left to a column default.
+def orm_column(mut document: PackageJson, name: String, id: Integer, mysql: Boolean): OrmColumn
 	package_lock_fields(document, id, ["type", "nullable", "primaryKey", "hasDefault", "generated"])
 	type_name := package_json_string_field(document, id, "type")
 	if project_config_blank(name) || !project_json_has_key(["Boolean", "Bytes", "Date", "DateTime", "Float", "Instant", "Integer", "String", "TimeOfDay"], type_name)
 		package_json_fail(document, "invalid schema lock column " + name + " of type " + type_name)
 	end
-	return OrmColumn.new(name: name, type_name: type_name, storage: type_name, enum_id: -1, nullable: orm_boolean(document, id, "nullable"), primary_key: orm_boolean(document, id, "primaryKey"), has_default: orm_boolean(document, id, "hasDefault"), generated: orm_boolean(document, id, "generated"))
+	primary_key := orm_boolean(document, id, "primaryKey")
+	generated := orm_boolean(document, id, "generated")
+	mut has_default := orm_boolean(document, id, "hasDefault")
+	if mysql && primary_key && !generated
+		has_default = false
+	end
+	return OrmColumn.new(name: name, type_name: type_name, storage: type_name, enum_id: -1, nullable: orm_boolean(document, id, "nullable"), primary_key: primary_key, has_default: has_default, generated: generated)
 end
 
 def orm_schema_column(document: PackageJson, table: Integer, name: String): Integer
@@ -145,7 +154,7 @@ def orm_schema(source: String, mysql: Boolean): OrmSchema
 					if mysql && orm_invalid_mysql_name(column)
 						package_json_fail(document, "invalid MySQL column identifier")
 					end
-					columns.push(orm_column(document, column, document.nodes[fields].children[position]))
+					columns.push(orm_column(document, column, document.nodes[fields].children[position], mysql))
 				end
 				orm_check_keys(document, root, entry, "foreignKeys")
 				orm_check_keys(document, root, entry, "uniqueConstraints")
@@ -155,7 +164,21 @@ def orm_schema(source: String, mysql: Boolean): OrmSchema
 			if keys >= 0 && document.nodes[keys].kind == json_object()
 				foreign_keys = document.nodes[keys].keys
 			end
-			tables.push(OrmTable.new(name: name, columns: columns, foreign_keys: foreign_keys))
+			mut unique_keys: Array<String> := []
+			constraints := package_json_member(document, entry, "uniqueConstraints")
+			if document.error[0] == "" && constraints >= 0 && document.nodes[constraints].kind == json_object()
+				package_sorted_indices(document.nodes[constraints].keys).each do |position|
+					mut names := ""
+					document.nodes[package_json_member(document, document.nodes[constraints].children[position], "columns")].children.each do |child|
+						if names != ""
+							names += ","
+						end
+						names += document.nodes[child].text
+					end
+					unique_keys.push(names)
+				end
+			end
+			tables.push(OrmTable.new(name: name, columns: columns, foreign_keys: foreign_keys, unique_keys: unique_keys))
 		end
 	end
 	return OrmSchema.new(tables: tables, error: document.error[0])

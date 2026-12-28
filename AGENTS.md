@@ -62,7 +62,7 @@ outward-facing text before publication.
 
 ## Implementation invariants
 
-- `type-rb/type-rb` at `TYPE_RB_REVISION` is the language and conformance source
+- `type-rb/type-rb-go` at `TYPE_RB_REVISION` is the language and conformance source
   of truth. Preserve exact semantics, origins, and deterministic diagnostics;
   reject unsupported input instead of introducing a native-only dialect,
   unchecked fallback, or `Any` escape hatch.

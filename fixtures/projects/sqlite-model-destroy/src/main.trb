@@ -1,0 +1,251 @@
+import { Asset, Coin, Depot, Event, Folder, Lamp, Ledger, Mark, Memo, Moment, Parcel, Point, Purse, Safe, Tag, Visit, Window } from models/archive
+import { Book, Cover, Loan, Note, Page, Person, Room, Ticket } from models/library
+import { Database, DbError, DbErrorKind, DbResult } from trb/orm
+
+def failure(error: DbError): String
+	kind := error.kind == DbErrorKind::InvalidData ? "invalid: " : (error.kind == DbErrorKind::Constraint ? "constraint: " : "other: ")
+	return kind + error.message
+end
+
+def flag(name: String, result: DbResult<Boolean>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + (value ? "true" : "false"))
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
+def count(name: String, result: DbResult<Integer>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + value.to_s())
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
+def ids(name: String, result: DbResult<Array<Integer>>)
+	values := result catch |error|
+		puts(failure(error))
+		return
+	end
+	puts("  " + name + " " + values.map { |id| id.to_s() }.join(","))
+end
+
+def library()
+	ids("rooms", Room.order(id: :asc).ids())
+	ids("books", Book.order(id: :asc).ids())
+	ids("pages", Page.order(id: :asc).ids())
+	ids("covers", Cover.order(id: :asc).ids())
+	ids("loose notes", Note.where(book_id: nil).order(id: :asc).ids())
+end
+
+def room(id: Integer): DbResult<Boolean>
+	found := try Room.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def book(id: Integer): DbResult<Boolean>
+	found := try Book.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def person(id: Integer): DbResult<Boolean>
+	found := try Person.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+# The ticket moves after it was read. Only its current room may be removed.
+def moved_ticket(): DbResult<Boolean>
+	ticket := try Ticket.find(1)
+	if ticket == nil
+		return DbResult<Boolean>::Ok(false)
+	end
+	_changed := try Ticket.where(id: 1).update_all(room_id: 6)
+	removed := try ticket.destroy()
+	again := try ticket.destroy()
+	return DbResult<Boolean>::Ok(removed && !again && ticket.room_id == 5)
+end
+
+# A caller can continue after a failed destroy. Its own earlier write stays.
+def continued(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		_renamed := try Room.using(tx).where(id: 2).update_all(name: "renamed")
+		found := try Room.using(tx).find(2)
+		mut code := 0
+		if found != nil
+			case found.destroy()
+			when DbResult::Ok(_removed)
+				code = 1
+			when DbResult::Err(_error)
+				code = 2
+			end
+		end
+		pages := try Page.using(tx).count()
+		code * 100 + pages
+	end
+end
+
+def refuse(removed: Integer): DbResult<Integer>
+	return DbResult<Integer>::Err(DbError.new(kind: DbErrorKind::InvalidData, message: "discarded " + removed.to_s()))
+end
+
+def discarded(): DbResult<Integer>
+	return Database.transaction() do |tx|
+		removed := try Room.using(tx).where(id: 4).destroy_all()
+		try refuse(removed)
+	end
+end
+
+def closed(): DbResult<Boolean>
+	kept := try Database.transaction() do |tx|
+		try Room.using(tx).find(2)
+	end
+	return kept == nil ? DbResult<Boolean>::Ok(false) : kept.destroy()
+end
+
+def main()
+	flag("levels", room(1))
+	library()
+	flag("restricted", room(2))
+	library()
+	count("continued", continued())
+	count("renamed", Room.where(name: "renamed").count())
+	flag("closed", closed())
+	flag("kept by a trigger", room(3))
+	library()
+	flag("removed by a trigger", book(7))
+	library()
+	flag("moved ticket", moved_ticket())
+	library()
+	flag("missing", room(99))
+	count("limited", Book.where(room_id: 4).order(id: :desc).limit(1).destroy_all())
+	library()
+	count("discarded", discarded())
+	flag("circle", person(1))
+	ids("people", Person.order(id: :asc).ids())
+	count("counted once", Person.destroy_all())
+	count("loans", Loan.destroy_all())
+	count("all or none", Room.destroy_all())
+	library()
+	count("selected", Room.where(id: [2, 4]).destroy_all())
+	library()
+	archive()
+end
+
+def ticket(id: Integer): DbResult<Boolean>
+	found := try Ticket.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def folder(id: Integer): DbResult<Boolean>
+	found := try Folder.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def parcel(id: Integer): DbResult<Boolean>
+	found := try Parcel.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def purse(id: Integer): DbResult<Boolean>
+	found := try Purse.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def safe(id: Integer): DbResult<Boolean>
+	found := try Safe.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+# A model cannot hold these keys, because its own form selects another row.
+def asset(label: String): DbResult<Boolean>
+	found := try Asset.find_by(label: label)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def lamp(label: String): DbResult<Boolean>
+	found := try Lamp.find_by(label: label)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def events(label: String): DbResult<Integer>
+	found := try Moment.find_by(label: label)
+	return found == nil ? DbResult<Integer>::Ok(-1) : found.all_events_query().destroy_all()
+end
+
+def closings(id: Integer): DbResult<Integer>
+	found := try Window.find(id)
+	return found == nil ? DbResult<Integer>::Ok(-1) : found.closings_query().destroy_all()
+end
+
+def visited(id: Integer): DbResult<String>
+	found := try Visit.find(id)
+	if found == nil
+		return DbResult<String>::Ok("none")
+	end
+	labels := try found.moment_query().pluck(:label)
+	return DbResult<String>::Ok(labels.join(","))
+end
+
+def text(name: String, result: DbResult<String>)
+	case result
+	when DbResult::Ok(value)
+		puts(name + " = " + value)
+	when DbResult::Err(error)
+		puts(name + " = " + failure(error))
+	end
+end
+
+def moment(label: String): DbResult<Boolean>
+	found := try Moment.find_by(label: label)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+def tag(id: String): DbResult<Boolean>
+	found := try Tag.find(id)
+	return found == nil ? DbResult<Boolean>::Ok(false) : found.destroy()
+end
+
+# A destroy never reports success while a row that it had to change remains.
+def archive()
+	flag("kept related", ticket(2))
+	ids("tickets", Ticket.order(id: :asc).ids())
+	flag("kept memo", folder(1))
+	ids("folders", Folder.order(id: :asc).ids())
+	ids("loose memos", Memo.where(folder_id: nil).order(id: :asc).ids())
+	flag("moved parcel", parcel(1))
+	ids("depots", Depot.order(id: :asc).ids())
+	flag("delete first", purse(1))
+	flag("restrict first", safe(1))
+	ids("coins", Coin.order(id: :asc).ids())
+	flag("unsaved", Folder.new().destroy())
+	flag("unsaved delete", Folder.new().delete())
+	ids("folders", Folder.order(id: :asc).ids())
+	count("bad preload", Room.preload(:books, Book.limit(0)).destroy_all())
+	count("preload", Folder.where(id: 2).preload(:memos).destroy_all())
+	flag("read text asset", asset("text"))
+	flag("read bytes lamp", lamp("bytes"))
+	count("text asset", Asset.where(label: "text").destroy_all())
+	count("assets", Asset.where(label: "bytes").destroy_all())
+	count("bytes lamp", Lamp.where(label: "bytes").destroy_all())
+	count("assets left", Asset.count())
+	count("lamps left", Lamp.count())
+	flag("text circle", tag("a"))
+	count("nameless", Tag.order(label: :asc).destroy_all())
+	count("tags left", Tag.count())
+	count("points", Point.destroy_all())
+	text("visited", visited(1))
+	count("related query", events("first"))
+	ids("events", Event.order(id: :asc).ids())
+	count("selected moment", Moment.where(label: "first").destroy_all())
+	ids("events", Event.order(id: :asc).ids())
+	ids("visits", Visit.order(id: :asc).ids())
+	flag("one moment", moment("third"))
+	ids("events", Event.order(id: :asc).ids())
+	count("closings", closings(1))
+	ids("marks", Mark.order(id: :asc).ids())
+	count("ledgers", Ledger.destroy_all())
+	count("ledgers left", Ledger.count())
+end

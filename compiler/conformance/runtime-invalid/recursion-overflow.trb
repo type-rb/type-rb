@@ -1,0 +1,8 @@
+def descend(value: Integer): Integer
+	return descend(value + 1) + 1
+end
+
+def main()
+	puts(descend(0))
+	return
+end

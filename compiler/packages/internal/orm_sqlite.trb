@@ -12,6 +12,11 @@ def _default_values(): String
 	return " DEFAULT VALUES"
 end
 
+# A SQLite write transaction already excludes other writers.
+def _row_lock(): String
+	return ""
+end
+
 def _offset_limit(): String
 	return " LIMIT -1"
 end
@@ -30,4 +35,24 @@ end
 # The statement returns no rows. Its single result is the number of direct changes.
 def _driver_change(source: String, statement: String, parameters: Array<SQLite::Parameter>, scope: Integer): Result<Integer, SQLite::Error>
 	return SQLite.change(source, statement, parameters, 0, scope)
+end
+
+# SQLite resolves only the named constraint. Report any other violation, even if
+# the schema tells SQLite to skip or replace its rows.
+def _conflict_statement(table: String, draft: OrmSql::Draft, unique: String): String
+	return _insert_statement(table, draft.columns, 1, " OR ABORT") + " ON CONFLICT (" + unique + ") DO "
+end
+
+def _driver_insert_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, SQLite::Error>
+	return _driver_change(source, _conflict_statement(table, draft, unique) + "NOTHING", draft.values, draft.scope)
+end
+
+def _conflict_transaction(): Boolean
+	return false
+end
+
+def _driver_upsert(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, _key: String, projection: String, width: Integer): Result<Array<SQLite::Parameter>?, SQLite::Error>
+	assignments := update.split(",").map { |column| column + " = excluded." + column }.join(", ")
+	statement := _conflict_statement(table, draft, unique) + "UPDATE SET " + assignments
+	return _driver_one(source, statement, draft.values, _row_shape(width), draft.scope, 1, projection)
 end

@@ -1,0 +1,12 @@
+import { Model, enum_column } from trb/orm
+
+enum SeatState
+	Free
+	Held
+end
+
+newtype SeatNumber = Integer
+
+class Seat < Model
+	enum_column(:state, SeatState)
+end

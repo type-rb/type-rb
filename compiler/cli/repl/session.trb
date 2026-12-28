@@ -489,12 +489,18 @@ def repl_complete(session: ReplSession): ReplCandidates
 	repl_candidate(candidates, ":help", ":help", "show REPL commands", repl_style_plain())
 	repl_candidate(candidates, ":quit", ":quit", "exit REPL", repl_style_plain())
 	repl_candidate(candidates, "puts", "puts(", "puts(value: String | Integer | Boolean)", repl_style_callable())
+	repl_candidate(candidates, "IO", "IO", "standard module", repl_style_plain())
 	repl_candidate(candidates, "Math", "Math", "standard module", repl_style_plain())
 	repl_candidate(candidates, "Process", "Process", "standard module", repl_style_plain())
+	repl_candidate(candidates, "IO.puts", "IO.puts(", "IO.puts(value: String | Integer | Boolean)", repl_style_callable())
 	repl_candidate(candidates, "Math.sqrt", "Math.sqrt(", "Math.sqrt(value: Float): Float", repl_style_callable())
 	repl_candidate(candidates, "Math.sin", "Math.sin(", "Math.sin(value: Float): Float", repl_style_callable())
 	repl_candidate(candidates, "Math.cos", "Math.cos(", "Math.cos(value: Float): Float", repl_style_callable())
 	repl_candidate(candidates, "Math.pow", "Math.pow(", "Math.pow(base: Float, exponent: Float): Float", repl_style_callable())
+	repl_candidate(candidates, "Math.exp", "Math.exp(", "Math.exp(value: Float): Float", repl_style_callable())
+	repl_candidate(candidates, "Math.log", "Math.log(", "Math.log(value: Float): Float", repl_style_callable())
+	repl_candidate(candidates, "Math.log2", "Math.log2(", "Math.log2(value: Float): Float", repl_style_callable())
+	repl_candidate(candidates, "Math.log10", "Math.log10(", "Math.log10(value: Float): Float", repl_style_callable())
 	repl_candidate(candidates, "Process.argv", "Process.argv()", "Process.argv(): Array<String>", repl_style_callable())
 	keywords := ["true", "false", "mut", "def", "record", "if", "else", "while", "return", "end", "import"]
 	mut keyword := 0

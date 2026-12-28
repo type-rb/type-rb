@@ -1,0 +1,85 @@
+import { Model, belongs_to, enum_column, has_many } from trb/orm
+
+enum EventState
+	Open
+	Closed
+end
+
+# SQLite can store one time in two forms, which are different keys.
+class Moment < Model
+	has_many(Event, dependent: :delete) do |events|
+		events.where(state: EventState::Open)
+	end
+	has_many(Event, name: :all_events)
+	has_many(Visit, foreign_key: :opened, references: :opened, dependent: :delete)
+end
+
+class Visit < Model
+	belongs_to(Moment, foreign_key: :opened, references: :opened)
+end
+
+class Event < Model
+	enum_column(:state, EventState)
+end
+
+class Ledger < Model
+end
+
+# A trigger protects one memo from the change.
+class Folder < Model
+	has_many(Memo, dependent: :nullify)
+end
+
+class Memo < Model
+end
+
+# A trigger on the audits moves the parcel to another depot.
+class Parcel < Model
+	has_many(Audit, dependent: :delete)
+	belongs_to(Depot, dependent: :delete)
+end
+
+class Audit < Model
+end
+
+class Depot < Model
+end
+
+# The first rule has already removed the coins when the second one looks.
+class Purse < Model
+	has_many(Coin, dependent: :delete)
+	has_many(Coin, name: :kept_coins, dependent: :restrict)
+end
+
+class Safe < Model
+	has_many(Coin, name: :kept_coins, dependent: :restrict)
+	has_many(Coin, dependent: :delete)
+end
+
+class Coin < Model
+end
+
+# SQLite can store these keys in more than one form.
+class Asset < Model
+end
+
+class Lamp < Model
+end
+
+class Tag < Model
+	belongs_to(Tag, name: :parent, dependent: :destroy)
+end
+
+class Point < Model
+	belongs_to(Point, name: :origin, dependent: :destroy)
+	has_many(Point, name: :targets, foreign_key: :origin_id, dependent: :destroy)
+end
+
+# These columns resemble the private fields that keep stored keys.
+class Window < Model
+	has_many(Mark, name: :openings, references: :opened, foreign_key: :opened)
+	has_many(Mark, name: :closings, references: :opened_, foreign_key: :closed)
+end
+
+class Mark < Model
+end

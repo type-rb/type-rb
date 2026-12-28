@@ -202,7 +202,7 @@ describe("Native TypeRB frontend") do
 		expect(qbe.include?("\t%remainder =l rem %collection, 64")).to_be_true()
 		expect(qbe.include?("type-rb-native-gc-trace-v1,root-capacity,")).to_be_true()
 		expect(qbe.include?("\tcall $trbn_gc_trace(w %automatic, l %next_count)")).to_be_true()
-		expect(qbe.include?("@start\n\tcall $trbn_gc_trace_initialize()\n\tcall $trbn_initialize_globals()\n\tcall $trbnf0()")).to_be_true()
+		expect(qbe.include?("@start\n\tcall $trbn_stack_initialize()\n\tcall $trbn_gc_trace_initialize()\n\tcall $trbn_initialize_globals()\n\tcall $trbnf0()")).to_be_true()
 		expect(qbe.include?("%disabled =w and %stats_disabled, %trace_disabled")).to_be_true()
 		expect(qbe.include?("type-rb-native-gc-stat-v1,collections,")).to_be_true()
 		expect(qbe.include?("type-rb-native-gc-stat-v2")).to_be_false()

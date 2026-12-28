@@ -59,6 +59,14 @@ puts(1 / zero)
 return Response.text("unreachable")
 end
 ''',
+    'routes/recurse.trb': '''import { Context, Response } from trb/web
+def descend(depth: Integer): Integer
+return 1 + descend(depth + 1)
+end
+def get(_context: Context): Response
+return Response.text(descend(0).to_s())
+end
+''',
     'routes/informational.trb': '''import { Context, Response } from trb/web
 def get(_context: Context): Response
 return Response.text("final body", 103)
@@ -469,6 +477,12 @@ def exercise_processes(program, port, environment):
     out, err = server.communicate(timeout=5)
     assert server.returncode != 0 and b'server process stopped unexpectedly' in err, (server.returncode, out, err)
     assert not running().keys() & set(workers), workers
+    # A worker reports an exhausted stack like a single process does.
+    server = run_server(program, port, grouped)
+    with Wire(port) as wire:
+        wire.send(b'GET /recurse HTTP/1.1\r\nHost: localhost\r\n\r\n')
+        out, err = server.communicate(timeout=20)
+    assert server.returncode != 0 and b'panic: stack overflow\n' in err and b'server process stopped unexpectedly' in err, (server.returncode, out, err)
     # The same holds while draining, and without any SIGCHLD delivery.
     server = run_server(program, port, grouped)
     with Wire(port) as wire:

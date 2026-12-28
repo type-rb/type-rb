@@ -14,7 +14,7 @@ permissions:
 
 env:
   GOTOOLCHAIN: local
-  TYPE_RB_REVISION: cc8c734f73f5149464838825cdbb2165058ed26d
+  TYPE_RB_REVISION: a1565ffd3fbde6be4791ab78b44442e2e6b0161d
   BENCHMARKSGAME_REVISION: 40296663ed350d5fe4a6ab5e367bab61cb77c219
   BENCHMARKSGAME_ARCHIVE_SHA256: aabcf6726cdc14f0f45b99e5daba48584f94bbb48883fd3711a1d040474d1cb4
   BENCH_EXEC_VERSION: 3.35
@@ -39,7 +39,7 @@ jobs:
       - name: Check out the pinned TypeRB compiler
         uses: actions/checkout@v5
         with:
-          repository: type-rb/type-rb
+          repository: type-rb/type-rb-go
           ref: ${{ env.TYPE_RB_REVISION }}
           path: .type-rb
 

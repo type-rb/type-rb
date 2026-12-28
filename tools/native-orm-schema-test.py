@@ -977,9 +977,11 @@ def check_model_keys(cli, root, mode):
     # A collation may match keys that differ exactly; never cache a partial result.
     with sqlite3.connect(database) as db:
         db.executescript("""
-            ALTER TABLE members RENAME TO old_members;
-            CREATE TABLE members(id INTEGER PRIMARY KEY, team_code TEXT COLLATE NOCASE, team_flag BOOLEAN, team_rate REAL, team_day DATE);
-            INSERT INTO members SELECT id, upper(team_code), team_flag, team_rate, team_day FROM old_members;
+            ALTER TABLE teams RENAME TO old_teams;
+            CREATE TABLE teams(id INTEGER PRIMARY KEY, code TEXT COLLATE NOCASE, flag BOOLEAN, rate REAL, day DATE,
+                               at TIMESTAMP NOT NULL, kind TEXT NOT NULL, level INTEGER, data BLOB NOT NULL);
+            INSERT INTO teams SELECT * FROM old_teams;
+            UPDATE members SET team_code = upper(team_code);
         """)
     result = subprocess.run([cli, "run"], cwd=root, env=environment, text=True, capture_output=True, timeout=180)
     assert result.returncode == 0, result.stderr
@@ -1300,6 +1302,588 @@ def check_model_writes(cli, root, mode, *, diagnostics=True):
         assert db.execute("SELECT count(*) FROM logs").fetchall() == [(0,)]
 
 
+DRAFT_OUTPUT = """saving = 0 a:-:1:-:t:2 b:b@x:2:n:f:4 c:-:3:-:t:6
+again = constraint: database insert failed
+seats = 1 held - 2
+absent new = true
+absent same = false
+absent both = false
+absent other = constraint: database insert failed
+absent null = true
+absent null other = constraint: database insert failed
+absent check = constraint: database insert failed
+absent missing = invalid: unique_by columns must be present in the draft
+upsert new = g:-:6:-:t:12
+upsert same = g:-:7:new:t:14
+upsert both = g:-:8:new:t:16
+upsert other = constraint: database upsert failed
+upsert taken = constraint: database upsert failed
+upsert missing = invalid: upsert update columns must be present in the draft
+upsert key = invalid: upsert cannot update unique_by columns
+upsert id = A:-:10:-:t:20
+rows = A:-:10:-:t:20 b:b@x:2:n:f:4 c:-:3:-:t:6 d:-:4:-:t:8 e:-:5:-:t:10 g:-:8:new:t:16
+insert none = 0
+insert same = 2
+insert mixed = 3
+insert failed = constraint: database bulk insert failed
+insert repeated = constraint: database bulk insert failed
+insert defaults = 3
+insert skipped = constraint: database bulk insert failed
+insert many = 12000
+upsert none = 0
+upsert all = 3
+upsert failed = constraint: database bulk upsert failed
+upsert absent = invalid: upsert update columns must be present in the draft
+in scope = false
+same row = true
+batch = database bulk insert failed
+partial = constraint: database bulk insert failed
+notes = 3
+mixed scopes = invalid: ORM drafts must use the same transaction scope
+updated = s:-:3:again:t:6
+scoped = 0
+abandoned = constraint: database insert failed
+closed insert = invalid: database transaction is closed
+closed absent = invalid: database transaction is closed
+closed upsert = invalid: database transaction is closed
+closed upsert one = invalid: database transaction is closed
+closed = invalid: database transaction is closed
+rows = A:-:10:-:t:20 b:b@x:2:n:f:4 c:-:3:-:t:6 d:-:4:-:t:8 e:-:5:-:t:10 g:-:8:new:t:16 h:-:5:-:t:10 i:-:2:-:t:4 j:-:1:-:t:2 k:-:2:-:f:4 l:-:3:-:t:6 o:-:7:first:t:14 s:-:4:again:t:8 w:-:5:-:t:10
+seats = 12002
+"""
+
+
+def check_model_drafts(cli, root, mode, *, diagnostics=True):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-drafts"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/drafts"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/main.trb"
+    original = source.read_text()
+    build = 'Item.build(name: "a", score: 1).save()'
+    absent = 'Item.insert_if_absent(Item.build(name: "f", score: 5), unique_by: [:email])'
+    single = 'Item.build(name: "g", score: 6).upsert(unique_by: [:name], update: [:score])'
+    every = "Item.upsert_all([], unique_by: [:name], update: [:score])"
+    choices = "unique_by must be one of [:id], [:email], [:name]"
+    columns = "update must list distinct columns from [:active, :email, :name, :note, :score]"
+    rejected = [
+        (build, 'Item.build(name: "a").save()', "call argument count does not match"),
+        (build, 'Item.build(name: "a", score: 1, other: 2).save()', "unknown named argument other"),
+        (build, 'Item.build(name: "a", score: nil).save()', "found Nil"),
+        (build, 'Item.build("a", 1).save()', "must be supplied by name"),
+        (absent, absent.replace("[:email]", "[:score]"), choices),
+        (absent, absent.replace("[:email]", "[:email, :name]"), choices),
+        (absent, absent.replace("[:email]", "[]"), choices),
+        (absent, absent.replace("[:email]", 'text("x", rows())'), choices),
+        (absent, absent.replace("[:email]", "[:email], update: [:score]"), "unknown named argument update"),
+        (absent, absent.replace(", unique_by: [:email]", ""), "insert_if_absent requires unique_by"),
+        (absent, "Item.insert_if_absent(unique_by: [:email])", "insert_if_absent expects one draft first"),
+        (absent, "Item.insert_if_absent(Note.build(), unique_by: [:email])", "expected"),
+        (absent, absent.replace("Item.insert", "Item.where(score: 1).insert"), "unknown class method insert_if_absent"),
+        (single, single.replace("[:score]", "[]"), columns),
+        (single, single.replace("[:score]", "[:id]"), columns),
+        (single, single.replace("[:score]", "[:doubled]"), columns),
+        (single, single.replace("[:score]", "[:score, :score]"), columns),
+        (single, single.replace(", update: [:score]", ""), "upsert requires update"),
+        (single, single.replace("unique_by: [:name]", "[:name]"), "upsert options must be supplied by name"),
+        (every, every.replace("[:name]", "[:name], unique_by: [:id]"), "duplicate upsert_all argument unique_by"),
+        (every, "Item.upsert_all(unique_by: [:name], update: [:score])", "upsert_all expects an Array of drafts first"),
+        (every, every.replace("[]", '[Note.build(label: "x")]'), "expected"),
+        (single, 'Item.build(name: "g", score: 6)._draft', "private"),
+        (single, 'Item.build(name: "g", score: 6).score', "unknown class field"),
+        (single, 'Item.build(name: "g", score: 6).orm_upsert_u0("x")', "unknown class method orm_upsert_u0"),
+        (single, 'NoteDraft.new(nil)', "NoteDraft"),
+        ("unique_by: [:number, :row], update: [:state, :held_on]", 'unique_by: ["number,row"], update: [:state]',
+         "unique_by must be one of [:id], [:number, :row]"),
+        ("Seat.build(number: number,", 'Seat.build(number: "1",', "found String")]
+    for old, replacement, expected in rejected if diagnostics else []:
+        assert old in original, old
+        source.write_text(original.replace(old, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "write-drafts"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, email TEXT UNIQUE ON CONFLICT IGNORE,
+                               score INTEGER NOT NULL CHECK(score >= 0), note TEXT, active BOOLEAN NOT NULL DEFAULT 1,
+                               doubled INTEGER GENERATED ALWAYS AS (score * 2));
+            CREATE TABLE seats(id INTEGER PRIMARY KEY, number INTEGER NOT NULL, row TEXT NOT NULL, state TEXT NOT NULL,
+                               held_on DATE, UNIQUE(number, row));
+            CREATE TABLE notes(id INTEGER PRIMARY KEY, label TEXT NOT NULL DEFAULT 'none');
+            CREATE TRIGGER keep_partial BEFORE INSERT ON notes WHEN new.label = 'fail' BEGIN
+                SELECT RAISE(FAIL, 'keeps the rows before this one');
+            END;
+            CREATE TRIGGER skip_row BEFORE INSERT ON notes WHEN new.label = 'skip' BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+        """)
+    expect_output(binary, root, environment, DRAFT_OUTPUT)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT label, count(*) FROM notes GROUP BY label").fetchall() == [("none", 2), ("own", 1)]
+        assert db.execute("SELECT count(*), count(DISTINCT number) FROM seats WHERE row = 'z'").fetchall() == [(12000, 12000)]
+
+
+DESTROY_OUTPUT = """levels = true
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+restricted = constraint: dependent association restricts destroy
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+continued = 204
+renamed = 1
+closed = invalid: database transaction is closed
+kept by a trigger = constraint: database destroy did not remove the row
+  rooms 2,3,4,5,6,7
+  books 3,5,7,8,9
+  pages 2,4,5,6
+  covers 3,4,5
+  loose notes 1,3
+removed by a trigger = false
+  rooms 2,3,4,5,6,7
+  books 3,5,8,9
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+moved ticket = true
+  rooms 2,3,4,5,7
+  books 3,5,8,9
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+missing = false
+limited = 1
+  rooms 2,3,4,5,7
+  books 3,5,8
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+discarded = invalid: discarded 1
+circle = true
+  people 4,5,6,7
+counted once = 3
+loans = 2
+all or none = constraint: database destroy did not remove the row
+  rooms 2,3,4,5,7
+  books 3,5,8
+  pages 2,4,5
+  covers 3,4
+  loose notes 1,3
+selected = 2
+  rooms 3,5,7
+  books 5
+  pages 2,5
+  covers 4
+  loose notes 1,2,3
+kept related = constraint: database destroy did not change every related row
+  tickets 2
+kept memo = constraint: database destroy did not change every related row
+  folders 0,1,2
+  loose memos\x20
+moved parcel = true
+  depots 1
+delete first = true
+restrict first = constraint: dependent association restricts destroy
+  coins 2
+unsaved = invalid: database operation requires a saved model
+unsaved delete = invalid: database operation requires a saved model
+  folders 0,1,2
+bad preload = invalid: ORM preload query does not accept limit, offset, or lock
+preload = 1
+read text asset = invalid: database row was invalid
+read bytes lamp = invalid: database row was invalid
+text asset = 1
+assets = 1
+bytes lamp = 1
+assets left = 1
+lamps left = 1
+text circle = true
+nameless = invalid: database destroy requires a primary key value
+tags left = 2
+points = 2
+visited = first
+related query = 2
+  events 2,3,4,5
+selected moment = 1
+  events 2,3,4,5
+  visits 2
+one moment = true
+  events 2,4,5
+closings = 1
+  marks 2
+ledgers = invalid: database Integer is outside the portable range
+ledgers left = 2
+"""
+
+
+def check_model_destroy(cli, root, mode, *, diagnostics=True):
+    """Dependent rules change every related row, or none of them."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-destroy"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/destroy"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/models/library.trb"
+    original = source.read_text()
+    lock = root / "schema.json"
+    schema = lock.read_text()
+    choices = "dependent must be destroy, delete, nullify, or restrict"
+    pages = "has_many(Page, dependent: :delete)"
+    leader = "belongs_to(Person, name: :leader, dependent: :destroy)"
+    rejected = [
+        (pages, "has_many(Page, dependent: :remove)", choices),
+        (pages, "has_many(Page, dependent: true)", "expected a literal"),
+        (pages, "has_many(Page, dependent: :delete, dependent: :destroy)", "unsupported or repeated option dependent"),
+        (pages, "has_many(Page, dependent: :nullify)", "dependent nullify requires nullable column pages.book_id"),
+        (leader, leader.replace(":destroy", ":nullify"), "belongs_to does not support dependent nullify")]
+    for old, replacement, expected in rejected if diagnostics else []:
+        assert old in original, old
+        source.write_text(original.replace(old, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if diagnostics:
+        for table, expected in [("covers", "dependent destroy requires one primary key on Cover"),
+                                ("tickets", "dependent requires one primary key on Ticket")]:
+            changed = json.loads(schema)
+            del changed["tables"][table]["columns"]["id"]["primaryKey"]
+            lock.write_text(json.dumps(changed))
+            run([cli, "check"], root, environment, expected)
+        lock.write_text(schema)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "destroy-rows"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    assert not database.exists(), "compilation must use the schema lock offline"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE rooms(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE books(id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id));
+            CREATE TABLE pages(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id), draft BOOLEAN NOT NULL);
+            CREATE TABLE covers(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id));
+            CREATE TABLE notes(id INTEGER PRIMARY KEY, book_id INTEGER REFERENCES books(id));
+            CREATE TABLE loans(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id), returned BOOLEAN NOT NULL);
+            CREATE TABLE tickets(id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id));
+            CREATE TABLE persons(id INTEGER PRIMARY KEY, leader_id INTEGER REFERENCES persons(id));
+            CREATE TRIGGER keep_room BEFORE DELETE ON rooms WHEN old.name = 'kept' BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+            CREATE TRIGGER remove_book AFTER DELETE ON covers WHEN old.book_id = 7 BEGIN
+                DELETE FROM books WHERE id = 7;
+            END;
+            CREATE TABLE folders(id INTEGER PRIMARY KEY);
+            CREATE TABLE memos(id INTEGER PRIMARY KEY, folder_id INTEGER REFERENCES folders(id));
+            CREATE TABLE depots(id INTEGER PRIMARY KEY);
+            CREATE TABLE parcels(id INTEGER PRIMARY KEY, depot_id INTEGER NOT NULL REFERENCES depots(id));
+            CREATE TABLE audits(id INTEGER PRIMARY KEY, parcel_id INTEGER NOT NULL REFERENCES parcels(id));
+            CREATE TABLE purses(id INTEGER PRIMARY KEY);
+            CREATE TABLE safes(id INTEGER PRIMARY KEY);
+            CREATE TABLE coins(id INTEGER PRIMARY KEY, purse_id INTEGER REFERENCES purses(id), safe_id INTEGER REFERENCES safes(id));
+            CREATE TABLE assets(id BLOB PRIMARY KEY, label TEXT NOT NULL);
+            CREATE TABLE lamps(id BOOLEAN PRIMARY KEY, label TEXT NOT NULL);
+            CREATE TABLE tags(id TEXT PRIMARY KEY, label TEXT NOT NULL, parent_id TEXT REFERENCES tags(id));
+            CREATE TABLE points(id REAL PRIMARY KEY, origin_id REAL REFERENCES points(id));
+            CREATE TABLE moments(id DATETIME PRIMARY KEY, label TEXT NOT NULL, opened DATETIME NOT NULL UNIQUE);
+            CREATE TABLE visits(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL REFERENCES moments(opened));
+            CREATE TABLE events(id INTEGER PRIMARY KEY, moment_id DATETIME NOT NULL REFERENCES moments(id), state TEXT NOT NULL);
+            CREATE TABLE windows(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL UNIQUE, opened_ DATETIME NOT NULL UNIQUE,
+                                 _orm_stored_1 DATETIME NOT NULL, _orm_stored_opened DATETIME NOT NULL);
+            CREATE TABLE marks(id INTEGER PRIMARY KEY, opened DATETIME NOT NULL REFERENCES windows(opened),
+                               closed DATETIME NOT NULL REFERENCES windows(opened_));
+            INSERT INTO windows VALUES (1,'2025-05-01T00:00:00','2025-05-02T00:00:00','2025-05-03T00:00:00','2025-05-03T00:00:00'),
+                                       (2,'2025-05-02T00:00:00','2025-05-01T00:00:00','2025-05-03T00:00:00','2025-05-03T00:00:00');
+            INSERT INTO marks VALUES (1,'2025-05-01T00:00:00','2025-05-02T00:00:00'), (2,'2025-05-02T00:00:00','2025-05-01T00:00:00');
+            CREATE TABLE ledgers(id INTEGER PRIMARY KEY);
+            INSERT INTO moments VALUES ('2025-03-08T12:34:56.123456','first','2025-04-01T00:00:00'),
+                                       ('2025-03-08 12:34:56.123456','second','2025-04-01 00:00:00'),
+                                       ('2025-03-09T12:34:56','third','2025-04-02T00:00:00'),
+                                       ('2025-03-09 12:34:56','fourth','2025-04-02 00:00:00');
+            INSERT INTO visits VALUES (1,'2025-04-01T00:00:00'), (2,'2025-04-01 00:00:00');
+            INSERT INTO events VALUES (1,'2025-03-08T12:34:56.123456','open'), (2,'2025-03-08 12:34:56.123456','open'),
+                                      (3,'2025-03-09T12:34:56','open'), (4,'2025-03-09 12:34:56','open'),
+                                      (5,'2025-03-09T12:34:56','closed'), (6,'2025-03-08T12:34:56.123456','closed');
+            INSERT INTO ledgers VALUES (1), (9007199254740993);
+            CREATE TRIGGER keep_memo BEFORE UPDATE ON memos WHEN old.id = 1 BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+            CREATE TRIGGER move_parcel AFTER DELETE ON audits BEGIN
+                UPDATE parcels SET depot_id = 2 WHERE id = old.parcel_id;
+            END;
+            INSERT INTO folders VALUES (0), (1), (2);
+            INSERT INTO memos VALUES (1,1), (2,1), (3,2);
+            INSERT INTO depots VALUES (1), (2);
+            INSERT INTO parcels VALUES (1,1);
+            INSERT INTO audits VALUES (1,1);
+            INSERT INTO purses VALUES (1);
+            INSERT INTO safes VALUES (1);
+            INSERT INTO coins VALUES (1,1,NULL), (2,NULL,1);
+            INSERT INTO assets VALUES ('A','text'), (X'41','other'), (X'00FF','bytes');
+            INSERT INTO lamps VALUES (X'31','bytes'), (1,'number');
+            INSERT INTO tags VALUES ('a','1','b'), ('b','2','a'), ('c','3',NULL), (NULL,'4',NULL);
+            INSERT INTO points VALUES (0.0,-0.0), (1.5,0.0), (2.5,2.5);
+            INSERT INTO rooms VALUES (1,'a'), (2,'b'), (3,'kept'), (4,'d'), (5,'e'), (6,'f'), (7,'g');
+            INSERT INTO books VALUES (1,1), (2,1), (3,2), (5,3), (7,7), (8,4), (9,4);
+            INSERT INTO pages VALUES (1,1,1), (2,1,0), (3,2,1), (4,3,1), (5,5,1), (6,7,1);
+            INSERT INTO covers VALUES (1,1), (2,1), (3,3), (4,5), (5,7);
+            INSERT INTO notes VALUES (1,1), (2,3), (3,NULL), (4,5);
+            INSERT INTO loans VALUES (1,3,0), (2,1,1);
+            INSERT INTO tickets VALUES (1,5), (2,3);
+            INSERT INTO persons VALUES (1,NULL), (2,1), (3,2), (4,4), (5,6), (6,5), (7,NULL);
+        """)
+    expect_output(binary, root, environment, DESTROY_OUTPUT)
+    with sqlite3.connect(database) as db:
+        # Each equal-looking key belongs to a row that was not selected.
+        assert db.execute("SELECT id, label FROM assets").fetchall() == [(b"A", "other")]
+        assert db.execute("SELECT id, label FROM lamps").fetchall() == [(1, "number")]
+        assert db.execute("SELECT label FROM moments ORDER BY id").fetchall() == [("second",), ("fourth",)]
+
+
+# Reviews can outlive their book, so a joined destroy meets one book twice.
+JOIN_ROWS = """
+CREATE TABLE authors(id INTEGER PRIMARY KEY, name TEXT NOT NULL, mentor_id INTEGER REFERENCES authors(id));
+CREATE TABLE books(id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES authors(id), title TEXT NOT NULL,
+                   price INTEGER NOT NULL, active BOOLEAN NOT NULL);
+CREATE TABLE reviews(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL, stars INTEGER NOT NULL);
+INSERT INTO authors VALUES (1,'ann',NULL), (2,'bob',1), (3,'cid',1), (4,'dee',3);
+INSERT INTO books VALUES (1,1,'a1',10,1), (2,1,'a2',20,1), (3,2,'b1',5,0), (4,NULL,'lost',30,1), (5,3,'c1',8,1);
+INSERT INTO reviews VALUES (1,1,5), (2,1,3), (3,2,1), (4,3,4);
+"""
+JOIN_PEOPLE = "with students = 1,3\nwithout students = 2,4\nwith mentor = 2,3\nmentor of = 1,3\nrenamed = 2\nmentors = 1,3\n"
+JOIN_LABELS = """label join = 2
+label exists = 2
+label missing = 1
+sticker join = 1
+sticker label =\x20
+label key = 1
+label destroy = 1
+labels = 1
+"""
+JOIN_OUTPUT = """join = 1,1,2,3
+join predicate = 1,1,3
+join base = 1
+left join = 1,1,2,3,4
+left predicate = 1,2,3,4
+several = 1,1
+belongs to = 1,2,3,5
+scope = 1,1,3
+scope predicate = 1
+distinct = 1,2,3
+page = 1,2
+mentor = 2,3
+students = 1,3
+subquery = 4
+nested predicate = 1
+exists = 1,2,3
+exists predicate = 1,2,3
+missing = 4
+missing predicate = 2,4
+missing owner = 4
+scoped exists = 1,3
+combined = 1,2,3,4
+both = 2
+not = 3
+not text = 2,4,5
+not nil = 1,2,3,5
+not range = 1,5
+not many = 2,3,4
+not subquery = 4,5
+not null key = 3,5
+count = 4 3
+any = true false
+sum = 45 35
+names = ann,ann,bob,cid
+first = cid
+loaded = ann a1,a2
+loaded = cid\x20
+association = 3
+transaction = 2
+scoped = 1
+joined delete = invalid: database bulk delete does not accept distinct, joins, order, limit, offset, lock, or preload
+joined update = invalid: database bulk update does not accept distinct, joins, order, limit, offset, lock, or preload
+reviewed = 1
+unreviewed = 2
+books = 1,2,3
+joined destroy = 1
+distinct destroy = 1
+reviews = 1,2,3
+"""
+
+
+def check_model_joins(cli, root, mode, *, diagnostics=True, reference=False):
+    """Joins and existence conditions select rows by their related rows."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-joins"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/joins"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/main.trb"
+    original = source.read_text()
+    old = "Author.join(:books).order(id: :asc).ids()"
+    negated = "Book.not(active: true)"
+    rejected = [
+        (old, "Author.join(:missing).ids()", "unknown join association missing"),
+        (old, "Author.left_join().ids()", "left_join expects one literal association name"),
+        (old, 'Author.join("bo" + "oks").ids()', "join expects one literal association name"),
+        (old, "Author.where_exists(:books, Author.where(id: 1)).ids()", "expected "),
+        (old, "Author.where_not_exists(:books, Book.where(active: true), 1).ids()", "expected )"),
+        (negated, "Book.not()", "not expects one named column"),
+        (negated, "Book.not(active: true, price: 1)", "not expects one named column"),
+        (negated, 'Book.not("price", ">", 1)', "not expects named columns"),
+        (negated, "Book.not(missing: 1)", "unknown not column")]
+    for before, replacement, expected in rejected if diagnostics else []:
+        assert before in original, before
+        source.write_text(original.replace(before, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "read-joins"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    with sqlite3.connect(database) as db:
+        db.executescript(JOIN_ROWS)
+        db.executescript("""
+            CREATE TABLE labels(id INTEGER PRIMARY KEY, trb_key TEXT NOT NULL UNIQUE);
+            CREATE TABLE stickers(id INTEGER PRIMARY KEY, label_key TEXT NOT NULL COLLATE NOCASE);
+            INSERT INTO labels VALUES (1,'a'), (2,'A');
+            INSERT INTO stickers VALUES (1,'A');
+        """)
+    predicate = "ORM association predicate query "
+    unmodified = predicate + "accepts only where, not, and or"
+    for operation, message in {
+            "scope": predicate + "must not have a transaction scope", "order": unmodified, "limit": unmodified,
+            "distinct": unmodified, "preload": unmodified, "join": unmodified, "exists": unmodified,
+            "or": "ORM or requires unmodified predicate queries"}.items():
+        run(application_command(binary), root, dict(environment, ORM_TEST_OPERATION=operation), message)
+    expect_output(binary, root, environment, JOIN_OUTPUT)
+    if not reference:
+        # The pinned reference compares the inner table with itself for people.
+        # Its joins and existence conditions use different collations for labels.
+        expect_output(binary, root, dict(environment, ORM_TEST_OPERATION="people"), JOIN_PEOPLE)
+        expect_output(binary, root, dict(environment, ORM_TEST_OPERATION="labels"), JOIN_LABELS)
+
+
+# The program is the same for both databases. Only the collations differ, so the
+# rows of 'A' belong to the first owner in one of them only.
+COLLATION_OUTPUTS = {
+    ("BINARY", "NOCASE"): """volumes = 1
+cached volumes = 1
+new slips = 1
+holders = 1
+owners = 1:1;2:2;3:3;
+preloaded owners = 1:1;2:2;3:3;
+preload = 1:1/1;2:1/1;3:1/1;
+subquery = 1
+combined = 1,3
+joined = 1
+update = 1
+seen = 1
+delete = 1
+other holders = 2,3
+restrict = destroyed
+locks = 1
+destroy = destroyed
+other volumes = 2,3
+other slips = 2,3
+other notes = 2,3
+removed = 1
+left = 3
+missing owners = 2:2;3:-;
+""",
+    ("NOCASE", "BINARY"): """volumes = 1,2
+cached volumes = 1,2
+new slips = 2,1
+holders = 1,2
+owners = 1:1;2:1;3:3;
+preloaded owners = database preload returned a key that differs from its owner; association keys require exact comparison
+preload = database preload returned a key that differs from its owner; association keys require exact comparison
+subquery = 1,2
+combined = 1,2,3
+joined = 1,1
+update = 2
+seen = 1,2
+delete = 2
+other holders = 3
+restrict = dependent association restricts destroy
+locks = 1
+destroy = destroyed
+other volumes = 3
+other slips = 3
+other notes = 3
+removed = 1
+left = 3
+missing owners = 3:-;
+"""}
+
+
+def check_model_collations(cli, root, mode):
+    """Associations compare text keys as the foreign key does, for both collation orders."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-collations"
+    shutil.copytree(fixture, root)
+    if mode != "trb":
+        config_file = root / "trbconfig.jsonc"
+        config = json.loads(config_file.read_text())
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/collations"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    environment = dict(os.environ)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "collations"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    for (owner, related), expected in COLLATION_OUTPUTS.items():
+        database = root / f"{owner}.sqlite"
+        owners = "(1,'a'), (3,'b')" if owner == "NOCASE" else "(1,'a'), (2,'A'), (3,'b')"
+        with sqlite3.connect(database) as db:
+            for table in ("racks", "badges"):
+                db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, code TEXT NOT NULL COLLATE {owner} UNIQUE)")
+                db.execute(f"INSERT INTO {table} VALUES " + (owners if table == "racks" else owners.replace(", (3,'b')", "")))
+            db.execute(f"CREATE TABLE crates(id INTEGER PRIMARY KEY, code TEXT NOT NULL COLLATE {owner} UNIQUE)")
+            db.execute("INSERT INTO crates VALUES (1,'a')")
+            for table, column in {"volumes": "rack_code", "slips": "rack_code", "notes": "rack_code",
+                                  "holders": "badge_code"}.items():
+                db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, {column} TEXT COLLATE {related}, seen INTEGER NOT NULL)")
+                db.execute(f"INSERT INTO {table} VALUES (1,'a',0), (2,'A',0), (3,'b',0)")
+            db.execute(f"CREATE TABLE locks(id INTEGER PRIMARY KEY, crate_code TEXT NOT NULL COLLATE {related}, seen INTEGER NOT NULL)")
+            db.execute("INSERT INTO locks VALUES (1,'A',0)")
+        expect_output(binary, root, dict(environment, DATABASE_URL=str(database)), expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -1319,6 +1903,10 @@ def main():
                 check_model_preloads(cli, Path(directory) / "preloads", mode, diagnostics=False)
                 check_model_keys(cli, Path(directory) / "keys", mode)
                 check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
+                check_model_drafts(cli, Path(directory) / "drafts", mode, diagnostics=False)
+                check_model_destroy(cli, Path(directory) / "destroy", mode, diagnostics=False)
+                check_model_joins(cli, Path(directory) / "joins", mode, diagnostics=False)
+                check_model_collations(cli, Path(directory) / "collations", mode)
                 check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
                 check_model_stored_bytes(cli, Path(directory) / "stored-bytes", mode)
         return
@@ -1330,6 +1918,10 @@ def main():
             check_model_preloads(cli, Path(directory) / "preloads", "go", diagnostics=False)
             check_model_keys(cli, Path(directory) / "keys", "go")
             check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
+            check_model_drafts(cli, Path(directory) / "drafts", "go", diagnostics=False)
+            check_model_destroy(cli, Path(directory) / "destroy", "go", diagnostics=False)
+            check_model_joins(cli, Path(directory) / "joins", "go", diagnostics=False)
+            check_model_collations(cli, Path(directory) / "collations", "go")
             check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
             check_model_stored_bytes(cli, Path(directory) / "stored-bytes", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
@@ -1462,12 +2054,17 @@ end
         check_model_preloads(cli, root / "preloads", "trb")
         check_model_keys(cli, root / "keys", "trb")
         check_model_writes(cli, root / "writes", "trb")
+        check_model_drafts(cli, root / "drafts", "trb")
+        check_model_destroy(cli, root / "destroy", "trb")
+        check_model_joins(cli, root / "joins", "trb")
+        check_model_collations(cli, root / "collations", "trb")
         check_model_newtypes(cli, root / "newtypes", "trb")
         check_model_stored_bytes(cli, root / "stored-bytes", "trb")
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
             check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)
             check_model_preloads(reference, root / "reference-preloads", "go", diagnostics=False, reference=True)
+            check_model_joins(reference, root / "reference-joins", "go", diagnostics=False, reference=True)
         check_model_rows(cli, reference, root, config, environment)
         check_web_reads(cli, root / "web-reads")
         check_model_worker(cli, reference, root / "worker-project")

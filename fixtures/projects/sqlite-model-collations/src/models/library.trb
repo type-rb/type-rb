@@ -1,0 +1,42 @@
+import { Model, belongs_to, enum_column, has_many, has_one } from trb/orm
+
+enum BadgeCode
+	Small = "a"
+	Large = "A"
+end
+
+class Badge < Model
+	enum_column(:code, BadgeCode)
+	has_many(Holder, foreign_key: :badge_code, references: :code)
+end
+
+class Holder < Model
+	enum_column(:badge_code, BadgeCode)
+	belongs_to(Badge, foreign_key: :badge_code, references: :code)
+end
+
+class Crate < Model
+	has_one(Lock, foreign_key: :crate_code, references: :code, dependent: :restrict)
+end
+
+class Lock < Model
+end
+
+class Rack < Model
+	has_many(Volume, foreign_key: :rack_code, references: :code, dependent: :destroy)
+	has_many(Slip, foreign_key: :rack_code, references: :code, dependent: :delete)
+	has_many(Note, foreign_key: :rack_code, references: :code, dependent: :nullify)
+	has_many(Slip, name: :new_slips, foreign_key: :rack_code, references: :code) do |slips|
+		slips.where(seen: 0).order(id: :desc)
+	end
+end
+
+class Volume < Model
+	belongs_to(Rack, foreign_key: :rack_code, references: :code)
+end
+
+class Slip < Model
+end
+
+class Note < Model
+end

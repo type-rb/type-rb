@@ -21,7 +21,8 @@ describe("Explicit generic enum patterns") do
 			"module Domain\nenum Box<T>\nValue(value: T)\nOther(note: String)\nend\nalias Parcel<U> = Box<U>\nend\ndef read(box: Domain::Parcel<String>): String\nreturn case box\nwhen Domain::Parcel<String>::Value(item)\nitem\nwhen Domain::Parcel<String>::Other(_note)\n\"empty\"\nend\nend\n\ndef main()\nputs(read(Domain::Parcel<String>::Value(\"qualified alias\")))\n\nend\n",
 			"enum Pair<A, B>\nValues(id: Integer, *, first: A, second: B)\nend\nalias Swapped<X, Y> = Pair<Y, X>\n\ndef main()\ncase Swapped<String, Integer>::Values(3, second: \"right\", first: 7)\nwhen Swapped<String, Integer>::Values(id, second: text, first: number)\nputs(id)\nputs(number)\nputs(text)\nend\n\nend\n",
 			"enum Box<T>\nValue(value: T)\nOther(note: String)\nend\n\ndef main()\ncase Box<Box<String>>::Value(Box<String>::Value(\"nested\"))\nwhen Box<Box<String>>::Value(inner)\ncase inner\nwhen Box<String>::Value(text)\nputs(text)\nwhen Box<String>::Other(_note)\nputs(\"inner empty\")\nend\nwhen Box<Box<String>>::Other(_note)\nputs(\"outer empty\")\nend\n\nend\n",
-			"enum Box<T>\nValue(value: T)\nOther(note: String)\nend\n\ndef main()\nvalues := [Box<String>::Value(\"closure\")]\nvalues.each do |box|\ncase box\nwhen Box<String>::Value(item)\nputs(item)\nwhen Box<String>::Other(_note)\nputs(\"empty\")\nend\nend\n\nend\n"]
+			"enum Box<T>\nValue(value: T)\nOther(note: String)\nend\n\ndef main()\nvalues := [Box<String>::Value(\"closure\")]\nvalues.each do |box|\ncase box\nwhen Box<String>::Value(item)\nputs(item)\nwhen Box<String>::Other(_note)\nputs(\"empty\")\nend\nend\n\nend\n",
+			"enum Pair<A, B>\nValues(id: Integer, *, first: A, second: B)\nend\n\ndef main()\ncase Pair<String, Integer>::Values(4, first: \"left\", second: 7)\nwhen Pair<String, Integer>::Values(_, first: text, second: _)\nputs(text)\nend\ncase Pair<String, Integer>::Values(5, first: \"left\", second: 7)\nwhen Pair<String, Integer>::Values(_, first: _, second: _)\nputs(\"discarded\")\nend\nend\n"]
 		outputs := ["held\nempty\n",
 			"generic\n7\n",
 			"method\n7\n",
@@ -29,7 +30,8 @@ describe("Explicit generic enum patterns") do
 			"qualified alias\n",
 			"3\n7\nright\n",
 			"nested\n",
-			"closure\n"]
+			"closure\n",
+			"left\ndiscarded\n"]
 		mut index := 0
 		sources.each do |source|
 			mut state := compiler_new(source.size() * 3 + 16)

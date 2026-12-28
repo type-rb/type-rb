@@ -3,6 +3,10 @@ import { mir_effect_conservative, mir_effect_none } from mir/model/effects
 import { mir_signature_standard } from mir/model/call_kinds
 import { math_adapter, math_member } from mir/model/math_contract
 import { MirCall, MirSignature } from mir/model/module
+import { oidc_kind } from mir/model/oidc_contract
+import { process_kind } from mir/model/process_contract
+import { database_kind } from mir/model/sqlite_contract
+import { builder_kind } from mir/model/string_builder_contract
 import { verify_mir } from mir/verify/module
 import { CompilerState } from state/state
 import { load_string } from support/storage
@@ -12,7 +16,7 @@ import { control_test_output } from testing/mir/control
 import { describe, expect, test } from trb/std/test
 
 def math_test_state(): CompilerState
-	source := "import trb/std/math as Numeric\ndef main()\nputs(Numeric.sin(0))\nputs(Numeric.cos(0.0))\nputs(Numeric.pow(-2, 3))\nputs(Numeric.sqrt(9))\nend\n"
+	source := "import trb/std/math as Numeric\ndef main()\nputs(Numeric.sin(0))\nputs(Numeric.cos(0.0))\nputs(Numeric.pow(-2, 3))\nputs(Numeric.sqrt(9))\nputs(Numeric.exp(1))\nputs(Numeric.log(1))\nputs(Numeric.log2(8))\nputs(Numeric.log10(100))\nend\n"
 	mut state := logical_checked_source(source)
 	checked := check(state)
 	if !checked
@@ -24,9 +28,17 @@ end
 
 describe("Verified standard math contracts") do
 	test("rejects incorrect types, arity and labels") do
-		["Numeric.sin(true)", "Numeric.cos()", "Numeric.pow(2)", "Numeric.pow(2, 3, 4)", "Numeric.sin(value: 0)", "Numeric.pow(base: 2, exponent: 3)"].each do |call|
+		["Numeric.sin(true)", "Numeric.cos()", "Numeric.pow(2)", "Numeric.pow(2, 3, 4)", "Numeric.sin(value: 0)", "Numeric.pow(base: 2, exponent: 3)", "Numeric.exp(true)", "Numeric.log()", "Numeric.log2(2, 3)", "Numeric.log10(value: 1)"].each do |call|
 			mut state := logical_checked_source("import trb/std/math as Numeric\ndef main()\n" + call + "\nend\n")
 			expect(check(state)).to_be_false()
+		end
+	end
+
+	test("keeps IO.puts separate from the math members") do
+		["IO.sqrt(4)", "IO.pow(2, 3)", "IO.gets()"].each do |call|
+			mut state := logical_checked_source("import trb/std/io\ndef main()\n" + call + "\nend\n")
+			expect(check(state)).to_be_false()
+			expect(load_string(state.diagnostics.messages, 0)).to_equal("unsupported standard package member")
 		end
 	end
 
@@ -41,18 +53,33 @@ describe("Verified standard math contracts") do
 				expect(call.effects).to_equal(mir_effect_none())
 			end
 		end
-		expect(members).to_equal(["sin", "cos", "pow", "sqrt"])
+		expect(members).to_equal(["sin", "cos", "pow", "sqrt", "exp", "log", "log2", "log10"])
 		intrinsic_mir_erase(state)
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
 		output := control_test_output(emit_qbe(state))
 		expect(output.include?("call $sin(")).to_be_true()
 		expect(output.include?("call $cos(")).to_be_true()
 		expect(output.include?("call $pow(")).to_be_true()
+		expect(output.include?("call $exp(")).to_be_true()
+		expect(output.include?("call $log(")).to_be_true()
+		expect(output.include?("call $log2(")).to_be_true()
+		expect(output.include?("call $log10(")).to_be_true()
 		expect(output.include?("=d sqrt ")).to_be_true()
 	end
 
+	test("shares no adapter with another standard package") do
+		["sin", "cos", "pow", "sqrt", "exp", "log", "log2", "log10"].each do |member|
+			adapter := math_adapter(member)
+			expect(math_member(adapter)).to_equal(member)
+			expect(oidc_kind(adapter)).to_equal(-1)
+			expect(process_kind(adapter)).to_equal(-1)
+			expect(database_kind(adapter)).to_equal(-1)
+			expect(builder_kind(adapter)).to_equal(-1)
+		end
+	end
+
 	test("rejects a forged math adapter or signature") do
-		["sin", "cos", "pow"].each do |member|
+		["sin", "cos", "pow", "exp", "log", "log2", "log10"].each do |member|
 			mut mode := 0
 			while mode < 4
 				mut state := math_test_state()
@@ -86,7 +113,7 @@ describe("Verified standard math contracts") do
 	end
 
 	test("rejects forged math call effects") do
-		["sin", "cos", "pow"].each do |member|
+		["sin", "cos", "pow", "exp", "log", "log2", "log10"].each do |member|
 			mut state := math_test_state()
 			mut index := 0
 			while index < state.scalar_mir.calls.size()

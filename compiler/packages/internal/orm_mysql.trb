@@ -11,6 +11,10 @@ def _default_values(): String
 	return " () VALUES ()"
 end
 
+def _row_lock(): String
+	return " FOR UPDATE"
+end
+
 def _offset_limit(): String
 	return " LIMIT 18446744073709551615"
 end
@@ -78,4 +82,61 @@ end
 def _driver_change(source: String, statement: String, parameters: Array<SQLite::Parameter>, scope: Integer): Result<Integer, SQLite::Error>
 	rows := try _mysql_rows(source, statement, parameters, 1, scope, 4, "", -1)
 	return SQLite.change_count(rows)
+end
+
+# MySQL's own conflict clause also changes a row that matches another unique
+# constraint. Insert first, then look only for the row the caller named. A
+# locking read also sees rows committed after the transaction's snapshot.
+def _mysql_locked(source: String, table: String, columns: String, values: Array<SQLite::Parameter>, projection: String, width: Integer, scope: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	filter := columns.split(",").map { |column| column + " = ?" }.join(" AND ")
+	return _driver_rows(source, "SELECT " + projection + " FROM " + table + " WHERE " + filter + " LIMIT 1" + _row_lock(), values, width, scope)
+end
+
+def _duplicate_key(error: SQLite::Error): Boolean
+	return error.code == 19
+end
+
+def _driver_insert_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, SQLite::Error>
+	inserted := _driver_change(source, _insert_statement(table, draft.columns, 1), draft.values, draft.scope)
+	case inserted
+	when Result::Ok(_count)
+		return inserted
+	when Result::Err(error)
+		if !_duplicate_key(error)
+			return inserted
+		end
+	end
+	found := try _mysql_locked(source, table, unique, _draft_values(draft, unique), "1", 1, draft.scope)
+	return found.empty?() ? inserted : Result<Integer, SQLite::Error>::Ok(0)
+end
+
+# The duplicate insert's lock must last until the found row has been handled.
+def _conflict_transaction(): Boolean
+	return true
+end
+
+def _driver_upsert(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, key: String, projection: String, width: Integer): Result<Array<SQLite::Parameter>?, SQLite::Error>
+	inserted := _driver_one(source, _insert_statement(table, draft.columns, 1), draft.values, _row_shape(width), draft.scope, 1, projection, table, key, _column_index(draft.columns, key))
+	case inserted
+	when Result::Ok(_row)
+		return inserted
+	when Result::Err(error)
+		if !_duplicate_key(error)
+			return inserted
+		end
+	end
+	found := try _mysql_locked(source, table, unique, _draft_values(draft, unique), key, 1, draft.scope)
+	if found.empty?()
+		return inserted
+	end
+	assignments := update.split(",").map { |column| column + " = ?" }.join(", ")
+	mut values := _draft_values(draft, update)
+	values.push(found[0][0])
+	_changed := try _driver_change(source, "UPDATE " + table + " SET " + assignments + " WHERE " + key + " = ?", values, draft.scope)
+	# A trigger can change the unique columns, so read the row by its key.
+	rows := try _mysql_locked(source, table, key, found[0], projection, width, draft.scope)
+	if rows.empty?()
+		return inserted
+	end
+	return Result<Array<SQLite::Parameter>?, SQLite::Error>::Ok(rows[0])
 end

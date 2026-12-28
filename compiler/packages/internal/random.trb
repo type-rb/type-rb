@@ -1,0 +1,39 @@
+import trb/internal/entropy as Entropy
+import trb/internal/runtime as Runtime
+
+module Random
+end
+
+# Every value is drawn from the host, so forked workers never share a sequence.
+def _sample(): Integer
+	data := Entropy.read(7).to_bytes()
+	if data.size() != 7
+		return Runtime.fail<Integer>("random could not read operating system entropy")
+	end
+	# Five bits and six octets cover the nonnegative portable Integer range.
+	mut value := data.at(0) % 32
+	mut index := 1
+	while index < 7
+		value = value * 256 + data.at(index)
+		index += 1
+	end
+	return value
+end
+
+def float(): Float
+	return _sample().to_f() / 9007199254740992.0
+end
+
+# Discard the incomplete final group so that every result is equally likely.
+def integer(value: Integer): Integer
+	if value <= 0
+		return Runtime.fail<Integer>("random.integer upper bound must be greater than zero")
+	end
+	greatest := 9007199254740991
+	last := greatest - (greatest % value + 1) % value
+	mut sample := _sample()
+	while sample > last
+		sample = _sample()
+	end
+	return sample % value
+end

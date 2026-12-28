@@ -5,6 +5,8 @@ import { CheckedValue, checked_mir_value } from frontend/checking/body/values
 import { mir_checked_range_field } from mir/lowering/ranges
 import { mir_range_field_exclusive, mir_range_field_first, mir_range_field_last } from mir/model/operation_modes
 import { object_method_function } from frontend/resolution/object_methods
+import { array_element_type } from frontend/resolution/type_resolution
+import { find_object_type } from frontend/types/object_types
 import { advance, expect, skip_newlines, token_is } from frontend/syntax/syntax_tokens
 import { parse_argument_label } from frontend/syntax/syntax_forms
 import { mir_checked_call } from mir/lowering/calls
@@ -145,16 +147,42 @@ def orm_association_control(state: CompilerState, mut position: Array<Integer>):
 	return prefix
 end
 
+# These methods add an association to the query as a join or a condition.
+def orm_relates(member: String): Boolean
+	if member == "join" || member == "left_join" || member == "where_exists" || member == "where_not_exists"
+		return true
+	end
+	return false
+end
+
+def orm_query_member(member: String): Boolean
+	if member == "where" || member == "not" || member == "order" || member == "preload" || member == "find_by" || member == "exists?" || member == "ids"
+		return true
+	end
+	if orm_relates(member)
+		return true
+	end
+	return orm_literal_column_method(member)
+end
+
 # Select the association before checking its target, whose type depends on it.
-def check_orm_preload(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, query: CheckedValue, origin: Integer): CheckedValue
+def check_orm_association(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, query: CheckedValue, member: String, origin: Integer): CheckedValue
 	line := load_integer(state.source_tokens.token_lines, origin)
 	name := orm_query_literal(state, position)
 	if name == ""
-		return type_diagnostic(state, line, "preload expects one literal association name")
+		return type_diagnostic(state, line, member + " expects one literal association name")
 	end
-	target := object_method_function(state, query.type_name, "$preload:" + name, false, [], origin)
+	mut prefix := "$preload:"
+	mut operation: Array<Integer> := []
+	if orm_relates(member)
+		prefix = "$relate:"
+	end
+	target := object_method_function(state, query.type_name, prefix + name, false, [], origin)
 	if target < 0
-		return type_diagnostic(state, line, "unknown preload association " + name)
+		return type_diagnostic(state, line, "unknown " + member + " association " + name)
+	end
+	if orm_relates(member)
+		operation.push(orm_query_string(state, locals, member, origin))
 	end
 	skip_newlines(state, position)
 	mut more := token_is(state, position[0], ",")
@@ -163,22 +191,26 @@ def check_orm_preload(mut state: CompilerState, mut position: Array<Integer>, mu
 		skip_newlines(state, position)
 		more = !token_is(state, position[0], ")")
 	end
-	if !more
-		expect(state, position, ")")
-		related := orm_query_terminal(state, locals, query, "$preload-target:" + name, origin, "unknown preload association " + name)
-		return mir_checked_call(state, locals, target, [checked_mir_value(query), checked_mir_value(related)], query.type_name, origin)
-	end
-	expected := orm_parameter_type(state, target, 1)
-	value_origin := position[0]
-	mut related := check_expression_value(state, position, locals, 1, expected)
-	related = finish_expression_argument(state, locals, related, expected, value_origin, position[0], false, "")
-	skip_newlines(state, position)
-	if token_is(state, position[0], ",")
-		advance(position)
+	mut arguments := [checked_mir_value(query)]
+	if more
+		expected := orm_parameter_type(state, target, 1)
+		value_origin := position[0]
+		mut related := check_expression_value(state, position, locals, 1, expected)
+		related = finish_expression_argument(state, locals, related, expected, value_origin, position[0], false, "")
+		arguments.push(checked_mir_value(related))
 		skip_newlines(state, position)
+		if token_is(state, position[0], ",")
+			advance(position)
+			skip_newlines(state, position)
+		end
+		expect(state, position, ")")
+	else
+		expect(state, position, ")")
+		related := orm_query_terminal(state, locals, query, "$related-target:" + name, origin, "unknown " + member + " association " + name)
+		arguments.push(checked_mir_value(related))
 	end
-	expect(state, position, ")")
-	return mir_checked_call(state, locals, target, [checked_mir_value(query), checked_mir_value(related)], query.type_name, origin)
+	operation.each { |value| arguments.push(value) }
+	return mir_checked_call(state, locals, target, arguments, query.type_name, origin)
 end
 
 # Queries of different models share one generated type name, so name the
@@ -217,6 +249,215 @@ def orm_literal_column_method(member: String): Boolean
 	return false
 end
 
+# Generated method keys list the constraints or columns that a literal may name.
+def orm_method_choices(state: CompilerState, type_name: String, prefix: String): Array<String>
+	mut choices: Array<String> := []
+	owner := find_object_type(state, type_name)
+	if owner < 0
+		return choices
+	end
+	state.nominal.objects[state.nominal.object_instances[owner].definition].methods.each do |method|
+		if string_starts_with(method.name, prefix)
+			mut choice := ""
+			mut index := prefix.size()
+			while index < method.name.size()
+				choice += method.name[index]
+				index += 1
+			end
+			choices.push(choice)
+		end
+	end
+	return choices
+end
+
+def orm_conflict_method(state: CompilerState, type_name: String, class_member: Boolean, member: String): Boolean
+	if class_member && member != "insert_if_absent" && member != "upsert_all"
+		return false
+	elsif !class_member && member != "upsert"
+		return false
+	end
+	return orm_method_choices(state, type_name, "$" + member + ":").size() > 0
+end
+
+def orm_has_comma(column: String): Boolean
+	mut index := 0
+	while index < column.size()
+		if column[index] == ","
+			return true
+		end
+		index += 1
+	end
+	return false
+end
+
+def orm_literal_columns(state: CompilerState, mut position: Array<Integer>): Array<String>
+	mut columns: Array<String> := []
+	if token_is(state, position[0], "(")
+		advance(position)
+		skip_newlines(state, position)
+		columns = orm_literal_columns(state, position)
+		skip_newlines(state, position)
+		if !token_is(state, position[0], ")")
+			return []
+		end
+		advance(position)
+		return columns
+	elsif !token_is(state, position[0], "[")
+		return columns
+	end
+	advance(position)
+	skip_newlines(state, position)
+	while !token_is(state, position[0], "]")
+		column := orm_query_literal(state, position)
+		# A comma would match the joined form of several columns.
+		if column == "" || orm_has_comma(column)
+			return []
+		end
+		columns.push(column)
+		skip_newlines(state, position)
+		if token_is(state, position[0], ",")
+			advance(position)
+			skip_newlines(state, position)
+		elsif !token_is(state, position[0], "]")
+			return []
+		end
+	end
+	advance(position)
+	return columns
+end
+
+# Conflict options select schema constraints and columns, so they are literals.
+# Their values reach the runtime as compiler-generated identifiers.
+def check_orm_conflict(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, receiver: CheckedValue, class_member: Boolean, member: String): CheckedValue
+	origin := position[0]
+	line := load_integer(state.source_tokens.token_lines, origin)
+	prefix := "$" + member + ":"
+	constraints := orm_method_choices(state, receiver.type_name, prefix)
+	advance(position)
+	skip_newlines(state, position)
+	mut arguments: Array<Integer> := []
+	mut draft_type := receiver.type_name
+	if class_member
+		expected := orm_parameter_type(state, object_method_function(state, receiver.type_name, prefix + constraints[0], true, [], origin), 0)
+		draft_type = expected
+		mut missing := "one draft"
+		if member == "upsert_all"
+			draft_type = array_element_type(expected)
+			missing = "an Array of drafts"
+		end
+		mut labelled := [position[0]]
+		if token_is(state, position[0], ")") || parse_argument_label(state, labelled) != ""
+			return type_diagnostic(state, line, member + " expects " + missing + " first")
+		end
+		value_origin := position[0]
+		mut value := check_expression_value(state, position, locals, 1, expected)
+		value = finish_expression_argument(state, locals, value, expected, value_origin, position[0], false, "")
+		if has_diagnostic(state)
+			return value
+		end
+		arguments.push(checked_mir_value(value))
+		skip_newlines(state, position)
+		if token_is(state, position[0], ",")
+			advance(position)
+			skip_newlines(state, position)
+		end
+	else
+		arguments.push(checked_mir_value(receiver))
+	end
+	mut selected := ""
+	mut update := ""
+	while !token_is(state, position[0], ")")
+		label := parse_argument_label(state, position)
+		if label == ""
+			return type_diagnostic(state, line, member + " options must be supplied by name")
+		elsif label != "unique_by" && (label != "update" || member == "insert_if_absent")
+			return type_diagnostic(state, line, "unknown named argument " + label)
+		elsif(label == "unique_by" && selected != "") || (label == "update" && update != "")
+			return type_diagnostic(state, line, "duplicate " + member + " argument " + label)
+		end
+		skip_newlines(state, position)
+		columns := orm_literal_columns(state, position)
+		if label == "unique_by"
+			constraints.each do |constraint|
+				if constraint == orm_joined(columns)
+					selected = constraint
+				end
+			end
+			if selected == ""
+				return type_diagnostic(state, line, "unique_by must be one of " + orm_constraint_choices(constraints))
+			end
+		else
+			writable := orm_method_choices(state, draft_type, "$write:")
+			mut seen: Hash<String, Integer> := {}
+			writable.each { |column| seen[column] = 0 }
+			mut valid := columns.size() > 0
+			columns.each do |column|
+				if !seen.key?(column) || seen[column] > 0
+					valid = false
+				else
+					seen[column] = 1
+					if update != ""
+						update += ","
+					end
+					update += "\"" + column + "\""
+				end
+			end
+			if !valid
+				return type_diagnostic(state, line, "update must list distinct columns from " + orm_constraint_choices([orm_joined(writable)]))
+			end
+		end
+		skip_newlines(state, position)
+		if !token_is(state, position[0], ",")
+			break
+		end
+		advance(position)
+		skip_newlines(state, position)
+	end
+	if selected == ""
+		return type_diagnostic(state, line, member + " requires unique_by")
+	elsif update == "" && member != "insert_if_absent"
+		return type_diagnostic(state, line, member + " requires update")
+	end
+	expect(state, position, ")")
+	target := object_method_function(state, receiver.type_name, prefix + selected, class_member, [], origin)
+	if update != ""
+		arguments.push(orm_query_string(state, locals, update, origin))
+	end
+	return mir_checked_call(state, locals, target, arguments, load_string(state.declarations.function_result_types, target), origin)
+end
+
+def orm_joined(columns: Array<String>): String
+	mut joined := ""
+	columns.each do |column|
+		if joined != ""
+			joined += ","
+		end
+		joined += column
+	end
+	return joined
+end
+
+def orm_constraint_choices(constraints: Array<String>): String
+	mut shown := ""
+	constraints.each do |columns|
+		if shown != ""
+			shown += ", "
+		end
+		shown += "[:"
+		mut index := 0
+		while index < columns.size()
+			if columns[index] == ","
+				shown += ", :"
+			else
+				shown += columns[index]
+			end
+			index += 1
+		end
+		shown += "]"
+	end
+	return shown
+end
+
 def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, receiver: CheckedValue, class_member: Boolean, root: Integer, member: String): CheckedValue
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
@@ -250,8 +491,12 @@ def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut 
 		advance(position)
 		return orm_query_terminal(state, locals, query, method, origin, unavailable)
 	end
-	if member == "preload"
-		return check_orm_preload(state, position, locals, query, origin)
+	if member == "preload" || orm_relates(member)
+		return check_orm_association(state, position, locals, query, member, origin)
+	end
+	base := query
+	if member == "not"
+		query = orm_query_terminal(state, locals, base, "$conditions", origin, "not requires a readable model")
 	end
 	if member == "find_by" && token_is(state, position[0], ")")
 		return type_diagnostic(state, line, "find_by expects at least one named column")
@@ -261,6 +506,7 @@ def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut 
 	end
 	first := position[0]
 	mut seen: Hash<String, Integer> := {}
+	mut conditions := 0
 	while !token_is(state, position[0], ")") && !has_diagnostic(state)
 		at := position[0]
 		mut column := parse_argument_label(state, position)
@@ -287,6 +533,7 @@ def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut 
 			return type_diagnostic(state, line, "duplicate " + member + " column " + column)
 		end
 		seen[column] = 1
+		conditions += 1
 		skip_newlines(state, position)
 		if member == "order"
 			prefix = "$sort:"
@@ -316,6 +563,13 @@ def check_orm_query(mut state: CompilerState, mut position: Array<Integer>, mut 
 		end
 	end
 	expect(state, position, ")")
+	if member == "not" && !has_diagnostic(state)
+		if conditions != 1
+			return type_diagnostic(state, line, "not expects one named column")
+		end
+		target := object_method_function(state, query_type, "$not", false, [], origin)
+		return mir_checked_call(state, locals, target, [checked_mir_value(base), checked_mir_value(query)], query_type, origin)
+	end
 	if member == "find_by"
 		return orm_query_terminal(state, locals, query, "first", origin, "find_by requires a readable model")
 	elsif member == "exists?"

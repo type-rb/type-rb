@@ -441,8 +441,14 @@ The reports example covers a single generated integer key, bound text values,
 `find`, `count`, `create`, `update`, `delete` and transaction rollback.
 Writes reload the row on the same session. A connection failure during
 commit can leave the outcome unknown. Check the stored state before deciding
-whether to retry. The driver does not replay the operation. MySQL currently
-requires Go output. Native executable linking and the other output modes
+whether to retry. The driver does not replay the operation.
+
+Draft writes that run several statements outside your own transaction start
+again when MySQL ends them to resolve a deadlock. A deadlock or lock timeout
+inside `Database.transaction` ends the whole transaction: later operations in
+it fail, and nothing is committed even if the block ignores the error.
+
+MySQL currently requires Go output. Native executable linking and the other output modes
 remain unsupported.
 
 ### SQLite models
@@ -544,6 +550,14 @@ that post. A null key or a missing owner yields `nil`.
 With a null key, the query stays empty even after changing the limit.
 See the [SQLite association example](../fixtures/projects/sqlite-model-associations).
 
+SQLite compares foreign keys with the collation of the column they name.
+Associations and `dependent:` rules do the same, whatever collation the foreign
+key column has: with a `BINARY` referenced column, `'a'` and `'A'` are different
+owners, and with a `NOCASE` one they are the same. Give both columns the same
+collation if you can. With different ones, finding the related rows of an owner
+uses an index only if that index has the referenced column's collation. See the
+[SQLite collation example](../fixtures/projects/sqlite-model-collations).
+
 `has_one` stores the key on the related model, like `has_many`, but reads one
 optional row. The schema does not need a unique constraint. Reading an
 association with more than one matching row returns an `InvalidData` error.
@@ -572,15 +586,17 @@ giving it a limit, an offset or its own transaction returns an `InvalidData`
 error. `count`, `exists?`, `pluck` and other reads that return no models skip
 preloads. The key must be a String, Integer, Float or Boolean column. SQLite's
 limit on bound values applies to the number of distinct keys.
-Preloading compares String keys exactly, so key columns need SQLite's default
-`BINARY` collation. A row that matches only through another collation, such as
-`NOCASE`, returns an `InvalidData` error instead of an incomplete association.
+Preloading compares String keys exactly. If the referenced column uses another
+collation, such as `NOCASE`, a row whose key is spelled differently returns an
+`InvalidData` error instead of an incomplete association.
+For `belongs_to` with a String key, a second query checks the keys that found no
+row.
 
 `user.posts.loaded?()` reports whether the value is cached. `load()` reads it
 like the property, and `reload()` queries again. A failed reload keeps the
 earlier value. See the
 [SQLite preload example](../fixtures/projects/sqlite-model-preloads).
-Associations through another model and dependent writes remain open.
+Associations through another model remain open.
 
 Map a String or Integer column to a domain enum with `enum_column`. The
 enum can be declared beside the model or imported from another module.
@@ -619,7 +635,8 @@ by decimal digits within the exact range. Enum columns then match that value.
 Invalid UTF-8, other number formats and out-of-range values return an
 `InvalidData` error. So does a BLOB in a primary key or in a column that an
 association uses to find related rows, because SQLite treats it as different
-from equal text and a later write could change another row.
+from equal text and a later write could change another row. In those columns,
+text for a Bytes value and text or a BLOB for a Boolean value are rejected too.
 
 Build a read query from the model or its transaction scope. Equality filters
 accept scalar values (including `nil` for nullable columns), arrays, integer
@@ -650,7 +667,7 @@ zero. These reads also work through `Report.using(tx)`.
 Join alternative conditions with `or`. Each side stays grouped, so
 conditions added afterwards apply to both. Both sides must be queries of the
 same model and transaction scope with at least one condition each. Apply
-`distinct`, `order`, `limit`, `offset` and `preload` after `or`. Combining
+`distinct`, joins, `order`, `limit`, `offset` and `preload` after `or`. Combining
 queries that already use them stops the program with an error.
 
 ```trb
@@ -659,6 +676,45 @@ def open_reports(): DbResult<Array<Report>>
     return waiting.where("id", ">", 10).order(id: :asc).all()
 end
 ```
+
+`not` excludes the rows that match one named condition, such as
+`Report.not(title: "draft")`. If the column is nullable, rows with SQL NULL match
+neither the condition nor its negation. `not(note: nil)` selects the rows that
+have a value.
+
+These methods select rows by an association. The association name must be a
+literal. An optional query adds conditions for the related rows:
+
+```trb
+def reviewed_authors(): DbResult<Array<Author>>
+    return Author.join(:books, Book.where(active: true)).distinct().order(id: :asc).all()
+end
+
+def authors_without_books(): DbResult<Array<Author>>
+    return Author.where_not_exists(:books).order(id: :asc).all()
+end
+```
+
+| Method | Selected rows |
+| --- | --- |
+| `join(:books)` | One row for each related row, and none without a related row |
+| `left_join(:books)` | One row for each related row, and one without a related row |
+| `where_exists(:books)` | Each row that has a related row, once |
+| `where_not_exists(:books)` | Each row that has no related row |
+
+The result always contains the queried model, never columns of the related table.
+Reads, counts, aggregates and pages see the repeated rows of a join, so add
+`distinct` or use `where_exists` when each row should count once. The association
+can refer to its own table, and its declared scope applies as well.
+
+The optional query accepts only `where`, `not` and `or`, and no transaction.
+Select the transaction on the outer query. Anything else in that query, including
+another association condition, stops the program with an error. To follow a second
+association, use a subquery such as
+`Author.join(:books, Book.where(id: Review.select(:book_id)))`. Apply joins after
+`or`. `update_all` and `delete_all` accept association conditions but not joins.
+`destroy_all` accepts both and removes a repeated row once. See the
+[SQLite join example](../fixtures/projects/sqlite-model-joins).
 
 `distinct()` removes repeated rows. Model reads and `count()` compare all
 columns of the model; `pluck`, `pick`, `select` and aggregates compare the
@@ -704,12 +760,103 @@ end
 `update_all` needs at least one named column and does not accept primary or
 generated columns. Omitted columns keep their values, and `nil` stores SQL
 NULL. Calling either method on the model itself changes the whole table.
-A query with `distinct`, `order`, `limit`, `offset` or `preload` returns an
+A query with `distinct`, a join, `order`, `limit`, `offset` or `preload` returns an
 `InvalidData` error without changing any rows. MySQL does not count rows that
 already had the new values. See the
 [SQLite bulk write example](../fixtures/projects/sqlite-model-writes).
 
-`find`, `find_by`, `where`, `exists?`, `create`, `update`, `with` and
+`destroy` removes one model together with the related rows that its associations
+name with `dependent:`. `destroy_all` does the same for every selected row:
+
+```trb
+class Post < Model
+    has_many(Comment, dependent: :destroy)
+    has_many(Attachment, dependent: :restrict)
+end
+
+def remove_post(post: Post): DbResult<Boolean>
+    return post.destroy()
+end
+```
+
+| Rule | Related rows |
+| --- | --- |
+| `:destroy` | Destroyed one by one, following their own rules |
+| `:delete` | Deleted with one statement, ignoring their own rules |
+| `:nullify` | Their key is set to NULL. The column must be nullable; not available on `belongs_to` |
+| `:restrict` | Any related row stops the call with a `Constraint` error |
+
+Rules run in declaration order, before the row itself is deleted, and apply only
+to rows that match the association's scope. Everything happens in one
+transaction. Inside `Database.transaction` a failed call restores its own
+changes and keeps your earlier ones.
+
+- `destroy` reads the row again by its primary key and follows its current
+  associations, not the values in your model. It returns `false` when the row
+  no longer exists.
+- A row reached more than once is handled once, so circular rules finish.
+- `destroy_all` returns the number of selected rows that it deleted itself. It
+  does not count rows removed by a rule, a trigger or a foreign key action.
+- If a trigger keeps the row, or a related row that a rule had to change, the
+  call returns a `Constraint` error and restores every row.
+- If an earlier rule's trigger changes the row, later rules follow its new
+  associations.
+- `delete` and `delete_all` ignore these rules.
+
+`destroy`, `delete` and `update` return an `InvalidData` error on a model made
+with `new`, which has no stored row.
+
+Your database still checks its foreign keys. With `dependent: :destroy` or
+`:delete` on `belongs_to`, or with circular rules, a related row is deleted
+while another still refers to it. MySQL allows that only if the foreign key
+uses `ON DELETE SET NULL` or `ON DELETE CASCADE`. Models need a single primary
+key for `destroy`. MySQL can store `DECIMAL` keys that a Float rounds, so Float
+columns cannot be primary keys or rule keys for `destroy` there. Calling
+`destroy_all`, `delete_all` or `update_all` through an association whose key
+holds such a value returns `InvalidData`, because the rows could belong to
+another parent. See the [SQLite destroy example](../fixtures/projects/sqlite-model-destroy).
+
+`build` checks the same named values as `create` but does not write them. The
+result is a draft with one method, `save()`, which inserts it and returns the
+model. A draft keeps the columns you supplied. Leaving out a column uses its
+database default, and `nil` stores SQL NULL. A draft from
+`Report.using(tx).build(...)` is written in that transaction and cannot be
+written after it ends. Every operation below follows the same rule.
+
+```trb
+def import_products(rows: Array<Row>): DbResult<Integer>
+    drafts := rows.map { |row| Product.build(name: row.name, price: row.price) }
+    return Product.upsert_all(drafts, unique_by: [:name], update: [:price])
+end
+```
+
+- `Product.insert_all(drafts)` inserts every draft or none, and returns the
+  number of rows. Drafts may supply different columns.
+- `Product.insert_if_absent(draft, unique_by: [:name])` returns `true` when it
+  inserted the row and `false` when a row with those values already exists. It
+  also returns `false` when a SQLite trigger skips the row with `RAISE(IGNORE)`.
+- `draft.upsert(unique_by: [:name], update: [:price])` inserts the draft or
+  updates the listed columns of the existing row, and returns the model.
+- `Product.upsert_all(drafts, unique_by: ..., update: ...)` applies the drafts
+  in order. It writes all of them or none, and returns the number of drafts,
+  including any that updated the same row.
+
+`unique_by` names one primary key or unique constraint from the schema lock,
+with its columns in the lock's order. `update` names at least one column that
+is neither generated nor part of the primary key. Both are arrays of literal
+symbols or strings. Only the named constraint counts as a conflict; breaking
+any other one returns a `Constraint` error. SQL NULL never conflicts. The draft
+must supply every column in `unique_by` and `update`, and `update` cannot
+repeat a `unique_by` column. Otherwise the result is an `InvalidData` error.
+The drafts in one call must share a transaction scope.
+
+Single-row writes read the stored row back into the model. If it holds a value
+that the model cannot represent, such as a database default outside an enum,
+the call returns an error although the row was written. Inside
+`Database.transaction` you can still roll it back. See the
+[SQLite draft example](../fixtures/projects/sqlite-model-drafts).
+
+`find`, `find_by`, `where`, `exists?`, `build`, `create`, `update`, `with` and
 `update_all` also accept a newtype whose representation matches the column.
 This includes optional values, and Arrays in named conditions:
 

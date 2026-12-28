@@ -2,6 +2,7 @@ import { parse_function } from frontend/syntax/declaration_syntax
 import { lex_module } from frontend/syntax/lexer
 import { compiler_reserve_source } from state/source_capacity
 import { OrmAssociation, OrmAssociationModel, orm_association_plans, orm_install_association } from frontend/providers/orm_associations
+import { orm_install_destroy } from frontend/providers/orm_destroy
 import { orm_enum_table } from frontend/providers/orm_enums
 import { orm_add_method, orm_lookup_methods, orm_unused_field } from frontend/providers/orm_lookup
 import { find_visible_declaration } from frontend/resolution/declaration_lookup
@@ -196,6 +197,9 @@ def prepare_orm_models(mut state: CompilerState, models: Array<Integer>, source:
 		if !has_diagnostic(state)
 			orm_install_association(state, plan)
 		end
+	end
+	if !has_diagnostic(state)
+		orm_install_destroy(state, catalog, associations, database, environment)
 	end
 	state.module_graph.active_module[0] = previous
 end
