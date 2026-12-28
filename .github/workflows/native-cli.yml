@@ -358,6 +358,9 @@ jobs:
       - name: Verify offline MySQL models in generated Go
         if: matrix.platform == 'linux-arm64'
         run: python3 tools/native-mysql-orm-test.py --native bin/trbn
+      - name: Verify MySQL Jobs in generated Go
+        if: matrix.platform == 'linux-arm64'
+        run: python3 tools/native-mysql-jobs-test.py --native bin/trbn
       - name: Verify Go report submission and both Go and Native workers
         run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Retain SQLite Jobs lifecycle and archive observations

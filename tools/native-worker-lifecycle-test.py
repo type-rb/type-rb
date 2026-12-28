@@ -336,7 +336,7 @@ class Fixture:
                     row = self.row()
                     if not row or row[0] != "running" or self.marker_text() is None:
                         return None
-                    worker = int(row[1].split("-", 1)[1])
+                    worker = int(row[1].split("-")[1])
                     tree = process_table()
                     handler = next((pid for pid, parent in tree.items() if parent == worker), None)
                     if tree.get(worker) == cli.pid and handler is not None and self.marker_text() == "42:2.75:true":

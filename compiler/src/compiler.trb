@@ -3,6 +3,7 @@ import { emit_sqlite_transaction_runtime } from backend/qbe/runtime/sqlite_trans
 import { emit_sqlite_error_runtime, emit_sqlite_write_runtime, sqlite_runtime_needed } from backend/qbe/runtime/sqlite_write
 import { emit_sqlite_query_runtime } from backend/qbe/runtime/sqlite_query
 import { orm_model_indices, prepare_orm_models } from frontend/providers/orm_models
+import { select_jobs_dialect } from frontend/providers/jobs_dialect
 import { prepare_native_jobs } from frontend/providers/jobs_wrappers
 import { emit_process_host_runtime } from backend/qbe/runtime/process
 import { mir_deadlines_enabled } from mir/model/deadlines
@@ -295,6 +296,10 @@ def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutpu
 	mut output := qbe_output_new(state.scalar_mir.instructions.size() * 24 + 4096, [0, 0, 0, 0, 0, 0, 0, 0])
 	if state.module_graph.orm_mysql[0] && find_module(state, "trb/orm/index") >= 0
 		diagnostic(state, "TRBN4003", 1, "trb/orm MySQL requires mode: go")
+		return output
+	end
+	if state.module_graph.jobs_mysql[0]
+		diagnostic(state, "TRBN4003", 1, "trb/jobs MySQL requires mode: go")
 		return output
 	end
 	if state.scalar_mir.program.size() != 1
@@ -1243,7 +1248,7 @@ def load_configured_package_sources(config: ProjectConfig, config_path: String, 
 	options := parse_project_database(orm_text, [0], [1], option_error, [0], true)
 	adapter := project_config_lower_ascii(project_config_trimmed(options.adapter))
 	mysql := adapter == "mysql"
-	mut state := load_package_project_sources_for_adapter(config_path, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), names, owners, packages, require_entry, interactive, tests, mysql)
+	mut state := load_package_project_sources_for_adapter(config_path, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), names, owners, packages, require_entry, interactive, tests, mysql, config.jobs_configuration, config.mode)
 	if !has_diagnostic(state) && find_module(state, "trb/orm/index") >= 0
 		if config.mode == "typescript" && config.typescript_runtime != "bun"
 			return project_error_state(config_path, 1, "trb/orm in mode: typescript currently requires typescript.runtime: \"bun\"")
@@ -1336,10 +1341,10 @@ def load_package_project_sources_with_mode(config_path: String, bundle: Compiler
 end
 
 def load_package_project_sources_with_tests(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>): CompilerState
-	return load_package_project_sources_for_adapter(config_path, bundle, names, owners, packages, require_entry, interactive, tests, false)
+	return load_package_project_sources_for_adapter(config_path, bundle, names, owners, packages, require_entry, interactive, tests, false, "", "")
 end
 
-def load_package_project_sources_for_adapter(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>, mysql: Boolean): CompilerState
+def load_package_project_sources_for_adapter(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>, mysql: Boolean, jobs_configuration: String, mode: String): CompilerState
 	if bundle.paths.size() == 0
 		return project_error_state(config_path, 1, "no production .trb files found")
 	end
@@ -1396,6 +1401,9 @@ def load_package_project_sources_for_adapter(config_path: String, bundle: Compil
 		end
 	else
 		state.module_graph.entry_module[0] = 0
+	end
+	if !select_jobs_dialect(state, jobs_configuration, mode)
+		return state
 	end
 	resolve_project_imports(state, ordered_owners, packages)
 	return state

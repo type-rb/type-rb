@@ -1,7 +1,7 @@
 import { GoSourceSupport, go_require } from go_strings
 
 def go_worker_call(kind: Integer, values: Array<String>, mut support: GoSourceSupport): String
-	["fmt", "os", "os/exec", "os/signal", "syscall", "time"].each do |path|
+	["os", "os/exec", "os/signal", "strings", "syscall", "time"].each do |path|
 		go_require(support.imports, path)
 	end
 	go_require(support.helpers, go_worker_host())
@@ -23,13 +23,14 @@ def go_worker_host(): String
 		"    finished chan typeRBInt",
 		"}",
 		"",
-		"func typeRBWorkerStart(id string) typeRBInt {",
+		"func typeRBWorkerStart(claim string) typeRBInt {",
 		"    if typeRBWorker.handler != nil { return -1 }",
 		"    self, err := os.Executable()",
 		"    if err != nil { return -1 }",
-		"    // Only pass the identity. The child checks that the parent still owns",
+		"    // Only pass the owner and the job. The child checks that the owner holds",
 		"    // this running job and reads the payload from the store.",
-		"    cmd := exec.Command(self, \"handle\", id, fmt.Sprint(\"worker-\", os.Getpid()))",
+		"    owner, id, _ := typeRBStrings.Cut(claim, \" \")",
+		"    cmd := exec.Command(self, \"handle\", id, owner)",
 		"    cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid:true}",
 		"    cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr",
 		"    if err := cmd.Start(); err != nil { return -1 }",
@@ -53,7 +54,7 @@ def go_worker_host(): String
 		"    }()",
 		"    return typeRBInt(cmd.Process.Pid)",
 		"}",
-		"func typeRBWorkerControl(operation, value typeRBInt, id string) typeRBInt {",
+		"func typeRBWorkerControl(operation, value typeRBInt, claim string) typeRBInt {",
 		"    w := &typeRBWorker",
 		"    switch operation {",
 		"    case 0:",
@@ -77,7 +78,7 @@ def go_worker_host(): String
 		"        time.Sleep(10*time.Millisecond)",
 		"        return 0",
 		"    case 5:",
-		"        return typeRBWorkerStart(id)",
+		"        return typeRBWorkerStart(claim)",
 		"    case 6, 7:",
 		"        if w.handler == nil || typeRBInt(w.handler.Process.Pid) != value { return -2 }",
 		"        if operation == 7 {",
