@@ -59,6 +59,14 @@ puts(1 / zero)
 return Response.text("unreachable")
 end
 ''',
+    'routes/recurse.trb': '''import { Context, Response } from trb/web
+def descend(depth: Integer): Integer
+return 1 + descend(depth + 1)
+end
+def get(_context: Context): Response
+return Response.text(descend(0).to_s())
+end
+''',
     'routes/informational.trb': '''import { Context, Response } from trb/web
 def get(_context: Context): Response
 return Response.text("final body", 103)
@@ -174,7 +182,7 @@ def run_server(program, port, environment):
     raise AssertionError(('server did not listen', process.communicate()))
 
 
-def exercise(program, port, environment, reference=False, dynamic=False):
+def exercise(program, port, environment, reference=False, dynamic=False, go=False):
     if dynamic:
         missing = dict(environment, TRBN_NETWORK_LIB_DIR=str(program.parent / 'missing-libraries'))
         result = subprocess.run([str(program)], env=missing, capture_output=True, timeout=5)
@@ -392,7 +400,160 @@ def exercise(program, port, environment, reference=False, dynamic=False):
         if draining.poll() is None:
             draining.kill()
             draining.wait()
+    if not reference and not go:
+        exercise_processes(program, port, environment)
+        passed.append('process group')
+    elif go:
+        result = subprocess.run([str(program)], env=dict(environment, TYPE_RB_WEB_PROCESSES='2'), capture_output=True, timeout=5)
+        assert result.returncode != 0 and b'requires a Native build' in result.stderr, result
+        passed.append('process group refused')
     print(json.dumps({'passed': passed}, indent=2))
+
+
+def running():
+    listing = subprocess.run(['/bin/ps', '-A', '-o', 'pid=,ppid=,stat='], capture_output=True, text=True, check=True)
+    rows = [line.split() for line in listing.stdout.splitlines()]
+    return {int(pid): int(parent) for pid, parent, state in rows if not state.startswith('Z')}
+
+
+def workers_of(process):
+    return [pid for pid, parent in running().items() if parent == process.pid]
+
+
+def wait_until(condition, message):
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, message
+        time.sleep(.02)
+
+
+def exercise_processes(program, port, environment):
+    """One listener shared by several workers and their supervisor."""
+    grouped = dict(environment, TYPE_RB_WEB_PROCESSES='3')
+    for value in ('0', '257', '-1', 'two', '99999999999999999999'):
+        result = subprocess.run([str(program)], env=dict(environment, TYPE_RB_WEB_PROCESSES=value), capture_output=True, timeout=5)
+        assert result.returncode != 0 and b'TYPE_RB_WEB_PROCESSES must be between 1 and 256' in result.stderr, result
+    for value in ('', '1'):
+        single = run_server(program, port, dict(environment, TYPE_RB_WEB_PROCESSES=value))
+        try:
+            assert workers_of(single) == []
+        finally:
+            single.terminate()
+            assert single.wait(timeout=5) == 0
+
+    def hello():
+        with Wire(port) as wire:
+            wire.send(b'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            assert wire.response()[2] == b'hello'
+
+    for number in (signal.SIGTERM, signal.SIGINT):
+        server = run_server(program, port, grouped)
+        try:
+            wait_until(lambda: len(workers_of(server)) == 3, 'workers did not start')
+            for _ in range(20):
+                hello()
+            # Every worker drains its own partial request after the signal.
+            with Wire(port) as first, Wire(port) as second:
+                for wire in (first, second):
+                    wire.send(b'POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n')
+                    assert wire.response()[0] == 100
+                server.send_signal(number)
+                time.sleep(.05)
+                for wire in (first, second):
+                    wire.send(b'abcd')
+                    assert wire.response()[2] == b'abcd'
+            out, err = server.communicate(timeout=5)
+            assert server.returncode == 0, (out, err)
+            verify_allocations(err, environment)
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.wait()
+    # Losing one worker stops the group and is reported as a failure.
+    server = run_server(program, port, grouped)
+    wait_until(lambda: len(workers_of(server)) == 3, 'workers did not start')
+    workers = workers_of(server)
+    os.kill(workers[1], signal.SIGKILL)
+    out, err = server.communicate(timeout=5)
+    assert server.returncode != 0 and b'server process stopped unexpectedly' in err, (server.returncode, out, err)
+    assert not running().keys() & set(workers), workers
+    # A worker reports an exhausted stack like a single process does.
+    server = run_server(program, port, grouped)
+    with Wire(port) as wire:
+        wire.send(b'GET /recurse HTTP/1.1\r\nHost: localhost\r\n\r\n')
+        out, err = server.communicate(timeout=20)
+    assert server.returncode != 0 and b'panic: stack overflow\n' in err and b'server process stopped unexpectedly' in err, (server.returncode, out, err)
+    # The same holds while draining, and without any SIGCHLD delivery.
+    server = run_server(program, port, grouped)
+    with Wire(port) as wire:
+        wire.send(b'POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n')
+        assert wire.response()[0] == 100
+        # Hold the workers so that none can finish draining before the crash.
+        wait_until(lambda: len(workers_of(server)) == 3, 'workers did not start')
+        workers = workers_of(server)
+        for worker in workers:
+            os.kill(worker, signal.SIGSTOP)
+        server.send_signal(signal.SIGTERM)
+        time.sleep(.1)
+        os.kill(workers[0], signal.SIGKILL)
+        for worker in workers[1:]:
+            os.kill(worker, signal.SIGCONT)
+        out, err = server.communicate(timeout=5)
+        assert server.returncode != 0 and b'server process stopped unexpectedly' in err, (server.returncode, out, err)
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCHLD])
+    try:
+        server = run_server(program, port, grouped)
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGCHLD])
+    wait_until(lambda: len(workers_of(server)) == 3, 'workers did not start')
+    os.kill(workers_of(server)[0], signal.SIGKILL)
+    out, err = server.communicate(timeout=5)
+    assert server.returncode != 0 and b'server process stopped unexpectedly' in err, (server.returncode, out, err)
+    # The supervisor can stop its workers although the launcher blocked SIGTERM.
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+    try:
+        server = run_server(program, port, grouped)
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGTERM])
+    wait_until(lambda: len(workers_of(server)) == 3, 'workers did not start')
+    server.send_signal(signal.SIGINT)
+    out, err = server.communicate(timeout=5)
+    assert server.returncode == 0, (server.returncode, out, err)
+    # Ctrl-C reaches the whole foreground group, at any point of the startup.
+    # A background launcher may ignore SIGINT, which the server would inherit.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        for delay in range(20):
+            server = subprocess.Popen([str(program)], env=grouped, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            time.sleep(.002 * delay)
+            os.killpg(server.pid, signal.SIGINT)
+            try:
+                out, err = server.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(server.pid, signal.SIGKILL)
+                raise
+            assert server.returncode in (0, -signal.SIGINT), (server.returncode, out, err)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    # Workers do not outlive a supervisor which could not forward a signal.
+    server = run_server(program, port, grouped)
+    wait_until(lambda: len(workers_of(server)) == 3, 'workers did not start')
+    workers = workers_of(server)
+    server.kill()
+    server.communicate(timeout=5)
+    wait_until(lambda: not running().keys() & set(workers), 'workers outlived their supervisor')
+    # Termination during startup must neither hang nor leave the port in use.
+    for delay in range(12):
+        server = subprocess.Popen([str(program)], env=grouped, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        time.sleep(.003 * delay)
+        server.terminate()
+        server.communicate(timeout=5)
+    server = run_server(program, port, grouped)
+    try:
+        hello()
+    finally:
+        server.terminate()
+        assert server.wait(timeout=5) == 0
 
 
 def verify_allocations(stderr, environment):
@@ -546,7 +707,7 @@ def main():
             relocated.parent.mkdir()
             program.rename(relocated)
             program = relocated
-        exercise(program, port, environment, args.reference, args.dynamic)
+        exercise(program, port, environment, args.reference, args.dynamic, args.go)
 
 
 if __name__ == '__main__':

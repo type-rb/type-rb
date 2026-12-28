@@ -1,5 +1,6 @@
 """Build a lock-derived SQLite model offline and compare its runtime query results."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 import os
@@ -606,8 +607,27 @@ def check_web_reads(cli, root):
     routes.mkdir(parents=True)
     for name in ("trbconfig.jsonc", "application.schema.json"):
         shutil.copyfile(fixture / name, root / name)
-    (root / "src/main.trb").write_text(f"""import trb/web
+    (root / "src/main.trb").write_text(f"""import {{ Report }} from models
+import {{ Database, DbResult }} from trb/orm
+import trb/std/process
+import trb/web
+def serve_inside(): DbResult<Boolean>
+    return Database.transaction() do |tx|
+        _count := try Report.using(tx).count()
+        Web.serve(Web::ServerConfig.new(host: "127.0.0.1", port: {port}))
+        true
+    end
+end
 def main()
+    _before := Report.count() catch |_error|
+        0
+    end
+    if Process.argv().size() > 0
+        _served := serve_inside() catch |_error|
+            false
+        end
+        return
+    end
     Web.serve(Web::ServerConfig.new(host: "127.0.0.1", port: {port}))
 end
 """)
@@ -650,6 +670,16 @@ end
     binary = root / "server"
     run([cli, "build", "--config", root / "trbconfig.jsonc", "--compile", "--outfile", binary],
         root, environment)
+    def stop(server):
+        server.terminate()
+        try:
+            stdout, stderr = server.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+            raise
+        assert server.returncode == 0, (stdout, stderr)
+
     with closing(sqlite3.connect(database, timeout=0)) as writer:
         writer.execute("CREATE TABLE reports(id INTEGER PRIMARY KEY, title TEXT NOT NULL, note TEXT)")
         server = network["run_server"](binary, port, environment)
@@ -702,14 +732,23 @@ end
             request(200, b"overwritten")
             request(200, b"overwritten")
         finally:
-            server.terminate()
-            try:
-                stdout, stderr = server.communicate(timeout=10)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
-                raise
-            assert server.returncode == 0, (stdout, stderr)
+            stop(server)
+        # Workers open their own connections. A transaction cannot be shared.
+        grouped = dict(environment, TYPE_RB_WEB_PROCESSES="3")
+        held = subprocess.run([binary, "inside"], env=grouped, capture_output=True, timeout=10)
+        assert held.returncode != 0 and b"while a database transaction is open" in held.stderr, held
+        server = network["run_server"](binary, port, grouped)
+        try:
+            with ThreadPoolExecutor(6) as pool:
+                for result in [pool.submit(request, 200, b"overwritten") for _ in range(60)]:
+                    result.result()
+            for count in range(2, 8):
+                request(200, f"{count}/{count - 1}".encode(), b"POST")
+            # The writer above still holds the database replaced earlier.
+            with closing(sqlite3.connect(database)) as current:
+                assert current.execute("SELECT count(*) FROM reports").fetchone() == (7,)
+        finally:
+            stop(server)
 
 
 def check_model_enums(cli, root, mode, *, diagnostics=True):

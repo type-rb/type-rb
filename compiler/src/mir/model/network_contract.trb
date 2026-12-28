@@ -3,8 +3,26 @@ def network_adapter_start(): Integer
 	return 19
 end
 
+# The adjacent identities belong to the string builder, so the later process
+# group operation has its own.
+def network_adapter(kind: Integer): Integer
+	if kind == 6
+		return 96
+	end
+	return network_adapter_start() + kind
+end
+
+def network_kind(adapter: Integer): Integer
+	if adapter == 96
+		return 6
+	elsif adapter >= network_adapter_start() && adapter < network_adapter_start() + 6
+		return adapter - network_adapter_start()
+	end
+	return -1
+end
+
 def network_names(): Array<String>
-	return ["start", "next_request", "read", "status", "write", "stop"]
+	return ["start", "next_request", "read", "status", "write", "stop", "distribute"]
 end
 
 def network_parameters(kind: Integer): Array<String>
@@ -16,6 +34,8 @@ def network_parameters(kind: Integer): Array<String>
 		return ["Integer"]
 	elsif kind == 4
 		return ["Integer", "Bytes", "Boolean"]
+	elsif kind == 6
+		return ["Integer"]
 	end
 	return []
 end
@@ -29,10 +49,12 @@ def network_parameter_names(kind: Integer): Array<String>
 		return ["connection"]
 	elsif kind == 4
 		return ["connection", "response", "close"]
+	elsif kind == 6
+		return ["processes"]
 	end
 	return []
 end
 
 def network_result(kind: Integer): String
-	return ["String", "Integer", "Bytes", "Integer", "Boolean", "Void"][kind]
+	return ["String", "Integer", "Bytes", "Integer", "Boolean", "Void", "String"][kind]
 end

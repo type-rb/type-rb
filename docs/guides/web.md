@@ -378,5 +378,9 @@ def main()
 end
 ```
 
+A Native server handles one request at a time. Set `TYPE_RB_WEB_PROCESSES` to serve
+the same address from several processes, which do not share variables; see
+[several processes](../native-network.md#several-processes).
+
 Construct response cookies directly with `ResponseCookie.new(name: ..., value:
 ...)`; omit `attributes` when no cookie attributes are needed.
