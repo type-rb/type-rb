@@ -174,8 +174,12 @@ Functions can pass and return nullable values and enum variants with
 supported payload types. For example, a parser can accept a
 `String?` and return `Result<Integer, String>`. Callers can use `try` to
 propagate an error or `case` to handle `Ok(value)` and `Err(error)`.
-Hashes keyed by String or Integer support literals, reads, writes,
-`fetch`, `key?`, `size` and `empty?` with supported value types.
+Hashes keyed by String or Integer support literals, reads, writes, iteration
+and their methods with supported value types. TypeRB leaves the enumeration
+order unspecified; generated Go visits the keys in ascending order.
+`Digest`, `HMAC` and `SecureCompare` use the Go standard library, so a request
+handler can verify a signed header. Middleware can attach a typed value with
+`ContextKey<T>` for the handler to read.
 Go applications and tests can use module constants and mutable file-level
 bindings with supported Go output types. Imports determine initializer order.
 For example, a catalog can initialize a pricing record once and use a

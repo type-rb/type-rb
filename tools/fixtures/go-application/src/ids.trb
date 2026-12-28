@@ -1,0 +1,2 @@
+newtype BranchId = Integer
+newtype LoanId = Integer

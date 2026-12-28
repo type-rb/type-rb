@@ -1,0 +1,4 @@
+import { JobAdapter } from trb/jobs
+import { SQLAdapter } from trb/jobs/sql
+
+JOBS_ADAPTER: JobAdapter := SQLAdapter.new(source_environment: "QUEUE_URL")

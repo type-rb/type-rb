@@ -1,0 +1,104 @@
+import { READER, visits? } from access
+import { BranchId, LoanId } from ids
+import models/branch
+import models/loan
+import receipt_job
+import { Context, EndpointInputError, Response } from trb/web
+
+record Params
+	id: Integer
+end
+
+record Query
+	reader: String?
+	id: Array<Integer>
+end
+
+record Input
+	params: Params
+	query: Query
+end
+
+record Item
+	id: LoanId
+	title: String
+	reader: String?
+end
+
+record Listing
+	branch: String
+	requested_by: String
+	loans: Array<Item>
+end
+
+def invalid(error: EndpointInputError): Response
+	case error
+	when EndpointInputError::Params(_error)
+		return Response.text("invalid path", 400)
+	when EndpointInputError::Query(_error)
+		return Response.text("invalid query", 400)
+	when EndpointInputError::Body(_error)
+		return Response.text("invalid body", 400)
+	end
+end
+
+def selected(query: Query, item: Item): Boolean
+	reader := query.reader
+	if reader != nil
+		borrower := item.reader
+		if borrower == nil || borrower != reader
+			return false
+		end
+	end
+	ids := query.id.map { |id| LoanId.new(id) }
+	return ids.empty?() || ids.include?(item.id)
+end
+
+# The nested read-only field stays narrowed for later reads.
+def heading(input: Input, branch: Branch): String
+	if input.query.reader != nil
+		return branch.name + " for " + input.query.reader
+	end
+	return branch.name
+end
+
+def get(context: Context): Response
+	input := context.bind<Input>() catch |error|
+		return invalid(error)
+	end
+	reader := context.fetch(READER) catch |_error|
+		return Response.empty(401)
+	end
+	id := BranchId.new(input.params.id)
+	if !visits?(reader, id)
+		return Response.empty(403)
+	end
+	branch := Branch.preload(:loans).find_by(id: id) catch |_error|
+		return Response.empty(503)
+	end
+	if branch == nil
+		return Response.empty(404)
+	end
+	loans := branch.loans catch |_error|
+		return Response.empty(503)
+	end
+	items := loans.map do |loan|
+		Item.new(id: LoanId.new(loan.id), title: loan.title, reader: loan.reader)
+	end
+	return Response.json(Listing.new(branch: heading(input, branch), requested_by: reader.name, loans: items.select { |item| selected(input.query, item) }))
+end
+
+def post(context: Context): Response
+	input := context.bind<Input>() catch |error|
+		return invalid(error)
+	end
+	loans := Loan.where(branch_id: input.params.id).order(id: :asc).all() catch |_error|
+		return Response.empty(503)
+	end
+	loans.each do |loan|
+		_queued := ReceiptJob.perform_later(LoanId.new(loan.id)) catch |_error|
+			return Response.empty(503)
+		end
+	end
+	return Response.text(loans.size().to_s(), 202)
+end

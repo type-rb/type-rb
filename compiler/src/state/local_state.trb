@@ -3,7 +3,8 @@ import { MirBlock, MirCall, MirControlLoop, MirIndexedTarget, MirInstruction, Mi
 import { IntegerStorage, StringStorage, integer_storage, load_integer, load_string, store_integer, store_string, string_storage } from support/storage
 
 # Persistent path facts make branch rollback constant time. Field -2 is a
-# binding replacement barrier; field -1 denotes the binding itself.
+# binding replacement barrier; field -1 denotes the binding itself. Smaller
+# fields denote nested read-only paths, interned in nullable_paths.
 record NullableFact
 	identity: Integer
 	field: Integer
