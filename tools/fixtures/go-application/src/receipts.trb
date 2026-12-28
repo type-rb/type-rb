@@ -1,0 +1,15 @@
+import trb/std/digest
+import trb/std/encoding/hex
+import trb/std/hmac
+
+def receipt(title: String): String
+	return Hex.encode(Digest.sha256(title.to_bytes()))
+end
+
+def signature(key: String, message: String): String
+	return Hex.encode(HMAC.sha256(key.to_bytes(), message.to_bytes()))
+end
+
+def signed?(key: String, message: String, expected: String): Boolean
+	return HMAC.equal(signature(key, message).to_bytes(), expected.to_bytes())
+end

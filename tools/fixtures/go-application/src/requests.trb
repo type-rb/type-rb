@@ -1,0 +1,12 @@
+import { signature } from receipts
+import { Body, Header, Headers, HttpMethod } from trb/http
+import { Request } from trb/web
+
+def signed_request(method: HttpMethod, path: String, query: String): Request
+	headers := Headers.new([
+			Header.new(name: "x-reader", value: "ada"),
+			Header.new(name: "x-signature", value: signature("library", "ada")),
+			Header.new(name: "x-request-id", value: "request-1"),
+		])
+	return Request.new(method: method, path: path, query_string: query, headers: headers, body: Body.empty())
+end
