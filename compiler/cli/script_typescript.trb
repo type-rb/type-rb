@@ -64,7 +64,7 @@ def script_typescript_changes(root: String, output: String, artifacts: Array<Scr
 		path := path_join(output, relative)
 		key := package_checksum(relative)
 		if !script_output_parent(output, path_directory(path))
-			return "cannot inspect TypeScript output " + path
+			return "cannot create source output directory for " + path
 		end
 		existing := native_cli_directory_stat(path, 0, kind)
 		if existing == 0 && kind[0] == 0
