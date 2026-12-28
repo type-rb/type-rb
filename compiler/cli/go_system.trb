@@ -1,9 +1,35 @@
 import { go_network_call } from go_network
 import { mir_adapter_web_log_observe } from mir/model/call_kinds
 import { mir_adapter_time_clock, mir_adapter_time_zone_environment, mir_adapter_time_zone_data, mir_adapter_entropy } from mir/model/call_kinds
+import { crypto_adapter_start, crypto_names } from mir/model/crypto_contract
+import { integer_string } from support/literals
 import { GoSourceSupport, go_require } from go_strings
 
+# Fixed-size digests stay in one helper frame; callers receive their own Bytes.
+def go_crypto_call(kind: Integer, values: Array<String>, mut support: GoSourceSupport): String
+	names := ["md5", "sha1", "sha256", "sha512", "sha256", "sha512"]
+	calls := ["md5.Sum", "sha1.Sum", "sha256.Sum256", "sha512.Sum512", "sha256.New", "sha512.New"]
+	if kind > 3
+		go_require(support.imports, "crypto/hmac")
+	end
+	if kind > 5
+		return "hmac.Equal(" + values.join(", ") + ")"
+	end
+	go_require(support.imports, "crypto/" + names[kind])
+	name := "typeRBCrypto" + integer_string(kind)
+	if kind < 4
+		go_require(support.helpers, "func " + name + "(value []byte) []byte { digest := " + calls[kind] + "(value); return digest[:] }")
+	else
+		go_require(support.helpers, "func " + name + "(key, message []byte) []byte { digest := hmac.New(" + calls[kind] + ", key); digest.Write(message); return digest.Sum(nil) }")
+	end
+	return name + "(" + values.join(", ") + ")"
+end
+
 def go_system_call(adapter: Integer, values: Array<String>, mut support: GoSourceSupport): String
+	crypto := adapter - crypto_adapter_start()
+	if crypto >= 0 && crypto < crypto_names().size()
+		return go_crypto_call(crypto, values, support)
+	end
 	if adapter == mir_adapter_web_log_observe()
 		go_require(support.imports, "fmt")
 		go_require(support.imports, "os")

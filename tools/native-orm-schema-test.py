@@ -557,6 +557,10 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
             line = next(i for i, text in enumerate(original.splitlines(), 1) if old in text)
             result = subprocess.run(check, cwd=root, env=environment, text=True, capture_output=True, timeout=60)
             assert result.returncode != 0 and f"{post}:{line}:" in result.stderr and expected in result.stderr, result.stderr
+        post.write_text("import models/user\n" + original)
+        run(check, root, environment)
+        post.write_text("import models/profile\n" + original)
+        run(check, root, environment, "unused import Profile")
         post.write_text(original)
         lock = root / "schema.json"
         schema = json.loads(lock.read_text())

@@ -4,7 +4,9 @@ import { mir_op_array_load, mir_op_array_new, mir_op_array_push, mir_op_array_si
 import { literal_scalar_type } from frontend/checking/nominal/literal_cases
 import { CheckedValue, checked_mir_value, checked_value, scalar_mir_binary, scalar_mir_literal } from frontend/checking/body/values
 import { mir_enum_operation } from mir/lowering/enums
-import { enum_payloadless, find_enum_type } from frontend/types/enum_types
+import { find_enum_type } from frontend/types/enum_types
+import { newtype_equality_type } from frontend/types/newtype_types
+import { mir_newtype_underlying } from mir/lowering/newtypes
 import { mir_checked_array_operation } from mir/lowering/arrays
 import { mir_binding_initialize, mir_binding_read } from mir/build/bindings
 import { mir_control_active, mir_control_branch, mir_control_enter, mir_control_jump, mir_control_loop_begin, mir_control_loop_branch, mir_control_loop_end, mir_control_prepare } from mir/build/control
@@ -16,12 +18,8 @@ import { load_integer, store_integer } from support/storage
 import { array_element_type } from frontend/resolution/type_resolution
 
 def array_query_comparable(state: CompilerState, element: String): Boolean
-	if literal_scalar_type(element) != "" || element == "Integer" || element == "Float" || element == "Boolean" || element == "String"
+	if literal_scalar_type(element) != "" || newtype_equality_type(state, element) != ""
 		return true
-	end
-	owner := find_enum_type(state, element)
-	if owner >= 0
-		return enum_payloadless(state, owner)
 	end
 	return false
 end
@@ -33,8 +31,8 @@ def mir_array_query_binding(mut state: CompilerState, mut locals: CheckedLocals,
 end
 
 def mir_array_query_equal(mut state: CompilerState, mut locals: CheckedLocals, left_value: CheckedValue, right_value: CheckedValue, origin: Integer): CheckedValue
-	left := mir_literal_scalar(state, locals, left_value, origin)
-	right := mir_literal_scalar(state, locals, right_value, origin)
+	left := mir_literal_scalar(state, locals, mir_newtype_underlying(state, locals, left_value, origin), origin)
+	right := mir_literal_scalar(state, locals, mir_newtype_underlying(state, locals, right_value, origin), origin)
 	if left.type_name == "String"
 		return mir_checked_string_binary(state, locals, left, right, "==", origin)
 	elsif find_enum_type(state, left.type_name) >= 0

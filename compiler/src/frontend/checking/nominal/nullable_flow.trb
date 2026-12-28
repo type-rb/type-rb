@@ -9,7 +9,7 @@ import { union_parts } from frontend/types/union_types
 import { mir_checked_nullable, mir_union_narrow } from mir/lowering/nullable
 import { nullable_element } from frontend/types/nullable_types
 import { CompilerState } from state/state
-import { CheckedLocals, NullableFact, local_find, local_identity, local_slot } from state/local_state
+import { CheckedLocals, NullableFact, NullablePath, local_find, local_identity, local_slot } from state/local_state
 import { load_integer, load_string, sparse_integer_at, store_string } from support/storage
 
 # Lexical targets use active binding slots; globals use -id-2. Both have
@@ -85,6 +85,26 @@ def nullable_lookup(locals: CheckedLocals, binding: Integer, field: Integer, dec
 		cursor = fact.previous
 	end
 	return declared
+end
+
+# Read-only fields cannot change while their root binding keeps its value. A
+# nested read therefore shares the root's replacement version with its parents.
+def nullable_field_read(mut state: CompilerState, mut locals: CheckedLocals, receiver: CheckedValue, value: CheckedValue, field: Integer, origin: Integer): CheckedValue
+	if receiver.nullable_binding == -1
+		return nullable_read(state, locals, value, -1, field, origin)
+	end
+	mut path := field
+	if receiver.nullable_field != -1
+		mut index := 0
+		while index < locals.nullable_paths.size() && (locals.nullable_paths[index].parent != receiver.nullable_field || locals.nullable_paths[index].field != field)
+			index += 1
+		end
+		if index == locals.nullable_paths.size()
+			locals.nullable_paths.push(NullablePath.new(parent: receiver.nullable_field, field: field))
+		end
+		path = -index - 3
+	end
+	return nullable_read(state, locals, value, receiver.nullable_binding, path, origin)
 end
 
 def nullable_read(mut state: CompilerState, mut locals: CheckedLocals, value: CheckedValue, binding: Integer, field: Integer, origin: Integer): CheckedValue
