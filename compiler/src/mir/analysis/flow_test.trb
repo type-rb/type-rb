@@ -32,16 +32,45 @@ end
 # block makes the consumer unreachable. This does not use immediate dominators.
 
 describe("MIR control-flow dominance") do
+	test("uses no decimal keys for compact block IDs with gaps and reordered rows") do
+		mut native_module := flow_test_module([[1], [], []])
+		function := native_module.functions[0]
+		native_module.blocks[2] = mir_test_block_with_cell(native_module.blocks[2], 0, 105)
+		first := native_module.blocks[0]
+		native_module.blocks[0] = native_module.blocks[2]
+		native_module.blocks[2] = first
+		blocks := mir_flow_blocks(native_module, function)
+		expect(blocks.sparse.size()).to_equal(0)
+		expect(blocks.dense).to_equal([2, 1, -1, -1, -1, 0])
+		expect(mir_flow_graph_error(native_module, function, blocks)).to_equal("")
+		flow := mir_build_flow(native_module, function, blocks)
+		expect(flow.entry).to_equal(2)
+		expect(flow.predecessors[1]).to_equal([2])
+	end
+
+	test("diagnoses missing and duplicate block IDs before flow traversal") do
+		mut native_module := flow_test_module([[1], [], []])
+		function := native_module.functions[0]
+		native_module.blocks[1] = mir_test_block_with_cell(native_module.blocks[1], 0, 103)
+		expect(mir_flow_graph_error(native_module, function, mir_flow_blocks(native_module, function))).to_equal("MIR terminator target does not exist")
+		native_module.blocks[1] = mir_test_block_with_cell(native_module.blocks[1], 0, 101)
+		native_module.blocks[2] = mir_test_block_with_cell(native_module.blocks[2], 0, 101)
+		expect(mir_flow_graph_error(native_module, function, mir_flow_blocks(native_module, function))).to_equal("MIR block identifier is duplicated")
+		native_module.blocks[0] = mir_test_block_with_cell(native_module.blocks[0], 0, 102)
+		expect(mir_flow_graph_error(native_module, function, mir_flow_blocks(native_module, function))).to_equal("MIR function entry block does not exist")
+	end
+
 	test("indexes compact block identities with a base and retains sparse fallback") do
 		mut native_module := flow_test_module([[1], [], []])
 		function := native_module.functions[0]
 		mut flow := mir_build_flow(native_module, function, mir_flow_blocks(native_module, function))
-		expect(flow.dense_block_base).to_equal(100)
-		expect(flow.dense_blocks.size()).to_equal(3)
+		expect(flow.blocks.base).to_equal(100)
+		expect(flow.blocks.dense.size()).to_equal(3)
 		expect(mir_flow_block_index(flow, 102)).to_equal(2)
 		native_module.blocks[2] = mir_test_block_with_cell(native_module.blocks[2], 0, 9007199254740991)
 		flow = mir_build_flow(native_module, function, mir_flow_blocks(native_module, function))
-		expect(flow.dense_blocks.size()).to_equal(0)
+		expect(flow.blocks.dense.size()).to_equal(0)
+		expect(flow.blocks.sparse.size()).to_equal(3)
 		expect(mir_flow_block_index(flow, 9007199254740991)).to_equal(2)
 	end
 
