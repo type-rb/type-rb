@@ -1,0 +1,20 @@
+name: Synthetic network timeout
+description: Emit partial evidence and exceed the calling step's one minute budget
+inputs:
+  platform:
+    description: Target platform
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v5
+    - name: Prepare network evidence
+      shell: bash
+      run: |
+        mkdir -p dist
+        for receipt in filesystem-abi time-host float-decimal; do
+          printf '{"receipt":"%s"}\n' "$receipt" > "dist/$receipt.json"
+        done
+        echo 'Expecting the network timeout'
+        sleep 115
+        exit 2

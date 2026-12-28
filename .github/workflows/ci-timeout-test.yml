@@ -1,0 +1,13 @@
+name: Disposable timeout evidence test (expected failure)
+on:
+  push:
+    branches: [fix/ci-macos-timeout-check]
+permissions:
+  contents: read
+jobs:
+  timeout:
+    uses: ./.github/workflows/ci-macos.yml
+    with:
+      network: true
+      cache: true
+      compiler_units: true

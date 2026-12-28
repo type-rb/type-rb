@@ -1,0 +1,13 @@
+name: Synthetic compiler-units timeout
+description: Emit partial evidence and exceed the calling step's one minute budget
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v5
+    - name: Prepare compiler-units evidence
+      shell: bash
+      run: |
+        echo 'compiler started after cache timeout' > "$RUNNER_TEMP/compiler-units.log"
+        echo 'Expecting the compiler-units timeout'
+        sleep 115
+        exit 2

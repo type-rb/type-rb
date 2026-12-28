@@ -1,0 +1,17 @@
+name: Synthetic cache timeout
+description: Emit partial evidence and exceed the calling step's one minute budget
+inputs:
+  platform:
+    description: Target platform
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v5
+    - name: Prepare cache evidence
+      shell: bash
+      run: |
+        echo 'cache started after network timeout' > "$RUNNER_TEMP/native-bootstrap-cache.log"
+        echo 'Expecting the cache timeout'
+        sleep 115
+        exit 2
