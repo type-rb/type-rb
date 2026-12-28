@@ -1,3 +1,5 @@
+import { script_component, script_component_name } from script_react
+import { mir_record_id } from mir/model/types
 import { compiler_source_slice } from frontend/syntax/lexer
 import { mir_signature_ordinary } from mir/model/call_kinds
 import { MirModule, MirSignature } from mir/model/module
@@ -40,6 +42,10 @@ def script_check_library_declarations(mut state: CompilerState, source: Integer)
 	while record_index < state.declarations.record_count[0]
 		name := load_string(state.declarations.record_names, record_index)
 		if load_integer(state.declarations.record_modules, record_index) == source && script_public_name(name)
+			if script_props_record(state.scalar_mir, source, record_index)
+				record_index += 1
+				next
+			end
 			source_output_error(state, source, load_integer(state.declarations.record_lines, record_index), "unsupported public declaration for source library: " + name)
 			return false
 		end
@@ -121,7 +127,21 @@ def script_export_type(state: CompilerState, name: String): Boolean
 	return script_plain_export_type(m, name)
 end
 
+def script_props_record(m: MirModule, source: Integer, record_id: Integer): Boolean
+	if m.react_source[0] >= 0
+		m.signatures.each do |sig|
+			if sig.source_id == source && script_component(m, sig) && sig.parameter_types.size() == 1 && mir_record_id(m, mir_test_value_id(m, sig.parameter_types[0])) == record_id
+				return true
+			end
+		end
+	end
+	return false
+end
+
 def script_export_signature(state: CompilerState, sig: MirSignature): Boolean
+	if script_component(state.scalar_mir, sig)
+		return true
+	end
 	if !script_export_type(state, sig.result_type)
 		return false
 	end
@@ -213,6 +233,7 @@ end
 def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
 	mut wrappers: Array<String> := []
 	mut bindings: Array<String> := []
+	mut exported: Array<String> := []
 	mut values: Array<String> := []
 	roots.each.with_index do |root, index|
 		name := names[index]
@@ -226,8 +247,19 @@ def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, name
 			bindings.push("define_method(:" + name + ", __trb_library.method(:" + function + ").to_proc)")
 			bindings.push("private :" + name)
 		else
-			values.push(function)
 			local := "$trb$fn" + integer_string(index)
+			sig := m.signatures[root]
+			if script_component(m, sig)
+				function = script_component_name(m, root)
+				if sig.parameter_types.size() == 1
+					row := m.records[mir_record_id(m, mir_test_value_id(m, sig.parameter_types[0]))]
+					if row.source_id == sig.source_id && script_public_name(row.name) && !exported.include?(row.name)
+						exported.push(row.name)
+						bindings.push("export type " + row.name + " = Parameters<typeof " + local + ">[0];")
+					end
+				end
+			end
+			values.push(function)
 			bindings.push("const " + local + " = $trb$library[" + integer_string(index) + "];")
 			bindings.push("export { " + local + " as " + name + " };")
 		end

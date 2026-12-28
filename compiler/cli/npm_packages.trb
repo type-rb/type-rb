@@ -1,3 +1,11 @@
+import { compiler_collect_project_sources } from compiler
+import { import_path_value } from frontend/resolution/import_resolution
+import { lex } from frontend/syntax/lexer
+import { parse_module } from frontend/syntax/parser
+import { cli_absolute } from main
+import { compiler_new } from state/state
+import { path_normalize } from support/path
+import { load_string, sparse_integer_at } from support/storage
 import { compiler_file_exists, compiler_read_source } from compiler
 import { native_cli_cwd, native_cli_execute } from host
 import { cli_error, cli_find_program } from main
@@ -102,4 +110,29 @@ def cli_npm_install(root: String, config: ProjectConfig, required: Array<Package
 		return native_cli_execute([program, "install", "--cwd", root], 0)
 	end
 	return native_cli_execute([program, "--prefix", root, "install"], 0)
+end
+
+# Installation precedes resolution of third-party declarations. Discover
+# official imports from the source syntax without evaluating the program.
+def cli_imports_react(root: String, config: ProjectConfig): Boolean
+	bundle := compiler_collect_project_sources(path_normalize(cli_absolute(config.source_dir, root)), path_normalize(cli_absolute(config.out_dir, root)))
+	bundle.sources.each do |source|
+		mut state := compiler_new(source.size() * 3 + 16)
+		if lex(state, source) && parse_module(state, 0, 0)
+			mut index := 0
+			while index < state.module_graph.import_count[0]
+				if sparse_integer_at(state.module_graph.quoted_imports, index) == 0 && import_path_value(load_string(state.module_graph.import_paths, index)) == "trb/platform/typescript/react"
+					return true
+				end
+				index += 1
+			end
+		end
+	end
+	return false
+end
+
+def cli_react_dependencies(mut required: Array<PackageNativeDependency>)
+	["react", "react-dom", "@types/react", "@types/react-dom"].each do |name|
+		required.push(PackageNativeDependency.new(mode: "typescript", name: name, version: "latest"))
+	end
 end

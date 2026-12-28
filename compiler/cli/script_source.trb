@@ -1,3 +1,5 @@
+import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
+import { mir_op_jsx } from mir/model/instructions
 import { sqlite_kind } from mir/model/sqlite_contract
 import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_bytes_valid_utf8, mir_op_callable_new, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_indirect_call, mir_op_integer_to_float, mir_op_literal_widen, mir_op_newtype_construct, mir_op_newtype_project, mir_op_object_convert, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
 import { mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
@@ -32,6 +34,9 @@ import { integer_string } from support/literals
 # An application bundle owns the closure of its entry. Function values add
 # the same dependency as direct calls, including cases passed to the runner.
 record ScriptFunctions
+	react: Array<Boolean>
+	jsx: Array<Boolean>
+	mount: Array<Boolean>
 	witnesses: Array<Integer>
 	string_helpers: Array<String>
 	queue: Array<Integer>
@@ -52,7 +57,10 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	a := source_operand(op.first)
 	b := source_operand(op.second)
 	mut expression := ""
-	if kind == mir_op_string_literal() || (kind == mir_op_singleton_literal() && op.first == mir_type_string())
+	if kind == mir_op_jsx() && !ruby
+		functions.jsx[0] = true
+		expression = script_jsx(m, op)
+	elsif kind == mir_op_string_literal() || (kind == mir_op_singleton_literal() && op.first == mir_type_string())
 		if ruby
 			expression = go_source_string(m.literal_data[op.payload].bytes)
 		else
@@ -352,6 +360,15 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		return ""
 	end
 	mut lines := ["function " + name + ": " + result + " {"]
+	if !ruby && m.react_source[0] >= 0 && sig.source_id == m.react_source[0]
+		functions.react[0] = true
+		body := script_react_body(m, sig, inputs, functions.mount)
+		if body == ""
+			source_output_error(state, sig.source_id, sig.line, "unsupported React provider function " + sig.name)
+			return ""
+		end
+		return lines[0] + "\n" + body + "\n}"
+	end
 	if ruby
 		lines[0] = "def " + name
 	end
@@ -461,7 +478,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	mut lines := [script_runtime(ruby, library)]
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
-	mut functions := ScriptFunctions.new(witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
+	mut functions := ScriptFunctions.new(react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
 	if library
 		roots.each do |root|
 			script_schedule(functions, root)
@@ -506,10 +523,28 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		end
 		position := indices[id]
 		lines.push(script_function(state, m.functions[position], grouped[position], ruby, layouts, functions))
+		if !ruby && script_component(m, sig)
+			functions.react[0] = true
+			wrapper := script_component_wrapper(m, sig, layouts)
+			if wrapper == ""
+				source_output_error(state, sig.source_id, sig.line, "unsupported public React props for " + sig.name)
+				return ""
+			end
+			lines.push(wrapper)
+		end
 		index += 1
+	end
+	if functions.jsx[0] || functions.react[0]
+		lines[0] = "import * as React from \"react\";\n" + lines[0]
+		if functions.mount[0]
+			imports.push("import { createRoot as $trb$createRoot } from \"react-dom/client\";")
+		end
 	end
 	if imports.size() > 0
 		lines[0] = imports.join("\n") + "\n" + lines[0]
+	end
+	if functions.jsx[0]
+		lines[0] = "// TypeRB React bundle\n" + lines[0]
 	end
 	functions.witnesses.each do |witness|
 		lines.push(script_witness(m, witness, ruby))
