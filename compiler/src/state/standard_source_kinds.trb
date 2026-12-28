@@ -341,7 +341,7 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		if name == "::insert_rows" || name == "::insert_absent" || name == "::upsert_row" || name == "::upsert_rows"
 			return true
 		end
-		if name == "::either" || name == "::distinct_rows" || name == "::change_rows" || name == "::page_exists" || name == "::page_count"
+		if name == "::either" || name == "::excluding" || name == "::associated" || name == "::association_predicate" || name == "::distinct_rows" || name == "::change_rows" || name == "::page_exists" || name == "::page_count"
 			return true
 		end
 		if name == "::selection" || name == "::empty_selection" || name == "::filter" || name == "::ordered" || name == "::limited" || name == "::skipped" || name == "::read_statement" || name == "::read_rows"

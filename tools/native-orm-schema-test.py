@@ -1622,6 +1622,138 @@ def check_model_destroy(cli, root, mode, *, diagnostics=True):
         assert db.execute("SELECT label FROM moments ORDER BY id").fetchall() == [("second",), ("fourth",)]
 
 
+# Reviews can outlive their book, so a joined destroy meets one book twice.
+JOIN_ROWS = """
+CREATE TABLE authors(id INTEGER PRIMARY KEY, name TEXT NOT NULL, mentor_id INTEGER REFERENCES authors(id));
+CREATE TABLE books(id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES authors(id), title TEXT NOT NULL,
+                   price INTEGER NOT NULL, active BOOLEAN NOT NULL);
+CREATE TABLE reviews(id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL, stars INTEGER NOT NULL);
+INSERT INTO authors VALUES (1,'ann',NULL), (2,'bob',1), (3,'cid',1), (4,'dee',3);
+INSERT INTO books VALUES (1,1,'a1',10,1), (2,1,'a2',20,1), (3,2,'b1',5,0), (4,NULL,'lost',30,1), (5,3,'c1',8,1);
+INSERT INTO reviews VALUES (1,1,5), (2,1,3), (3,2,1), (4,3,4);
+"""
+JOIN_PEOPLE = "with students = 1,3\nwithout students = 2,4\nwith mentor = 2,3\nmentor of = 1,3\nrenamed = 2\nmentors = 1,3\n"
+JOIN_LABELS = """label join = 2
+label exists = 2
+label missing = 1
+sticker join = 1
+sticker label =\x20
+label key = 1
+label destroy = 1
+labels = 1
+"""
+JOIN_OUTPUT = """join = 1,1,2,3
+join predicate = 1,1,3
+join base = 1
+left join = 1,1,2,3,4
+left predicate = 1,2,3,4
+several = 1,1
+belongs to = 1,2,3,5
+scope = 1,1,3
+scope predicate = 1
+distinct = 1,2,3
+page = 1,2
+mentor = 2,3
+students = 1,3
+subquery = 4
+nested predicate = 1
+exists = 1,2,3
+exists predicate = 1,2,3
+missing = 4
+missing predicate = 2,4
+missing owner = 4
+scoped exists = 1,3
+combined = 1,2,3,4
+both = 2
+not = 3
+not text = 2,4,5
+not nil = 1,2,3,5
+not range = 1,5
+not many = 2,3,4
+not subquery = 4,5
+not null key = 3,5
+count = 4 3
+any = true false
+sum = 45 35
+names = ann,ann,bob,cid
+first = cid
+loaded = ann a1,a2
+loaded = cid\x20
+association = 3
+transaction = 2
+scoped = 1
+joined delete = invalid: database bulk delete does not accept distinct, joins, order, limit, offset, lock, or preload
+joined update = invalid: database bulk update does not accept distinct, joins, order, limit, offset, lock, or preload
+reviewed = 1
+unreviewed = 2
+books = 1,2,3
+joined destroy = 1
+distinct destroy = 1
+reviews = 1,2,3
+"""
+
+
+def check_model_joins(cli, root, mode, *, diagnostics=True, reference=False):
+    """Joins and existence conditions select rows by their related rows."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-joins"
+    shutil.copytree(fixture, root)
+    config_file = root / "trbconfig.jsonc"
+    config = json.loads(config_file.read_text())
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/joins"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
+        config_file.write_text(json.dumps(config))
+    database = root / "data.sqlite"
+    environment = dict(os.environ, DATABASE_URL=str(database))
+    source = root / "src/main.trb"
+    original = source.read_text()
+    old = "Author.join(:books).order(id: :asc).ids()"
+    negated = "Book.not(active: true)"
+    rejected = [
+        (old, "Author.join(:missing).ids()", "unknown join association missing"),
+        (old, "Author.left_join().ids()", "left_join expects one literal association name"),
+        (old, 'Author.join("bo" + "oks").ids()', "join expects one literal association name"),
+        (old, "Author.where_exists(:books, Author.where(id: 1)).ids()", "expected "),
+        (old, "Author.where_not_exists(:books, Book.where(active: true), 1).ids()", "expected )"),
+        (negated, "Book.not()", "not expects one named column"),
+        (negated, "Book.not(active: true, price: 1)", "not expects one named column"),
+        (negated, 'Book.not("price", ">", 1)', "not expects named columns"),
+        (negated, "Book.not(missing: 1)", "unknown not column")]
+    for before, replacement, expected in rejected if diagnostics else []:
+        assert before in original, before
+        source.write_text(original.replace(before, replacement, 1))
+        run([cli, "check"], root, environment, expected)
+    source.write_text(original)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "read-joins"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    with sqlite3.connect(database) as db:
+        db.executescript(JOIN_ROWS)
+        db.executescript("""
+            CREATE TABLE labels(id INTEGER PRIMARY KEY, trb_key TEXT NOT NULL UNIQUE);
+            CREATE TABLE stickers(id INTEGER PRIMARY KEY, label_key TEXT NOT NULL COLLATE NOCASE);
+            INSERT INTO labels VALUES (1,'a'), (2,'A');
+            INSERT INTO stickers VALUES (1,'A');
+        """)
+    predicate = "ORM association predicate query "
+    unmodified = predicate + "accepts only where, not, and or"
+    for operation, message in {
+            "scope": predicate + "must not have a transaction scope", "order": unmodified, "limit": unmodified,
+            "distinct": unmodified, "preload": unmodified, "join": unmodified, "exists": unmodified,
+            "or": "ORM or requires unmodified predicate queries"}.items():
+        run(application_command(binary), root, dict(environment, ORM_TEST_OPERATION=operation), message)
+    expect_output(binary, root, environment, JOIN_OUTPUT)
+    if not reference:
+        # The pinned reference compares the inner table with itself for people.
+        # Its joins and existence conditions use different collations for labels.
+        expect_output(binary, root, dict(environment, ORM_TEST_OPERATION="people"), JOIN_PEOPLE)
+        expect_output(binary, root, dict(environment, ORM_TEST_OPERATION="labels"), JOIN_LABELS)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", required=True, type=Path)
@@ -1643,6 +1775,7 @@ def main():
                 check_model_writes(cli, Path(directory) / "writes", mode, diagnostics=False)
                 check_model_drafts(cli, Path(directory) / "drafts", mode, diagnostics=False)
                 check_model_destroy(cli, Path(directory) / "destroy", mode, diagnostics=False)
+                check_model_joins(cli, Path(directory) / "joins", mode, diagnostics=False)
                 check_model_newtypes(cli, Path(directory) / "newtypes", mode, diagnostics=False)
                 check_model_stored_bytes(cli, Path(directory) / "stored-bytes", mode)
         return
@@ -1656,6 +1789,7 @@ def main():
             check_model_writes(cli, Path(directory) / "writes", "go", diagnostics=False)
             check_model_drafts(cli, Path(directory) / "drafts", "go", diagnostics=False)
             check_model_destroy(cli, Path(directory) / "destroy", "go", diagnostics=False)
+            check_model_joins(cli, Path(directory) / "joins", "go", diagnostics=False)
             check_model_newtypes(cli, Path(directory) / "newtypes", "go", diagnostics=False)
             check_model_stored_bytes(cli, Path(directory) / "stored-bytes", "go")
         print("Generated Go report transactions, SQLite submission and both Go and Native worker consumption passed")
@@ -1790,12 +1924,14 @@ end
         check_model_writes(cli, root / "writes", "trb")
         check_model_drafts(cli, root / "drafts", "trb")
         check_model_destroy(cli, root / "destroy", "trb")
+        check_model_joins(cli, root / "joins", "trb")
         check_model_newtypes(cli, root / "newtypes", "trb")
         check_model_stored_bytes(cli, root / "stored-bytes", "trb")
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
             check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)
             check_model_preloads(reference, root / "reference-preloads", "go", diagnostics=False, reference=True)
+            check_model_joins(reference, root / "reference-joins", "go", diagnostics=False, reference=True)
         check_model_rows(cli, reference, root, config, environment)
         check_web_reads(cli, root / "web-reads")
         check_model_worker(cli, reference, root / "worker-project")

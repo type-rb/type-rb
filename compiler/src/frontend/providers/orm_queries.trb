@@ -128,6 +128,8 @@ end
 # selects a signature from the locked schema before it evaluates the value.
 def orm_query_columns(table: OrmTable, key: String, connection: String): Array<OrmQueryMethod>
 	mut methods := [OrmQueryMethod.new(name: "$orm_query", source: "def orm_query_root(): OrmQuery\nreturn self\nend\n")]
+	methods.push(OrmQueryMethod.new(name: "$conditions", source: "def orm_conditions(): OrmQuery\nreturn OrmQuery.new(OrmSql.selection(@_query.scope))\nend\n"))
+	methods.push(OrmQueryMethod.new(name: "$not", source: "def orm_excluding(conditions: OrmQuery): OrmQuery\nreturn OrmQuery.new(OrmSql.excluding(@_query, conditions._query), @_preloads)\nend\n"))
 	mut index := 0
 	table.columns.each do |col|
 		column := web_dispatch_quote("\"" + col.name + "\"")
