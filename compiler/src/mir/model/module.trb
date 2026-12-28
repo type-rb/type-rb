@@ -401,7 +401,18 @@ record MirEnumScalar
 	text: String
 end
 
+# A balanced JSX template. Expression and component entries each consume
+# one value from the instruction's operand span in source order.
+record MirJsxPart
+	kind: Integer
+	text: String
+	component: Integer
+	type_id: Integer
+end
+
 record MirModule
+	react_source: Array<Integer>
+	jsx: Array<Array<MirJsxPart>>
 	enum_scalars: Array<MirEnumScalar>
 	source_names: Array<String>
 	program: Array<MirProgram>
@@ -454,7 +465,7 @@ record MirModule
 end
 
 def mir_module_new(): MirModule
-	return MirModule.new(enum_scalars: [], source_names: [], program: [], object_methods: [], object_witnesses: [], objects: [], newtypes: [], unions: [], globals: [], global_initialization: [], callables: [], callable_plans: [[]], enums: [], enum_variants: [], enum_fields: [], numeric_plans: [[]], hash_lookup_reuse: [[]], hash_membership_reuse: [[]], hash_concat_probes: [[]], hash_entry_copies: [[]], types: [], records: [], fields: [], root_plans: [], enum_stack_functions: [], array_loops: [], loop_calls: [], array_check_reuse: [], array_read_guards: [], array_joins: [], string_splits: [],
+	return MirModule.new(react_source: [-1], jsx: [], enum_scalars: [], source_names: [], program: [], object_methods: [], object_witnesses: [], objects: [], newtypes: [], unions: [], globals: [], global_initialization: [], callables: [], callable_plans: [[]], enums: [], enum_variants: [], enum_fields: [], numeric_plans: [[]], hash_lookup_reuse: [[]], hash_membership_reuse: [[]], hash_concat_probes: [[]], hash_entry_copies: [[]], types: [], records: [], fields: [], root_plans: [], enum_stack_functions: [], array_loops: [], loop_calls: [], array_check_reuse: [], array_read_guards: [], array_joins: [], string_splits: [],
 		signatures: [], calls: [], file_scopes: [],
 		source_count: [1],
 		entry_function: [0],

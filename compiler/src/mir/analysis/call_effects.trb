@@ -1,3 +1,4 @@
+import { mir_op_jsx } from mir/model/instructions
 import { math_member } from mir/model/math_contract
 import { mir_op_deadline_checkpoint, mir_op_nil_test, mir_op_object_field, mir_op_record_field } from mir/model/instructions
 import { test_adapter_fail } from mir/model/test_contract
@@ -65,7 +66,7 @@ def mir_instruction_effects(native_module: MirModule, instruction: MirInstructio
 	if kind == mir_op_nullable_extract() || kind == mir_op_enum_field() || kind == mir_op_global_read() || kind == mir_op_union_extract()
 		return mir_effect_failure()
 	end
-	if kind == mir_op_array_new() || kind == mir_op_record_new() || kind == mir_op_hash_new() || kind == mir_op_range_new() || kind == mir_op_object_new() || kind == mir_op_object_convert() || kind == mir_op_object_copy()
+	if kind == mir_op_array_new() || kind == mir_op_jsx() || kind == mir_op_record_new() || kind == mir_op_hash_new() || kind == mir_op_range_new() || kind == mir_op_object_new() || kind == mir_op_object_convert() || kind == mir_op_object_copy()
 		return mir_effect_allocation_failure()
 	end
 	if kind == mir_op_hash_get()

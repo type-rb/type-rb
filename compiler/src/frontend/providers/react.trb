@@ -1,0 +1,43 @@
+import { official_source_kind } from project/official_catalog
+import { CompilerState } from state/state
+import { sparse_integer_at } from support/storage
+
+def react_provider(): Integer
+	return official_source_kind("trb/platform/typescript/react")
+end
+
+def react_state_function(state: CompilerState, definition: Integer): Boolean
+	if definition < 0 || definition >= state.type_resolution.generic_functions.size()
+		return false
+	end
+	row := state.type_resolution.generic_functions[definition]
+	if sparse_integer_at(state.standard_modules, row.source_id) == react_provider() && row.name == "use_state"
+		return true
+	end
+	return false
+end
+
+# The pinned package declares the nominal types. Supply the platform's typed
+# members here. Constructors are internal: React supplies the actual instances.
+def react_declarations(): String
+	mut source := "record ReactNode\nend\n"
+	source += "class HTMLElement\ndef id(): String\nreturn \"\"\nend\nend\n"
+	source += "class HTMLInputElement < HTMLElement\ndef value(): String\nreturn \"\"\nend\ndef checked(): Boolean\nreturn false\nend\nend\n"
+	source += "class HTMLFormElement < HTMLElement\nend\n"
+	source += "class SyntheticEvent\ndef defaultPrevented(): Boolean\nreturn false\nend\ndef preventDefault()\nreturn\nend\ndef stopPropagation()\nreturn\nend\nend\n"
+	source += "class MouseEvent < SyntheticEvent\ndef currentTarget(): HTMLElement\nreturn HTMLElement.new()\nend\ndef button(): Integer\nreturn 0\nend\nend\n"
+	source += "class ChangeEvent < SyntheticEvent\ndef currentTarget(): HTMLInputElement\nreturn HTMLInputElement.new()\nend\nend\n"
+	source += "class FormEvent < SyntheticEvent\ndef currentTarget(): HTMLFormElement\nreturn HTMLFormElement.new()\nend\nend\n"
+	source += "class KeyboardEvent < SyntheticEvent\ndef currentTarget(): HTMLElement\nreturn HTMLElement.new()\nend\ndef key(): String\nreturn \"\"\nend\ndef code(): String\nreturn \"\"\nend\nend\n"
+	source += "class ReactState<T>\nreadonly @_value: T\ndef initialize(initial: T)\n@_value = initial\nend\ndef value(): T\nreturn @_value\nend\ndef set(value: T)\nreturn\nend\nend\n"
+	source += "def mount(node: ReactNode, element_id: String)\nreturn\nend\n"
+	source += "def use_state<T>(initial: T): ReactState<T>\nreturn ReactState<T>.new(initial)\nend\n"
+	return source
+end
+
+def react_property(member: String): Boolean
+	if member == "value" || member == "currentTarget" || member == "id" || member == "button" || member == "checked" || member == "key" || member == "code" || member == "defaultPrevented"
+		return true
+	end
+	return false
+end

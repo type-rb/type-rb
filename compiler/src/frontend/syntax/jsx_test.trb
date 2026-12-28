@@ -1,0 +1,59 @@
+import { JsxPart, jsx_component_name, jsx_element, jsx_start } from frontend/syntax/jsx
+import { lex_source_offsets } from frontend/syntax/lexer
+import { compiler_new } from state/state
+import { token_jsx_attribute, token_jsx_begin, token_jsx_close, token_jsx_open, token_jsx_text, token_kind_end_of_input } from state/token_kinds
+import { load_integer, load_string } from support/storage
+import { describe, expect, test } from trb/std/test
+
+describe("JSX grammar") do
+	test("recognizes roots only in expression positions") do
+		expect(jsx_component_name("Card")).to_be_true()
+		expect(jsx_component_name("card")).to_be_false()
+		expect(jsx_component_name("")).to_be_false()
+		expect(jsx_start("<Card />", 0, "return")).to_be_true()
+		expect(jsx_start("<></>", 0, "(")).to_be_true()
+		expect(jsx_start("<Integer>", 0, "Array")).to_be_false()
+		expect(jsx_start("<y", 0, "x")).to_be_false()
+		expect(jsx_start("<<", 0, "=")).to_be_false()
+	end
+
+	test("keeps spelling and boundaries across fragments, text and quoted braces") do
+		source := "<><Table.Row data-label={\"}\"}>a  b</Table.Row></>"
+		mut parts: Array<JsxPart> := []
+		expect(jsx_element(source, 0, parts)).to_equal(source.size())
+		expect(parts[0].kind).to_equal(token_jsx_open())
+		expect(parts[2].text).to_equal("Table.Row")
+		expect(parts[3].kind).to_equal(token_jsx_attribute())
+		expect(parts[3].text).to_equal("data-label")
+		expect(parts[4].kind).to_equal(token_jsx_begin())
+		expect(parts[4].text).to_equal("\"}\"")
+		expect(parts[6].kind).to_equal(token_jsx_text())
+		expect(parts[6].text).to_equal("a  b")
+		expect(parts[7].kind).to_equal(token_jsx_close())
+		expect(parts[7].text).to_equal("Table.Row")
+	end
+
+	test("keeps authored scalar positions in multiline embedded expressions") do
+		source := "<p>界\n<Card x={v} /></p>"
+		mut state := compiler_new(64)
+		mut offsets: Array<Integer> := []
+		expect(lex_source_offsets(state, source, token_kind_end_of_input(), offsets, true)).to_be_true()
+		expect(offsets.size() + 1).to_equal(state.source_tokens.token_count[0])
+		expect(offsets[3]).to_equal(6)
+		expect(load_string(state.source_tokens.token_texts, 3)).to_equal("Card")
+		expect(load_integer(state.source_tokens.token_lines, 3)).to_equal(2)
+		expect(load_integer(state.source_tokens.token_columns, 3)).to_equal(2)
+		expect(load_string(state.source_tokens.token_texts, 6)).to_equal("v")
+		expect(offsets[6]).to_equal(14)
+		expect(offsets[7]).to_equal(15)
+		expect(offsets[8]).to_equal(17)
+		expect(load_integer(state.source_tokens.token_columns, 6)).to_equal(10)
+	end
+
+	test("rejects missing and mismatched delimiters") do
+		["<p>", "<a></b>", "<p>{1</p>", "<p x={} />", "<><p></>", "<p x=\"a>"].each do |input|
+			mut parts: Array<JsxPart> := []
+			expect(jsx_element(input, 0, parts)).to_equal(-1)
+		end
+	end
+end

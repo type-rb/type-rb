@@ -1,4 +1,4 @@
-import { mir_op_file_scope } from mir/model/instructions
+import { mir_op_file_scope, mir_op_jsx } from mir/model/instructions
 import { MirFileScope } from mir/model/module
 import { mir_function_control, mir_terminator_trap } from mir/model/control
 import { mir_op_array_position, mir_op_array_store, mir_op_callable_new, mir_op_direct_call, mir_op_enum_new, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_literal, mir_op_singleton_literal, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_replace } from mir/model/instructions
@@ -97,7 +97,7 @@ def mir_rewrite_instruction(mut native_module: MirModule, instruction: MirInstru
 		start := mir_rewrite_arguments(native_module, call.argument_start, call.argument_count, values)
 		payload = native_module.calls.size()
 		native_module.calls.push(MirCall.new(callee: call.callee, argument_start: start, argument_count: call.argument_count, effects: call.effects))
-	elsif kind == mir_op_record_new() || kind == mir_op_enum_new() || kind == mir_op_callable_new()
+	elsif kind == mir_op_jsx() || kind == mir_op_record_new() || kind == mir_op_enum_new() || kind == mir_op_callable_new()
 		first = mir_rewrite_arguments(native_module, first, second, values)
 	elsif kind == mir_op_indirect_call()
 		first = mir_rewrite_value(values, first)
@@ -179,7 +179,7 @@ end
 # in independent tables and publish only a complete accepted transaction; a
 # rejected candidate never needs destructive truncation of the input module.
 def mir_rewrite_fork(native_module: MirModule): MirModule
-	mut result := MirModule.new(enum_scalars: native_module.enum_scalars, source_names: native_module.source_names,
+	mut result := MirModule.new(react_source: native_module.react_source, jsx: native_module.jsx, enum_scalars: native_module.enum_scalars, source_names: native_module.source_names,
 		program: native_module.program,
 		object_methods: native_module.object_methods,
 		object_witnesses: native_module.object_witnesses,

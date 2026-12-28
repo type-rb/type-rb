@@ -1,3 +1,4 @@
+import { react_property } from frontend/providers/react
 import { math_adapter } from mir/model/math_contract
 import { mir_adapter_none } from mir/model/call_kinds
 import { mir_checked_call } from mir/lowering/calls
@@ -484,6 +485,20 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 			method_arguments.push(resolve_type_name(state, state.module_graph.active_module[0], argument, false))
 		end
 		position[0] = application[0]
+	end
+	if definition.source_id == state.module_graph.react_source[0] && definition.source_id != state.module_graph.active_module[0]
+		if receiver.category == checked_category_object()
+			return type_diagnostic(state, line, "React supplies instances of " + definition.name)
+		elsif react_property(member)
+			if token_is(state, position[0], "(")
+				return type_diagnostic(state, line, "React properties are not methods")
+			end
+			target := object_method_function(state, receiver.type_name, member, false, [], origin - 1)
+			if target >= 0
+				result := load_string(state.declarations.function_result_types, target)
+				return mir_checked_call(state, locals, target, [checked_mir_value(receiver)], result, origin - 1)
+			end
+		end
 	end
 	if !token_is(state, position[0], "(")
 		field := object_field_index(state, owner, "@" + member)

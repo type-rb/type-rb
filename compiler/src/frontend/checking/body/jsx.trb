@@ -1,0 +1,264 @@
+import { check_expression } from frontend/checking/body/expressions
+import { type_diagnostic } from frontend/checking/body/types
+import { CheckedValue, checked_mir_value, checked_value } from frontend/checking/body/values
+import { declare_default_functions } from frontend/resolution/default_arguments
+import { find_record_in_module, find_visible_function } from frontend/resolution/declaration_lookup
+import { instantiate_method_signature } from frontend/resolution/generic_functions
+import { array_element_type, find_field, find_record_type, record_type, resolve_type_name, type_display } from frontend/resolution/type_resolution
+import { advance, expect, skip_newlines, token_is } from frontend/syntax/syntax_tokens
+import { callable_type } from frontend/types/callable_types
+import { next_generic_depth } from frontend/types/generic_bindings
+import { literal_type_base } from frontend/types/literal_types
+import { nullable_element } from frontend/types/nullable_types
+import { object_value_assignable } from frontend/types/object_types
+import { union_parts } from frontend/types/union_types
+import { checked_category_value } from frontend/types/value_categories
+import { checked_function_value } from mir/lowering/callables
+import { mir_checked_call } from mir/lowering/calls
+import { JsxTemplate, jsx_operand, jsx_static, mir_checked_jsx } from mir/lowering/jsx
+import { CheckedLocals } from state/local_state
+import { CompilerState, diagnostic_at, has_diagnostic } from state/state
+import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_open, token_jsx_string, token_jsx_text } from state/token_kinds
+import { load_integer, load_string, store_integer } from support/storage
+import { jsx_component_name } from frontend/syntax/jsx
+
+def check_react_state(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, definition: Integer): CheckedValue
+	origin := position[0]
+	advance(position)
+	skip_newlines(state, position)
+	if token_is(state, position[0], "initial") && token_is(state, position[0] + 1, ":")
+		position[0] += 2
+	end
+	value := check_expression(state, position, locals, 1, "")
+	skip_newlines(state, position)
+	if token_is(state, position[0], ",")
+		advance(position)
+		skip_newlines(state, position)
+	end
+	if has_diagnostic(state) || !expect(state, position, ")")
+		return value
+	end
+	function := instantiate_method_signature(state, definition, [value.type_name], next_generic_depth(state), "", origin)
+	if function < 0 || has_diagnostic(state)
+		return checked_value("Invalid", checked_category_value(), origin, 0)
+	end
+	declare_default_functions(state)
+	store_integer(state.callables.checked[0].generic_calls, origin, function + 1)
+	return mir_checked_call(state, locals, function, [checked_mir_value(value)], load_string(state.declarations.function_result_types, function), origin)
+end
+
+def jsx_node(state: CompilerState): Integer
+	provider := state.module_graph.react_source[0]
+	if provider >= 0
+		mut i := 0
+		while i < state.module_graph.import_count[0]
+			if load_integer(state.module_graph.import_modules, i) == state.module_graph.active_module[0] && load_integer(state.module_graph.import_targets, i) == provider
+				return find_record_in_module(state, provider, "ReactNode")
+			end
+			i += 1
+		end
+	end
+	return -1
+end
+
+def jsx_renderable(name: String, node: String): Boolean
+	if name == node || name == "String" || name == "Integer" || name == "Float" || name == "Boolean" || name == "Nil" || name == "Any" || name == "Never" || literal_type_base(name) != ""
+		return true
+	end
+	payload := nullable_element(name)
+	if payload != ""
+		return jsx_renderable(payload, node)
+	end
+	element := array_element_type(name)
+	if element != ""
+		return jsx_renderable(element, node)
+	end
+	parts := union_parts(name)
+	parts.each do |part|
+		if !jsx_renderable(part, node)
+			return false
+		end
+	end
+	return parts.size() > 0
+end
+
+def react_attribute(mut state: CompilerState, name: String): String
+	if name == "id" || name == "name" || name == "value" || name == "type" || name == "className"
+		return "String"
+	elsif name == "checked" || name == "disabled"
+		return "Boolean"
+	end
+	mut event := ""
+	if name == "onClick"
+		event = "MouseEvent"
+	elsif name == "onChange"
+		event = "ChangeEvent"
+	elsif name == "onSubmit"
+		event = "FormEvent"
+	elsif name == "onKeyDown" || name == "onKeyUp"
+		event = "KeyboardEvent"
+	else
+		return ""
+	end
+	return callable_type([resolve_type_name(state, state.module_graph.react_source[0], event, false)], "Void")
+end
+
+def jsx_props(mut state: CompilerState, function: Integer, name: String, node: String, origin: Integer): Integer
+	if load_string(state.declarations.function_result_types, function) != node
+		diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " must return ReactNode")
+		return -1
+	end
+	count := load_integer(state.declarations.function_parameter_counts, function)
+	if count == 0
+		return -1
+	elsif count != 1
+		diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " must accept no parameters or one record parameter")
+		return -1
+	end
+	start := load_integer(state.declarations.function_parameter_starts, function)
+	props := find_record_type(state, load_string(state.declarations.parameter_types, start))
+	if props < 0
+		diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " props must be a record")
+	end
+	return props
+end
+
+def jsx_expression(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, mut template: JsxTemplate, expected: String): String
+	advance(position)
+	skip_newlines(state, position)
+	value := check_expression(state, position, locals, 1, expected)
+	skip_newlines(state, position)
+	if !has_diagnostic(state)
+		advance(position)
+		jsx_operand(locals, template, token_jsx_begin(), "", -1, value)
+	end
+	return value.type_name
+end
+
+def check_jsx_element(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, mut template: JsxTemplate, node: String)
+	origin := position[0]
+	name := load_string(state.source_tokens.token_texts, origin)
+	advance(position)
+	mut props := -1
+	component := jsx_component_name(name)
+	if component
+		function := find_visible_function(state, state.module_graph.active_module[0], name)
+		if function < 0
+			diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " is not declared or imported")
+			return
+		end
+		props = jsx_props(state, function, name, node, origin)
+		if has_diagnostic(state)
+			return
+		end
+		value := checked_function_value(state, locals, function, origin)
+		jsx_operand(locals, template, token_jsx_open(), name, function, value)
+	else
+		jsx_static(template, token_jsx_open(), name)
+	end
+	mut seen: Hash<String, Integer> := {}
+	while !has_diagnostic(state) && load_integer(state.source_tokens.token_kinds, position[0]) == token_jsx_attribute()
+		at := position[0]
+		key := load_string(state.source_tokens.token_texts, at)
+		if seen.key?(key)
+			diagnostic_at(state, "TRBN4004", at, "JSX attribute " + key + " is already specified")
+			return
+		end
+		seen[key] = 1
+		jsx_static(template, token_jsx_attribute(), key)
+		advance(position)
+		mut expected := ""
+		if !component
+			expected = react_attribute(state, key)
+		elsif key != "key" && key != "ref"
+			mut field := -1
+			if props >= 0
+				field = find_field(state, props, key)
+			end
+			if field < 0
+				diagnostic_at(state, "TRBN4004", at, "JSX component " + name + " has no prop " + key)
+				return
+			end
+			expected = load_string(state.declarations.field_types, field)
+		end
+		mut actual := "Boolean"
+		kind := load_integer(state.source_tokens.token_kinds, position[0])
+		if kind == token_jsx_string()
+			jsx_static(template, kind, load_string(state.source_tokens.token_texts, position[0]))
+			advance(position)
+			actual = "String"
+		elsif kind == token_jsx_begin()
+			mut hint := expected
+			if expected == node || nullable_element(expected) == node
+				hint = ""
+			end
+			actual = jsx_expression(state, position, locals, template, hint)
+		end
+		if expected != "" && !has_diagnostic(state) && !object_value_assignable(state, actual, expected)
+			if (expected != node && nullable_element(expected) != node) || !jsx_renderable(actual, node)
+				diagnostic_at(state, "TRBN4004", at, "JSX attribute " + key + " expects " + type_display(state, expected) + ", got " + type_display(state, actual))
+				return
+			end
+		end
+	end
+	if has_diagnostic(state)
+		return
+	end
+	if load_integer(state.source_tokens.token_kinds, position[0]) == token_jsx_empty()
+		jsx_static(template, token_jsx_empty(), "/>")
+		advance(position)
+	else
+		jsx_static(template, token_jsx_children(), ">")
+		advance(position)
+		while !has_diagnostic(state) && load_integer(state.source_tokens.token_kinds, position[0]) != token_jsx_close()
+			child := position[0]
+			kind := load_integer(state.source_tokens.token_kinds, child)
+			if component && (props < 0 || find_field(state, props, "children") < 0)
+				diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " does not accept children")
+				return
+			end
+			seen["children"] = 1
+			if kind == token_jsx_open()
+				check_jsx_element(state, position, locals, template, node)
+			elsif kind == token_jsx_text()
+				jsx_static(template, kind, load_string(state.source_tokens.token_texts, child))
+				advance(position)
+			else
+				actual := jsx_expression(state, position, locals, template, "")
+				if !has_diagnostic(state) && !jsx_renderable(actual, node)
+					diagnostic_at(state, "TRBN4004", child, "JSX child must be renderable, got " + type_display(state, actual))
+					return
+				end
+			end
+		end
+		jsx_static(template, token_jsx_close(), name)
+		advance(position)
+	end
+	if props >= 0 && !has_diagnostic(state)
+		mut field := load_integer(state.declarations.record_field_starts, props)
+		finish := field + load_integer(state.declarations.record_field_counts, props)
+		while field < finish
+			key := load_string(state.declarations.field_names, field)
+			if !seen.key?(key) && nullable_element(load_string(state.declarations.field_types, field)) == ""
+				diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " requires prop " + key)
+				return
+			end
+			field += 1
+		end
+	end
+end
+
+def check_jsx(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals): CheckedValue
+	origin := position[0]
+	declaration := jsx_node(state)
+	if declaration < 0
+		return type_diagnostic(state, load_integer(state.source_tokens.token_lines, origin), "JSX requires an imported JSX provider")
+	end
+	node := record_type(declaration)
+	mut template := JsxTemplate.new(parts: [], values: [])
+	check_jsx_element(state, position, locals, template, node)
+	if has_diagnostic(state)
+		return checked_value("Invalid", checked_category_value(), origin, 0)
+	end
+	return mir_checked_jsx(state, locals, template, declaration, node, origin)
+end

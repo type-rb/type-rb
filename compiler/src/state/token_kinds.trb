@@ -37,3 +37,41 @@ end
 def token_kind_attribute(): Integer
 	return 8
 end
+
+# Markup is distinct from symbols: text and attribute names must never be
+# interpreted as operators, statement boundaries or declaration keywords.
+def token_jsx_open(): Integer
+	return 9
+end
+
+def token_jsx_attribute(): Integer
+	return 10
+end
+
+def token_jsx_string(): Integer
+	return 11
+end
+
+def token_jsx_begin(): Integer
+	return 12
+end
+
+def token_jsx_end(): Integer
+	return 13
+end
+
+def token_jsx_children(): Integer
+	return 14
+end
+
+def token_jsx_text(): Integer
+	return 15
+end
+
+def token_jsx_close(): Integer
+	return 16
+end
+
+def token_jsx_empty(): Integer
+	return 17
+end

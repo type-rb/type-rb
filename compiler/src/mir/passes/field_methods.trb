@@ -41,6 +41,11 @@ def mir_field_method_body(native_module: MirModule, function: MirFunction, initi
 	if native_module.signatures[function.id].kind != mir_signature_ordinary() || initializers.key?(integer_string(function.id))
 		return -1
 	end
+	# The React provider supplies types. Its placeholder field reads do
+	# not describe the objects returned by React at runtime.
+	if native_module.react_source[0] >= 0 && native_module.signatures[function.id].source_id == native_module.react_source[0]
+		return -1
+	end
 	entry := mir_block_index(native_module, function, function.entry_block)
 	if entry < 0
 		return -1

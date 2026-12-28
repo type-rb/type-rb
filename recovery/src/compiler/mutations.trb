@@ -452,5 +452,9 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["backend/qbe/runtime/stack_overflow", "\\\"Darwin\\\"", "\\\"Darwin~\\\""],
 		["frontend/providers/orm_destroy", "\"._query\"", "\"._query~\""],
 		["frontend/providers/jobs_dialect", "\"trb/jobs/sql\"", "\"trb/jobs/sql~\""],
+		["frontend/providers/react", "\"trb/platform/typescript/react\"", "\"trb/platform/typescript/react~\""],
+		["frontend/syntax/jsx", "\">_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\"", "\">_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz~\""],
+		["frontend/checking/body/jsx", "\"initial\"", "\"initial~\""],
+		["mir/lowering/jsx", "\"ReactNode\"", "\"ReactNode~\""],
 	]
 end

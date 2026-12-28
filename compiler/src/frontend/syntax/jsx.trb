@@ -1,0 +1,252 @@
+import { character_in, compiler_source_slice, interpolation_quote_end, lex_source_offsets, push_token } from frontend/syntax/lexer
+import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_end, token_jsx_open, token_jsx_string, token_jsx_text, token_kind_end_of_module, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { CompilerState, diagnostic } from state/state
+import { load_integer, load_string, store_integer } from support/storage
+import { unicode_identifier_part, unicode_identifier_upper } from support/unicode_identifiers
+
+# The formatter and compiler consume the same balanced stream. Offsets are
+# scalar offsets in the original input, including inside multiline roots.
+record JsxPart
+	kind: Integer
+	start: Integer
+	text: String
+end
+
+def jsx_component_name(name: String): Boolean
+	if name == ""
+		return false
+	end
+	if character_in(name[0], "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+		return true
+	end
+	return unicode_identifier_upper(name[0])
+end
+
+def jsx_start(source: String, start: Integer, previous: String): Boolean
+	if start + 1 >= source.size() || !character_in(source[start + 1], ">_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+		return false
+	end
+	if previous == "" || previous == "(" || previous == "[" || previous == "{" || previous == "," || previous == ";" || previous == "=" || previous == ":=" || previous == "=>" || previous == "return" || previous == "when" || previous == "if" || previous == "&&" || previous == "||"
+		return true
+	end
+	return false
+end
+
+def jsx_previous(state: CompilerState): String
+	last := state.source_tokens.token_count[0] - 1
+	if last < 0
+		return ""
+	end
+	kind := load_integer(state.source_tokens.token_kinds, last)
+	if kind == token_kind_newline() || kind == token_kind_end_of_module() || kind == token_jsx_begin()
+		return ""
+	end
+	if kind == token_kind_identifier() || kind == token_kind_symbol()
+		return load_string(state.source_tokens.token_texts, last)
+	end
+	return "."
+end
+
+def jsx_space(source: String, mut i: Integer): Integer
+	while i < source.size() && character_in(source[i], " \t\r\n")
+		i += 1
+	end
+	return i
+end
+
+def jsx_name_end(source: String, mut i: Integer): Integer
+	while i < source.size() && (character_in(source[i], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-.:0123456789") || unicode_identifier_part(source[i]))
+		i += 1
+	end
+	return i
+end
+
+def jsx_braces(source: String, start: Integer, mut parts: Array<JsxPart>, attribute: Boolean): Integer
+	mut i := start + 1
+	mut depth := 1
+	mut interpolation := [false]
+	while i < source.size()
+		c := source[i]
+		if c == "\"" || c == "'"
+			i = interpolation_quote_end(source, source.size(), i + 1, c, interpolation)
+			if i < 0
+				return -1
+			end
+		elsif c == "#"
+			while i < source.size() && source[i] != "\n"
+				i += 1
+			end
+		elsif c == "{"
+			depth += 1
+		elsif c == "}"
+			depth -= 1
+			if depth == 0
+				if jsx_space(source, start + 1) == i
+					if attribute
+						return -1
+					end
+					return i + 1
+				end
+				parts.push(JsxPart.new(kind: token_jsx_begin(), start: start, text: compiler_source_slice(source, start + 1, i)))
+				return i + 1
+			end
+		end
+		i += 1
+	end
+	return -1
+end
+
+def jsx_element(source: String, start: Integer, mut parts: Array<JsxPart>): Integer
+	mut i := jsx_name_end(source, start + 1)
+	name := compiler_source_slice(source, start + 1, i)
+	if name == "" && (i >= source.size() || source[i] != ">")
+		return -1
+	end
+	parts.push(JsxPart.new(kind: token_jsx_open(), start: start + 1, text: name))
+	i = jsx_space(source, i)
+	while i < source.size() && source[i] != ">"
+		if source[i] == "/" && i + 1 < source.size() && source[i + 1] == ">"
+			parts.push(JsxPart.new(kind: token_jsx_empty(), start: i, text: "/>"))
+			return i + 2
+		end
+		last := jsx_name_end(source, i)
+		if last == i
+			return -1
+		end
+		parts.push(JsxPart.new(kind: token_jsx_attribute(), start: i, text: compiler_source_slice(source, i, last)))
+		i = jsx_space(source, last)
+		if i < source.size() && source[i] == "="
+			i = jsx_space(source, i + 1)
+			if i >= source.size()
+				return -1
+			end
+			if source[i] == "{"
+				i = jsx_braces(source, i, parts, true)
+				if i < 0
+					return -1
+				end
+			elsif source[i] == "\"" || source[i] == "'"
+				quote := i
+				i += 1
+				while i < source.size() && source[i] != source[quote]
+					if source[i] == "\\"
+						i += 1
+					end
+					i += 1
+				end
+				if i >= source.size()
+					return -1
+				end
+				i += 1
+				parts.push(JsxPart.new(kind: token_jsx_string(), start: quote, text: compiler_source_slice(source, quote, i)))
+			else
+				return -1
+			end
+			i = jsx_space(source, i)
+		end
+	end
+	parts.push(JsxPart.new(kind: token_jsx_children(), start: i, text: ">"))
+	i += 1
+	while i < source.size()
+		if source[i] == "<"
+			if i + 1 < source.size() && source[i + 1] == "/"
+				last := jsx_name_end(source, i + 2)
+				finish := jsx_space(source, last)
+				if compiler_source_slice(source, i + 2, last) != name || finish >= source.size() || source[finish] != ">"
+					return -1
+				end
+				parts.push(JsxPart.new(kind: token_jsx_close(), start: i + 2, text: name))
+				return finish + 1
+			end
+			i = jsx_element(source, i, parts)
+		elsif source[i] == "{"
+			i = jsx_braces(source, i, parts, false)
+		else
+			first := i
+			mut multiline := false
+			while i < source.size() && source[i] != "<" && source[i] != "{"
+				if source[i] == "\n"
+					multiline = true
+				end
+				i += 1
+			end
+			if !multiline || jsx_space(source, first) != i
+				parts.push(JsxPart.new(kind: token_jsx_text(), start: first, text: compiler_source_slice(source, first, i)))
+			end
+		end
+		if i < 0
+			return -1
+		end
+	end
+	return -1
+end
+
+# A string literal fold can reuse a token slot, including for the last
+# token of a braced expression. Index by the emitted token, not by scans.
+def jsx_offset(mut offsets: Array<Integer>, count: Integer, start: Integer)
+	if offsets.size() < count
+		offsets.push(start)
+	else
+		offsets[count - 1] = start
+	end
+end
+
+# Ordinary expressions in braces use the regular lexer and source positions.
+def lex_jsx(mut state: CompilerState, source: String, mut position: Array<Integer>, mut line: Integer, mut column: Integer, mut offsets: Array<Integer>, capture: Boolean): Integer
+	mut parts: Array<JsxPart> := []
+	mut cursor := position[0]
+	finish := jsx_element(source, cursor, parts)
+	if finish < 0
+		diagnostic(state, "TRBN4002", line, "invalid JSX expression or mismatched closing tag")
+		position[0] = source.size()
+		return line
+	end
+	parts.each do |part|
+		while cursor < part.start
+			if source[cursor] == "\n"
+				line += 1
+				column = 0
+			end
+			column += 1
+			cursor += 1
+		end
+		state.source_tokens.lexer_column[0] = column
+		mut spelling := part.text
+		if part.kind == token_jsx_begin()
+			spelling = "{"
+		end
+		push_token(state, part.kind, spelling, line)
+		if capture
+			jsx_offset(offsets, state.source_tokens.token_count[0], cursor)
+		end
+		if part.kind == token_jsx_begin()
+			first := state.source_tokens.token_count[0]
+			lex_source_offsets(state, part.text, token_jsx_end(), offsets, capture)
+			# lex_source_offsets omits the terminal position. This terminal
+			# represents a closing brace in the enclosing stream.
+			if capture
+				jsx_offset(offsets, state.source_tokens.token_count[0], part.text.size())
+			end
+			mut index := first
+			while index < state.source_tokens.token_count[0]
+				row := load_integer(state.source_tokens.token_lines, index)
+				store_integer(state.source_tokens.token_lines, index, row + line - 1)
+				if row == 1
+					store_integer(state.source_tokens.token_columns, index, column + load_integer(state.source_tokens.token_columns, index))
+				end
+				if capture
+					offsets[index] += cursor + 1
+				end
+				index += 1
+			end
+		end
+	end
+	while cursor < finish
+		if source[cursor] == "\n"
+			line += 1
+		end
+		cursor += 1
+	end
+	position[0] = finish
+	return line
+end

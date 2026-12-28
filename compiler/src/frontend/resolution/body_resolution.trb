@@ -1,3 +1,4 @@
+import { react_state_function } from frontend/providers/react
 import { test_provider_kind } from frontend/providers/test_declarations
 import { time_codec_arguments_valid } from frontend/providers/time_codecs
 import { declaration_namespace, declaration_object } from frontend/types/declaration_kinds
@@ -124,6 +125,14 @@ def orm_provider_pattern(state: CompilerState, type_name: String): Boolean
 				return true
 			end
 		end
+	end
+	return false
+end
+
+def inferred_provider_call(mut state: CompilerState, module_index: Integer, text: String): Boolean
+	definition := find_visible_generic_function(state, module_index, text)
+	if json_provider_kind(state, definition) == json_provider_encode() || test_provider_kind(state, definition) != 0 || react_state_function(state, definition)
+		return true
 	end
 	return false
 end
@@ -380,7 +389,7 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 										if implicit_method >= 0
 											store_integer(state.callables.checked[0].generic_calls, index + 1, implicit_method + 1)
 										end
-										if implicit_method < 0 && !(text == "value" && self_slot >= 0 && find_newtype_type(state, load_string(locals.types, self_slot)) >= 0) && find_visible_function(state, module_index, text) < 0 && json_provider_kind(state, find_visible_generic_function(state, module_index, text)) != json_provider_encode() && test_provider_kind(state, find_visible_generic_function(state, module_index, text)) == 0 && resolution_local_find(locals, text) < 0 && find_visible_global(state, module_index, text, index) < 0
+										if implicit_method < 0 && !(text == "value" && self_slot >= 0 && find_newtype_type(state, load_string(locals.types, self_slot)) >= 0) && find_visible_function(state, module_index, text) < 0 && !inferred_provider_call(state, module_index, text) && resolution_local_find(locals, text) < 0 && find_visible_global(state, module_index, text, index) < 0
 											diagnostic(
 												state,
 												"TRBN4003",

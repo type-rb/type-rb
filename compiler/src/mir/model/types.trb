@@ -227,6 +227,7 @@ def mir_declare_types(mut state: CompilerState)
 		count = 1
 	end
 	native_module.source_count[0] = count
+	native_module.react_source[0] = state.module_graph.react_source[0]
 	mut source := 0
 	while source < count
 		native_module.source_names.push(load_string(state.module_graph.module_names, source))

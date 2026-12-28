@@ -1,4 +1,4 @@
-import { mir_op_file_scope } from mir/model/instructions
+import { mir_op_file_scope, mir_op_jsx } from mir/model/instructions
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { mir_op_array_position, mir_op_array_store, mir_op_callable_new, mir_op_direct_call, mir_op_enum_new, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_literal, mir_op_singleton_literal, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_replace } from mir/model/instructions
 import { integer_string } from support/literals
@@ -152,7 +152,7 @@ def mir_live_before(native_module: MirModule, managed: Array<Integer>, instructi
 			mir_live_operand(managed, live, native_module.arguments[index])
 			index += 1
 		end
-	elsif kind == mir_op_record_new() || kind == mir_op_enum_new() || kind == mir_op_callable_new()
+	elsif kind == mir_op_jsx() || kind == mir_op_record_new() || kind == mir_op_enum_new() || kind == mir_op_callable_new()
 		mut index := instruction.first
 		while index < instruction.first + instruction.second
 			mir_live_operand(managed, live, native_module.arguments[index])

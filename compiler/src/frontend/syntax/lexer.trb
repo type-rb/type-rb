@@ -1,3 +1,4 @@
+import { jsx_previous, jsx_start, lex_jsx } from frontend/syntax/jsx
 import { token_kind_attribute, token_kind_end_of_input, token_kind_end_of_module, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_number, token_kind_string, token_kind_symbol } from state/token_kinds
 import { store_fused_literal } from state/source_state
 import { decode_escape } from frontend/syntax/string_escapes
@@ -563,7 +564,9 @@ def lex_source_offsets(mut state: CompilerState, source: String, terminal_kind: 
 		start_line := line
 		state.source_tokens.lexer_column[0] = column
 		character = source[position[0]]
-		if character == " "
+		if character == "<" && jsx_start(source, start, jsx_previous(state))
+			line = lex_jsx(state, source, position, line, column, offsets, capture)
+		elsif character == " "
 			position[0] += 1
 		else
 			if character == "\t"

@@ -1,3 +1,5 @@
+import { mir_op_jsx } from mir/model/instructions
+import { mir_jsx_error } from mir/lowering/jsx
 import { mir_op_deadline_checkpoint, mir_op_file_scope } from mir/model/instructions
 import { mir_file_scope_error } from mir/verify/file_scopes
 import { mir_op_object_copy, mir_op_object_identity } from mir/model/instructions
@@ -120,6 +122,9 @@ def mir_instruction_error(
 	end
 	if instruction.kind >= mir_op_hash_new() && instruction.kind <= mir_op_hash_method()
 		return mir_hash_instruction_error(flow, native_module, function, block, instruction_index, instruction)
+	end
+	if instruction.kind == mir_op_jsx()
+		return mir_jsx_error(flow, native_module, block, instruction_index, instruction)
 	end
 	if instruction.kind == mir_op_record_new() || instruction.kind == mir_op_record_field()
 		return mir_record_instruction_error(flow, native_module, function, block, instruction_index, instruction)

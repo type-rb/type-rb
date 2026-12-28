@@ -348,6 +348,24 @@ class OfficialSourceTests(unittest.TestCase):
             self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
 
 
+    def test_react_admission_requires_the_target_providers_and_dependencies(self):
+        manifest = {'name': 'trb/platform/typescript/react', 'module': 'trb/platform/typescript/react/index',
+                    'source': 'src/index.trb', 'kind': 'platform', 'targets': ['typescript'],
+                    'semanticProvider': 'trb.typescript.react', 'typeProvider': 'trb.typescript.react',
+                    'nativeDependencies': {'typescript': dict.fromkeys(
+                        ('@types/react', '@types/react-dom', 'react', 'react-dom'), 'latest')}}
+        path = 'packages/trb/platform/typescript/react/trbpackage.json'
+        files = {path: json.dumps(manifest).encode(),
+                 'packages/trb/platform/typescript/react/src/index.trb': b'record ReactNode\\nend\\n',
+                 **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
+                    for name, source in bundle.STDLIB_SOURCES.items()}}
+        self.assertIn('return true', self.admission_body(bundle.catalog_source(files).decode()))
+        for key, value in [('targets', ['go']), ('semanticProvider', 'unknown'), ('nativeDependencies', {}),
+                           ('typeProvider', 'other'), ('projectProvider', 'other')]:
+            changed = dict(manifest, **{key: value})
+            candidate = dict(files, **{path: json.dumps(changed).encode()})
+            self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
+
     def test_web_testing_admission_preserves_bytes_and_provider_boundaries(self):
         manifest = {'name': 'trb/web/testing', 'module': 'trb/web/testing/index',
                     'source': 'src/index.trb', 'semanticProvider': 'trb.web.testing'}

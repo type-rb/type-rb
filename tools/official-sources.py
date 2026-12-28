@@ -267,7 +267,12 @@ def catalog_source(files):
                              manifest.get("projectProvider") == "trb.orm.schema" and not manifest.get("semanticProvider"))
         sqlite_jobs_source = (name == "trb/jobs/sql" and manifest.get("projectProvider") == "trb.jobs.sql" and
                               not manifest.get("typeProvider") and not manifest.get("semanticProvider"))
-        supported = (manifest.get("kind", "portable") == "portable" and
+        react = (name == "trb/platform/typescript/react" and manifest.get("kind") == "platform" and
+                 manifest.get("targets") == ["typescript"] and manifest.get("semanticProvider") == "trb.typescript.react" and
+                 manifest.get("typeProvider") == "trb.typescript.react" and not manifest.get("projectProvider") and
+                 manifest.get("nativeDependencies") == {"typescript": dict.fromkeys(
+                     ("@types/react", "@types/react-dom", "react", "react-dom"), "latest")})
+        supported = react or (manifest.get("kind", "portable") == "portable" and
                      not manifest.get("targets") and
                      (portable_value_source or testing_source or jobs_source or sqlite_jobs_source or sqlite_orm_source or
                       not any(manifest.get(key) for key in ("semanticProvider", "typeProvider", "projectProvider"))))

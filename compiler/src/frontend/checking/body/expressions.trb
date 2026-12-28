@@ -1,3 +1,6 @@
+import { check_jsx, check_react_state } from frontend/checking/body/jsx
+import { token_jsx_open } from state/token_kinds
+import { react_state_function } from frontend/providers/react
 import { CheckedPresentation } from state/source_state
 import { concurrent_read_binding, concurrent_value } from frontend/checking/body/concurrency
 import { test_dsl_function, test_provider_kind } from frontend/providers/test_declarations
@@ -109,6 +112,9 @@ def check_primary(
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
 	kind := load_integer(state.source_tokens.token_kinds, origin)
+	if kind == token_jsx_open()
+		return check_jsx(state, position, locals)
+	end
 	if token_is(state, origin, "fn")
 		value := check_lambda_value(state, position, locals)
 		if state.callables.lambda_phase[0] == checking_single_pass() && locals.lambda_result.size() == 0 && !has_diagnostic(state)
@@ -313,6 +319,9 @@ def check_primary(
 		end
 		generic_function := find_visible_generic_function(state, state.module_graph.active_module[0], name)
 		if generic_function >= 0
+			if token_is(state, position[0], "(") && react_state_function(state, generic_function)
+				return check_react_state(state, position, locals, generic_function)
+			end
 			test_kind := test_provider_kind(state, generic_function)
 			if token_is(state, position[0], "(") && ((test_kind >= 1 && test_kind <= 3) || (test_kind >= 10 && test_kind <= 16))
 				return check_inferred_test_expectation(state, position, locals, generic_function, origin)
