@@ -126,6 +126,43 @@ entries when behavior changes, preserving their stated scope and separating
 snapshot evidence from ordinary support. A Pages capability update needs no
 formal benchmark rerun when runtime benchmark evidence has not changed.
 
+#### Resuming a local comparison
+
+For a complete two-compiler run, choose a new, private scratch directory. To
+release a shared validation lock between batches, supply the command that
+normally acquires it as a prefix **after** all coverage options. For example,
+when `validation-runner --run COMMAND...` is the local wrapper:
+
+```sh
+python3 tools/native-language-coverage.py \
+  --native bin/trbn --reference "$REFERENCE" --reference-ast "$AST" --jobs 3 \
+  --batch-dir "$SCRATCH/language" --batch-size 200 \
+  --batch-runner validation-runner --run > "$SCRATCH/report.json"
+```
+
+The coordinator waits for one wrapper at a time. Each invocation covers at
+most `--batch-size` cases (default 200). It pauses briefly between invocations
+to let waiting processes run. Lock scheduling does not guarantee FIFO order.
+Keep wrapper output on stderr and reserve stdout for the final report. Omit
+`--batch-runner` to checkpoint in one process without releasing an outer lock.
+The ordinary one-shot command and CI need no scratch directory or runner.
+
+After interruption, repeat the command with the same inputs. Each complete
+batch contains the observed paths in registry order. A change to a compiler,
+pin, AST sources, registry (including attached files), harness, checking mode,
+parallelism, batch size, host platform or toolchain requires a fresh directory.
+The runner must preserve those inputs. Missing batches run on resume. Timeouts,
+launch errors and incomplete builds are retried at case granularity. Ordinary
+mismatches are compared again without rerunning the compilers. Use
+`--merge-only` in place of the runner to verify the complete set without
+executing any cases. Both paths apply the normal expectations and parity
+rules on every merge. Neither accepts a partial result as a full report.
+
+Only a successful comparison removes the checkpoints. The first transient
+failure per case remains in `first-failures.json` for diagnosis even after a
+successful retry. Retain that evidence with the failure log. Use a different
+empty directory for the next run.
+
 ## Feature delivery contract
 
 Work within the active milestone and record exact reference/Native identities,

@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 import copy
-import importlib.util
-import json
 import hashlib
+import importlib.util
+import io
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import Mock, patch
+
+import language_batches as batches
 
 spec = importlib.util.spec_from_file_location("coverage", Path(__file__).with_name("native-language-coverage.py"))
 coverage = importlib.util.module_from_spec(spec)
@@ -268,6 +272,288 @@ class LanguageCoverageTests(unittest.TestCase):
             with patch.object(sys, "argv", argv), patch.object(coverage, "collect", return_value={"native": wrong}), patch("builtins.print"):
                 self.assertEqual(coverage.main(), status)
             self.assertEqual(registry.read_bytes(), before)
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.directory = self.root / "observations"
+        self.script = self.root / "tools/native-language-coverage.py"
+        self.script.parent.mkdir()
+        self.script.write_bytes(Path(coverage.__file__).read_bytes())
+        (self.root / "TYPE_RB_REVISION").write_text("a" * 40)
+        self.ast = self.root / "ast.go"
+        self.ast.write_text("func (*Int) expressionNode() {}")
+        self.registry = self.script.with_name("native-language-cases.json")
+        case = json.loads(Path(__file__).with_name(self.registry.name).read_text())["cases"][0]
+        self.ids = ["first", "second", "third", "last"]
+        self.doc = {"schemaVersion": 2, "referenceAstSha256": coverage.digest(self.ast),
+                    "cases": [{**copy.deepcopy(case), "id": name} for name in self.ids],
+                    "features": [{"id": "test", "title": "Test", "scope": "basic", "syntax": ["Int"],
+                                  "cases": self.ids, "pending": [], "note": ""}]}
+        self.registry.write_text(json.dumps(self.doc))
+        self.compilers = [self.root / name for name in ("native", "reference")]
+        for path in self.compilers:
+            path.write_text(path.name)
+        self.argv = [str(self.script), "--native", str(self.compilers[0]), "--reference", str(self.compilers[1]),
+                     "--reference-ast", str(self.ast), "--jobs", "1"]
+        self.options = ["--batch-dir", str(self.directory), "--batch-size", "2"]
+        self.calls = []
+        self.bad = set()
+        self.discover = batches.toolchain
+        self.tool = self.start(patch.object(batches, "toolchain", return_value="compiler-v1"))
+        self.start(patch.object(coverage, "__file__", str(self.script)))
+        self.start(patch.object(coverage, "collect", side_effect=self.collect))
+
+    def start(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def collect(self, case, *_):
+        name = case["id"]
+        self.calls.append(name)
+        result = copy.deepcopy({role: case[role] for role in ("native", "reference")})
+        if name in self.bad:
+            if name == "second":
+                raise OSError("cannot start")
+            if name == "third":
+                result["reference"]["repl"].update(code=124, timedOut=True)
+            else:
+                result["native"]["build"]["stderr"] = "unexpected"
+        return result
+
+    def invoke(self, *extra, batched=True):
+        argv = self.argv + (self.options if batched else []) + list(extra)
+        with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch("sys.stderr", new_callable=io.StringIO) as err:
+            status = coverage.main()
+            return status, out.getvalue(), err.getvalue()
+
+    def test_interrupted_run_and_retry_match_one_shot(self):
+        expected = self.invoke(batched=False)
+        self.assertEqual(expected[0], 0)
+        self.calls.clear()
+        replace = Path.replace
+
+        def interrupt(path, destination):
+            if destination.name == "batch-1.json":
+                raise InterruptedError("interrupted publication")
+            return replace(path, destination)
+
+        with patch.object(Path, "replace", interrupt):
+            self.assertIn("interrupted publication", self.invoke()[2])
+        self.assertTrue((self.directory / "batch-0.json").exists())
+        self.assertFalse((self.directory / "batch-1.json").exists())
+        (self.directory / ".writing-leftover").write_text("{")
+        self.calls.clear()
+        self.assertEqual(self.invoke("--merge-only")[0], 1)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.invoke(), expected)
+        self.assertEqual(self.calls, self.ids[2:])
+        self.assertFalse(self.directory.exists())
+
+    def test_retry_only_transient_failures_and_preserve_first_evidence(self):
+        expected = self.invoke(batched=False)
+        self.bad.update(["second", "third"])
+        first = self.invoke()
+        self.assertEqual(first[0], 1)
+        self.assertEqual(json.loads(first[1])["failures"], ["second", "third"])
+        log = self.directory / "first-failures.json"
+        evidence = json.loads(log.read_bytes())
+        self.assertIn("cannot start", evidence["second"]["launchError"])
+        self.assertTrue(evidence["third"]["reference"]["repl"]["timedOut"])
+        self.assertEqual(set(evidence["third"]), {"reference"})
+        self.assertEqual(set(evidence["third"]["reference"]), {"repl"})
+        self.calls.clear()
+        self.assertEqual(self.invoke("--merge-only"), first)
+        self.assertEqual(self.calls, [])
+        self.bad.clear()
+        self.assertEqual(self.invoke(), expected)
+        self.assertEqual(self.calls, ["second", "third"])
+        self.assertEqual(list(self.directory.iterdir()), [log])
+        self.assertEqual(json.loads(log.read_bytes()), evidence)
+
+    def test_merge_reruns_comparison_and_parity_without_collecting(self):
+        self.bad.add("first")
+        self.assertEqual(self.invoke(), self.invoke(batched=False))
+        self.calls.clear()
+        self.assertEqual(self.invoke("--merge-only")[0], 1)
+        with patch.object(coverage, "outcomes_match", return_value=True) as compare:
+            self.assertEqual(self.invoke("--merge-only")[0], 0)
+            self.assertEqual(compare.call_count, 2 * len(self.ids))
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.directory.exists())
+        self.bad.clear()
+        self.doc["features"][0]["pending"] = ["missing contract"]
+        self.registry.write_text(json.dumps(self.doc))
+        self.assertEqual(self.invoke("--require-parity"), self.invoke("--require-parity", batched=False))
+        self.assertEqual(self.invoke("--require-parity", "--merge-only")[0], 1)
+
+    def test_incompatible_inputs_are_not_combined(self):
+        self.bad.add("last")
+        self.assertEqual(self.invoke()[0], 1)
+        self.calls.clear()
+        changed = copy.deepcopy(self.doc)
+        changed["cases"][0]["files"] = {"fixtures/new.txt": "changed"}
+        sibling = self.ast.with_name("more.go")
+        for path, contents in ([(path, b"updated") for path in self.compilers] +
+                               [(self.registry, json.dumps(changed).encode()), (self.script, b"changed"),
+                                (self.ast, b"changed"), (sibling, b"// new file"),
+                                (self.root / "TYPE_RB_REVISION", b"b" * 40)]):
+            with self.subTest(path=path):
+                old = path.read_bytes() if path.exists() else None
+                path.write_bytes(contents)
+                with patch.object(coverage, "verify_reference_ast"):
+                    self.assertIn("inputs changed", self.invoke()[2])
+                if old is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(old)
+        with patch.object(batches.platform, "machine", return_value="different"):
+            self.assertIn("inputs changed", self.invoke()[2])
+        with patch.object(batches.platform, "release", return_value="different"):
+            self.assertIn("inputs changed", self.invoke()[2])
+        for extra in (["--jobs", "2"], ["--observe"], ["--require-parity"], ["--batch-size", "1"]):
+            self.assertIn("inputs changed", self.invoke(*extra)[2])
+        self.tool.return_value = "compiler-v2"
+        self.assertIn("inputs changed", self.invoke()[2])
+        self.assertEqual(self.calls, [])
+
+    def test_link_inputs_are_bound_by_contents_and_qbe_location(self):
+        # Exercise discovery with a synthetic toolchain beside the selected QBE.
+        directory = self.root / "external" / "network"
+        directory.mkdir(parents=True)
+        qbe = directory.parent / "qbe"
+        qbe.write_bytes(b"backend")
+        tools = {"GOROOT": str(self.root), "GOTOOLDIR": str(self.root), "CC": "cc"}
+        with patch.dict(os.environ, {"TRBN_QBE": str(qbe), "TRBN_NETWORK_LIB_DIR": ""}), \
+                patch.object(batches.subprocess, "check_output", return_value=json.dumps(tools).encode()), \
+                patch.object(batches.shutil, "which", return_value=str(self.compilers[0])):
+            first = self.discover(self.compilers[0])
+            library = directory / "input.a"
+            library.write_bytes(b"v1")
+            second = self.discover(self.compilers[0])
+            library.write_bytes(b"v2")
+            third = self.discover(self.compilers[0])
+            self.assertEqual(len({first, second, third}), 3)
+
+    def test_changes_while_collecting_do_not_publish(self):
+        self.tool.side_effect = ["before", "after"]
+        self.assertIn("changed during execution", self.invoke()[2])
+        self.assertFalse(any(self.directory.glob("batch-*.json")))
+
+    def test_merge_rejects_missing_duplicate_extra_and_damaged_observations(self):
+        self.bad.add("last")
+        self.invoke()
+        path = self.directory / "batch-0.json"
+        original = path.read_bytes()
+        self.calls.clear()
+        for mutate in (lambda rows: rows.pop(), lambda rows: rows.append(rows[0]),
+                       lambda rows: rows.__setitem__(1, rows[0]), lambda rows: rows.reverse(),
+                       lambda rows: rows[0]["observations"].pop("native"),
+                       lambda rows: rows[0]["observations"]["native"].pop("repl"),
+                       lambda rows: rows[0]["observations"]["native"]["build"].pop("code")):
+            part = json.loads(original)
+            mutate(part["rows"])
+            part["sha256"] = batches.sha(batches.encode(part["rows"]))
+            path.write_text(json.dumps(part))
+            self.assertEqual(self.invoke("--merge-only")[:2], (1, ""))
+        for broken in (original[:-1], original.replace(b"stdout", b"badkey")):
+            path.write_bytes(broken)
+            self.assertEqual(self.invoke("--merge-only")[:2], (1, ""))
+        path.write_bytes(original)
+        (self.directory / "batch-2.json").write_bytes(original)
+        self.assertEqual(self.invoke("--merge-only")[:2], (1, ""))
+        self.assertEqual(self.calls, [])
+
+
+    def test_wrapper_failure_cannot_publish_a_completed_worker(self):
+        def failed_wrapper(command, **_):
+            with patch.object(sys, "argv", command[2:]):
+                self.assertEqual(coverage.main(), 0)
+            raise subprocess.CalledProcessError(7, command)
+
+        with patch.object(batches.subprocess, "run", side_effect=failed_wrapper):
+            self.assertIn("exit status 7", self.invoke("--batch-runner", "runner")[2])
+        self.assertEqual(self.calls, self.ids[:2])
+        self.assertEqual(self.invoke("--merge-only")[:2], (1, ""))
+        self.assertEqual(list(self.directory.iterdir()), [self.directory / "inputs.json"])
+
+    def test_only_dedicated_scratch_space_is_accepted(self):
+        self.directory.mkdir()
+        other = self.directory / "keep"
+        other.write_text("unrelated")
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual(other.read_text(), "unrelated")
+        self.assertEqual(self.calls, [])
+
+    def test_waiting_processes_run_between_batches(self):
+        # Run real child processes and locks. Substitute only compiler output
+        # and toolchain discovery so the test itself needs no compilers.
+        entry = self.root / "entry.py"
+        entry.write_text(f"""
+import runpy, sys
+sys.path.insert(0, {str(Path(batches.__file__).parent)!r})
+import language_batches
+language_batches.toolchain = lambda _: "compiler-v1"
+main = runpy.run_path({str(self.script)!r})["main"]
+main.__globals__["collect"] = lambda c, *_: {{role: c[role] for role in ("native", "reference")}}
+sys.exit(main())
+""")
+        self.argv[0] = str(entry)
+        runner = self.root / "runner.py"
+        runner.write_text("""
+import fcntl, subprocess, sys, time
+from pathlib import Path
+root = Path(__file__).parent
+role, count = sys.argv[1:3]
+deadline = time.monotonic() + 15
+def wait_for(name):
+    while not (root / name).exists():
+        if time.monotonic() > deadline:
+            sys.exit("synchronization timeout")
+        time.sleep(0.01)
+with (root / "events").open("a") as lock:
+    if role != "batch":
+        wait_for("started")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            (root / role).touch()
+        else:
+            sys.exit("waiter did not encounter a held lock")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    print(role, file=lock, flush=True)
+    if role == "batch":
+        if sys.argv[-1] == "0":
+            (root / "started").touch()
+            for i in range(int(count)):
+                wait_for(str(i))
+        sys.exit(subprocess.call(sys.argv[3:]))
+""")
+        for count in (1, 2):
+            command = [sys.executable, str(runner)]
+            waiters = [subprocess.Popen([*command, str(i), str(count)]) for i in range(count)]
+            try:
+                with patch.object(sys, "stderr", sys.__stderr__):
+                    # The wrapper sends its logs to a real descriptor, separate from the report.
+                    argv = self.argv + self.options + ["--batch-runner", *command, "batch", str(count)]
+                    with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO):
+                        self.assertEqual(coverage.main(), 0)
+                for waiter in waiters:
+                    self.assertEqual(waiter.wait(timeout=10), 0)
+                events = (self.root / "events").read_text().splitlines()
+                self.assertEqual((events[0], events[-1]), ("batch", "batch"))
+                self.assertCountEqual(events[1:-1], [str(i) for i in range(count)])
+            finally:
+                for waiter in waiters:
+                    if waiter.poll() is None:
+                        waiter.kill()
+                    waiter.wait()
+                for name in ("events", "started", "0", "1"):
+                    (self.root / name).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
