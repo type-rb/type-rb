@@ -558,6 +558,13 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
             line = next(i for i, text in enumerate(original.splitlines(), 1) if old in text)
             result = subprocess.run(check, cwd=root, env=environment, text=True, capture_output=True, timeout=60)
             assert result.returncode != 0 and f"{post}:{line}:" in result.stderr and expected in result.stderr, result.stderr
+        post.write_text("import models/user\n" + original)
+        run(check, root, environment)
+        profile = root / "src/models/profile.trb"
+        profile.write_text("class Profile\nend\n")
+        post.write_text("import models/profile\n" + original)
+        run(check, root, environment, "unused import Profile")
+        profile.unlink()
         post.write_text(original)
         lock = root / "schema.json"
         schema = json.loads(lock.read_text())
@@ -855,7 +862,7 @@ end
             assert db.execute("SELECT kind FROM failures").fetchall() == [("invalid_data",)]
 
 
-def check_model_preloads(cli, root, mode, *, diagnostics=True, reference=False):
+def check_model_preloads(cli, root, mode, *, diagnostics=True):
     fixture = Path(__file__).resolve().parents[1] / "fixtures/projects/sqlite-model-preloads"
     shutil.copytree(fixture, root)
     config_file = root / "trbconfig.jsonc"
@@ -916,9 +923,6 @@ def check_model_preloads(cli, root, mode, *, diagnostics=True, reference=False):
     several = "invalid: database has_one association returned multiple rows\n"
     paged = "invalid: ORM preload query does not accept limit, offset, or lock\n"
     people, unreviewed = "bob/ann -/ann cid/ann bob/bob\n", "-\n"
-    if reference:
-        # The pinned Go target rejects its own cached nil for a preloaded belongs_to.
-        people = unreviewed = "invalid: cached ORM association Post.reviewer has an invalid type\n"
     expected = ("profile = 10\nprofile = -\nprofile = " + several + "profile = missing\n"
                 "scoped = 10 of 1\nscoped = 30 of 2\nnested = [ann 3: 1:yx][bob 4:z][dee]\n"
                 "single = truefalse1010 truefalse--\nduplicate = " + several + "people = " + people +
@@ -2063,7 +2067,7 @@ end
         if reference:
             check_model_associations(reference, root / "reference-associations", "go", diagnostics=False)
             check_model_enums(reference, root / "reference-enums", "go", diagnostics=False)
-            check_model_preloads(reference, root / "reference-preloads", "go", diagnostics=False, reference=True)
+            check_model_preloads(reference, root / "reference-preloads", "go", diagnostics=False)
             check_model_joins(reference, root / "reference-joins", "go", diagnostics=False, reference=True)
         check_model_rows(cli, reference, root, config, environment)
         check_web_reads(cli, root / "web-reads")

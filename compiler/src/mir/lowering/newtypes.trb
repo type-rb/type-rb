@@ -7,6 +7,7 @@ import { MirFlow, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_element_type, mir_nullable_element, mir_semantic_type_id } from mir/model/types
 import { mir_newtype_id } from mir/model/newtypes
 import { CompilerState } from state/state
+import { find_newtype_type } from frontend/types/newtype_types
 import { CheckedLocals } from state/local_state
 import { load_integer } from support/storage
 
@@ -21,6 +22,16 @@ def mir_newtype_operation(mut state: CompilerState, mut locals: CheckedLocals, k
 	end
 	scalar_mir_instruction(state, locals, kind, result, checked_mir_value(value), -1, owner, -1, load_integer(state.source_tokens.token_lines, origin))
 	return mir_checked_value(result_type, result, 9007199254740991, 0)
+end
+
+# Equality compares the underlying scalar or enum of one nominal type.
+def mir_newtype_underlying(mut state: CompilerState, mut locals: CheckedLocals, value: CheckedValue, origin: Integer): CheckedValue
+	owner := find_newtype_type(state, value.type_name)
+	if owner < 0
+		return value
+	end
+	projected := mir_newtype_operation(state, locals, mir_op_newtype_project(), value, owner, state.nominal.newtypes[owner].representation, origin)
+	return mir_newtype_underlying(state, locals, projected, origin)
 end
 
 # Follow newtypes from source to result in one direction. Only nullable and

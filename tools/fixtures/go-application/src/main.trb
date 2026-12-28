@@ -1,0 +1,39 @@
+import { LoanId } from ids
+import { receipt, signature, signed? } from receipts
+import receipt_job
+import trb/std/digest
+import trb/std/encoding/hex
+import trb/std/hmac
+import trb/std/secure_compare
+
+def shelf(title: String, copies: Integer, shelves: Hash<String, Integer>): String
+	mut stock := shelves.dup()
+	stock.update({ title => copies, "Atlas" => 4 })
+	removed := stock.delete("Atlas")
+	merged := stock.merge({ "Tides" => removed })
+	mut rows: Array<String> := []
+	merged.each do |name, count|
+		rows.push(name + ":" + count.to_s())
+	end
+	mut total := 0
+	merged.values().each do |count|
+		total += count
+	end
+	return rows.sort().join(",") + "=" + total.to_s() + "/" + shelves.size().to_s()
+end
+
+def main()
+	puts(receipt("Maps"))
+	puts(Hex.encode(Digest.md5("Maps".to_bytes())))
+	puts(Hex.encode(Digest.sha1("Maps".to_bytes())))
+	puts(Hex.encode(Digest.sha512("Maps".to_bytes())))
+	puts(signed?("library", "ada", signature("library", "ada")))
+	puts(signed?("library", "ada", signature("library", "bob")))
+	puts(Hex.encode(HMAC.sha512("library".to_bytes(), "ada".to_bytes())))
+	puts(SecureCompare.equal("Maps".to_bytes(), "Maps".to_bytes()))
+	puts(shelf("Maps", 2, { "Maps" => 1, "Birds" => 3 }))
+	_queued := ReceiptJob.perform_later(LoanId.new(1)) catch |error|
+		puts(error.message)
+		return
+	end
+end

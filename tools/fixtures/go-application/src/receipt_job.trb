@@ -1,0 +1,20 @@
+import { LoanId } from ids
+import models/loan
+import { receipt } from receipts
+import { Job, JobError, JobResult } from trb/jobs
+import trb/std/unit
+
+class ReceiptJob < Job
+	def perform(id: LoanId): JobResult
+		loan := Loan.find(id) catch |error|
+			return JobResult::Err(JobError.new(message: error.message))
+		end
+		if loan == nil
+			return JobResult::Err(JobError.new(message: "loan missing"))
+		end
+		_saved := loan.update(receipt: receipt(loan.title)) catch |error|
+			return JobResult::Err(JobError.new(message: error.message))
+		end
+		return JobResult::Ok(Unit.new())
+	end
+end

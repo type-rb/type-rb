@@ -372,7 +372,7 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 		receiver := repl_binding_value(store, environment, self_binding)
 		owner := find_object_type(state, repl_type(store, receiver))
 		field := object_field_index(state, owner, text)
-		return ReplReference.new(value: repl_present(store, store.children[receiver][field], ""), binding: -1, container: receiver, slot: field)
+		return ReplReference.new(value: repl_present(store, repl_nullable_read(state, store, store.children[receiver][field], position[0] - 1), ""), binding: -1, container: receiver, slot: field)
 	end
 	if kind == token_kind_number()
 		if number_is_float(text)
@@ -914,7 +914,7 @@ def repl_postfix(mut state: CompilerState, mut position: Array<Integer>, mut sto
 					owner := find_object_type(state, value.type_name)
 					field := object_field_index(state, owner, "@" + member)
 					if field >= 0 && (union_receiver || (!token_is(state, position[0], "(") && (!token_is(state, position[0], "<") || nominal_application_end(state, position[0] - 1) < 0)))
-						result = ReplReference.new(value: repl_present(store, store.children[result.value][field], ""), binding: -1, container: result.value, slot: field)
+						result = ReplReference.new(value: repl_present(store, repl_nullable_read(state, store, store.children[result.value][field], position[0] - 1), ""), binding: -1, container: result.value, slot: field)
 						if token_is(state, position[0], "(")
 							result = repl_callable_expression(state, position, store, environment, result.value)
 						end
