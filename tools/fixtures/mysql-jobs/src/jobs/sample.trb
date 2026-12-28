@@ -1,0 +1,40 @@
+import { Job, JobError, JobResult, priority, queue } from trb/jobs
+import { Duration, Instant } from trb/std/time
+
+newtype OrderNumber = Integer
+
+class RecordJob < Job
+	priority(10)
+
+	def perform(name: String, order: OrderNumber, cost: Float, urgent: Boolean)
+		puts("record " + name + " " + order.value().to_s() + " " + cost.to_s() + " " + urgent.to_s())
+	end
+end
+
+class MailJob < Job
+	queue("mail")
+
+	def perform(name: String)
+		puts("mail " + name)
+	end
+end
+
+class SlowJob < Job
+	def perform(name: String, milliseconds: Integer)
+		puts("start " + name)
+		finish := Instant.now().add(Duration.milliseconds(milliseconds))
+		while Instant.now().before?(finish)
+		end
+		puts("finish " + name)
+	end
+end
+
+class FailingJob < Job
+	def perform(length: Integer): JobResult
+		mut text := "失敗"
+		while text.size() < length
+			text += text
+		end
+		return JobResult::Err(JobError.new(message: text))
+	end
+end

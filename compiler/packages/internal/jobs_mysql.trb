@@ -1,0 +1,188 @@
+# The compiler binds this only when JOBS_ADAPTER selects MySQL. The scope belongs
+# to the function that begins it: leaving that function rolls it back.
+def transaction(operation: Integer, source: String, scope: Integer): Integer
+end
+
+def _driver_dialect(): SQLDialect
+	return SQLDialect::MySQL
+end
+
+# DATETIME has no zone. The session's own time would follow the server's zone,
+# while the application writes run_at in UTC.
+def _now(): String
+	return "UTC_TIMESTAMP(6)"
+end
+
+def _deadlock(): Integer
+	return 1213
+end
+
+def _missing_table(): Integer
+	return 1146
+end
+
+# A heartbeat renews the lease three times before it expires and may have to
+# open a connection first. A shorter lease would lose jobs that still run.
+def _setting_error(adapter: SQLAdapter): String
+	return adapter.lease_timeout.whole_seconds() < 1 ? "MySQL jobs require a lease_timeout of at least one second" : ""
+end
+
+# The primary key finds the row. Its collation may accept another spelling, and
+# an administrator's ID must not match one.
+def _exact_id(): String
+	return "id = ? AND CAST(id AS BINARY) = CAST(? AS BINARY)"
+end
+
+def _exact_id_parameters(id: String): Array<SQLite::Parameter>
+	return [SQLite::Parameter::Text(id), SQLite::Parameter::Text(id)]
+end
+
+# One statement is one transaction, and a deadlock rolls all of it back. Any
+# other failure would repeat, and after a lost connection the result is unknown.
+def _change(source: String, statement: String, parameters: Array<SQLite::Parameter>): Result<Integer, SQLite::Error>
+	mut remaining := 3
+	while remaining > 0
+		rows := _mysql_rows(source, statement, parameters, 1, 0, 4, "", -1)
+		case rows
+		when Result::Ok(changed)
+			return SQLite.change_count(changed)
+		when Result::Err(error)
+			if error.code != _deadlock() || remaining == 1
+				return Result<Integer, SQLite::Error>::Err(error)
+			end
+		end
+		remaining -= 1
+	end
+	return Result<Integer, SQLite::Error>::Err(_mysql_failure(_deadlock()))
+end
+
+def _create_table(source: String): Result<Integer, SQLite::Error>
+	return _change(source, "CREATE TABLE IF NOT EXISTS trb_jobs (id VARCHAR(64) PRIMARY KEY, queue_name VARCHAR(255) NOT NULL, job_name VARCHAR(255) NOT NULL, payload JSON NOT NULL, payload_version INTEGER NOT NULL, priority INTEGER NOT NULL, run_at DATETIME(6) NOT NULL, state VARCHAR(32) NOT NULL, attempts INTEGER NOT NULL, maximum_attempts INTEGER NOT NULL, claimed_by VARCHAR(255), claimed_at DATETIME(6), last_error TEXT, created_at DATETIME(6) NOT NULL, updated_at DATETIME(6) NOT NULL, INDEX trb_jobs_ready (state, priority, run_at, id))", [])
+end
+
+# Creating a table needs a privilege that an application may not have, even when
+# the table exists. Do it only after the server reports that it is missing.
+def _prepare_table(source: String): Result<Integer, SQLite::Error>
+	case _read_rows(source, "SELECT id FROM trb_jobs LIMIT 1", [], 1)
+	when Result::Ok(_rows)
+		return Result<Integer, SQLite::Error>::Ok(0)
+	when Result::Err(error)
+		if error.code != _missing_table()
+			return Result<Integer, SQLite::Error>::Err(error)
+		end
+	end
+	return _create_table(source)
+end
+
+def _insert_job(source: String, statement: String, parameters: Array<SQLite::Parameter>): Result<Integer, SQLite::Error>
+	inserted := _change(source, statement, parameters)
+	case inserted
+	when Result::Ok(_count)
+		return inserted
+	when Result::Err(error)
+		if error.code != _missing_table()
+			return inserted
+		end
+	end
+	_created := try _create_table(source)
+	return _change(source, statement, parameters)
+end
+
+def _read_rows(source: String, statement: String, parameters: Array<SQLite::Parameter>, width: Integer): Result<Array<Array<SQLite::Parameter>>, SQLite::Error>
+	return _mysql_rows(source, statement, parameters, width, 0, 0, "", -1)
+end
+
+def claim(source: String, worker: String, queue: String): Result<SQL::Claim?, SQLite::Error>
+	mut remaining := 4
+	while remaining > 0
+		claimed := _claim_once(source, worker, queue)
+		case claimed
+		when Result::Ok(_job)
+			return claimed
+		when Result::Err(error)
+			if error.code != _deadlock()
+				return claimed
+			end
+		end
+		remaining -= 1
+	end
+	return _claim_once(source, worker, queue)
+end
+
+# The handler starts only after the commit. If its result is unknown, the lease
+# returns a job that was claimed after all.
+def _claim_once(source: String, worker: String, queue: String): Result<SQL::Claim?, SQLite::Error>
+	scope := transaction(0, source, 0)
+	if scope <= 0
+		return Result<SQL::Claim?, SQLite::Error>::Err(_mysql_failure(14))
+	end
+	claimed := _claim_in(source, worker, queue, scope)
+	mut operation := 3
+	case claimed
+	when Result::Ok(job)
+		if job != nil
+			operation = 2
+		end
+	when Result::Err(_error)
+	end
+	status := transaction(operation, "", scope)
+	if status == 1
+		return Result<SQL::Claim?, SQLite::Error>::Err(_mysql_failure(_deadlock()))
+	elsif status != 0 && operation == 2
+		return Result<SQL::Claim?, SQLite::Error>::Err(_mysql_failure(14))
+	end
+	return claimed
+end
+
+# SKIP LOCKED passes over a job that another worker is claiming. Queue names
+# compare exactly, as in SQLite, whatever collation the table has.
+def _claim_in(source: String, worker: String, queue: String, scope: Integer): Result<SQL::Claim?, SQLite::Error>
+	mut selection := "SELECT id, job_name, payload, payload_version, attempts, maximum_attempts FROM trb_jobs WHERE state = 'ready' AND run_at <= UTC_TIMESTAMP(6)"
+	mut parameters: Array<SQLite::Parameter> := []
+	if queue != ""
+		selection += " AND CAST(queue_name AS BINARY) = CAST(? AS BINARY)"
+		parameters.push(SQLite::Parameter::Text(queue))
+	end
+	rows := try _mysql_rows(source, selection + " ORDER BY priority ASC, run_at ASC, id ASC LIMIT 1 FOR UPDATE SKIP LOCKED", parameters, 6, scope, 0, "", -1)
+	if rows.empty?()
+		return Result<SQL::Claim?, SQLite::Error>::Ok(nil)
+	end
+	ready := try _decode_claim(rows[0])
+	if ready == nil
+		return Result<SQL::Claim?, SQLite::Error>::Ok(nil)
+	end
+	statement := "UPDATE trb_jobs SET state = 'running', attempts = attempts + 1, claimed_by = ?, claimed_at = UTC_TIMESTAMP(6), updated_at = UTC_TIMESTAMP(6) WHERE id = ? AND state = 'ready'"
+	changed := try _mysql_rows(source, statement, [SQLite::Parameter::Text(worker), SQLite::Parameter::Text(ready.id)], 1, scope, 4, "", -1)
+	count := try SQLite.change_count(changed)
+	if count != 1
+		return Result<SQL::Claim?, SQLite::Error>::Err(_mysql_failure(1))
+	end
+	return Result<SQL::Claim?, SQLite::Error>::Ok(SQL::Claim.new(id: ready.id, job_name: ready.job_name, payload: ready.payload, payload_version: ready.payload_version, attempts: ready.attempts + 1, maximum_attempts: ready.maximum_attempts))
+end
+
+def _changed_job(source: String, statement: String, parameters: Array<SQLite::Parameter>): Result<Boolean, SQLite::Error>
+	count := try _change(source, statement, parameters)
+	return Result<Boolean, SQLite::Error>::Ok(count > 0)
+end
+
+def _microseconds(duration: Duration): Integer
+	return duration.whole_seconds() * 1000000 + (duration.nanosecond() + 999) / 1000
+end
+
+def recover_stale(source: String, lease: Duration): Result<Integer, SQLite::Error>
+	return _change(source, "UPDATE trb_jobs SET state = 'ready', claimed_by = NULL, claimed_at = NULL, updated_at = UTC_TIMESTAMP(6) WHERE state = 'running' AND claimed_at < UTC_TIMESTAMP(6) - INTERVAL ? MICROSECOND", [SQLite::Parameter::Integer(_microseconds(lease))])
+end
+
+def _retry_time(): String
+	return "UTC_TIMESTAMP(6) + INTERVAL (attempts * ?) MICROSECOND"
+end
+
+def _retry_delay(base: Duration): Integer
+	return _microseconds(base)
+end
+
+# A TEXT column holds 65,535 bytes. A longer message must not keep the failure
+# from being recorded.
+def _error_text(): String
+	return "LEFT(?, 16000)"
+end
