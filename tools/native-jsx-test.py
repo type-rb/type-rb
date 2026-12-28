@@ -235,7 +235,7 @@ def main():
     args = parser.parse_args()
     compiler = args.compiler.resolve()
     with tempfile.TemporaryDirectory(prefix="jsx-test-") as temp:
-        root = Path(temp)
+        root = Path(temp).resolve()
         rejected(root, compiler, args.reference)
         syntax(root / "format", compiler)
         if args.reference:

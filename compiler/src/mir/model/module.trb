@@ -528,6 +528,15 @@ def mir_origin_valid(source: Integer, line: Integer, source_count: Integer): Boo
 	return false
 end
 
+# React provider bodies supply types, not implementations. Retain the
+# external calls even when the placeholder would be a trivial field read.
+def mir_provider_body(native_module: MirModule, id: Integer): Boolean
+	if native_module.react_source[0] < 0
+		return false
+	end
+	return native_module.signatures[id].source_id == native_module.react_source[0]
+end
+
 def mir_function_index(native_module: MirModule, function_id: Integer): Integer
 	if function_id >= 0 && function_id < native_module.functions.size() && native_module.functions[function_id].id == function_id
 		return function_id
