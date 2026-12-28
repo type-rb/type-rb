@@ -257,6 +257,23 @@ def _recovery_compiler_output(
 	return Result<String, String>::Ok(process.stdout)
 end
 
+# Only the first source gains a file name. Preserve every later table entry
+# (including imported modules) and compare the entire QBE byte for byte.
+def _recovery_named_qbe(inline_qbe: String, file_name: String): Result<String, String>
+	bytes := file_name.to_bytes()
+	mut data := ""
+	mut index := 0
+	while index < bytes.size()
+		data += "b " + bytes.at(index).to_s() + ", "
+		index += 1
+	end
+	return _recovery_replace_once(
+		inline_qbe,
+		"data $trbn_sources = align 8 { l 0, ",
+		"data $trbn_source_0 = { " + data + "b 0 }\ndata $trbn_sources = align 8 { l $trbn_source_0, ",
+	)
+end
+
 def _recovery_execute_qbe(
 		qbe_source: String,
 		qbe: String,
@@ -341,6 +358,7 @@ def _recovery_verify_valid_case(
 		end
 		index += 1
 	end
+	named_qbe := try _recovery_named_qbe(canonical_qbe, case_name + ".trb")
 	index = file_start
 	while index < file_end
 		check_process := case Process.run(executables[index], ["check", base + ".trb"])
@@ -358,7 +376,7 @@ def _recovery_verify_valid_case(
 		when Result::Err(error)
 			return Result<String, String>::Err(error.operation + ": " + error.message)
 		end
-		if emit_process.status != 0 || !emit_process.stderr.empty?() || emit_process.stdout != canonical_qbe
+		if emit_process.status != 0 || !emit_process.stderr.empty?() || emit_process.stdout != named_qbe
 			return Result<String, String>::Err(case_name + " file QBE differs at compiler " + index.to_s())
 		end
 		index += 1
@@ -1093,7 +1111,8 @@ def _recovery_verify_file_cli(workspace: String): Result<Boolean, String>
 			return Result<Boolean, String>::Err("file QBE emission failed at compiler " + index.to_s())
 		end
 		hidden_qbe := try _recovery_compiler_output(executable, valid_source, "emit-qbe")
-		if emit.stdout != hidden_qbe
+		named_qbe := try _recovery_named_qbe(hidden_qbe, "file-driver-valid.trb")
+		if emit.stdout != named_qbe
 			return Result<Boolean, String>::Err("file and recovery QBE differ at compiler " + index.to_s())
 		end
 		if index == 0
