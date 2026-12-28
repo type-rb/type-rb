@@ -388,7 +388,7 @@ def _recovery_verify_valid_case(
 	if verify_legacy_build
 		try _recovery_verify_build_case(
 			base + ".trb",
-			canonical_qbe,
+			named_qbe,
 			expected_runtime,
 			qbe,
 			workspace,
@@ -520,6 +520,7 @@ def _recovery_verify_bounds_failure(
 		qbe: String,
 		workspace: String,
 		case_name: String,
+		expected_stderr: String,
 	): Result<Boolean, String>
 	source_path := root + "/compiler/conformance/runtime-invalid/" + case_name + ".trb"
 	source := try _recovery_read(source_path)
@@ -547,7 +548,7 @@ def _recovery_verify_bounds_failure(
 			return Result<Boolean, String>::Err(case_name + " build failed: " + build.stderr)
 		end
 		runtime := try _recovery_process(output, [])
-		if runtime.status != 2 || !runtime.stdout.empty?() || runtime.stderr != "panic: index is out of bounds\n"
+		if runtime.status != 2 || !runtime.stdout.empty?() || runtime.stderr != expected_stderr
 			return Result<Boolean, String>::Err(case_name + " failure differs")
 		end
 		try _recovery_require_no_intermediates(directory)
@@ -763,8 +764,22 @@ def _recovery_verify_conformance(
 		)
 		index += 1
 	end
-	try _recovery_verify_bounds_failure(root, candidate_executables, qbe, workspace, "float-array-bounds")
-	try _recovery_verify_bounds_failure(root, candidate_executables, qbe, workspace, "array-assignment-initial")
+	try _recovery_verify_bounds_failure(
+		root,
+		candidate_executables,
+		qbe,
+		workspace,
+		"float-array-bounds",
+		"panic: index is out of bounds\n  at float-array-bounds.trb:3\n  index: 1\n",
+	)
+	try _recovery_verify_bounds_failure(
+		root,
+		candidate_executables,
+		qbe,
+		workspace,
+		"array-assignment-initial",
+		"panic: index is out of bounds\n  at array-assignment-initial.trb:9\n  index: 2\n",
+	)
 	mutation_names := ["base", "literal", "control"]
 	mut mutation_qbe: Array<String> := []
 	index = 0
