@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("official_sources", Path(__file__).with_name("official-sources.py"))
 bundle = importlib.util.module_from_spec(spec)
@@ -66,6 +67,62 @@ class OfficialSourceTests(unittest.TestCase):
         self.assertEqual(bundle.sync(self.root, self.reference), 3 + len(bundle.STDLIB_SOURCES))
         self.assertEqual(first, bundle.bundle_files(self.root))
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_one_tree_and_one_batch_with_binary_and_repeated_blobs(self):
+        for name in ["a.bin", "b.bin"]:
+            (self.source.parent / name).write_bytes(b"\x00\nblob 1\n\xff")
+        self.pin_changes()
+        with patch.object(bundle, "git", wraps=bundle.git) as git:
+            files = bundle.reference_files(self.root, self.reference)
+        self.assertEqual([call.args[1:3] for call in git.call_args_list],
+                         [("cat-file", "-t"), ("ls-tree", "-rz"), ("cat-file", "--batch")])
+        for name in ["a.bin", "b.bin"]:
+            self.assertEqual(files["packages/trb/sample/src/" + name], b"\x00\nblob 1\n\xff")
+
+    def pin_changes(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "Change reference files")
+        (self.root / "TYPE_RB_REVISION").write_text(self.git("rev-parse", "HEAD") + "\n")
+
+    def test_batch_rejects_missing_wrong_or_incomplete_objects(self):
+        oid = b"a" * 40
+        for response in (b"", oid + b" missing\n", oid + b" tree 0\n\n",
+                         b"b" * 40 + b" blob 0\n\n", oid + b" blob 2\nx\n",
+                         oid + b" blob 0\n\nunexpected"):
+            with self.subTest(response=response), patch.object(bundle, "git", return_value=response):
+                with self.assertRaisesRegex(bundle.ValidationError, "pinned blob"):
+                    bundle.read_blobs(self.reference, {"file": oid})
+
+    def test_rejects_non_commit_pin(self):
+        (self.root / "TYPE_RB_REVISION").write_text(self.git("rev-parse", "HEAD^{tree}") + "\n")
+        with self.assertRaisesRegex(bundle.ValidationError, "identify a commit"):
+            bundle.reference_files(self.root, self.reference)
+
+    def test_required_reference_files_cannot_be_missing_or_directories(self):
+        for name in [bundle.URL_SOURCE, "LICENSE"]:
+            path = self.reference / name
+            original = path.read_bytes()
+            path.unlink()
+            self.pin_changes()
+            with self.assertRaisesRegex(bundle.ValidationError, "regular file"):
+                bundle.reference_files(self.root, self.reference)
+            path.mkdir()
+            (path / "child").write_bytes(original)
+            self.pin_changes()
+            with self.assertRaisesRegex(bundle.ValidationError, "regular file"):
+                bundle.reference_files(self.root, self.reference)
+            (path / "child").unlink()
+            path.rmdir()
+            path.write_bytes(original)
+
+    def test_rejects_executable_reference_files(self):
+        self.git("config", "core.filemode", "true")
+        for path in (self.source, self.reference / bundle.URL_SOURCE, self.reference / "LICENSE"):
+            path.chmod(0o755)
+            self.pin_changes()
+            with self.subTest(path=path), self.assertRaisesRegex(bundle.ValidationError, "regular file"):
+                bundle.reference_files(self.root, self.reference)
+            path.chmod(0o644)
 
     def test_registry_wrapper_has_exact_boundary_and_actual_provenance(self):
         source = (self.reference / bundle.STDLIB_SOURCES["test"]).read_bytes()

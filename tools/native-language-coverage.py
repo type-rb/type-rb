@@ -314,6 +314,48 @@ def collect(case, native, reference, root):
     return observations
 
 
+def run_cases(cases, native, reference, jobs, *, resumable=False):
+    with tempfile.TemporaryDirectory(prefix="native-language-") as temporary:
+        def run_case(item):
+            index, case = item
+            # Retain observations, but bound generated files by the worker count.
+            with tempfile.TemporaryDirectory(prefix=f"{index}-", dir=temporary) as case_directory:
+                root = Path(case_directory).resolve()
+                try:
+                    observations = collect(case, native, reference, root)
+                except ValueError as error:
+                    return case, {"error": str(error)}
+                except OSError as error:
+                    if not resumable:
+                        raise
+                    return case, {"launchError": str(error)}
+            return case, observations
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            return list(pool.map(run_case, enumerate(cases)))
+
+
+def finish_report(report, results, args):
+    for case, observations in results:
+        failed = "error" in observations or "launchError" in observations
+        report["cases"].append({"id": case["id"], **observations})
+        for role in ("reference", "native"):
+            if role in observations:
+                failed |= any(value is not None and value.get("timedOut")
+                              for value in observations[role].values())
+            if role in observations and (role == "reference" or not args.observe):
+                failed |= not outcomes_match(observations[role], case[role])
+        gaps = parity_gaps(case)
+        if gaps:
+            report["parityGaps"].append({"id": case["id"], "paths": gaps})
+        if failed or args.require_parity and gaps:
+            report["failures"].append(case["id"])
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["failures"]:
+        print("Language case mismatches (" + str(len(report["failures"])) + "): " +
+              ", ".join(report["failures"]), file=sys.stderr)
+    return 1 if report["failures"] or args.require_parity and report["uncoveredContracts"] else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", type=Path)
@@ -327,11 +369,17 @@ def main():
     parser.add_argument("--reference-ast", type=Path)
     parser.add_argument("--require-parity", action="store_true")
     parser.add_argument("--jobs", type=int, default=1, choices=range(1, 5))
-    args = parser.parse_args()
+    if any(arg.startswith(("--batch-", "--merge-only")) or arg in ("-h", "--help") for arg in sys.argv[1:]):
+        import language_batches
+        args = language_batches.parse_args(parser)
+    else:
+        args = parser.parse_args()
+        args.batch_dir = None
     native = args.native.resolve() if args.native else None
     reference = args.reference.resolve() if args.reference else None
     registry = Path(__file__).with_name("native-language-cases.json")
-    document = json.loads(registry.read_text())
+    registry_bytes = registry.read_bytes()
+    document = json.loads(registry_bytes.decode("utf-8"))
     cases = validate(document)
     if args.reference_ast:
         verify_reference_ast(document, args.reference_ast)
@@ -359,45 +407,21 @@ def main():
         parser.error("strict parity requires both compilers, the reference AST and the complete reviewed registry")
     report = {"schemaVersion": 2, "nativeSha256": digest(native) if native else None,
               "referenceSha256": digest(reference) if reference else None,
-              "registrySha256": digest(registry), "observationOnly": args.observe,
+              "registrySha256": hashlib.sha256(registry_bytes).hexdigest(), "observationOnly": args.observe,
               "typeRBRevision": (registry.parent.parent / "TYPE_RB_REVISION").read_text().strip(),
               "referenceAstVerified": args.reference_ast is not None,
               "cases": [], "failures": [], "parityGaps": [],
               "uncoveredContracts": [{"feature": feature["id"], "contracts": feature["pending"]}
                                      for feature in document["features"]
                                      if feature["scope"] == "basic" and feature["pending"]]}
-    with tempfile.TemporaryDirectory(prefix="native-language-") as temporary:
-        def run_case(item):
-            index, case = item
-            # Retain observations, but bound generated files by the worker count.
-            with tempfile.TemporaryDirectory(prefix=f"{index}-", dir=temporary) as case_directory:
-                root = Path(case_directory).resolve()
-                try:
-                    observations = collect(case, native, reference, root)
-                except ValueError as error:
-                    return case, {"error": str(error)}
-            return case, observations
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            results = list(pool.map(run_case, enumerate(cases)))
-        for case, observations in results:
-            failed = "error" in observations
-            report["cases"].append({"id": case["id"], **observations})
-            for role in ("reference", "native"):
-                if role in observations:
-                    failed |= any(value is not None and value.get("timedOut")
-                                  for value in observations[role].values())
-                if role in observations and (role == "reference" or not args.observe):
-                    failed |= not outcomes_match(observations[role], case[role])
-            gaps = parity_gaps(case)
-            if gaps:
-                report["parityGaps"].append({"id": case["id"], "paths": gaps})
-            if failed or args.require_parity and gaps:
-                report["failures"].append(case["id"])
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["failures"]:
-        print("Language case mismatches (" + str(len(report["failures"])) + "): " +
-              ", ".join(report["failures"]), file=sys.stderr)
-    return 1 if report["failures"] or args.require_parity and report["uncoveredContracts"] else 0
+    if args.batch_dir:
+        try:
+            return language_batches.run(args, registry, cases, native, reference, report,
+                                        run_cases, finish_report)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            print(f"language batches: {error}", file=sys.stderr)
+            return 1
+    return finish_report(report, run_cases(cases, native, reference, args.jobs), args)
 
 
 if __name__ == "__main__":
