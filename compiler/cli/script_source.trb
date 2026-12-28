@@ -1,6 +1,6 @@
 import { sqlite_kind } from mir/model/sqlite_contract
 import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_bytes_valid_utf8, mir_op_callable_new, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_indirect_call, mir_op_integer_to_float, mir_op_literal_widen, mir_op_newtype_construct, mir_op_newtype_project, mir_op_object_convert, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
-import { mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
+import { mir_puts_array_base, mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { script_array_operation, script_lexical_compare } from script_collections
 import { script_decimal } from script_decimal
 import { script_system_call, script_entropy_pair } from script_system
@@ -22,8 +22,8 @@ import { script_runtime, script_type } from script_runtime
 import { mir_function_value_groups } from mir/analysis/flow
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
-import { mir_type_string } from mir/model/type_ids
-import { mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
+import { mir_type_float, mir_type_string } from mir/model/type_ids
+import { mir_element_type, mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
 import { unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
@@ -45,6 +45,20 @@ def script_schedule(mut functions: ScriptFunctions, callee: Integer)
 		functions.seen[callee] = true
 		functions.queue.push(callee)
 	end
+end
+
+def script_array_text(m: MirModule, id: Integer, operand: String, mut functions: ScriptFunctions): String
+	element := mir_element_type(m, id)
+	mut item := "String(item)"
+	if element == mir_type_string()
+		item = "JSON.stringify(item)"
+	elsif element == mir_type_float()
+		script_string_helper(functions.string_helpers, script_decimal(false))
+		item = "decimal(item)"
+	elsif mir_element_type(m, element) > 0
+		item = script_array_text(m, element, "item", functions)
+	end
+	return "\"[\" + " + operand + ".map(item => " + item + ").join(\", \") + \"]\""
 end
 
 def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>): String
@@ -95,6 +109,12 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			expression = "decimal(" + a + ")"
 		end
 	elsif kind == mir_op_puts()
+		if op.payload >= mir_puts_array_base()
+			if ruby
+				return "$stdout.puts(" + a + ".inspect)"
+			end
+			return "console.log(" + script_array_text(m, op.payload - mir_puts_array_base(), a, functions) + ")"
+		end
 		if ruby
 			return "$stdout.puts(" + a + ")"
 		end

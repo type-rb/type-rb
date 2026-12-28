@@ -131,7 +131,7 @@ def native_value_layout(type_name: String): Boolean
 	if optional != ""
 		return native_value_layout(optional)
 	end
-	if type_name == "Any" || type_name == "Nil" || type_name == "Integer" || type_name == "Float" || type_name == "Boolean" || type_name == "String" || type_name == "Bytes" || type_name == "StringBuilder" || type_name == "Range<Integer>"
+	if type_name == "Hash" || type_name == "Any" || type_name == "Nil" || type_name == "Integer" || type_name == "Float" || type_name == "Boolean" || type_name == "String" || type_name == "Bytes" || type_name == "StringBuilder" || type_name == "Range<Integer>"
 		return true
 	end
 	if hash_key_type(type_name) != ""

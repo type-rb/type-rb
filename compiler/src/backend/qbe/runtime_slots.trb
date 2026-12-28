@@ -37,3 +37,7 @@ end
 def qbe_runtime_hash_string_write_slot(): Integer
 	return 9
 end
+
+def qbe_runtime_array_output_slot(): Integer
+	return 10
+end

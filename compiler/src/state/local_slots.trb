@@ -64,3 +64,7 @@ end
 def nullable_state_version_slot(): Integer
 	return 1
 end
+
+def nullable_state_path_slot(): Integer
+	return 2
+end

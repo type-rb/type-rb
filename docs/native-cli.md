@@ -1338,12 +1338,16 @@ entry. This is internal bootstrap machinery, not a public FFI facility.
 ## Builtin output
 
 Like the reference prelude, `puts` takes one value and writes its text followed
-by a newline. The Native subset accepts String, Integer and Boolean in both
-compiled programs and the REPL. Integer uses decimal digits; Boolean uses
-`true` or `false`. Arguments are evaluated once. This builtin output conversion
-does not invoke user-defined `to_s` methods or make ordinary String parameters
-accept other types. Float, collection and record output remain explicitly
-unsupported; their portable formatting requires separate coverage.
+by a newline. Both compiled programs and the REPL accept String, Integer,
+Float and Boolean values and arrays of these types, including nested arrays.
+For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
+with escapes only for double quotes, backslashes and ASCII control characters
+(including DEL). Other Unicode characters are written unchanged. Compiled
+programs assemble the full line before writing it through the same output
+routine as scalar values. The REPL uses its value inspection format for array elements,
+so a whole Float such as `2.0` appears as `2` in a REPL array. Arguments are
+evaluated once. This builtin output conversion does not invoke user-defined
+`to_s` methods or make ordinary String parameters accept other types.
 
 `python3 tools/native-puts-test.py bin/trbn --reference /path/to/trb` compares
 compiled and REPL output with the reference compiler. After a normal checkout

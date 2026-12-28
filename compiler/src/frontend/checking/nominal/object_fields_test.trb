@@ -22,6 +22,66 @@ describe("Object field initialization and storage") do
 		object_execution_run(state, "yes\nno\n")
 	end
 
+	test("narrows only the guarded readonly field of the same binding") do
+		prefix := "class Box\nreadonly @value: String?\ndef initialize(value: String?)\n@value = value\nend\ndef read(): String\n"
+		suffix := "\nreturn \"none\"\nend\nend\ndef main()\nputs(Box.new(\"ok\").read())\nend\n"
+		["@value", "self.value"].each do |field|
+			mut state := object_execution_state(prefix + "if " + field + " != nil\nreturn " + field + "\nend" + suffix)
+			object_execution_run(state, "ok\n")
+		end
+		[
+			"if @value != nil\nreturn self.value\nend",
+			"mut box := Box.new(\"ok\")\nif box.value != nil\nbox = Box.new(nil)\nreturn box.value\nend",
+			"if Box.new(\"ok\").value != nil\nreturn Box.new(nil).value\nend",
+		].each do |body|
+			mut state := logical_checked_source(prefix + body + suffix)
+			expect(check(state)).to_be_false()
+		end
+	end
+
+	test("invalidates initializer field proofs on direct and conditional writes") do
+		prefix := "class Box\nreadonly @value: String?\ndef initialize(value: String?, flag: Boolean)\n@value = value\nif @value != nil\n"
+		suffix := "\nend\nend\nend\ndef main()\nBox.new(\"yes\", true)\nend\n"
+		[
+			"@value = nil\nputs(@value.size())",
+			"@value = value\nputs(@value.size())",
+			"if flag\n@value = nil\nend\nputs(@value.size())",
+			"while flag\n@value = nil\nbreak\nend\nputs(@value.size())",
+			"while flag\nputs(@value.size())\n@value = nil\nend",
+		].each do |body|
+			mut state := logical_checked_source(prefix + body + suffix)
+			expect(check(state)).to_be_false()
+		end
+		mut valid := object_execution_state(prefix + "@value = \"ok\"\nputs(@value.size())" + suffix)
+		object_execution_run(valid, "2\n")
+	end
+
+	test("tracks complete readonly member paths on stable receivers") do
+		prefix := "class Box\nreadonly @value: String?\nreadonly @next: Box?\ndef initialize(value: String?, other: Box?)\n@value = value\n@next = other\nend\ndef read(): String\n"
+		suffix := "\nreturn \"none\"\nend\nend\ndef main()\nputs(Box.new(nil, Box.new(\"ok\", nil)).read())\nend\n"
+		["@next", "self.next"].each do |path|
+			mut state := object_execution_state(prefix + "if " + path + " != nil\nif " + path + ".value != nil\nreturn " + path + ".value\nend\nend" + suffix)
+			object_execution_run(state, "ok\n")
+		end
+		[
+			"if @next != nil && @next.value != nil\nreturn @next.value\nend",
+			"if @next != nil\nif !(@next.value == nil)\nreturn @next.value\nend\nend",
+			"if @next != nil\nif @next&.value != nil\nreturn @next&.value\nend\nend",
+			"if @next != nil\nif self.next.value != nil\nreturn self.next.value\nend\nend",
+			"if @next != nil\nif @next.value != nil\nreturn @value\nend\nend",
+			"mut b := self\nif b.next != nil\nif b.next.value != nil\nb = Box.new(nil, nil)\nreturn b.next.value\nend\nend",
+		].each do |body|
+			mut state := logical_checked_source(prefix + body + suffix)
+			expect(check(state)).to_be_false()
+		end
+	end
+
+	test("allows readonly union receivers only as intermediate path components") do
+		prefix := "record Box\nvalue: String?\nend\nrecord A\nbox: Box\nend\nrecord B\nbox: Box\nend\ndef read(item: A | B): String\n"
+		mut state := object_execution_state(prefix + "if item.box.value != nil\nreturn item.box.value\nend\nreturn \"none\"\nend\ndef main()\nputs(read(A.new(box: Box.new(value: \"ok\"))))\nend\n")
+		object_execution_run(state, "ok\n")
+	end
+
 	test("traces partial and recursive managed storage during allocation") do
 		mut state := object_execution_state("class Link\n@value: String\n@next: Link?\ndef initialize(value: String, following: Link?)\n@value = value + \"!\"\n@next = following\nend\nend\ndef main()\nfirst := Link.new(\"first\", Link.new(\"second\", nil))\nputs(first.value)\nitem := first.next\nif item != nil\nputs(item.value)\nend\nend\n")
 		object_execution_run(state, "first!\nsecond!\n")

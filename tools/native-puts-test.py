@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from native_collections import collect_at_allocations
+
 parser = argparse.ArgumentParser()
 parser.add_argument('binary', type=Path)
 parser.add_argument('--reference', type=Path)
@@ -59,9 +61,74 @@ end
         source.write_text('def takes_string(value: String)\nend\ndef main()\n' + expression + '\nend\n')
         assert 'TRBN4004' in run(binary, 'check', source, success=False).stderr
 
-    # Wider output formatting remains explicit unsupported coverage, not Any.
-    for expression, typ in [('[1, 2]', 'Array<Integer>')]:
-        source.write_text('def main()\nputs(' + expression + ')\nend\n')
-        assert 'puts does not yet support ' + typ in run(binary, 'check', source, success=False).stderr
+    # Link each shape independently. An unrelated output can otherwise
+    # supply a runtime table missing from the program under test.
+    def check_program(body, expected, declarations=''):
+        source.write_text(declarations + 'def main()\n' + body + '\nend\n')
+        program = root / 'program'
+        run(binary, 'build', '--compile', '--outfile', program, source)
+        result = run(program)
+        assert result.stdout == expected + '\n' and not result.stderr, result
 
-print('Native scalar puts, reference output and strict argument checks passed')
+    for element, literal in [('Integer', '[1, -2]'), ('Float', '[8.0, 0.5]'),
+                             ('String', '["a", "b"]'), ('Boolean', '[true, false]')]:
+        check_program(f'puts({literal})', literal)
+        check_program(f'puts([{literal}])', f'[{literal}]')
+        for other in ('String', 'Array<String>' if element != 'String' else 'Array<Boolean>'):
+            check_program(f'show({literal})', literal,
+                          f'def show(value: Array<{element}> | {other})\n    puts(value)\nend\n')
+
+    for literal, size in [('[["a"], []]', '2'), ('[[], ["a"]]', '2'), ('[[1], [], [2]]', '3')]:
+        check_program(f'values := {literal}\n    puts(values.size())', size)
+    # An untyped [] contributes Array<Any>, not its sibling's type.
+    source.write_text('def main()\n    mut values := [["a"], []]\n    values[1].push("b")\nend\n')
+    failed = run(binary, 'check', source, success=False)
+    assert 'push is unavailable on Array<Any> | Array<String>' in failed.stderr, failed
+    result = run(binary, 'repl', text='x := [["a"], []]\nputs(x.size())\n:quit\n')
+    assert result.stdout == '[["a"], []] : Array<Array<Any> | Array<String>>\n2\n' and not result.stderr, result
+
+    arrays = r"""puts([1, -2])
+IO.puts(["a", "b\n\"c", "日本語"])
+puts([true, false])
+puts([[1.5, 2.0], [0.0]])
+empty: Array<Integer> := []
+puts(empty)
+"""
+    source.write_text('import trb/std/io\ndef main()\n' + arrays + 'end\n')
+    expected = '[1, -2]\n["a", "b\\n\\"c", "日本語"]\n[true, false]\n[[1.5, 2.0], [0.0]]\n[]\n'
+    repl_expected = expected.split('[[', 1)[0] + '[[1.5, 2], [0]]\n'
+    for tool in [binary] + ([reference] if reference else []):
+        result = run(tool, 'run', source)
+        assert result.stdout == expected and not result.stderr, result
+        repl = 'import trb/std/io\n' + arrays.split('empty:')[0] + ':quit\n'
+        result = run(tool, 'repl', text=repl)
+        assert result.stdout == repl_expected and not result.stderr, result
+
+    # A single puts call owns the newline and retries any partial writes.
+    emitted = run(binary, '--internal-driver', 'emit-qbe', source).stdout
+    write = 'call $writev(w 1, l %active, w %count)'
+    assert emitted.count(write) == 1
+    # Trace the line writer on stderr. Force short writes on a second run
+    # so only the first vector (and at most three bytes of it) is consumed.
+    for short in (False, True):
+        trace = 'call $write(w 2, l $trbn_newline, l 1)\n'
+        call = write
+        if short:
+            trace += (' %ptr =l loadl %active\n %lenp =l add %active, 8\n'
+                      ' %len =l loadl %lenp\n %small =w cultl %len, 3\n'
+                      ' jnz %small, @small_write, @capped_write\n'
+                      '@small_write\n jmp @write_chunk\n@capped_write\n jmp @write_chunk\n'
+                      '@write_chunk\n %chunk =l phi @small_write %len, @capped_write 3\n')
+            call = 'call $write(w 1, l %ptr, l %chunk)'
+        instrumented = collect_at_allocations(emitted).replace(
+            '%written =l ' + write, trace + ' %written =l ' + call)
+        (root / 'puts.ssa').write_text(instrumented)
+        run(binary.with_name('qbe'), '-o', 'puts.s', 'puts.ssa')
+        run('/usr/bin/cc', 'puts.s', '-lm', '-o', 'puts')
+        result = run(root / 'puts')
+        assert result.stdout == expected, result
+        lines = expected.splitlines()
+        calls = sum((len(line.encode()) + 2) // 3 + 1 for line in lines) if short else len(lines)
+        assert result.stderr == '\n' * calls, result
+
+print('Native scalar and array puts, reference output and strict argument checks passed')

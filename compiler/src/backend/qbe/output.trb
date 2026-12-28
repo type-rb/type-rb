@@ -131,30 +131,30 @@ end
 # requirement without changing the existing plain-key representation encoding.
 def qbe_require_hash_concat(mut output: QbeOutput)
 	qbe_require_hash(output, "string")
-	qbe_require_hash_feature(output, qbe_runtime_hash_concat_slot())
+	qbe_require_feature(output, qbe_runtime_hash_concat_slot())
 end
 
 def qbe_hash_concat_reads(output: QbeOutput): Boolean
-	return qbe_has_hash_feature(output, qbe_runtime_hash_concat_slot())
+	return qbe_has_feature(output, qbe_runtime_hash_concat_slot())
 end
 
 def qbe_require_hash_string_write(mut output: QbeOutput)
 	qbe_require_hash(output, "generic")
-	qbe_require_hash_feature(output, qbe_runtime_hash_string_write_slot())
+	qbe_require_feature(output, qbe_runtime_hash_string_write_slot())
 end
 
 def qbe_hash_string_writes(output: QbeOutput): Boolean
-	return qbe_has_hash_feature(output, qbe_runtime_hash_string_write_slot())
+	return qbe_has_feature(output, qbe_runtime_hash_string_write_slot())
 end
 
-def qbe_require_hash_feature(mut output: QbeOutput, slot: Integer)
+def qbe_require_feature(mut output: QbeOutput, slot: Integer)
 	while output.runtime_flags.size() <= slot
 		output.runtime_flags.push(0)
 	end
 	output.runtime_flags[slot] = 1
 end
 
-def qbe_has_hash_feature(output: QbeOutput, slot: Integer): Boolean
+def qbe_has_feature(output: QbeOutput, slot: Integer): Boolean
 	if output.runtime_flags.size() <= slot
 		return false
 	end

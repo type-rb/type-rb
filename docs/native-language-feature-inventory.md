@@ -17,7 +17,7 @@ Each count describes registered probes, not language coverage percentages.
 | Case statements and expressions | basic | 0 / 16 | none registered | CaseStatement |
 | Records and field bindings | basic | 0 / 41 | Nominal cycles and defaults involving remaining unsupported value types | RecordStatement, RecordFieldStatement |
 | Member access and projections | basic | 1 / 12 | Safe member access, chained field narrowing and receiver replacement | MemberExpression |
-| Nullable values and narrowing | basic | 12 / 102 | Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120); Nullable standard-library methods beyond the currently implemented Native APIs |  |
+| Nullable values and narrowing | basic | 12 / 107 | Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120); Nullable standard-library methods beyond the currently implemented Native APIs |  |
 | Enums and tagged values | basic | 4 / 181 | Method-specific type parameters, attribute output-mode effects and remaining pattern/control combinations; Reference REPL initializer replay (TypeRB #768) and shadowed standard error identity (#769); imported/nested REPL presentation parity | EnumStatement, EnumMemberStatement |
 | Transparent aliases | basic | 3 / 110 | Authored alias spelling in diagnostics, nominal import display and nullable union alternative ordering (#455); Transparent alias compatibility at conditional branch joins (proposal #1128) | TypeAliasStatement |
 | Nominal newtypes | basic | 1 / 119 | Class/interface representation dependencies; Method references and wider callable/generic combinations | NewtypeStatement |
@@ -33,7 +33,7 @@ Each count describes registered probes, not language coverage percentages.
 | Explicit interface conformance | basic | 0 / 21 | Variance and method-specific generic contracts with the reference object specification; Initialized-superclass and override dependencies | InterfaceStatement |
 | Modules and constant lookup | basic | 1 / 40 | Remaining module method and qualified mutable namespace-member boundaries | ModuleStatement |
 | Symbol values | basic | 1 / 36 | Remaining reference operator/control framing and multiline interpolation boundaries | SymbolLiteral |
-| Project imports and declaration identity | basic | 1 / 96 | Bare/named aliases, graph conflicts, missing/unused imports and file/project/REPL identity | ImportStatement |
+| Project imports and declaration identity | basic | 1 / 97 | Bare/named aliases, graph conflicts, missing/unused imports and file/project/REPL identity | ImportStatement |
 | Target source interop | toolchain | 0 / 0 | Go/Ruby/TypeScript source emission and platform interop | NativeStatement, NativeBlock, NativeExpression |
 | Portable HTTP values | packages | 0 / 29 | Networking, streaming, transport adapters and Web semantic/type providers |  |
 | Web values and middleware | packages | 0 / 71 | HTTP serving, whole-buffer gzip, OIDC and ordinary Web deadlines have dedicated runtime acceptance; logger and full deadline execution in the retained REPL remain incomplete. |  |

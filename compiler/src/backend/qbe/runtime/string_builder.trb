@@ -1,9 +1,10 @@
+import { qbe_runtime_array_output_slot } from backend/qbe/runtime_slots
 import { string_from_bytes_qbe } from backend/qbe/emit/strings
 import { builder_kind, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
 import { mir_signature_standard } from mir/model/call_kinds
 import { mir_op_direct_call } from mir/model/instructions
 import { MirModule } from mir/model/module
-import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { QbeOutput, qbe_has_feature, qbe_output_line } from backend/qbe/output
 
 def emit_builder_range_check(mut output: QbeOutput, nonempty: Boolean)
 	qbe_output_line(output, " %lengthp =l add %bytes, 8\n")
@@ -81,7 +82,7 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 			end
 		end
 	end
-	if !needed
+	if !needed && !qbe_has_feature(output, qbe_runtime_array_output_slot())
 		return
 	end
 	initial_capacity := "64"
@@ -191,6 +192,10 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 	qbe_output_line(output, " ret\n")
 	qbe_output_line(output, "}\n")
 	qbe_output_line(output, "\n")
+	# Array output needs only the builder and its append operations.
+	if !needed
+		return
+	end
 	qbe_output_line(output, "data $trbn_builder_range_error = { b \"panic: StringBuilder byte range is out of bounds\", b 10 }\n")
 	qbe_output_line(output, "function $trbn_builder_append_bytes(l %builder, l %bytes, l %start, l %finish, l %site) {\n")
 	qbe_output_line(output, "@start\n")

@@ -454,5 +454,6 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["backend/qbe/emit/panic", "< 0", "< 1"],
 		["backend/qbe/runtime/panic", "\".trb\"", "\".trb~\""],
 		["frontend/providers/jobs_dialect", "\"trb/jobs/sql\"", "\"trb/jobs/sql~\""],
+		["backend/qbe/emit/array_output", "== 0", "== 1"],
 	]
 end
