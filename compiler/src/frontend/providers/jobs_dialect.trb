@@ -1,0 +1,85 @@
+import { find_declaration_in_module } from frontend/resolution/declaration_lookup
+import { skip_newlines, token_is } from frontend/syntax/syntax_tokens
+import { declaration_global } from frontend/types/declaration_kinds
+import { CompilerState, diagnostic, find_module } from state/state
+import { token_kind_newline } from state/token_kinds
+import { load_integer, load_string } from support/storage
+
+def jobs_sql_adapter_import(state: CompilerState, config: Integer): Boolean
+	mut index := load_integer(state.module_graph.module_import_starts, config)
+	finish := index + load_integer(state.module_graph.module_import_counts, config)
+	while index < finish
+		if load_string(state.module_graph.import_paths, index) == "trb/jobs/sql" && load_string(state.module_graph.import_declarations, index) == "SQLAdapter" && load_string(state.module_graph.import_symbols, index) == "SQLAdapter"
+			return true
+		end
+		index += 1
+	end
+	return false
+end
+
+# Return the member name of a dialect literal, "SQLite" when it is omitted, or
+# an empty name for any other expression.
+def jobs_adapter_dialect(state: CompilerState, start: Integer, finish: Integer): String
+	mut index := start
+	mut depth := 0
+	mut argument := false
+	while index < finish
+		if token_is(state, index, "(") || token_is(state, index, "[") || token_is(state, index, "{")
+			depth += 1
+			argument = depth == 1
+		elsif token_is(state, index, ")") || token_is(state, index, "]") || token_is(state, index, "}")
+			depth -= 1
+			argument = false
+		elsif depth == 1 && token_is(state, index, ",")
+			argument = true
+		elsif argument && token_is(state, index, "dialect") && token_is(state, index + 1, ":")
+			mut cursor := [index + 2]
+			skip_newlines(state, cursor)
+			value := cursor[0]
+			if !token_is(state, value, "SQLDialect") || !token_is(state, value + 1, "::")
+				return ""
+			end
+			if token_is(state, value + 3, ",") || token_is(state, value + 3, ")") || load_integer(state.source_tokens.token_kinds, value + 3) == token_kind_newline()
+				return load_string(state.source_tokens.token_texts, value + 2)
+			end
+			return ""
+		elsif load_integer(state.source_tokens.token_kinds, index) != token_kind_newline()
+			argument = false
+		end
+		index += 1
+	end
+	return "SQLite"
+end
+
+# The dialect selects the driver source of the adapter package, so read it before
+# imports load that package. Type checking later verifies the names used here.
+def select_jobs_dialect(mut state: CompilerState, configuration: String, mode: String): Boolean
+	config := find_module(state, configuration)
+	if configuration == "" || config < 0 || !jobs_sql_adapter_import(state, config)
+		return true
+	end
+	index := find_declaration_in_module(state, config, "JOBS_ADAPTER", declaration_global())
+	if index < 0
+		return true
+	end
+	row := state.global_bindings.globals[index]
+	if !token_is(state, row.start, "SQLAdapter") || !token_is(state, row.start + 1, ".") || !token_is(state, row.start + 2, "new")
+		return true
+	end
+	dialect := jobs_adapter_dialect(state, row.start + 3, row.finish)
+	mut problem := ""
+	if dialect == ""
+		problem = "SQLAdapter.new dialect must be a SQLDialect member"
+	elsif dialect == "PostgreSQL"
+		problem = "trb/jobs does not support SQLDialect::PostgreSQL yet"
+	elsif dialect == "MySQL" && mode != "go"
+		problem = "trb/jobs MySQL requires mode: go"
+	end
+	if problem != ""
+		state.module_graph.active_module[0] = config
+		diagnostic(state, "TRBN4003", row.line, problem)
+		return false
+	end
+	state.module_graph.jobs_mysql[0] = dialect == "MySQL"
+	return true
+end
