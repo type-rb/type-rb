@@ -23,6 +23,7 @@ import { emit_test_runtime } from backend/qbe/runtime/test_recovery
 import { emit_network_runtime, network_runtime_needed } from backend/qbe/runtime/network
 import { emit_entropy_runtime } from backend/qbe/runtime/entropy
 import { emit_time_host_runtime } from backend/qbe/runtime/time_host
+import { emit_decimal_pair_table } from backend/qbe/runtime/decimal_digits
 import { emit_integer_to_string_runtime } from backend/qbe/runtime/integer_strings
 import { import_kind_module } from state/import_kinds
 import { standard_source_unowned } from state/standard_source_kinds
@@ -395,6 +396,11 @@ def emit_qbe_bodies(mut state: CompilerState, reachable_only: Boolean): QbeOutpu
 		function_index += 1
 	end
 	emit_entry(state, output)
+	# Both decimal formatters use the same digit pairs. Float array output
+	# can select the Float formatter without the Integer runtime.
+	if output.runtime_flags[qbe_runtime_float_string_slot()] == 1 || output.runtime_flags[qbe_runtime_process_slot()] == 1
+		emit_decimal_pair_table(output)
+	end
 	if output.runtime_flags[qbe_runtime_boolean_output_slot()] == 1
 		emit_boolean_puts_runtime(output)
 	end

@@ -61,6 +61,32 @@ end
         source.write_text('def takes_string(value: String)\nend\ndef main()\n' + expression + '\nend\n')
         assert 'TRBN4004' in run(binary, 'check', source, success=False).stderr
 
+    # Link each shape independently. An unrelated output can otherwise
+    # supply a runtime table missing from the program under test.
+    def check_program(body, expected, declarations=''):
+        source.write_text(declarations + 'def main()\n' + body + '\nend\n')
+        program = root / 'program'
+        run(binary, 'build', '--compile', '--outfile', program, source)
+        result = run(program)
+        assert result.stdout == expected + '\n' and not result.stderr, result
+
+    for element, literal in [('Integer', '[1, -2]'), ('Float', '[8.0, 0.5]'),
+                             ('String', '["a", "b"]'), ('Boolean', '[true, false]')]:
+        check_program(f'puts({literal})', literal)
+        check_program(f'puts([{literal}])', f'[{literal}]')
+        for other in ('String', 'Array<String>' if element != 'String' else 'Array<Boolean>'):
+            check_program(f'show({literal})', literal,
+                          f'def show(value: Array<{element}> | {other})\n    puts(value)\nend\n')
+
+    for literal, size in [('[["a"], []]', '2'), ('[[], ["a"]]', '2'), ('[[1], [], [2]]', '3')]:
+        check_program(f'values := {literal}\n    puts(values.size())', size)
+    # An untyped [] contributes Array<Any>, not its sibling's type.
+    source.write_text('def main()\n    mut values := [["a"], []]\n    values[1].push("b")\nend\n')
+    failed = run(binary, 'check', source, success=False)
+    assert 'push is unavailable on Array<Any> | Array<String>' in failed.stderr, failed
+    result = run(binary, 'repl', text='x := [["a"], []]\nputs(x.size())\n:quit\n')
+    assert result.stdout == '[["a"], []] : Array<Array<Any> | Array<String>>\n2\n' and not result.stderr, result
+
     arrays = r"""puts([1, -2])
 IO.puts(["a", "b\n\"c", "日本語"])
 puts([true, false])
