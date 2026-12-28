@@ -46,6 +46,22 @@ def main():
             cases.append((f'nested-empty-{index}', 'def main()\n' + body + 'end\n', '2\n', False))
             result = run('repl', text=body + ':quit\n')
             assert result.stdout.endswith(f' : {typ}\n2\n') and not result.stderr, result
+        # Global initializers are checked again with their inferred type.
+        # Preserve the empty array alternative regardless of sibling order.
+        for index, literal in enumerate(('[["a"], []]', '[[], ["a"]]',
+                                         '{"a" => [], "b" => [1]}', '{"a" => [1], "b" => []}')):
+            source = root / f'global-empty-{index}.trb'
+            source.write_text(f'Values := {literal}\ndef main()\nputs(Values.size())\nend\n')
+            assert run('check', source).stdout == 'ok\n'
+            result = run('run', source)
+            assert result.stdout == '2\n' and not result.stderr, result
+        source = root / 'explicit-array-union.trb'
+        for alternative in ('Any', 'Integer'):
+            source.write_text(f'def main()\nvalues: Array<Array<{alternative}> | Array<String>> := [["a"], []]\nputs(values.size())\nend\n')
+            if alternative == 'Any':
+                assert run('run', source).stdout == '2\n'
+            else:
+                assert 'TRBN4004' in run('check', source, success=False).stderr
         source = root / 'bare-hash.trb'
         source.write_text('def main()\nvalues: Array<Hash> := [{}]\nputs(values.size())\nend\n')
         assert 'Hash requires key and value type arguments' in run('check', source, success=False).stderr

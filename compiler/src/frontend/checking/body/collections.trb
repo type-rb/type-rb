@@ -1,5 +1,5 @@
 import { concurrent_mutation, concurrent_value, concurrent_values } from frontend/checking/body/concurrency
-import { union_type } from frontend/types/union_types
+import { union_parts, union_type } from frontend/types/union_types
 import { checked_category_value } from frontend/types/value_categories
 import { collection_inference_region, fresh_pending_collection_literal, pending_collection_declaration, record_collection_capture, record_collection_witness } from frontend/checking/collections/context_analysis
 import { mir_state_enabled_slot } from state/local_slots
@@ -302,6 +302,15 @@ def check_array_literal(
 		locals.mir_state[mir_state_enabled_slot()] = saved_mir
 		store_string(state.callables.checked[0].array_literal_types, origin, "Never")
 		return checked_value("Never", checked_category_value(), 9007199254740991, 0)
+	end
+	# Rechecking an inferred initializer must preserve the empty array's
+	# Array<Any> alternative without guessing between typed arrays.
+	if values.size() == 0 && element_type == ""
+		union_parts(context).each do |alternative|
+			if alternative == "Array<Any>"
+				element_type = "Any"
+			end
+		end
 	end
 	mut result_type := "Array"
 	if element_type != ""
