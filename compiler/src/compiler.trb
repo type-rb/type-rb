@@ -1563,6 +1563,10 @@ def check(mut state: CompilerState): Boolean
 		line := load_integer(state.source_tokens.token_lines, annotation.origin)
 		if annotation.source_id != state.module_graph.entry_module[0] || line < state.nominal.projected_type_lines[0] || line >= state.nominal.projected_type_lines[1]
 			state.module_graph.active_module[0] = annotation.source_id
+			if load_string(state.source_tokens.token_texts, annotation.origin) == "Hash"
+				diagnostic(state, "TRBN4004", line, "Hash requires key and value type arguments")
+				return false
+			end
 			diagnostic(state, "TRBN4004", line, "Nil is an internal flow type; use an explicit nullable type annotation")
 			return false
 		end

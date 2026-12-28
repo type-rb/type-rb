@@ -254,6 +254,11 @@ def resolve_type_name(
 		end
 		return ""
 	end
+	# REPL witnesses can carry a nested empty Hash across submissions.
+	# Authored bare Hash annotations are rejected alongside internal Nil.
+	if type_name == "Hash" && state.nominal.projected_type_lines[0] >= 0
+		return type_name
+	end
 	if builtin_type_exists(type_name, allow_void)
 		return type_name
 	end

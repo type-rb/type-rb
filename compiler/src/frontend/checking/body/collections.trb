@@ -22,6 +22,22 @@ import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression } from frontend/checking/body/expressions
 
+# Fresh empty elements escape into the surrounding collection. Their types
+# are independent of sibling order. An empty Hash has no key domain yet.
+def checked_collection_element(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, expected: String): CheckedValue
+	value := check_expression(state, position, locals, 1, expected)
+	if expected != "" || !fresh_pending_collection_literal(state, value)
+		return value
+	end
+	if value.type_name == "Hash"
+		store_integer(state.callables.checked[0].nested_empty_hashes, value.origin, 1)
+		return value
+	end
+	store_string(state.callables.checked[0].array_literal_types, value.origin, "Array<Any>")
+	mir_checked_array_refine(state, locals, value, "Array<Any>")
+	return checked_view(value, "Array<Any>", value.category)
+end
+
 def checked_hash_literal(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, expected: String): CheckedValue
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
@@ -61,7 +77,7 @@ def checked_hash_literal(mut state: CompilerState, mut position: Array<Integer>,
 		if !expect(state, position, "=>")
 			return checked_value("Invalid", checked_category_value(), origin, 0)
 		end
-		value := check_expression(state, position, locals, 1, hash_value_type(context))
+		value := checked_collection_element(state, position, locals, hash_value_type(context))
 		if hash_value_type(context) == "" && value.binding && value.nullable_field == -1
 			record_collection_capture(state, locals, value.nullable_binding)
 		end
@@ -248,14 +264,7 @@ def check_array_literal(
 		if token_is(state, position[0], "]")
 			finished = true
 		else
-			mut value := check_expression(state, position, locals, 1, contextual_element_type)
-			# An uncontextualized empty literal escapes into the outer array.
-			# Its element type is Any, independent of the order of its siblings.
-			if contextual_element_type == "" && value.type_name == "Array" && fresh_pending_collection_literal(state, value)
-				store_string(state.callables.checked[0].array_literal_types, value.origin, "Array<Any>")
-				mir_checked_array_refine(state, locals, value, "Array<Any>")
-				value = checked_view(value, "Array<Any>", value.category)
-			end
+			value := checked_collection_element(state, position, locals, contextual_element_type)
 			if contextual_element_type == "" && value.binding && value.nullable_field == -1
 				record_collection_capture(state, locals, value.nullable_binding)
 			end
@@ -299,7 +308,7 @@ def check_array_literal(
 		result_type = array_type(element_type)
 	end
 	if result_type == ""
-		return type_diagnostic(state, line, "unsupported Array element type " + element_type)
+		return type_diagnostic(state, line, "unsupported Array element type " + type_display(state, element_type))
 	end
 	store_string(state.callables.checked[0].array_literal_types, origin, result_type)
 	mut presentation := ""

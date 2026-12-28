@@ -28,7 +28,28 @@ def main():
             assert (result.returncode == 0) == success, result
             return result
 
+        # Empty literals in collections retain their own types regardless of
+        # which sibling comes first. Check the inferred type as well as size.
         cases = []
+        nested = [
+            ('[{"a" => 1}, {}]', 'Array<Hash | Hash<String, Integer>>'),
+            ('[{}, {"a" => 1}]', 'Array<Hash | Hash<String, Integer>>'),
+            ('[{}, {}]', 'Array<Hash>'),
+            ('{"a" => ["x"], "b" => []}', 'Hash<String, Array<Any> | Array<String>>'),
+            ('{"a" => [], "b" => ["x"]}', 'Hash<String, Array<Any> | Array<String>>'),
+            ('{"a" => {}, "b" => {"x" => 1}}', 'Hash<String, Hash | Hash<String, Integer>>'),
+            ('{"a" => {"x" => 1}, "b" => {}}', 'Hash<String, Hash | Hash<String, Integer>>'),
+            ('{1 => {}, 2 => {}}', 'Hash<Integer, Hash>'),
+        ]
+        for index, (literal, typ) in enumerate(nested):
+            body = f'values := {literal}\nputs(values.size())\n'
+            cases.append((f'nested-empty-{index}', 'def main()\n' + body + 'end\n', '2\n', False))
+            result = run('repl', text=body + ':quit\n')
+            assert result.stdout.endswith(f' : {typ}\n2\n') and not result.stderr, result
+        source = root / 'bare-hash.trb'
+        source.write_text('def main()\nvalues: Array<Hash> := [{}]\nputs(values.size())\nend\n')
+        assert 'Hash requires key and value type arguments' in run('check', source, success=False).stderr
+        assert run('repl', text='values: Array<Hash> := [{}]\n:quit\n').stderr
         for name in ('hash-values', 'hash-managed', 'hash-cycles',
                      'hash-lookup-reuse', 'hash-lookup-alias-barriers'):
             fixture = repository / 'compiler/conformance/valid' / (name + '.trb')
