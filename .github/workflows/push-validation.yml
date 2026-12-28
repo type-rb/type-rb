@@ -85,11 +85,17 @@ jobs:
     needs: plan
     if: needs.plan.outputs.cli == 'true'
     uses: ./.github/workflows/native-cli.yml
+    with:
+      grouped_macos: true
 
-  tooling:
+  macos:
     needs: plan
-    if: needs.plan.outputs.tooling == 'true'
-    uses: ./.github/workflows/ci-tooling.yml
+    if: needs.plan.outputs.tooling == 'true' || needs.plan.outputs.cli == 'true'
+    uses: ./.github/workflows/ci-macos.yml
+    with:
+      tooling: ${{ needs.plan.outputs.tooling == 'true' }}
+      network: ${{ needs.plan.outputs.cli == 'true' }}
+      cache: ${{ needs.plan.outputs.cli == 'true' }}
 
   memory:
     needs: plan
@@ -106,7 +112,7 @@ jobs:
   acceptance:
     name: Main validation acceptance
     if: ${{ !cancelled() }}
-    needs: [plan, native, targets, cli, tooling, memory, documentation]
+    needs: [plan, native, targets, cli, macos, memory, documentation]
     runs-on: ubuntu-latest
     permissions:
       actions: read

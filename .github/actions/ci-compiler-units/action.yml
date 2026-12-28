@@ -1,0 +1,47 @@
+name: Run complete compiler units
+description: Run complete compiler units
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v5
+    - uses: actions/checkout@v5
+      with:
+        repository: type-rb/type-rb-go
+        ref: a1565ffd3fbde6be4791ab78b44442e2e6b0161d
+        path: .type-rb
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: .go-version
+        cache-dependency-path: .type-rb/go.sum
+    - name: Build the exact reference compiler
+      shell: bash
+      run: |
+        test "$(cat TYPE_RB_REVISION)" = "$(git -C .type-rb rev-parse HEAD)"
+        python3 tools/build-reference.py .type-rb "$RUNNER_TEMP/trb"
+    - name: Build the pinned Native QBE variant
+      shell: bash
+      run: |
+        python3 tools/qbe_toolchain.py "$RUNNER_TEMP/qbe-1.3"
+    - name: Run every compiler unit without recovery
+      env:
+        TYPE_RB_NATIVE_ROOT: ${{ github.workspace }}
+        TYPE_RB_NATIVE_QBE: ${{ runner.temp }}/qbe-1.3/qbe
+      shell: bash
+      run: |
+        set +e
+        started=$(date +%s)
+        "$RUNNER_TEMP/trb" test --config compiler/trbconfig.jsonc --compile \
+          --outfile "$RUNNER_TEMP/compiler-units" > "$RUNNER_TEMP/compiler-units.log" 2>&1
+        result=$?
+        compiled=$(date +%s)
+        if [ "$result" -eq 0 ]; then
+          python3 tools/complete_compiler_units.py \
+            --root "$GITHUB_WORKSPACE" --binary "$RUNNER_TEMP/compiler-units" \
+            --scratch "$RUNNER_TEMP" --jobs 2 >> "$RUNNER_TEMP/compiler-units.log" 2>&1
+          result=$?
+        fi
+        finished=$(date +%s)
+        cat "$RUNNER_TEMP/compiler-units.log"
+        printf 'compile_seconds=%s\nexecution_seconds=%s\nelapsed_seconds=%s\nexit_status=%s\n' \
+          "$((compiled - started))" "$((finished - compiled))" "$((finished - started))" "$result" | tee "$RUNNER_TEMP/compiler-units.status"
+        exit "$result"

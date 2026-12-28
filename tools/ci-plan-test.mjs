@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acceptance, changedFiles, changedPaths, classify, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs } from './ci-plan.mjs';
+import { acceptance, changedFiles, changedPaths, classify, macReport, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs } from './ci-plan.mjs';
 
 test('main recovery selects only changed compiler modules and fails closed on unknown inputs', () => {
   const modules = new Set(['compiler', 'lexer', 'parser', 'mir']);
@@ -40,14 +40,21 @@ function plannerEnv(extra = {}) {
   return { ...env, ...extra };
 }
 
+const action = name => readFileSync(new URL(`../.github/actions/ci-${name}/action.yml`, import.meta.url), 'utf8');
+const macWorkflow = readFileSync(new URL('../.github/workflows/ci-macos.yml', import.meta.url), 'utf8');
+
 function results(plan) {
+  const cli = plan.cli && !plan.draft;
+  const checks = [plan.tooling && 'tooling', cli && 'network', cli && plan.complete && 'cache',
+    plan.compiler_units && 'compiler_units'].filter(Boolean).join(',');
   return {
+    macos: { result: checks ? 'success' : 'skipped', outputs: { checks } },
     plan: { result: 'success', outputs: Object.fromEntries(
       Object.entries(plan).map(([key, value]) => [key, String(value)])) },
-    ...Object.fromEntries(Object.entries({ quick: plan.quick, compiler_units: plan.compiler_units,
+    ...Object.fromEntries(Object.entries({ quick: plan.quick,
       documentation: plan.documentation, native: !plan.draft && plan.code && plan.complete, targets: !plan.draft && plan.code,
       memory: !plan.draft && plan.memory,
-      tooling: plan.tooling, cli: !plan.draft && plan.cli,
+      cli: !plan.draft && plan.cli,
     }).map(([key, value]) => [key, { result: value ? 'success' : 'skipped' }])),
   };
 }
@@ -62,7 +69,7 @@ test('compiler and routing changes require every correctness authority', () => {
     assert.equal(plan.memory, true);
     const needs = results(plan);
     assert.deepEqual(acceptance(needs), []);
-    for (const job of ['quick', 'compiler_units', 'native', 'targets', 'memory', 'cli', 'tooling']) {
+    for (const job of ['quick', 'native', 'targets', 'memory', 'cli', 'macos']) {
       for (const result of ['failure', 'cancelled', 'skipped']) {
         assert(acceptance({ ...needs, [job]: { result } }).length > 0);
       }
@@ -133,7 +140,7 @@ test('amd64 migration still verifies binary format and records identities after 
 test('compatibility checks remain in quick and standalone validation', () => {
   const workflow = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
   const standalone = readFileSync(new URL('../.github/workflows/native-validation.yml', import.meta.url), 'utf8');
-  const quick = workflow.match(/^  quick:\n([\s\S]*?)(?=^  compiler_units:)/m)?.[1];
+  const quick = workflow.match(/^  quick:\n([\s\S]*?)(?=^  macos:)/m)?.[1];
   assert(quick, 'quick stage must exist');
   const build = quick.indexOf('python3 tools/build-reference.py .type-rb');
   const formatting = quick.indexOf('Check formatting and core types');
@@ -173,16 +180,16 @@ test('compatibility checks remain in quick and standalone validation', () => {
     assert(workflow.includes(`  ${job}:\n    needs: plan\n`),
       `${job} should start alongside quick after planning`);
   }
-  assert(workflow.includes('  compiler_units:\n    name: Complete compiler units\n    needs: plan\n'));
-  assert(workflow.includes('needs: [plan, quick, compiler_units, documentation, native, targets, memory, tooling, cli]'),
+  assert(workflow.includes('  macos:\n    needs: plan\n'));
+  assert(workflow.includes('needs: [plan, quick, macos, documentation, native, targets, memory, cli]'),
     'acceptance must still require quick and all complete authorities');
 });
 
-test('complete compiler units run independently for code and CLI and fail closed', () => {
+test('complete compiler units run for code and CLI and fail closed', () => {
   const workflow = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
-  const units = workflow.match(/^  compiler_units:\n([\s\S]*?)(?=^  documentation:)/m)?.[1];
-  assert(units?.includes("if: needs.plan.outputs.compiler_units == 'true'"));
-  assert(units.includes('runs-on: macos-15'), 'QBE execution tests assemble arm64_apple code');
+  const units = action('compiler-units');
+  assert(workflow.includes("compiler_units: ${{ needs.plan.outputs.compiler_units == 'true' }}"));
+  assert(macWorkflow.includes('runs-on: macos-15'), 'QBE execution tests assemble arm64_apple code');
   assert(units.includes('ref: a1565ffd3fbde6be4791ab78b44442e2e6b0161d'));
   assert(units.includes('test "$(cat TYPE_RB_REVISION)" = "$(git -C .type-rb rev-parse HEAD)"'));
   assert(units.includes('python3 tools/qbe_toolchain.py "$RUNNER_TEMP/qbe-1.3"'));
@@ -198,7 +205,8 @@ test('complete compiler units run independently for code and CLI and fail closed
   assert(!units.includes('TYPE_RB_NATIVE_RECOVERY_'));
   assert(units.includes('compiler-units.log') && units.includes('compile_seconds=')
     && units.includes('execution_seconds=') && units.includes('elapsed_seconds='));
-  assert(units.includes('actions/upload-artifact@v6'));
+  assert(!units.includes('actions/upload-artifact@v6'));
+  assert(macWorkflow.includes('${{ runner.temp }}/compiler-units.log'));
   for (const path of ['compiler/src/mir.trb', 'compiler/src/mir_test.trb', 'compiler/cli/main.trb', 'trbn']) {
     for (const draft of [false, true]) {
       const plan = classify([path], draft, 'tiered');
@@ -206,11 +214,11 @@ test('complete compiler units run independently for code and CLI and fail closed
       const needs = results(plan);
       assert.deepEqual(acceptance(needs), []);
       for (const result of ['failure', 'cancelled', 'skipped', 'pending', undefined]) {
-        const changed = { ...needs, compiler_units: result ? { result } : undefined };
+        const changed = { ...needs, macos: result ? { ...needs.macos, result } : undefined };
         assert.notDeepEqual(acceptance(changed), [], `${path}: ${result}`);
       }
       needs.plan.outputs.compiler_units = 'false';
-      needs.compiler_units.result = 'skipped';
+      needs.macos.outputs.checks = needs.macos.outputs.checks.replace(/,?compiler_units$/, '');
       assert.notDeepEqual(acceptance(needs), [], 'planning cannot omit complete units');
     }
   }
@@ -219,7 +227,7 @@ test('complete compiler units run independently for code and CLI and fail closed
     assert.equal(plan.compiler_units, false, path);
     const needs = results(plan);
     assert.deepEqual(acceptance(needs), []);
-    needs.compiler_units.result = 'success';
+    needs.macos.outputs.checks += 'compiler_units';
     assert.notDeepEqual(acceptance(needs), [], 'an unplanned unit job is inconsistent');
   }
 });
@@ -324,7 +332,7 @@ test('draft feedback succeeds only for its selected authorities', () => {
   assert.deepEqual(acceptance(documentation), []);
   const code = results(classify(['compiler/src/compiler.trb'], true));
   assert.deepEqual(acceptance(code), []);
-  for (const job of ['quick', 'compiler_units', 'documentation', 'tooling']) {
+  for (const job of ['quick', 'documentation', 'macos']) {
     if (code[job].result === 'success') {
       code[job].result = 'failure';
       assert.notDeepEqual(acceptance(code), [], `${job} failure must reject draft feedback`);
@@ -372,7 +380,7 @@ test('draft development defers expensive authorities without relaxing ready acce
   }
 });
 test('failed, cancelled, skipped, missing and pending required jobs reject acceptance', () => {
-  for (const job of ['quick', 'compiler_units', 'documentation', 'native', 'targets', 'memory', 'tooling', 'cli']) {
+  for (const job of ['quick', 'documentation', 'native', 'targets', 'memory', 'macos', 'cli']) {
     for (const state of ['failure', 'cancelled', 'skipped', 'pending', undefined]) {
       const needs = results(classify(['compiler/gate4/src/compiler.trb', 'README.md'], false));
       needs[job] = state ? { result: state } : undefined;
@@ -498,24 +506,27 @@ test('exact CLI inputs run quick and CLI authorities without core measurements',
   assert.equal(cliJobs.length, 2, 'CLI smoke and cache invalidation must be separate required jobs');
   assert(cliJobs[0].includes('  build:\n') && cliJobs[0].includes('tools/native-cli-test.py bin/trbn'));
   assert(!cliJobs[0].includes('tools/native-bootstrap-test.py'));
-  assert(cliJobs[1].includes('tools/native-bootstrap-test.py'));
-  assert(cliJobs[1].includes('native-cli-cache-${{ matrix.platform }}'));
-  assert(cliJobs[1].includes('if: always()') && cliJobs[1].includes('if-no-files-found: error'));
-  assert.equal((workflow.match(/- runner: macos-15\r?$/gm) || []).length, 3, 'smoke, cache and archive qualification retain Darwin arm64');
+  assert(cliJobs[1].includes('uses: ./.github/actions/ci-cache'));
+  const cache = action('cache');
+  const network = action('network');
+  assert(cache.includes('tools/native-bootstrap-test.py'));
+  assert(cache.includes('native-cli-cache-${{ inputs.platform }}'));
+  assert(cache.includes('if: always()') && cache.includes('if-no-files-found: error'));
+  assert.equal((workflow.match(/- runner: macos-15\r?$/gm) || []).length, 1, 'the Darwin arm64 smoke job stays independent');
   assert.equal((workflow.match(/- runner: ubuntu-24.04-arm/g) || []).length, 3, 'smoke, cache and archive qualification retain Linux arm64');
   assert(workflow.includes('- runner: macos-15-intel'));
-  assert(workflow.includes('python3 tools/network_artifact_smoke.py'));
+  assert(network.includes('python3 tools/network_artifact_smoke.py'));
   assert(workflow.includes('python3 tools/native-network-distribution-test.py'));
-  assert(workflow.includes('python3 tools/compression_artifact_smoke.py'));
+  assert(network.includes('python3 tools/compression_artifact_smoke.py'));
   assert(workflow.includes('python3 tools/native-web-compression-test.py'));
-  assert(workflow.includes('python3 tools/crypto_artifact_smoke.py'));
+  assert(network.includes('python3 tools/crypto_artifact_smoke.py'));
   assert(workflow.includes('python3 tools/native-crypto-test.py'));
   assert.equal((workflow.match(/timeout-minutes: 90/g) || []).length, 2);
   assert.equal(classify(['compiler/conformance/README.md'], false).cli, false);
 });
 
 test('synthetic tooling tests have an executable authority without compiler rebuilds', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/ci-tooling.yml', import.meta.url), 'utf8');
+  const workflow = action('tooling');
   for (const file of toolingTests) {
     assert(workflow.includes(file), `the tooling authority must execute ${file}`);
     const plan = classify([file], false);
@@ -524,24 +535,24 @@ test('synthetic tooling tests have an executable authority without compiler rebu
     assert.equal(plan.tooling, true, file);
     assert.deepEqual(acceptance(results(plan)), []);
     const needs = results(plan);
-    needs.tooling.result = 'skipped';
+    needs.macos.outputs.checks = '';
     assert.notDeepEqual(acceptance(needs), []);
     assert.equal(classify([file + '.unknown'], false).code, true);
     assert.equal(classify([file, 'compiler/src/compiler.trb'], false).memory, true);
   }
   for (const file of ['tools/benchmarksgame-build-formal/build-controller.sh',
-    'tools/recovery-stage.py', 'tools/ci-run-suites.mjs', '.github/workflows/ci-tooling.yml']) {
+    'tools/recovery-stage.py', 'tools/ci-run-suites.mjs', '.github/workflows/ci-macos.yml', '.github/actions/ci-tooling/action.yml']) {
     assert.equal(classify([file], false).code, true, file);
   }
   const native = readFileSync(new URL('../.github/workflows/native-validation.yml', import.meta.url), 'utf8');
   assert(!native.includes('Verify bootstrap seed tooling'));
   const entry = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
   assert(!entry.includes('  performance:'), 'strict comparative measurement is retired');
-  assert(entry.includes('needs: [plan, quick, compiler_units, documentation, native, targets, memory, tooling, cli]'));
+  assert(entry.includes('needs: [plan, quick, macos, documentation, native, targets, memory, cli]'));
 });
 
 test('daily measurement controllers use their dedicated tooling suite', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/ci-tooling.yml', import.meta.url), 'utf8');
+  const workflow = action('tooling');
   assert(workflow.includes("python3 -m unittest discover -s tools/daily-performance -p 'test_*.py'"));
   for (const file of dailyMeasurementInputs) {
     assert(file.startsWith('tools/daily-performance/'));
@@ -562,7 +573,7 @@ test('main uses the same complete path classifier and Pages PR checks are not du
   assert(main.includes('node tools/ci-plan.mjs "$BASE_SHA" "$HEAD_SHA" false push'));
   assert(main.includes('BASE_SHA: ${{ steps.base.outputs.sha }}'));
   assert(!main.includes('github.event.before'), 'main compares against its last fully validated commit');
-  for (const job of ['native', 'targets', 'cli', 'memory', 'tooling', 'documentation']) assert(main.includes(`  ${job}:`));
+  for (const job of ['native', 'targets', 'cli', 'memory', 'macos', 'documentation']) assert(main.includes(`  ${job}:`));
   for (const name of ['native-validation', 'runtime-worker-memory', 'documentation']) {
     const source = readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
     assert(!source.includes('  push:'), `${name} must not independently rerun the same main validation`);
@@ -595,7 +606,7 @@ test('mixed lightweight surfaces require the union and never skip a failed autho
   assert.equal(plan.tooling, true);
   assert.equal(plan.documentation, true);
   assert.deepEqual(acceptance(results(plan)), []);
-  for (const job of ['quick', 'compiler_units', 'cli', 'tooling', 'documentation']) {
+  for (const job of ['quick', 'cli', 'macos', 'documentation']) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
       const needs = results(plan);
       needs[job] = { result };
@@ -643,7 +654,7 @@ test('known compiler test modules retain correctness without unchanged-binary me
     assert.deepEqual(plan, { code: true, quick: true, compiler_units: true, documentation: false,
       memory: false, draft: false, tooling: true, cli: true, complete: true, registry_only: false });
     assert.deepEqual(acceptance(results(plan)), []);
-    for (const job of ['quick', 'compiler_units', 'native', 'targets', 'tooling', 'cli']) {
+    for (const job of ['quick', 'native', 'targets', 'macos', 'cli']) {
       for (const state of ['failure', 'cancelled', 'skipped', undefined]) {
         const needs = results(plan);
         needs[job] = { result: state };
@@ -663,7 +674,7 @@ test('known compiler test modules retain correctness without unchanged-binary me
 
 test('synthetic project and policy tests retain Linux without building the reference compiler', () => {
   const entry = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
-  const quick = entry.match(/^  quick:\n([\s\S]*?)(?=^  compiler_units:)/m)?.[1];
+  const quick = entry.match(/^  quick:\n([\s\S]*?)(?=^  macos:)/m)?.[1];
   assert(quick.includes("if: needs.plan.outputs.quick == 'true'"));
   assert(entry.includes('quick: ${{ steps.plan.outputs.quick }}'));
   const steps = quick.split('      - ').slice(1);
@@ -691,7 +702,7 @@ test('synthetic project and policy tests retain Linux without building the refer
     assert.deepEqual(plan, { code: false, quick: true, compiler_units: false, documentation: false,
       memory: false, draft: false, tooling: true, cli: false, complete: false, registry_only: false });
     assert.deepEqual(acceptance(results(plan)), []);
-    for (const job of ['quick', 'tooling']) {
+    for (const job of ['quick', 'macos']) {
       for (const state of ['failure', 'cancelled', 'skipped', undefined]) {
         const needs = results(plan);
         needs[job] = { result: state };
@@ -708,7 +719,7 @@ test('synthetic project and policy tests retain Linux without building the refer
 test('controller-only test edits keep both Linux and macOS execution', () => {
   const pr = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
   const main = readFileSync(new URL('../.github/workflows/push-validation.yml', import.meta.url), 'utf8');
-  const tooling = readFileSync(new URL('../.github/workflows/ci-tooling.yml', import.meta.url), 'utf8');
+  const tooling = action('tooling');
   const native = readFileSync(new URL('../.github/workflows/native-validation.yml', import.meta.url), 'utf8');
   for (const file of ['tools/ci-run-suites-test.mjs', 'tools/recovery-workspace-test.mjs']) {
     assert(pr.split('\n  quick:\n')[0].includes(file));
@@ -805,7 +816,7 @@ test('PR workflows pass the tiered scope while main runs every complete lane', (
   assert(main.includes('--workflow push-validation.yml') && main.includes('--status success'));
   assert(main.includes('git merge-base --is-ancestor "$sha" "$GITHUB_SHA"'));
   assert(main.includes('git hash-object -t tree /dev/null'), 'no validated ancestor plans everything');
-  assert(main.includes('needs: [plan, native, targets, cli, tooling, memory, documentation]'));
+  assert(main.includes('needs: [plan, native, targets, cli, macos, memory, documentation]'));
   assert(main.includes('node tools/ci-plan.mjs accept-main'));
   assert(main.includes('gh issue create') && main.includes('gh issue close'));
 });
@@ -814,18 +825,20 @@ test('main acceptance requires every lane planned for changes since the last val
   const lanes = { code: true, documentation: true, memory: true, tooling: true, cli: true };
   const needs = {
     plan: { result: 'success', outputs: Object.fromEntries(Object.entries(lanes).map(([k, v]) => [k, String(v)])) },
-    ...Object.fromEntries(['native', 'targets', 'cli', 'memory', 'tooling', 'documentation']
+    macos: { result: 'success', outputs: { checks: 'tooling,network,cache' } },
+    ...Object.fromEntries(['native', 'targets', 'cli', 'memory', 'documentation']
       .map(job => [job, { result: 'success' }])),
   };
   assert.deepEqual(mainAcceptance(needs), []);
-  for (const job of ['native', 'targets', 'cli', 'memory', 'tooling', 'documentation']) {
+  for (const job of ['native', 'targets', 'cli', 'memory', 'macos', 'documentation']) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
       assert.notDeepEqual(mainAcceptance({ ...needs, [job]: { result } }), [], `${job}: ${result}`);
     }
   }
   const documentation = structuredClone(needs);
   for (const key of ['code', 'memory', 'tooling', 'cli']) documentation.plan.outputs[key] = 'false';
-  for (const job of ['native', 'targets', 'cli', 'memory', 'tooling']) documentation[job].result = 'skipped';
+  for (const job of ['native', 'targets', 'cli', 'memory', 'macos']) documentation[job].result = 'skipped';
+  documentation.macos.outputs.checks = '';
   assert.deepEqual(mainAcceptance(documentation), []);
   documentation.native.result = 'success';
   assert.notDeepEqual(mainAcceptance(documentation), [], 'planned and executed lanes must agree');
@@ -946,7 +959,10 @@ test('registry acceptance requires language jobs and rejects inconsistent except
     const inconsistent = results({ ...plan, [key]: !plan[key] });
     assert.notDeepEqual(acceptance(inconsistent), [], `inconsistent ${key}`);
   }
-  for (const job of ['compiler_units', 'native', 'targets', 'memory', 'tooling']) {
+  const extra = results(plan);
+  extra.macos.outputs.checks += ',compiler_units,tooling';
+  assert.notDeepEqual(acceptance(extra), []);
+  for (const job of ['native', 'targets', 'memory']) {
     const needs = results(plan);
     needs[job].result = 'success';
     assert.notDeepEqual(acceptance(needs), [], `unexpected ${job}`);
@@ -956,7 +972,7 @@ test('registry acceptance requires language jobs and rejects inconsistent except
 test('registry quick retains the reference oracle and views while skipping unrelated steps', () => {
   const entry = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
   assert(entry.includes('registry_only: ${{ steps.plan.outputs.registry_only }}'));
-  const quick = entry.match(/^  quick:\n([\s\S]*?)(?=^  compiler_units:)/m)?.[1];
+  const quick = entry.match(/^  quick:\n([\s\S]*?)(?=^  macos:)/m)?.[1];
   const steps = quick.split('      - ').slice(1);
   for (const name of ['Check generated recovery import boundaries',
     'Check formatting and core types',
@@ -1036,6 +1052,181 @@ test('real Git change statuses enable registry edits but exclude additions, dele
     const changes = await changedFiles(absent, git('rev-parse', 'HEAD'), directory);
     assert.deepEqual(changes, [{ status: 'A', path: registry }]);
     assert.equal(classify([registry], false, 'tiered', changes).registry_only, false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('macOS validation preserves independent deadlines, evidence and standalone CLI coverage', () => {
+  const source = key => readFileSync(new URL(`../.github/workflows/${key}.yml`, import.meta.url), 'utf8');
+  const cli = source('native-cli');
+  const pr = source('pull-request');
+  const main = source('push-validation');
+  for (const workflow of [pr, main]) {
+    assert.match(workflow, /uses: \.\/\.github\/workflows\/native-cli.yml\n    with:\n      grouped_macos: true/);
+    assert.match(workflow, /uses: \.\/\.github\/workflows\/ci-macos.yml/);
+    assert(workflow.includes("tooling: ${{ needs.plan.outputs.tooling == 'true' }}"));
+  }
+  const ready = "needs.plan.outputs.cli == 'true' && needs.plan.outputs.draft == 'false'";
+  assert(pr.includes("network: ${{ " + ready + " }}"));
+  assert(pr.includes("cache: ${{ " + ready + " && needs.plan.outputs.complete == 'true' }}"));
+  for (const key of ['network', 'cache']) assert(main.includes(key + ": ${{ needs.plan.outputs.cli == 'true' }}"));
+  assert(!main.includes('compiler_units:'));
+  assert(cli.includes("if: github.event_name == 'workflow_dispatch' || !inputs.grouped_macos"));
+  assert(cli.includes("cache: ${{ inputs.scope != 'pull-request' }}"));
+  assert(cli.includes('uses: ./.github/actions/ci-network'));
+  const deadlines = { tooling: 10, network: 25, cache: 90, compiler_units: 60 };
+  const steps = macWorkflow.split('\n      - name: ').slice(1);
+  const blocks = steps.filter(block => !block.includes('uses: actions/upload-artifact'));
+  const ids = steps.map(block => block.match(/\n        id: (\w+)/)[1]);
+  assert.deepEqual(ids, ['tooling', 'network', 'network_abi', 'network_time', 'network_float',
+    'network_archive', 'cache', 'cache_log', 'compiler_units', 'compiler_log', 'report']);
+  for (const [index, [name, limit]] of Object.entries(deadlines).entries()) {
+    const block = blocks[index];
+    assert(block.includes('!cancelled() && inputs.' + name + ' }}'));
+    assert(block.includes('continue-on-error: true'));
+    assert(block.includes(`timeout-minutes: ${limit}\n`));
+    assert(block.includes('uses: ./.github/actions/ci-' + name.replace('_', '-')));
+    if (name === 'network' || name === 'cache') assert(block.includes('platform: darwin-arm64'));
+  }
+  assert(Number(macWorkflow.match(/^    timeout-minutes: (\d+)$/m)[1]) >=
+    steps.reduce((total, block) => total + Number(block.match(/timeout-minutes: (\d+)/)?.[1] ?? 0), 10));
+  assert(blocks.at(-1).includes('if: always()'));
+  assert(blocks.at(-1).includes('node tools/ci-plan.mjs report-macos'));
+  assert(macWorkflow.includes('checks: ${{ steps.report.outputs.checks }}'));
+  assert(macWorkflow.includes('value: ${{ jobs.verify.outputs.checks }}'));
+  // Receipts must start with a fresh deadline even when the composite timed out.
+  const uploads = steps.filter(block => block.includes('uses: actions/upload-artifact@v6'));
+  const evidence = [
+    ['network', 'filesystem-abi-darwin-arm64', 14],
+    ['network', 'time-host-darwin-arm64', 14],
+    ['network', 'float-decimal-darwin-arm64', 30],
+    ['network', 'network-darwin-arm64', 30],
+    ['cache', 'native-cli-cache-darwin-arm64', 30],
+    ['compiler_units', 'compiler-units-${{ github.run_id }}-${{ github.run_attempt }}', 30],
+  ];
+  assert.equal(uploads.length, evidence.length);
+  for (const [index, [input, name, days]] of evidence.entries()) {
+    const block = uploads[index];
+    const archive = name === 'network-darwin-arm64';
+    const guard = archive ? " && steps.network.outcome == 'success'" : '';
+    assert(block.includes(`if: always() && inputs.${input}${guard}\n`));
+    assert(block.includes('continue-on-error: true'));
+    assert(block.includes(`timeout-minutes: ${archive ? 10 : 5}\n`));
+    const options = block.split('        with:\n')[1].trim();
+    assert(options.startsWith('name: ' + name + '\n') && options.endsWith('retention-days: ' + days));
+    if (input === 'compiler_units') {
+      for (const path of ['qbe-1.3/build-info.json', 'compiler-units.log', 'compiler-units.status']) {
+        assert(options.includes('${{ runner.temp }}/' + path + '\n'));
+      }
+      continue;
+    }
+    // Matrix jobs retain the same artifact contracts and must not double-upload on Darwin arm64.
+    const matrix = action(input).split('\n    - ').find(step =>
+      step.includes('name: ' + name.replace('darwin-arm64', '${{ inputs.platform }}') + '\n'));
+    const condition = archive ? 'if: ' : 'if: always() && ';
+    assert(matrix.includes(condition + "inputs.platform != 'darwin-arm64'\n"));
+    const matrixOptions = matrix.split('      with:\n')[1].replace('${{ inputs.platform }}', 'darwin-arm64');
+    assert.deepEqual(matrixOptions.trim().split('\n').map(x => x.trim()), options.split('\n').map(x => x.trim()));
+  }
+  assert.match(action('cache'), /name: linux-prerequisites-cache\n[^]*?retention-days: 14/);
+});
+
+function macSteps(inputs) {
+  const steps = {};
+  for (const [name, ids] of Object.entries({
+    tooling: [], network: ['network_abi', 'network_time', 'network_float', 'network_archive'],
+    cache: ['cache_log'], compiler_units: ['compiler_log'],
+  })) {
+    for (const id of [name, ...ids]) steps[id] = { outcome: inputs[name] ? 'success' : 'skipped' };
+  }
+  return steps;
+}
+
+test('a timeout keeps partial evidence and later results but cannot pass or publish incomplete archives', () => {
+  const inputs = { tooling: true, network: true, cache: true, compiler_units: true };
+  const steps = macSteps(inputs);
+  steps.network = { outcome: 'failure', conclusion: 'success' };
+  steps.network_archive.outcome = 'skipped';
+  const report = macReport(inputs, steps);
+  assert.deepEqual(report.errors, ['network: expected success, got failure']);
+  assert.equal(report.checks, 'tooling,cache,compiler_units');
+  assert(report.summary.includes('| network_float | true | success |'));
+  assert(report.summary.includes('| compiler_log | true | success |'));
+  steps.network_archive.outcome = 'success';
+  assert(macReport(inputs, steps).errors.some(error => error.startsWith('network_archive:')));
+  for (const key of ['network_abi', 'network_time', 'network_float', 'network_archive', 'cache_log', 'compiler_log']) {
+    for (const outcome of ['failure', 'skipped', 'cancelled', undefined]) {
+      const changed = macSteps(inputs);
+      changed[key] = outcome && { outcome, conclusion: 'success' };
+      const failed = macReport(inputs, changed);
+      assert(failed.errors.some(error => error.startsWith(key + ':')));
+      const check = key === 'compiler_log' ? 'compiler_units' : key.split('_')[0];
+      assert(!failed.checks.split(',').includes(check));
+    }
+  }
+});
+
+test('macOS results must match the original PR or main plan even when the group succeeded', () => {
+  const code = ['compiler/src/compiler.trb'];
+  const phases = ['tooling', 'network', 'cache', 'compiler_units'];
+  for (const [plan, main, expected] of [
+    [classify(code, false), false, phases],
+    [classify(code, true), false, ['tooling', 'compiler_units']],
+    [classify(code, false, 'tiered'), false, ['tooling', 'network', 'compiler_units']],
+    [classify(['tools/recovery_stage_test.py'], false), false, ['tooling']],
+    [classify(['tools/recovery_stage_test.py'], false), true, ['tooling']],
+    [classify([registry], false, 'tiered', modified([registry])), false, ['network']],
+    [classify([registry], true, 'tiered', modified([registry])), false, []],
+    [classify(['tools/native-cli-test.py'], true), false, ['compiler_units']],
+    [classify(code, false), true, ['tooling', 'network', 'cache']],
+    [classify(['tools/native-cli-test.py'], false), true, ['network', 'cache']],
+    [classify(['README.md'], false), true, []],
+  ]) {
+    const needs = results(plan);
+    const accept = main ? mainAcceptance : acceptance;
+    const check = (checks, result = 'success') =>
+      accept({ ...needs, macos: { result, outputs: { checks } } });
+    const inputs = Object.fromEntries(phases.map(key => [key, expected.includes(key)]));
+    const steps = macSteps(inputs);
+    if (!expected.length) {
+      assert.deepEqual(check('', 'skipped'), []);
+      assert.notDeepEqual(check(''), []);
+      continue;
+    }
+    const report = macReport(inputs, steps);
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.checks, expected.join(','));
+    assert.deepEqual(check(report.checks), []);
+    for (const result of ['failure', 'cancelled', 'skipped']) assert.notDeepEqual(check(report.checks, result), []);
+    for (const key of phases) {
+      const changed = inputs[key] ? expected.filter(name => name !== key) : [...expected, key];
+      assert.notDeepEqual(check(changed.join(',')), [], key);
+      const bad = inputs[key] ? ['failure', 'cancelled', 'skipped', undefined] : ['success'];
+      for (const outcome of bad) {
+        const actual = { ...steps, [key]: outcome ? { outcome, conclusion: 'success' } : undefined };
+        assert(macReport(inputs, actual).errors.some(error => error.startsWith(key + ':')), key);
+      }
+    }
+  }
+});
+
+test('the macOS summary names every failure and still records later successes', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ci-macos-'));
+  try {
+    const summary = join(directory, 'summary');
+    const output = join(directory, 'output');
+    const env = { ...process.env, GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output,
+      MACOS_PLAN: JSON.stringify({ tooling: true, network: true, cache: true, compiler_units: true }),
+      MACOS_STEPS: JSON.stringify({ ...macSteps({ network: true, compiler_units: true, cache: true }),
+        tooling: { outcome: 'failure', conclusion: 'success' }, cache: undefined }) };
+    const script = fileURLToPath(new URL('./ci-plan.mjs', import.meta.url));
+    assert.throws(() => execFileSync(process.execPath, [script, 'report-macos'],
+      { env, stdio: 'pipe' }), error => error.status === 1 && /tooling:.*failure\ncache:.*missing/.test(error.stderr));
+    const table = readFileSync(summary, 'utf8');
+    assert(table.includes('| tooling | true | failure |'));
+    assert(table.includes('| cache | true | missing |'));
+    assert.equal(readFileSync(output, 'utf8'), 'checks=network,compiler_units\n');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

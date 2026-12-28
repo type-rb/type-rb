@@ -113,7 +113,7 @@ for arbitrary tests. A new CLI file or neighboring tool defaults to the code
 lane until its consumers and executing authority are reviewed. Production
 measurement controllers, toolchain pins, suite controllers and stage-recording
 code retain code validation. Tool-test-only routing is valid because the
-independent tooling job actually executes each listed test. Suite-controller
+tooling step executes each listed test. Suite-controller
 and workspace-ownership tests run on Linux in unconditional planning and on
 macOS in tooling, moving the former Native step without duplicating it.
 Project and transition-policy shell tests also retain their Linux quick-check
@@ -148,19 +148,19 @@ Registry-only quick retains the pinned reference build and identity checks,
 registry validation, reference AST coverage, every reviewed check/build/execute/
 REPL observation and generated-view checks. It skips unrelated compiler-source
 formatting/types, snapshot, root/MIR, recovery-layout, tooling and project-scenario
-checks. The complete compiler unit job is skipped. Documentation and the existing
+checks. The complete compiler unit step is skipped. Documentation and the existing
 Darwin/Linux CLI jobs remain required, including fresh Native fixed points and
 all Native language observations. CLI workflow scope and main/daily validation
 are unchanged. Acceptance rejects missing or inconsistent registry-only outputs
 and missing, failed or skipped required jobs.
 
-The CLI smoke (`build`) and cache-invalidation (`cache`) jobs run independently
+The CLI smoke (`build`) and cache-invalidation (`cache`) checks run independently
 on Darwin and Linux arm64, so a failed smoke does not require rerunning the
-cache job. The build job verifies a fresh core and CLI fixed point. The cache
-job checks core and CLI content-key invalidation through the build's `--plan`
+cache check. The build job verifies a fresh core and CLI fixed point. The cache
+check exercises core and CLI content-key invalidation through the build's `--plan`
 path, then performs one real CLI-only rebuild under concurrent callers to
 verify core reuse and atomic publication. Its rebuild has a 600-second
-watchdog and both jobs have a 90-minute limit; a timeout is a failure and
+watchdog and both checks have a 90-minute limit. A timeout fails the check and
 terminates the owned builder process group. Cache reuse, invalidation, failure
 atomicity and concurrent-caller assertions remain required.
 
@@ -181,9 +181,9 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    output also selects Linux-only tooling steps for project/policy test edits;
    code and CLI plans require complete quick feedback except for the exact
    registry-only route described above.
-   The independent `Complete compiler units` job runs the entire
+   The `Complete compiler units` step runs the entire
    `trb test --config compiler/trbconfig.jsonc` suite on Darwin arm64 with the
-   exact reference pin and QBE, without recovery, alongside quick. The runner
+   exact reference pin and QBE, without recovery. The runner
    matches the compiler tests' arm64_apple assembly and linker assumptions.
    It compiles the full test executable once, then runs every discovered test
    source with two bounded workers and isolated temporary directories. The
@@ -197,11 +197,28 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    Its success is required for every code or CLI
    PR, including drafts, except for the registry-only route; planning rejects
    missing or malformed routing.
-2. **Independent tooling.** The former Native `Verify bootstrap seed tooling`
-   commands run unchanged on macOS in the separate `CI tooling controls` workflow.
-   Its synthetic checks need no compiled candidate, so it can start after
-   planning without waiting for quick feedback. This removes it from the serial
-   path before recovery. Recovery-artifact consumers remain in the Native job after recovery joins.
+2. **Shared macOS runner.** `ci-macos.yml` runs the planned checks in order
+   on one `macos-15` runner. The step limits are 10 minutes for tooling,
+   25 for Darwin arm64 network artifacts, 90 for CLI cache invalidation and
+   60 for complete compiler units. Each check's evidence uploads run outside
+   its timeout, before the next checkout. Partial receipts and logs survive
+   a check timeout. Only a successful network check publishes the archives.
+   The job allows 230 minutes including 35 for uploads and 10 for setup and
+   reporting. CLI builds, Intel archives, Native verification and worker
+   memory keep their own runners. A complete PR or main run needs at most
+   five macOS allocations. A retry of this job repeats every selected step,
+   even when only tooling failed.
+
+   The caller selects each check separately. Drafts keep applicable tooling
+   and compiler units. Ready CLI changes require network artifacts. Cache
+   invalidation runs on a complete CLI plan. Main omits the PR compiler unit
+   step. Standalone CLI validation selects both Darwin arm64 CLI checks.
+   Each step can fail without suppressing later checks. The summary records
+   the original outcomes and rejects failed, missing or unexpected checks
+   and uploads.
+   PR and main acceptance independently compare the successful checks with
+   their own plans. A missing runner follows the same retry rules as other jobs.
+   Recovery-artifact consumers stay in the Native job after recovery joins.
    The retired source-era benchmark controllers are no longer rebuilt or tested
    against current source; see [their preserved versions](retired-experiment-tools.md).
 3. **Correctness and CLI.** On ready PRs, the planned Native, target, memory
@@ -229,7 +246,7 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    jobs reject acceptance. Unexpected execution of a disabled authority also
    rejects the plan/result mismatch.
 
-Drafts receive quick, applicable tooling and documentation feedback. Their
+Drafts receive applicable quick, tooling, compiler unit and documentation feedback. Their
 acceptance job succeeds only when those selected jobs pass and the complete jobs
 are skipped; its summary explicitly says this is partial draft feedback. GitHub
 does not allow a draft PR to merge. Marking ready triggers complete validation;
