@@ -51,12 +51,35 @@ class ValidationError(Exception):
     pass
 
 
-def git(checkout, *args):
-    result = subprocess.run(["git", "--no-replace-objects", "-C", str(checkout), *args], capture_output=True)
+def git(checkout, *args, data=None):
+    result = subprocess.run(["git", "--no-replace-objects", "-C", str(checkout), *args],
+                            input=data, capture_output=True)
     if result.returncode:
         raise ValidationError("cannot read pinned reference Git objects: " +
                               result.stderr.decode("utf-8", "replace").strip())
     return result.stdout
+
+
+def read_blobs(checkout, objects):
+    # --batch can report individual missing objects even when Git exits zero.
+    # Frame by byte count, not lines: package files can contain arbitrary bytes.
+    data = git(checkout, "cat-file", "--batch", data=b"".join(oid + b"\n" for oid in objects.values()))
+    files = {}
+    offset = 0
+    for path, oid in objects.items():
+        header = data.find(b"\n", offset)
+        fields = data[offset:header].split()
+        if header < 0 or len(fields) != 3 or fields[:2] != [oid, b"blob"] or not fields[2].isdigit():
+            raise ValidationError("invalid pinned blob for " + path)
+        start = header + 1
+        end = start + int(fields[2])
+        if data[end:end + 1] != b"\n":
+            raise ValidationError("truncated pinned blob for " + path)
+        files[path] = data[start:end]
+        offset = end + 1
+    if offset != len(data):
+        raise ValidationError("unexpected pinned blob data")
+    return files
 
 
 def reference_files(root, checkout):
@@ -65,35 +88,46 @@ def reference_files(root, checkout):
         raise ValidationError("TYPE_RB_REVISION must be an exact commit id")
     if git(checkout, "cat-file", "-t", revision).strip() != b"commit":
         raise ValidationError("TYPE_RB_REVISION must identify a commit")
-    files = {}
-    entries = git(checkout, "ls-tree", "-rz", "--full-tree", revision, "--", SOURCE_ROOT)
+    objects = {}
+    required = {source: ("stdlib/" + name + ".go", name.upper() + " source")
+                for name, source in STDLIB_SOURCES.items()}
+    required["LICENSE"] = ("LICENSE", "reference license")
+    entries = git(checkout, "ls-tree", "-rz", "--full-tree", revision, "--", SOURCE_ROOT, *required)
     for entry in entries.split(b"\0"):
         if not entry:
             continue
         metadata, raw_path = entry.split(b"\t", 1)
         mode, kind, oid = metadata.split()
         source_path = raw_path.decode("utf-8")
-        relative = source_path.removeprefix(SOURCE_ROOT + "/")
-        path = PurePosixPath(relative)
-        if (source_path == relative or path.is_absolute() or ".." in path.parts or
-                path.as_posix() != relative or "\\" in relative):
-            raise ValidationError("invalid reference package path: " + source_path)
-        if mode != b"100644" or kind != b"blob":
-            raise ValidationError("reference package must be a regular file: " + source_path)
-        files["packages/" + relative] = git(checkout, "cat-file", "blob", oid.decode("ascii"))
-    if not files or not any(name.endswith("/trbpackage.json") for name in files):
+        if source_path in required:
+            name, label = required[source_path]
+            if mode != b"100644" or kind != b"blob":
+                raise ValidationError("pinned " + label + " must be a regular file")
+        else:
+            # Recursive ls-tree lists children instead of a required file's directory entry.
+            if not source_path.startswith(SOURCE_ROOT + "/"):
+                for source, (_, label) in required.items():
+                    if source_path.startswith(source + "/"):
+                        raise ValidationError("pinned " + label + " must be a regular file")
+            relative = source_path.removeprefix(SOURCE_ROOT + "/")
+            path = PurePosixPath(relative)
+            if (source_path == relative or path.is_absolute() or ".." in path.parts or
+                    path.as_posix() != relative or "\\" in relative):
+                raise ValidationError("invalid reference package path: " + source_path)
+            if mode != b"100644" or kind != b"blob":
+                raise ValidationError("reference package must be a regular file: " + source_path)
+            name = "packages/" + relative
+        if name in objects:
+            raise ValidationError("duplicate pinned file: " + source_path)
+        objects[name] = oid
+    if not any(name.endswith("/trbpackage.json") for name in objects):
         raise ValidationError("pinned reference has no official package manifests")
-    for name, source_path in STDLIB_SOURCES.items():
-        entry = git(checkout, "ls-tree", revision, "--", source_path).split()
-        if len(entry) != 4 or entry[:2] != [b"100644", b"blob"]:
-            raise ValidationError("pinned " + name.upper() + " source must be a regular file")
-        data = git(checkout, "cat-file", "blob", entry[2].decode("ascii"))
-        pinned_standard_source(data, name)
-        files["stdlib/" + name + ".go"] = data
-    license_entry = git(checkout, "ls-tree", revision, "--", "LICENSE").split()
-    if len(license_entry) != 4 or license_entry[:2] != [b"100644", b"blob"]:
-        raise ValidationError("pinned reference license must be a regular file")
-    files["LICENSE"] = git(checkout, "cat-file", "blob", license_entry[2].decode("ascii"))
+    for name, label in required.values():
+        if name not in objects:
+            raise ValidationError("pinned " + label + " must be a regular file")
+    files = read_blobs(checkout, objects)
+    for name in STDLIB_SOURCES:
+        pinned_standard_source(files["stdlib/" + name + ".go"], name)
     provenance = {
         "schemaVersion": 1,
         "repository": REPOSITORY,
