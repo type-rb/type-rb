@@ -335,7 +335,7 @@ def standard_source_function(kind: Integer, name: String): Boolean
 		if name == "::filter_in" || name == "::preload_target" || name == "::filter_range" || name == "::filter_subquery" || name == "::aggregate_value" || name == "::average_value"
 			return true
 		end
-		if name == "::locked_rows" || name == "::destroy_together" || name == "::first_visit" || name == "::in_scope" || name == "::change_related" || name == "::locked_keys" || name == "::related_rows" || name == "::stored_rows" || name == "::rounded_rows" || name == "::exact_rows" || name == "::unsaved_scope" || name == "::destroy_row"
+		if name == "::locked_rows" || name == "::destroy_together" || name == "::first_visit" || name == "::in_scope" || name == "::change_related" || name == "::locked_keys" || name == "::related_rows" || name == "::owned_rows" || name == "::stored_rows" || name == "::rounded_rows" || name == "::exact_rows" || name == "::unsaved_scope" || name == "::destroy_row"
 			return true
 		end
 		if name == "::insert_rows" || name == "::insert_absent" || name == "::upsert_row" || name == "::upsert_rows"

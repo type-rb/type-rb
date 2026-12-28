@@ -35,7 +35,7 @@ def orm_dependent_rule(plan: OrmAssociation, table: String, connection: String, 
 	result := "Result<Boolean, DbError>"
 	target := integer_string(plan.target)
 	related := "related" + position + "._query"
-	mut source := "base" + position + " := try OrmSql.related_rows(scope, " + orm_quoted_name(plan.target_key) + ", row[" + source_position + "])\n"
+	mut source := "base" + position + " := try OrmSql.related_rows(scope, " + plan.related_key + ", row[" + source_position + "])\n"
 	source += "related" + position + " := OrmRelated" + target + ".new(base" + position + ")" + plan.scope + "\n"
 	change := source + "try OrmSql.change_related(" + connection + ", " + related + ", " + orm_quoted_name(table) + ", "
 	if plan.dependent == "destroy"
