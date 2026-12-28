@@ -28,8 +28,8 @@ jobs:
       - name: Check out the pinned TypeRB compiler
         uses: actions/checkout@v5
         with:
-          repository: type-rb/type-rb
-          ref: cc8c734f73f5149464838825cdbb2165058ed26d
+          repository: type-rb/type-rb-go
+          ref: a1565ffd3fbde6be4791ab78b44442e2e6b0161d
           path: .type-rb
 
       - name: Set up Go for the bootstrap compiler

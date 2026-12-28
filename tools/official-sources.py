@@ -44,7 +44,7 @@ NATIVE_FAMILIES = {
     "orm": ["sqlite", "orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"],
     "jobs": ["jobs_sql", "jobs_sqlite", "jobs_mysql", "jobs_worker"],
 }
-REPOSITORY = "https://github.com/type-rb/type-rb"
+REPOSITORY = "https://github.com/type-rb/type-rb-go"
 
 
 class ValidationError(Exception):

@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v5
         if: steps.plan.outputs.measure == 'true'
         with:
-          repository: type-rb/type-rb
+          repository: type-rb/type-rb-go
           ref: ${{ steps.reference.outputs.revision }}
           path: .type-rb
 

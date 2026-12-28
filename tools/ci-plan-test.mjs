@@ -137,7 +137,7 @@ test('compatibility checks remain in quick and standalone validation', () => {
   assert(quick, 'quick stage must exist');
   const build = quick.indexOf('python3 tools/build-reference.py .type-rb');
   const formatting = quick.indexOf('Check formatting and core types');
-  const checkout = quick.indexOf('repository: type-rb/type-rb');
+  const checkout = quick.indexOf('repository: type-rb/type-rb-go');
   const preflight = quick.indexOf('Validate every reference checkout before toolchain setup');
   assert(preflight >= 0 && preflight < checkout && checkout < build);
   const bundleCheck = 'python3 tools/official-sources.py --reference-checkout .type-rb --check';
@@ -183,7 +183,7 @@ test('complete compiler units run independently for code and CLI and fail closed
   const units = workflow.match(/^  compiler_units:\n([\s\S]*?)(?=^  documentation:)/m)?.[1];
   assert(units?.includes("if: needs.plan.outputs.compiler_units == 'true'"));
   assert(units.includes('runs-on: macos-15'), 'QBE execution tests assemble arm64_apple code');
-  assert(units.includes('ref: cc8c734f73f5149464838825cdbb2165058ed26d'));
+  assert(units.includes('ref: a1565ffd3fbde6be4791ab78b44442e2e6b0161d'));
   assert(units.includes('test "$(cat TYPE_RB_REVISION)" = "$(git -C .type-rb rev-parse HEAD)"'));
   assert(units.includes('python3 tools/qbe_toolchain.py "$RUNNER_TEMP/qbe-1.3"'));
   const backend = JSON.parse(readFileSync(new URL('./qbe/backend.json', import.meta.url), 'utf8'));
@@ -677,7 +677,7 @@ test('synthetic project and policy tests retain Linux without building the refer
   assert(ownership.includes("if: needs.plan.outputs.registry_only != 'true'"),
     'Compiler ownership needs only Python, including for synthetic tool edits');
   for (const step of steps) {
-    if (step.includes('repository: type-rb/type-rb') || step.includes('actions/setup-go') ||
+    if (step.includes('repository: type-rb/type-rb-go') || step.includes('actions/setup-go') ||
       step.startsWith('name: Build the pinned') ||
       (step.startsWith('name: Check ') && step !== recoveryImports && step !== ownership) ||
       step.startsWith('name: Run root')) assert(step.includes(compilerCondition), step);
@@ -965,7 +965,7 @@ test('registry quick retains the reference oracle and views while skipping unrel
     const step = steps.find(step => step.startsWith(`name: ${name}\n`));
     assert(step?.includes("needs.plan.outputs.registry_only != 'true'"), name);
   }
-  for (const step of steps.filter(step => step.includes('repository: type-rb/type-rb') ||
+  for (const step of steps.filter(step => step.includes('repository: type-rb/type-rb-go') ||
     step.includes('actions/setup-go') || step.startsWith('name: Build the pinned') ||
     step.startsWith('name: Check canonical compatibility') || step.startsWith('name: Verify language fixtures') ||
     step.startsWith('name: Retain reference language') ||

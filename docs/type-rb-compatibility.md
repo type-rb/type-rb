@@ -1,11 +1,11 @@
 # TypeRB Compatibility
 
 TypeRB Native currently follows exact reference revisions during development. The
-current source and semantic oracle is TypeRB
-`cc8c734f73f5149464838825cdbb2165058ed26d` (`0.4.12-dev`, including the shared
-Unicode 17 OIDC hostname policy, declared standalone Go dependencies, portable
-Process text decoding and explicit executable launch, joined Jobs shutdown and portable Math APIs), recorded
-in `TYPE_RB_REVISION`. This declares one exact reference identity during Native
+current source and semantic oracle is
+[type-rb/type-rb-go](https://github.com/type-rb/type-rb-go) at
+`a1565ffd3fbde6be4791ab78b44442e2e6b0161d` (`0.5.0-alpha.6`), recorded in
+`TYPE_RB_REVISION`. Earlier references came from the history that this
+repository held before the Go implementation moved to `type-rb-go`. This declares one exact reference identity during Native
 development, without claiming a supported version range.
 
 The machine-readable

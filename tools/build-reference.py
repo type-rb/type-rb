@@ -26,7 +26,7 @@ def build(reference, output, identity, trimpath=False):
     command = ["go", "build", "-C", str(reference)]
     if trimpath:
         command.append("-trimpath")
-    command += ["-ldflags", f"-X github.com/type-rb/type-rb/internal/cli.Version={version}",
+    command += ["-ldflags", f"-X github.com/type-rb/type-rb-go/internal/cli.Version={version}",
                 "-o", str(output), "./cmd/trb"]
     subprocess.run(command, check=True)
     reported = subprocess.run([str(output), "version"], capture_output=True, text=True, check=True)
