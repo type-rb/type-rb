@@ -422,7 +422,8 @@
         "lazy-assignment-reject-integer-widening",
         "lazy-assignment-reject-numeric-boolean",
         "lazy-assignment-reject-string-subtract",
-        "lazy-assignment-reject-unsupported-modulo"
+        "lazy-assignment-reject-unsupported-modulo",
+        "operator-line-continue"
       ],
       "pending": [
         "Remaining operators and assignment forms; mixed widening and portable failure boundaries",
@@ -667,7 +668,9 @@
         "function-reject-immutable-parameter-push",
         "function-reject-immutable-parameter-index",
         "function-reject-immutable-parameter-field",
-        "dynamic-generic-functions"
+        "dynamic-generic-functions",
+        "empty-parameters-required",
+        "empty-parameters-void"
       ],
       "pending": [],
       "note": "Explicit return paths cover guards, nested branches, cases, loops, nonlocal iteration transfers and rejected completing paths. Nested calls preserve left-to-right, exactly-once evaluation, short-circuit transfers and managed argument lifetimes. Parameter mutability is local to the implementation binding: rebinding does not replace the caller binding, while shared Array identity survives calls and projections. Retained REPL submissions and immutable-parameter diagnostics are reviewed separately."
@@ -770,7 +773,18 @@
         "mir-assignment-transfer",
         "mir-logical-transfer",
         "mir-ternary-logical",
-        "mir-branch-immutable"
+        "mir-branch-immutable",
+        "branch-context-full",
+        "branch-context-ternary",
+        "branch-untyped-empty",
+        "branch-untyped-nil",
+        "branch-context-reversed",
+        "branch-plain-nil-0",
+        "branch-plain-nil-1",
+        "branch-untyped-nil-reversed",
+        "branch-plain-empty-0",
+        "branch-plain-empty-1",
+        "branch-untyped-empty-reversed"
       ],
       "pending": [
         "Nullable/union common result types and broader expression nesting boundaries"
@@ -1029,7 +1043,10 @@
         "nullable-readonly-receiver",
         "nullable-readonly-path",
         "nullable-initializer-write",
-        "nullable-initializer-branch"
+        "nullable-initializer-branch",
+        "compound-stable-field",
+        "nullable-output-io",
+        "compound-field-invalidated"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120)",
@@ -3548,7 +3565,9 @@
         "json-codec-web-explicit-record",
         "json-codec-web-explicit-scalar",
         "json-codec-web-explicit-nullable",
-        "json-codec-web-explicit-mismatch"
+        "json-codec-web-explicit-mismatch",
+        "json-wire-key-order",
+        "json-wire-nested-order"
       ],
       "pending": [
         "Generic record schemas remain incomplete; recursive schemas and closed inbound newtypes retain the reference rejection",
@@ -65724,7 +65743,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "<nil>\n",
+          "stdout": "nil\n",
           "stderr": ""
         },
         "repl": {
@@ -65775,7 +65794,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "7\n<nil>\n",
+          "stdout": "7\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65826,7 +65845,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "1.5\n<nil>\n",
+          "stdout": "1.5\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65877,7 +65896,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "false\n<nil>\n",
+          "stdout": "false\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65928,7 +65947,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "日\u0000本\n<nil>\n",
+          "stdout": "日\u0000本\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65979,7 +65998,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "<nil>\ntrue\n",
+          "stdout": "nil\ntrue\n",
           "stderr": ""
         },
         "repl": {
@@ -68518,20 +68537,24 @@
       "files": {},
       "native": {
         "check": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:4: error[TRBN4004]: control expression branches have incompatible types\n"
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
         },
         "build": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:4: error[TRBN4004]: control expression branches have incompatible types\n"
-        },
-        "execute": null,
-        "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local values\n"
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[] : Array<Integer>\n0\n",
+          "stderr": ""
         }
       },
       "reference": {
@@ -79000,7 +79023,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "1\nword\ntrue\n<nil>\n&[1 2]\n",
+          "stdout": "1\nword\ntrue\nnil\n&[1 2]\n",
           "stderr": ""
         },
         "repl": {
@@ -83129,7 +83152,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "4\n<nil>\nkept\n",
+          "stdout": "4\nnil\nkept\n",
           "stderr": ""
         },
         "repl": {
@@ -83787,7 +83810,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "<nil>\nargument\nAB\n",
+          "stdout": "nil\nargument\nAB\n",
           "stderr": ""
         },
         "repl": {
@@ -95512,12 +95535,12 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "0\n-0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
+          "stdout": "0\n0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
           "stderr": ""
         },
         "repl": {
           "code": 0,
-          "stdout": "0\n-0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
+          "stdout": "0\n0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
           "stderr": ""
         }
       }
@@ -98646,7 +98669,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "true\n0\n1\n<nil>\nfalse\n0\n",
+          "stdout": "true\n0\n1\nnil\nfalse\n0\n",
           "stderr": ""
         },
         "repl": {
@@ -100178,7 +100201,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "9\n<nil>\npresent\n<nil>\n",
+          "stdout": "9\nnil\npresent\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -100433,7 +100456,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "[97 98]\n[120 121]\n<nil>\n",
+          "stdout": "[97 98]\n[120 121]\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -100484,7 +100507,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "8\ndynamic\n[97 98]\n<nil>\n",
+          "stdout": "8\ndynamic\n[97 98]\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -141606,6 +141629,875 @@
           "code": 0,
           "stdout": "",
           "stderr": "(trb):9: error[TRBN4004]: size is unavailable on String?\n(trb):1: error[TRBN4003]: unresolved record Label\n"
+        }
+      }
+    },
+    {
+      "id": "compound-stable-field",
+      "title": "Compound checks retain a stable field",
+      "declarations": "record Cell\n  value: String?\nend\ndef size(c: Cell): Integer\n  if c.value != nil && c.value.size() > 0\n    return c.value.size()\n  end\n  return 0\nend\n",
+      "body": "  puts(size(Cell.new(value: \"abc\")))\n  puts(size(Cell.new(value: nil)))\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:12: error[TRB3000]: type String? has no member size\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:12: error[TRB3000]: type String? has no member size\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):6:12: error[TRB3000]: type String? has no member size\n(trb):4:8: error[TRB3000]: function size is not declared or imported\n(trb):4:8: error[TRB3000]: function size is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n0\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-context-full",
+      "title": "Contextual nil and empty array in if and case",
+      "declarations": "def pick(flag: Boolean): Integer?\n  x: Integer? := if flag\n    nil\n  else\n    2\n  end\n  return x\nend\ndef values(flag: Boolean): Array<Integer>\n  return case flag ? 1 : 0\n  when 1\n    []\n  else\n    [1]\n  end\nend\n",
+      "body": "  puts(pick(true) == nil)\n  puts(pick(false))\n  puts(values(true).size())\n  puts(values(false).size())\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:5:5: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:14:5: error[TRB3000]: case expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:5:5: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:14:5: error[TRB3000]: case expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):5:5: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n(trb):6:5: error[TRB3000]: case expression branches have incompatible types Array<Any> and Array<Integer>\n(trb):1:8: error[TRB3000]: function pick is not declared or imported\n(trb):1:8: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:8: error[TRB3000]: function pick is not declared or imported\n(trb):1:8: error[TRB3000]: function values is not declared or imported\n(trb):1:8: error[TRB3000]: function values is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n2\n0\n1\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\n2\n0\n1\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-output-io",
+      "title": "Nil through prelude and imported output",
+      "declarations": "import trb/std/io\ndef display(value: Integer?)\n  puts(value)\n  IO.puts(value)\nend\n",
+      "body": "  display(nil)\n  display(3)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "<nil>\n<nil>\n3\n3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "nil\nnil\n3\n3\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "nil\nnil\n3\n3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "nil\nnil\n3\n3\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "json-wire-key-order",
+      "title": "Renamed keys, UTF-8 ordering and normalized numbers",
+      "declarations": "import trb/std/json\nrecord Sample\n  z: Float\n  data: Hash<String, Float> @json(\"a\")\nend\ndef display()\n  data := {\"2\" => 8.0, \"10\" => 0.0000001, \"😀\" => 1.5, \"\" => 0.000001}\n  text := JSON.encode(Sample.new(z: -0.0, data: data)) catch |_error|\n    return\n  end\n  puts(text)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":-0}\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":-0}\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-context-ternary",
+      "title": "Nullable and empty array branches with result types",
+      "declarations": "def pick(flag: Boolean): Integer?\nreturn flag ? 1 : nil\nend\ndef items(flag: Boolean): Array<Integer>\nreturn flag ? [] : [3]\nend\n",
+      "body": "puts(pick(false) == nil)\nputs(items(true).size())\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:2:19: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:5:20: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:2:19: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:5:20: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:19: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n(trb):2:20: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n(trb):1:6: error[TRB3000]: function pick is not declared or imported\n(trb):1:6: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:6: error[TRB3000]: function items is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\n0\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-untyped-empty",
+      "title": "No implicit empty array branch type",
+      "declarations": "",
+      "body": "items := true ? [1] : []\nputs(items.size())\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n(trb):1:6: error[TRB3000]: items is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local items\n"
+        }
+      }
+    },
+    {
+      "id": "branch-untyped-nil",
+      "title": "No implicit nullable branch type",
+      "declarations": "",
+      "body": "item := false ? nil : 2\nputs(item)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n(trb):1:6: error[TRB3000]: item is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
+        }
+      }
+    },
+    {
+      "id": "operator-line-continue",
+      "title": "Binary operators at line end",
+      "declarations": "",
+      "body": "n := 1 +\n  2\nready := n == 3 &&\n  n != 1\nputs(ready)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:6: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:5:10: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:6:3: error[TRB3000]: operator != does not support Any and Integer\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:6: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:5:10: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:6:3: error[TRB3000]: operator != does not support Any and Integer\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "2 : Integer\n",
+          "stderr": "(trb):1:6: error[TRB3000]: unsupported expression syntax in portable TypeRB\n(trb):2:10: error[TRB3000]: unsupported expression syntax in portable TypeRB\n(trb):2:3: error[TRB3000]: n is not declared\n(trb):2:6: error[TRB3000]: ready is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3 : Integer\ntrue : Boolean\ntrue\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "empty-parameters-required",
+      "title": "Empty parameter lists require parentheses",
+      "declarations": "def number: Integer\nreturn 7\nend\n",
+      "body": "puts(number())\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "7\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "7\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1: error[TRBN4002]: expected (, found :\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1: error[TRBN4002]: expected (, found :\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4002]: expected (, found :\n(trb):1: error[TRBN4003]: unresolved function number\n"
+        }
+      }
+    },
+    {
+      "id": "compound-field-invalidated",
+      "title": "Replacing a receiver invalidates a compound guard",
+      "declarations": "record Cell\nvalue: String?\nend\ndef probe(mut cell: Cell)\nif cell.value != nil && true\ncell = Cell.new(value: nil)\nputs(cell.value.size())\nend\nend\n",
+      "body": "probe(Cell.new(value: \"ok\"))\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type String? has no member size\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type String? has no member size\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):7:6: error[TRB3000]: type String? has no member size\n(trb):4:1: error[TRB3000]: function probe is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):7: error[TRBN4004]: size is unavailable on String?\n(trb):4: error[TRBN4003]: unresolved function probe\n"
+        }
+      }
+    },
+    {
+      "id": "json-wire-nested-order",
+      "title": "Nested records in wire key order",
+      "declarations": "import trb/std/json\nrecord Reading\n  z: Integer\n  a: Float @json(\"amount\")\nend\nrecord Envelope\n  z: Boolean\n  data: Reading @json(\"first\")\nend\ndef report()\n  item := Reading.new(z: 1, a: 8.0)\n  text := JSON.encode(Envelope.new(z: true, data: item)) catch |_error|\n    return\n  end\n  puts(text)\nend\n",
+      "body": "report()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "{\"first\":{\"amount\":8,\"z\":1},\"z\":true}\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"first\":{\"amount\":8,\"z\":1},\"z\":true}\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "{\"first\":{\"amount\":8,\"z\":1},\"z\":true}\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"first\":{\"amount\":8,\"z\":1},\"z\":true}\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "empty-parameters-void",
+      "title": "Void functions also require parentheses",
+      "declarations": "def report\nputs(1)\nend\n",
+      "body": "report()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1: error[TRBN4002]: expected (, found \n\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1: error[TRBN4002]: expected (, found \n\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4002]: expected (, found \n\n(trb):1: error[TRBN4003]: unresolved function report\n"
+        }
+      }
+    },
+    {
+      "id": "branch-context-reversed",
+      "title": "Expected types with reversed conditional branches",
+      "declarations": "def choose(flag: Boolean): Integer?\n  return flag ? nil : 3\nend\ndef values(flag: Boolean): Array<Integer>\n  return flag ? [3] : []\nend\ndef pick(flag: Boolean): Integer?\n  result: Integer? := if flag\n    3\n  else\n    nil\n  end\n  return result\nend\ndef other(flag: Boolean): Array<Integer>\n  result: Array<Integer> := if flag\n    [1]\n  else\n    []\n  end\n  return result\nend\n",
+      "body": "puts(choose(true) == nil)\nputs(values(false).size())\nputs(pick(false) == nil)\nputs(other(false).size())\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:2:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:5:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n<case>/main.trb:11:5: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:19:5: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:2:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:5:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n<case>/main.trb:11:5: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:19:5: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n(trb):2:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n(trb):5:5: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n(trb):5:5: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n(trb):1:6: error[TRB3000]: function choose is not declared or imported\n(trb):1:6: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:6: error[TRB3000]: function values is not declared or imported\n(trb):1:6: error[TRB3000]: function pick is not declared or imported\n(trb):1:6: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:6: error[TRB3000]: function other is not declared or imported\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\n0\ntrue\n0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\n0\ntrue\n0\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-plain-nil-0",
+      "title": "Unannotated if with nil in then",
+      "declarations": "",
+      "body": "item := if true\n  nil\nelse\n  3\nend\nputs(item)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):4:3: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n(trb):1:6: error[TRB3000]: item is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
+        }
+      }
+    },
+    {
+      "id": "branch-plain-nil-1",
+      "title": "Unannotated if with nil in else",
+      "declarations": "",
+      "body": "item := if true\n  3\nelse\n  nil\nend\nputs(item)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):4:3: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n(trb):1:6: error[TRB3000]: item is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
+        }
+      }
+    },
+    {
+      "id": "branch-untyped-nil-reversed",
+      "title": "Unannotated conditional with reversed nil",
+      "declarations": "",
+      "body": "item := true ? 3 : nil\nputs(item)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:20: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:20: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1:20: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n(trb):1:6: error[TRB3000]: item is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
+        }
+      }
+    },
+    {
+      "id": "branch-plain-empty-0",
+      "title": "Unannotated if with [] in then",
+      "declarations": "",
+      "body": "item := if true\n  []\nelse\n  [3]\nend\nputs(item)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):4:3: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n(trb):1:6: error[TRB3000]: item is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
+        }
+      }
+    },
+    {
+      "id": "branch-plain-empty-1",
+      "title": "Unannotated if with [] in else",
+      "declarations": "",
+      "body": "item := if true\n  [3]\nelse\n  []\nend\nputs(item)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:3: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):4:3: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n(trb):1:6: error[TRB3000]: item is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
+        }
+      }
+    },
+    {
+      "id": "branch-untyped-empty-reversed",
+      "title": "Unannotated conditional with reversed []",
+      "declarations": "",
+      "body": "item := true ? [] : [3]\nputs(item)\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:21: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:21: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1:21: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n(trb):1:6: error[TRB3000]: item is not declared\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4004]: control expression branches have incompatible types\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
         }
       }
     }
