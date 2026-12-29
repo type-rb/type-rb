@@ -110,12 +110,17 @@ def emit_hash_runtime(mut output: QbeOutput)
 	qbe_output_line(output, "@ready\n %result =l phi @initial %initial_array, @reserve %reserved_array\n %empty =w ceql %count, 0\n jnz %empty, @finish, @prepare\n@prepare\n %keys_slot =l add %table, 24\n %keys =l loadl %keys_slot\n %data_slot =l add %keys, 24\n %data =l loadl %data_slot\n %target_slot =l add %result, 24\n %target =l loadl %target_slot\n %managed_keys =w cnel %key_managed, 0\n jnz %managed_keys, @boxed, @integer\n@boxed\n jmp @domain\n@integer\n jmp @domain\n")
 	# Only scalar Integer keys need decoding. Both projections scan the same
 	# key slots, even when a live value is zero.
-	qbe_output_line(output, "@domain\n %tomb =l phi @boxed $trbn_hash_tombstone, @integer -1\n %key_bias =l phi @boxed 0, @integer 9007199254740992\n jnz %values_nonzero, @values, @keys\n@values\n %values_slot =l add %table, 32\n %array =l loadl %values_slot\n %items_slot =l add %array, 24\n %items =l loadl %items_slot\n jmp @scan\n@keys\n jmp @scan\n@scan\n %source =l phi @keys %data, @values %items\n %bias =l phi @keys %key_bias, @values 0\n jmp @loop\n")
+	qbe_output_line(output, "@domain\n %tomb =l phi @boxed $trbn_hash_tombstone, @integer -1\n %key_bias =l phi @boxed 0, @integer 9007199254740992\n jnz %values_nonzero, @values, @keys\n@values\n %values_slot =l add %table, 32\n %array =l loadl %values_slot\n %items_slot =l add %array, 24\n %items =l loadl %items_slot\n jmp @scan\n@keys\n jmp @scan\n@scan\n %source =l phi @keys %data, @values %items\n %bias =l phi @keys %key_bias, @values 0\n")
 	# There are exactly count live buckets. Write each candidate into the
 	# next free slot and advance only for live keys. Empty and deleted slots
 	# are overwritten before publication. Stop at the last live key, so even
 	# a full result has no trailing store. No call can collect or mutate the
 	# table during the scan.
+	# Deletion increments the tombstone count, reuse decrements it and
+	# rehash clears it. With none left, every nonzero key is live.
+	qbe_output_line(output, " %tombs_slot =l add %table, 48\n %tombs =l loadl %tombs_slot\n %clean =w ceql %tombs, 0\n jnz %clean, @clean, @loop\n")
+	qbe_output_line(output, "@clean\n %clean_index =l phi @scan 0, @clean %next_clean_index\n %clean_written =l phi @scan 0, @clean %next_clean_written\n %clean_offset =l shl %clean_index, 3\n %clean_address =l add %data, %clean_offset\n %clean_key =l loadl %clean_address\n %clean_live =l cnel %clean_key, 0\n")
+	qbe_output_line(output, " %clean_from =l add %source, %clean_offset\n %clean_raw =l loadl %clean_from\n %clean_element =l sub %clean_raw, %bias\n %clean_out =l shl %clean_written, 3\n %clean_to =l add %target, %clean_out\n storel %clean_element, %clean_to\n %next_clean_written =l add %clean_written, %clean_live\n %next_clean_index =l add %clean_index, 1\n %clean_done =w ceql %next_clean_written, %count\n jnz %clean_done, @publish, @clean\n")
 	qbe_output_line(output, "@loop\n %index =l phi @scan 0, @loop %next_index\n %written =l phi @scan 0, @loop %next_written\n %offset =l shl %index, 3\n %key_address =l add %data, %offset\n %key =l loadl %key_address\n %occupied =w cnel %key, 0\n %present =w cnel %key, %tomb\n %live =w and %occupied, %present\n %advance =l extuw %live\n")
 	qbe_output_line(output, " %from =l add %source, %offset\n %raw =l loadl %from\n %element =l sub %raw, %bias\n %out_offset =l shl %written, 3\n %to =l add %target, %out_offset\n storel %element, %to\n %next_written =l add %written, %advance\n %next_index =l add %index, 1\n %done =w ceql %next_written, %count\n jnz %done, @publish, @loop\n")
 	qbe_output_line(output, "@publish\n %length_slot =l add %result, 8\n storel %count, %length_slot\n jmp @finish\n@finish\n ret %result\n}\n")
