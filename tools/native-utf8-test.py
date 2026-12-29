@@ -43,6 +43,58 @@ with tempfile.TemporaryDirectory(prefix='native UTF-8 日本語 ') as directory:
         result = run([output, *arguments])
         assert result.stdout == expected and result.stderr == b'', result
 
+    # Exercise both operand orders and case dispatch. A NUL is a byte,
+    # even when the other operand is empty or starts with that same byte.
+    comparisons = r'''import trb/std/process
+def inspect_value(text: String)
+puts(text == "+")
+puts("+" != text)
+puts(text == "")
+puts("\x00" == text)
+puts(text != "\xff")
+case text
+when "+"
+puts(1)
+when "-"
+puts(2)
+else
+puts(0)
+end
+end
+def main()
+args := Process.argv()
+args.each do |arg|
+saved := arg + ""
+inspect_value(saved)
+puts(saved == "日")
+puts(saved == arg)
+end
+inspect_value("\x00")
+inspect_value("\x00x")
+puts(args[0][0] == "+")
+puts(args[1][0] == "�")
+end
+'''
+    values = (b'+', b'\xff', b'', b'-', b'+x', '日'.encode())
+    expected = []
+    for value in (*values, b'\0', b'\0x'):
+        expected.extend((value == b'+', value != b'+', value == b'', value == b'\0',
+                         value != b'\xff', {b'+': 1, b'-': 2}.get(value, 0)))
+        if value in values:
+            expected.extend((value == '日'.encode(), True))
+    expected.extend((True, True))
+    compile_source(comparisons, ''.join(f'{x}\n' for x in expected).lower().encode(),
+                   arguments=values, force_gc=True)
+    source = root / 'main.trb'
+    emitted = run([binary, '--internal-driver', 'emit-qbe', source]).stdout
+    # Only the two multibyte literals and dynamic pair need general equality.
+    assert emitted.count(b'call $trbn_string_equal(') == 3, emitted.count(b'call $trbn_string_equal(')
+
+    source.write_text('import trb/std/process\ndef main()\nargs := Process.argv()\nputs(args[0][1] == "+")\nend\n')
+    run([binary, 'build', '--compile', '--outfile', root / 'bounds', source])
+    failed = run([root / 'bounds', '日'], success=False)
+    assert not failed.stdout and failed.stderr == b'panic: index is out of bounds\n  at main.trb:4\n  index: 1\n', failed
+
     # Escaped byte fragments form a scalar only when joined. Retain earlier
     # results while later joins allocate, including an embedded NUL.
     compile_source(r'''def join(left: String, right: String): String
