@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at managed-string-index.trb:3
+  index: -5

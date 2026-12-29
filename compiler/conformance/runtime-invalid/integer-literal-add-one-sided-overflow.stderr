@@ -1,1 +1,2 @@
 panic: Integer is outside the portable range
+  at integer-literal-add-one-sided-overflow.trb:2

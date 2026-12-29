@@ -1,1 +1,2 @@
 panic: Integer is outside the portable range
+  at integer-array-reduction-overflow.trb:5

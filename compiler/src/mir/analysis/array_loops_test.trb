@@ -44,7 +44,7 @@ describe("Array loop CFG MIR") do
 		fast := state.scalar_mir.array_loops[function_index][0]
 		expect(fast.headers[0].bounded_accesses.size() + fast.headers[1].bounded_accesses.size()).to_equal(2)
 		qbe_source := control_test_output(emit_qbe(state))
-		expect(qbe_source.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(qbe_source.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe != nil
 			case logical_run_qbe(qbe, qbe_source)
@@ -75,7 +75,7 @@ describe("Array loop CFG MIR") do
 		expect(plan.headers.size()).to_equal(1)
 		expect(plan.headers[0].nonnegative_accesses.size()).to_equal(1)
 		qbe_source := control_test_output(emit_qbe(state))
-		expect(qbe_source.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(qbe_source.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe != nil
 			case logical_run_qbe(qbe, qbe_source)
@@ -145,7 +145,7 @@ describe("Array loop CFG MIR") do
 		expect(plan.headers.size()).to_equal(1)
 		expect(plan.headers[0].bounded_accesses.size()).to_equal(0)
 		expect(state.scalar_mir.array_loops[function_index][0].headers[0].bounded_accesses.size() > 0).to_be_true()
-		expect(control_test_output(emit_qbe(state)).include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(control_test_output(emit_qbe(state)).include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 	end
 
 	test("executes guarded Array writes after source erasure and block reordering") do
@@ -190,7 +190,7 @@ describe("Array loop CFG MIR") do
 		expect(plan.headers[0].nonnegative_accesses.size()).to_equal(2)
 		qbe_source := control_test_output(emit_qbe(state))
 		# The peer uses its own cached length but retains its own bounds branch.
-		expect(qbe_source.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(qbe_source.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe != nil
 			case logical_run_qbe(qbe, qbe_source)
@@ -217,7 +217,7 @@ describe("Array loop CFG MIR") do
 		# The outer header can cover both the original and versioned inner
 		# access. Every covered index still requires the nonnegative proof.
 		expect(plan.headers[0].nonnegative_accesses.size() + plan.headers[1].nonnegative_accesses.size() > 0).to_be_true()
-		expect(control_test_output(emit_qbe(state)).include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(control_test_output(emit_qbe(state)).include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe != nil
 			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
@@ -258,7 +258,7 @@ describe("Array loop CFG MIR") do
 		state := array_loop_mir_check(source)
 		function_index := mir_function_index(state.scalar_mir, 1)
 		expect(state.scalar_mir.array_loops[function_index].size()).to_equal(0)
-		expect(control_test_output(emit_qbe(state)).include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(control_test_output(emit_qbe(state)).include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 	end
 
 	test("derives loop bounds from identities across nested branches and transfers") do
@@ -336,7 +336,7 @@ describe("Array loop CFG MIR") do
 			else
 				expect(state.scalar_mir.array_loops[index].size()).to_equal(0)
 			end
-			expect(control_test_output(emit_qbe(state)).include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+			expect(control_test_output(emit_qbe(state)).include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 		end
 	end
 

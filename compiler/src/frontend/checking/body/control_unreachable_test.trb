@@ -64,7 +64,7 @@ describe("Native TypeRB frontend") do
 			end
 		end
 		output := output_source(emit_qbe(state))
-		expect(output.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_true()
+		expect(output.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_true()
 		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe != nil
 			case logical_run_qbe(qbe, output)

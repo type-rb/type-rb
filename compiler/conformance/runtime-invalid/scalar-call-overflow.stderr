@@ -1,1 +1,2 @@
 panic: Integer is outside the portable range
+  at scalar-call-overflow.trb:2

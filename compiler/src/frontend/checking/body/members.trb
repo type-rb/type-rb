@@ -35,13 +35,13 @@ import { checked_reference_name, namespace_member_access } from frontend/resolut
 import { callable_parts } from frontend/types/callable_types
 import { advance, expect, expect_identifier, parse_type, skip_newlines, token_is } from frontend/syntax/syntax_tokens
 import { find_enum_type } from frontend/types/enum_types
-import { nullable_apply, nullable_field_read, nullable_finish, nullable_nil_condition } from frontend/checking/nominal/nullable_flow
+import { nullable_apply, nullable_finish, nullable_member, nullable_nil_condition, nullable_read } from frontend/checking/nominal/nullable_flow
 import { nullable_element, nullable_type } from frontend/types/nullable_types
 import { mir_value_complete, mir_value_exit, mir_value_join } from mir/build/value_control
 import { mir_checked_record_field } from mir/lowering/records
 import { mir_checked_array_index } from mir/lowering/arrays
 import { type_diagnostic } from frontend/checking/body/types
-import { CheckedValue, checked_bound_value, checked_mir_value, checked_value, checked_view, scalar_mir_disable } from frontend/checking/body/values
+import { CheckedValue, checked_bound_value, checked_mir_value, checked_nullable_target, checked_value, checked_view, scalar_mir_disable } from frontend/checking/body/values
 import { hash_key_type } from frontend/types/hash_types
 import { mir_checked_string_operation } from mir/lowering/strings
 import { mir_control_branch, mir_control_enter, mir_control_jump } from mir/build/control
@@ -189,8 +189,12 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 					"unknown field " + member + " on " + type_display(state, value.type_name),
 				)
 			else
-				loaded := mir_checked_record_field(state, locals, value, field_index, load_string(state.declarations.field_types, field_index), position[0] - 1)
-				value = nullable_field_read(state, locals, value, loaded, field_index, position[0] - 1)
+				record_receiver := value
+				value = mir_checked_record_field(state, locals, record_receiver, field_index, load_string(state.declarations.field_types, field_index), position[0] - 1)
+				if record_receiver.nullable_binding != -1
+					path := nullable_member(locals, record_receiver.nullable_field, field_index)
+					value = nullable_read(state, locals, value, record_receiver.nullable_binding, path, position[0] - 1)
+				end
 			end
 		end
 	end
@@ -342,7 +346,7 @@ def check_safe_present_member(mut state: CompilerState, mut position: Array<Inte
 	end
 	advance(position)
 	member := expect_identifier(state, position)
-	mut value := check_member(state, position, locals, receiver, member)
+	mut value := check_member(state, position, locals, checked_nullable_target(receiver, -1, -1), member)
 	if callable_parts(value.type_name).size() > 0 && token_is(state, position[0], "(")
 		value = check_callable_call(state, position, locals, value)
 	end

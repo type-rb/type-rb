@@ -451,9 +451,12 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["project/official/json", "\\\"invalid character \\\"", "\\\"invalid character ~\\\""],
 		["backend/qbe/runtime/stack_overflow", "\\\"Darwin\\\"", "\\\"Darwin~\\\""],
 		["frontend/providers/orm_destroy", "\"._query\"", "\"._query~\""],
+		["backend/qbe/emit/panic", "< 0", "< 1"],
+		["backend/qbe/runtime/panic", "\".trb\"", "\".trb~\""],
 		["frontend/providers/jobs_dialect", "\"trb/jobs/sql\"", "\"trb/jobs/sql~\""],
+		["backend/qbe/emit/array_output", "== 0", "== 1"],
 		["frontend/providers/react", "\"trb/platform/typescript/react\"", "\"trb/platform/typescript/react~\""],
-		["frontend/syntax/jsx", "\">_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\"", "\">_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz~\""],
+		["frontend/syntax/jsx", "\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"", "\"ABCDEFGHIJKLMNOPQRSTUVWXYZ~\""],
 		["frontend/checking/body/jsx", "\"initial\"", "\"initial~\""],
 		["mir/lowering/jsx", "\"ReactNode\"", "\"ReactNode~\""],
 	]

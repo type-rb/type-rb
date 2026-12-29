@@ -89,7 +89,7 @@ describe("MIR first Array iteration") do
 		["bounds", "endpoint", "first", "later"].each do |failure|
 			mut extra := ""
 			mut main := "reverse_prefix([1, 2, 3], 3)"
-			mut expected := "panic: index is out of bounds\n"
+			mut expected := "panic: index is out of bounds\n  index: 3\n"
 			if failure == "endpoint"
 				main = "reverse_prefix([1, 2, 3], 9007199254740991)"
 				expected = "panic: Integer is outside the portable range\n"
@@ -217,7 +217,7 @@ describe("MIR first Array iteration") do
 		["bounds", "endpoint", "first", "later"].each do |failure|
 			mut extra := ""
 			mut main := "reverse_prefix([1, 2, 3], 3)"
-			mut expected := "panic: index is out of bounds\n"
+			mut expected := "panic: index is out of bounds\n  index: 3\n"
 			if failure == "endpoint"
 				main = "reverse_prefix([1, 2, 3], 9007199254740991)"
 				expected = "panic: Integer is outside the portable range\n"

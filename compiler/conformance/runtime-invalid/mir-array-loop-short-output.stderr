@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at mir-array-loop-short-output.trb:4
+  index: 1

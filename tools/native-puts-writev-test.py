@@ -19,9 +19,10 @@ source = args.source or repo / 'compiler/src/backend/qbe/runtime/system.trb'
 functions = []
 for literal in re.findall(r'"(?:[^"\\]|\\.)*"', source.read_text()):
     decoded = json.loads(literal)
-    functions.extend(re.findall(r'^function \$trbn_puts\(l %string\) \{.*?^\}', decoded, re.M | re.S))
-assert len(functions) == 1, 'expected one canonical String puts body'
-body = functions[0]
+    functions.extend(re.findall(r'^function \$(trbn_puts|trbn_puts_bytes)\((.*?^\})', decoded, re.M | re.S))
+# Array output shares the byte writer, so exercise it through String puts.
+assert [name for name, _ in functions] == ['trbn_puts', 'trbn_puts_bytes'], 'expected one canonical String puts body and its byte writer'
+body = '\n'.join(f'function ${name}({rest}' for name, rest in functions)
 il = 'data $trbn_newline = { b 10 }\nexport ' + body.replace('call $writev(', 'call $test_writev(') + '\n'
 # This C code observes the platform ABI and injects syscall results. Production
 # output logic remains the extracted TypeRB-owned QBE, not a model of its loop.

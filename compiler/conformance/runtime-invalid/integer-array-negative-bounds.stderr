@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at integer-array-negative-bounds.trb:3
+  index: -2

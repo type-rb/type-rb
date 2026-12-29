@@ -2,6 +2,7 @@ import { qbe_runtime_hash_concat_slot, qbe_runtime_hash_mode_slot, qbe_runtime_h
 import { StringStorage, load_string, store_string, string_storage } from support/storage
 
 record QbeOutput
+	panic_sources: Array<String>
 	mir_literal_symbols: Array<String>
 	# Zero-origin append-only lines own the single alias-visible length.
 	lines: StringStorage
@@ -10,7 +11,7 @@ record QbeOutput
 end
 
 def qbe_output_new(capacity: Integer, runtime_flags: Array<Integer>): QbeOutput
-	return QbeOutput.new(mir_literal_symbols: [], lines: string_storage(capacity), runtime_flags: runtime_flags)
+	return QbeOutput.new(panic_sources: [], mir_literal_symbols: [], lines: string_storage(capacity), runtime_flags: runtime_flags)
 end
 
 def qbe_output_line(mut output: QbeOutput, line: String)
@@ -130,30 +131,30 @@ end
 # requirement without changing the existing plain-key representation encoding.
 def qbe_require_hash_concat(mut output: QbeOutput)
 	qbe_require_hash(output, "string")
-	qbe_require_hash_feature(output, qbe_runtime_hash_concat_slot())
+	qbe_require_feature(output, qbe_runtime_hash_concat_slot())
 end
 
 def qbe_hash_concat_reads(output: QbeOutput): Boolean
-	return qbe_has_hash_feature(output, qbe_runtime_hash_concat_slot())
+	return qbe_has_feature(output, qbe_runtime_hash_concat_slot())
 end
 
 def qbe_require_hash_string_write(mut output: QbeOutput)
 	qbe_require_hash(output, "generic")
-	qbe_require_hash_feature(output, qbe_runtime_hash_string_write_slot())
+	qbe_require_feature(output, qbe_runtime_hash_string_write_slot())
 end
 
 def qbe_hash_string_writes(output: QbeOutput): Boolean
-	return qbe_has_hash_feature(output, qbe_runtime_hash_string_write_slot())
+	return qbe_has_feature(output, qbe_runtime_hash_string_write_slot())
 end
 
-def qbe_require_hash_feature(mut output: QbeOutput, slot: Integer)
+def qbe_require_feature(mut output: QbeOutput, slot: Integer)
 	while output.runtime_flags.size() <= slot
 		output.runtime_flags.push(0)
 	end
 	output.runtime_flags[slot] = 1
 end
 
-def qbe_has_hash_feature(output: QbeOutput, slot: Integer): Boolean
+def qbe_has_feature(output: QbeOutput, slot: Integer): Boolean
 	if output.runtime_flags.size() <= slot
 		return false
 	end

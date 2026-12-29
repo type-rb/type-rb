@@ -1,5 +1,7 @@
+import { find_object_type, object_field_index } from frontend/types/object_types
+import { integer_string } from support/literals
 import { mir_nil_test_equal, mir_nil_test_not_equal } from mir/model/operation_modes
-import { nullable_state_head_slot, nullable_state_version_slot } from state/local_slots
+import { nullable_state_head_slot, nullable_state_path_slot, nullable_state_version_slot } from state/local_slots
 import { binary_add_assign } from frontend/types/operators
 import { mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_none } from mir/model/instructions
 import { token_is } from frontend/syntax/syntax_tokens
@@ -9,7 +11,7 @@ import { union_parts } from frontend/types/union_types
 import { mir_checked_nullable, mir_union_narrow } from mir/lowering/nullable
 import { nullable_element } from frontend/types/nullable_types
 import { CompilerState } from state/state
-import { CheckedLocals, NullableFact, NullablePath, local_find, local_identity, local_slot } from state/local_state
+import { CheckedLocals, NullableFact, local_find, local_identity, local_slot } from state/local_state
 import { load_integer, load_string, sparse_integer_at, store_string } from support/storage
 
 # Lexical targets use active binding slots; globals use -id-2. Both have
@@ -69,6 +71,38 @@ def nullable_replace_type(mut locals: CheckedLocals, binding: Integer, declared:
 	end
 end
 
+# Each readonly instance field has a replacement version independent of its
+# siblings. Reserve identities after the globals, with separate paths for
+# @field and self.field so the two spellings never prove each other non-nil.
+def nullable_instance_binding(state: CompilerState, field: Integer): Integer
+	return -2 - state.global_bindings.globals.size() - field
+end
+
+def nullable_instance_write(mut locals: CheckedLocals, binding: Integer, declared: String, flow: String)
+	nullable_replace_type(locals, binding, "", "")
+	if nullable_element(declared) != ""
+		locals.nullable_state[nullable_state_head_slot()] = nullable_fact(locals, binding, 0, flow, locals.nullable_state[nullable_state_head_slot()])
+	end
+end
+
+# Direct fields keep their slot. Intern deeper paths below the -1 and -2
+# sentinels, retaining the original binding's identity and replacement version.
+def nullable_member(mut locals: CheckedLocals, parent: Integer, field: Integer): Integer
+	if parent == -1
+		return field
+	end
+	return nullable_path(locals, parent, integer_string(field))
+end
+
+def nullable_path(mut locals: CheckedLocals, parent: Integer, member: String): Integer
+	key := integer_string(parent) + "." + member
+	if !locals.nullable_paths.key?(key)
+		locals.nullable_paths[key] = locals.nullable_state[nullable_state_path_slot()]
+		locals.nullable_state[nullable_state_path_slot()] -= 1
+	end
+	return locals.nullable_paths[key]
+end
+
 def nullable_lookup(locals: CheckedLocals, binding: Integer, field: Integer, declared: String): String
 	identity := nullable_identity(locals, binding)
 	mut cursor := locals.nullable_state[nullable_state_head_slot()]
@@ -85,26 +119,6 @@ def nullable_lookup(locals: CheckedLocals, binding: Integer, field: Integer, dec
 		cursor = fact.previous
 	end
 	return declared
-end
-
-# Read-only fields cannot change while their root binding keeps its value. A
-# nested read therefore shares the root's replacement version with its parents.
-def nullable_field_read(mut state: CompilerState, mut locals: CheckedLocals, receiver: CheckedValue, value: CheckedValue, field: Integer, origin: Integer): CheckedValue
-	if receiver.nullable_binding == -1
-		return nullable_read(state, locals, value, -1, field, origin)
-	end
-	mut path := field
-	if receiver.nullable_field != -1
-		mut index := 0
-		while index < locals.nullable_paths.size() && (locals.nullable_paths[index].parent != receiver.nullable_field || locals.nullable_paths[index].field != field)
-			index += 1
-		end
-		if index == locals.nullable_paths.size()
-			locals.nullable_paths.push(NullablePath.new(parent: receiver.nullable_field, field: field))
-		end
-		path = -index - 3
-	end
-	return nullable_read(state, locals, value, receiver.nullable_binding, path, origin)
 end
 
 def nullable_read(mut state: CompilerState, mut locals: CheckedLocals, value: CheckedValue, binding: Integer, field: Integer, origin: Integer): CheckedValue
@@ -150,6 +164,16 @@ def nullable_nil_condition(mut state: CompilerState, mut locals: CheckedLocals, 
 	return checked_condition_value(result, truth, falsity)
 end
 
+# Member narrowing requires a direct nil comparison. Its proof is usable
+# while checking a short-circuit RHS, but not after wrapping the comparison
+# in a logical expression. Compound lists therefore contain only bindings.
+def nullable_binding_facts(locals: CheckedLocals, facts: Integer): Integer
+	if facts >= 0 && locals.nullable_facts[facts].field != -1
+		return -1
+	end
+	return facts
+end
+
 # Both operands hold on an AND's true edge or an OR's false edge. Keep the
 # original replacement versions so conditional calls cannot revive stale facts.
 # The other edge has alternative paths and grants no additional narrowing.
@@ -160,6 +184,8 @@ def nullable_logical_condition(mut locals: CheckedLocals, left: CheckedValue, ri
 		first = left.falsity
 		combined = right.falsity
 	end
+	first = nullable_binding_facts(locals, first)
+	combined = nullable_binding_facts(locals, combined)
 	while first >= 0
 		fact := locals.nullable_facts[first]
 		index := locals.nullable_facts.size()
@@ -198,6 +224,18 @@ def nullable_loop_writes(state: CompilerState, mut locals: CheckedLocals, start:
 	while cursor + 1 < finish
 		if token_is(state, cursor + 1, "=") || binary_operator_id(load_string(state.source_tokens.token_texts, cursor + 1)) >= binary_add_assign()
 			name := load_string(state.source_tokens.token_texts, cursor)
+			if name.size() > 0 && name[0] == "@"
+				receiver := local_find(locals, "self")
+				if receiver >= 0
+					owner := find_object_type(state, load_string(locals.types, receiver))
+					if owner >= 0
+						field := object_field_index(state, owner, name)
+						if field >= 0
+							nullable_replace_type(locals, nullable_instance_binding(state, field), "", "")
+						end
+					end
+				end
+			end
 			mut binding := local_find(locals, name)
 			if cursor > 0 && (token_is(state, cursor - 1, ".") || token_is(state, cursor - 1, "&."))
 				binding = -1

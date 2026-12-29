@@ -1,3 +1,4 @@
+import { panic_site } from backend/qbe/emit/panic
 import { emit_mir_copy_groups } from backend/qbe/emit/array_copy_groups
 import { qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { mir_managed_contains, mir_site_present } from mir/analysis/liveness
@@ -244,10 +245,10 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 			elsif span_integer
 				output.runtime_flags[qbe_runtime_process_slot()] = 1
 				parsed := emit_temporary(context)
-				qbe_output_line(output, "\t" + parsed + " =l call $trbn_split_span_integer(l %split_slot_" + integer_string(index - 1) + ")")
+				qbe_output_line(output, "\t" + parsed + " =l call $trbn_split_span_integer(l %split_slot_" + integer_string(index - 1) + ", l " + panic_site(instruction) + ")")
 				value = emitted_value(parsed, "Integer")
 			elsif selected_split >= 0
-				value = emit_mir_string_split(function.id, splits[selected_split], operands[instruction.first], operands[instruction.second], context, output)
+				value = emit_mir_string_split(panic_site(instruction), function.id, splits[selected_split], operands[instruction.first], operands[instruction.second], context, output)
 			elsif selected_join >= 0
 				value = emit_mir_array_join(state.scalar_mir, joins[selected_join], operands[instruction.second], operands, context, output)
 			elsif hash_concat >= 0
@@ -284,15 +285,15 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 				qbe_output_branch(output, operands[instruction.first], valid, failed)
 				qbe_output_line(output, failed)
 				if instruction.payload == mir_guard_clamp_bounds()
-					qbe_output_line(output, "\tcall $trbn_fail(l $trbn_clamp_error, l 37)")
+					qbe_output_line(output, "\tcall $trbn_fail_at(l $trbn_clamp_error, l 37, l " + panic_site(instruction) + ")")
 				elsif instruction.payload == mir_guard_slice_size()
-					qbe_output_line(output, "\tcall $trbn_fail(l $trbn_slice_size_error, l 49)")
+					qbe_output_line(output, "\tcall $trbn_fail_at(l $trbn_slice_size_error, l 49, l " + panic_site(instruction) + ")")
 				elsif instruction.payload == mir_guard_concurrent_limit()
-					qbe_output_line(output, "\tcall $trbn_fail(l $trbn_concurrent_limit_error, l 54)")
+					qbe_output_line(output, "\tcall $trbn_fail_at(l $trbn_concurrent_limit_error, l 54, l " + panic_site(instruction) + ")")
 				elsif instruction.payload == mir_guard_enum_variant()
 					qbe_output_line(output, "\tcall $trbn_fatal(l $trbn_enum_error, l 34)")
 				else
-					qbe_output_line(output, "\tcall $trbn_fail(l $trbn_array_empty_error, l 22)")
+					qbe_output_line(output, "\tcall $trbn_fail_at(l $trbn_array_empty_error, l 22, l " + panic_site(instruction) + ")")
 				end
 				qbe_output_line(output, "\tjmp @mir_" + integer_string(instruction.failure))
 				qbe_output_line(output, valid)
@@ -321,7 +322,7 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 					argument += 1
 				end
 				fragment := emit_temporary(context)
-				qbe_output_line(output, "\t" + fragment + " =l call $trbn_builder_decimal(l %decimal_fragment" + arguments + ")")
+				qbe_output_line(output, "\t" + fragment + " =l call $trbn_builder_decimal(l %decimal_fragment" + arguments + ", l " + panic_site(instruction) + ")")
 				value = emitted_value(fragment, "String")
 			elsif instruction.kind == mir_op_direct_call()
 				call_plan := mir_numeric_find(state.scalar_mir.numeric_plans[0], -1, function.id, index)

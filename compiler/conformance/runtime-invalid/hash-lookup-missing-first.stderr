@@ -1,1 +1,3 @@
 panic: Hash key is missing
+  at hash-lookup-missing-first.trb:4
+  key: "missing"

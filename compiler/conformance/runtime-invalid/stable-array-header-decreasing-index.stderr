@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at stable-array-header-decreasing-index.trb:5
+  index: -2

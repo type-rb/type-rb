@@ -18,7 +18,7 @@ describe("Array loops with fresh output growth") do
 		expect(plans.size()).to_equal(1)
 		expect(plans[0].accesses.size()).to_equal(3)
 		caller := control_test_output(emit_qbe(state)).split("function l $trbnf0")[1].split("\n}\n")[0]
-		expect(caller.include?("call $trbn_fail(l $trbn_bounds_error, l 30)")).to_be_false()
+		expect(caller.include?("call $trbn_terminal(l $trbn_bounds_error, l 30,")).to_be_false()
 	end
 
 	test("rejects unknown aliases mutation of the input and unstable output identity") do

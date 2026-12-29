@@ -49,7 +49,12 @@ def stage_sources(roots, destination):
     for relative, source in selected.items():
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        # The core is also a standalone compiler. Only its empty entry marker
+        # is redundant when the CLI provides the entry for the staged graph.
+        if relative == Path('compiler.trb') and Path('main.trb') in selected:
+            target.write_bytes(source.read_bytes().removesuffix(b'\ndef main()\n\treturn\nend\n'))
+        else:
+            shutil.copyfile(source, target)
     return list(selected)
 
 

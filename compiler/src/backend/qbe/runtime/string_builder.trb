@@ -1,9 +1,10 @@
+import { qbe_runtime_array_output_slot } from backend/qbe/runtime_slots
 import { string_from_bytes_qbe } from backend/qbe/emit/strings
 import { builder_kind, builder_snapshot_utf8, builder_utf8_width } from mir/model/string_builder_contract
 import { mir_signature_standard } from mir/model/call_kinds
 import { mir_op_direct_call } from mir/model/instructions
 import { MirModule } from mir/model/module
-import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { QbeOutput, qbe_has_feature, qbe_output_line } from backend/qbe/output
 
 def emit_builder_range_check(mut output: QbeOutput, nonempty: Boolean)
 	qbe_output_line(output, " %lengthp =l add %bytes, 8\n")
@@ -17,18 +18,18 @@ def emit_builder_range_check(mut output: QbeOutput, nonempty: Boolean)
 	qbe_output_line(output, " %valid =w and %ordered, %within\n")
 	qbe_output_line(output, " jnz %valid, @valid, @fail\n")
 	qbe_output_line(output, "@fail\n")
-	qbe_output_line(output, " call $trbn_fail(l $trbn_builder_range_error, l 49)\n")
+	qbe_output_line(output, " call $trbn_fail_at(l $trbn_builder_range_error, l 49, l %site)\n")
 	qbe_output_line(output, " hlt\n")
 end
 
 # Keep the Bytes owner alive while allocating the independent String.
 def emit_builder_snapshot(counted: Boolean, decimal: Boolean, mut output: QbeOutput)
 	if decimal
-		qbe_output_line(output, "function l $trbn_builder_decimal(l %storage, l %bytes, l %start, l %finish, l %points) {\n")
+		qbe_output_line(output, "function l $trbn_builder_decimal(l %storage, l %bytes, l %start, l %finish, l %points, l %site) {\n")
 	elsif counted
-		qbe_output_line(output, "function l $trbn_builder_snapshot_utf8(l %bytes, l %start, l %finish, l %points) {\n")
+		qbe_output_line(output, "function l $trbn_builder_snapshot_utf8(l %bytes, l %start, l %finish, l %points, l %site) {\n")
 	else
-		qbe_output_line(output, "function l $trbn_builder_snapshot_bytes(l %bytes, l %start, l %finish) {\n")
+		qbe_output_line(output, "function l $trbn_builder_snapshot_bytes(l %bytes, l %start, l %finish, l %site) {\n")
 	end
 	qbe_output_line(output, "@start\n")
 	emit_builder_range_check(output, false)
@@ -81,7 +82,7 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 			end
 		end
 	end
-	if !needed
+	if !needed && !qbe_has_feature(output, qbe_runtime_array_output_slot())
 		return
 	end
 	initial_capacity := "64"
@@ -191,8 +192,12 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 	qbe_output_line(output, " ret\n")
 	qbe_output_line(output, "}\n")
 	qbe_output_line(output, "\n")
+	# Array output needs only the builder and its append operations.
+	if !needed
+		return
+	end
 	qbe_output_line(output, "data $trbn_builder_range_error = { b \"panic: StringBuilder byte range is out of bounds\", b 10 }\n")
-	qbe_output_line(output, "function $trbn_builder_append_bytes(l %builder, l %bytes, l %start, l %finish) {\n")
+	qbe_output_line(output, "function $trbn_builder_append_bytes(l %builder, l %bytes, l %start, l %finish, l %site) {\n")
 	qbe_output_line(output, "@start\n")
 	emit_builder_range_check(output, false)
 	qbe_output_line(output, "@valid\n")
@@ -216,7 +221,7 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 		if decimal
 			emit_builder_snapshot(true, true, output)
 		end
-		qbe_output_line(output, "function l $trbn_builder_utf8_width(l %bytes, l %start, l %finish) {\n")
+		qbe_output_line(output, "function l $trbn_builder_utf8_width(l %bytes, l %start, l %finish, l %site) {\n")
 		qbe_output_line(output, "@start\n")
 		emit_builder_range_check(output, true)
 		qbe_output_line(output, "@valid\n")
@@ -238,7 +243,7 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 	qbe_output_line(output, " ret %builder\n")
 	qbe_output_line(output, "}\n")
 	qbe_output_line(output, "\n")
-	qbe_output_line(output, "function $trbn_builder_append_codepoint(l %builder, l %point) {\n")
+	qbe_output_line(output, "function $trbn_builder_append_codepoint(l %builder, l %point, l %site) {\n")
 	qbe_output_line(output, "@start\n")
 	qbe_output_line(output, " %outside =w cugtl %point, 1114111\n")
 	qbe_output_line(output, " %above =w cugel %point, 55296\n")
@@ -247,7 +252,7 @@ def emit_string_builder_runtime(native_module: MirModule, mut output: QbeOutput)
 	qbe_output_line(output, " %bad =w or %outside, %surrogate\n")
 	qbe_output_line(output, " jnz %bad, @fail, @encode\n")
 	qbe_output_line(output, "@fail\n")
-	qbe_output_line(output, " call $trbn_fail(l $trbn_builder_codepoint_error, l 34)\n")
+	qbe_output_line(output, " call $trbn_fail_at(l $trbn_builder_codepoint_error, l 34, l %site)\n")
 	qbe_output_line(output, " hlt\n")
 	qbe_output_line(output, "@encode\n")
 	# The ASCII slot supplies one byte directly. The span helper roots its

@@ -1423,12 +1423,16 @@ entry. This is internal bootstrap machinery, not a public FFI facility.
 ## Builtin output
 
 Like the reference prelude, `puts` takes one value and writes its text followed
-by a newline. The Native subset accepts String, Integer and Boolean in both
-compiled programs and the REPL. Integer uses decimal digits; Boolean uses
-`true` or `false`. Arguments are evaluated once. This builtin output conversion
-does not invoke user-defined `to_s` methods or make ordinary String parameters
-accept other types. Float, collection and record output remain explicitly
-unsupported; their portable formatting requires separate coverage.
+by a newline. Both compiled programs and the REPL accept String, Integer,
+Float and Boolean values and arrays of these types, including nested arrays.
+For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
+with escapes only for double quotes, backslashes and ASCII control characters
+(including DEL). Other Unicode characters are written unchanged. Compiled
+programs assemble the full line before writing it through the same output
+routine as scalar values. The REPL uses its value inspection format for array elements,
+so a whole Float such as `2.0` appears as `2` in a REPL array. Arguments are
+evaluated once. This builtin output conversion does not invoke user-defined
+`to_s` methods or make ordinary String parameters accept other types.
 
 `python3 tools/native-puts-test.py bin/trbn --reference /path/to/trb` compares
 compiled and REPL output with the reference compiler. After a normal checkout
@@ -1462,9 +1466,26 @@ line-only diagnostics do not fabricate one. Structured colored REPL diagnostics 
 the severity word and reset before the code and message. Its `TRBN` diagnostic codes and detailed messages
 remain distinct where its supported subset and diagnosis differ from the
 reference frontend. It reports the first error rather than accumulating the
-reference compiler's complete diagnostic set. Compiled-program runtime
-failures and external tool diagnostics retain their existing runtime/tool
-contracts. The internal core compiler protocol remains unchanged.
+reference compiler's complete diagnostic set. External tool diagnostics and the internal core
+compiler protocol retain their existing contracts.
+
+An uncaught panic in a compiled Native program keeps its first line and
+exits with status 2. When the failing operation has a known source location,
+the next line identifies the logical TypeRB file and line. For example, a
+function in an imported module can report
+
+```text
+panic: index is out of bounds
+  at helper.trb:2
+  index: 5
+```
+
+Array, String and Bytes bounds errors include the index. A missing Hash key
+can show an Integer or a quoted String. Only printable ASCII strings of at
+most 48 bytes without quotes or backslashes are shown. The runtime omits
+locations for synthetic sources and failures without a reliable source
+operation, including stack overflow. Recovery and test notifications keep
+their original messages.
 
 Run `python3 tools/native-diagnostics-test.py bin/trbn --reference /path/to/trb`
 to compare file, imported-module and cumulative REPL origins against the pinned

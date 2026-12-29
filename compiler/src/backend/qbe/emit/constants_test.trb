@@ -8,6 +8,17 @@ import { describe, expect, test } from trb/std/test
 import { occurrence_count, output_source, repeat_text } from testing/compiler
 
 describe("Native TypeRB frontend") do
+	test("counts overlapping matches at character boundaries") do
+		expect(occurrence_count("aaaa", "aa")).to_equal(3)
+		expect(occurrence_count("ababa", "aba")).to_equal(2)
+		expect(occurrence_count("", "")).to_equal(1)
+		expect(occurrence_count("", "x")).to_equal(0)
+		expect(occurrence_count("a界🙂", "")).to_equal(4)
+		expect(occurrence_count("界🙂界🙂界", "界🙂界")).to_equal(2)
+		expect(occurrence_count("é", "é")).to_equal(1)
+		expect(occurrence_count("a", "ab")).to_equal(0)
+	end
+
 	test("folds literal-only String concatenation and preserves postfix binding") do
 		source := "def main()\n\tdirect := \"a\" + \"b\" + \"c\"\n\tdynamic := direct + \"d\"\n\tpostfix := \"a\" + \"b\".size().to_s()\n\tputs(dynamic)\n\tputs(postfix)\n\treturn\nend\n"
 		mut state := compiler_new(source.size() + 1)

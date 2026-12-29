@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at local-array-header-bounds.trb:7
+  index: -2

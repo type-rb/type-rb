@@ -303,7 +303,7 @@ text!
     call = re.search(r"call \$trbn_builder_append\((l [^,]+), (l [^)]+)\)", function[0])
     assert call
     for start, finish in [(-1, 2), (0, 4), (2, 1), (0, 9007199254740991)]:
-        replacement = f"call $trbn_builder_append_bytes({call[1]}, {call[2]}, l {start}, l {finish})"
+        replacement = f"call $trbn_builder_append_bytes({call[1]}, {call[2]}, l {start}, l {finish}, l 0)"
         modified = original.replace(function[0], function[0].replace(call[0], replacement))
         il = tmp / "span.ssa"
         il.write_text(modified)

@@ -27,6 +27,12 @@ end
 def program_empty_frontend(native_module: MirModule, include_program: Boolean): CompilerState
 	mut fresh := compiler_new(1)
 	fresh.scalar_mir.source_count[0] = native_module.source_count[0]
+	native_module.source_names.each do |name|
+		fresh.scalar_mir.source_names.push(name)
+	end
+	native_module.source_is_file.each do |file|
+		fresh.scalar_mir.source_is_file.push(file)
+	end
 	fresh.scalar_mir.entry_function[0] = native_module.entry_function[0]
 	native_module.loop_calls.each do |plans|
 		fresh.scalar_mir.loop_calls.push(plans)
@@ -232,6 +238,9 @@ describe("Canonical MIR whole-program emission") do
 		mut forged := program_probe()
 		forged.scalar_mir.program[0] = program_with_main(forged.scalar_mir.program[0], 0)
 		expect(mir_program_error(forged.scalar_mir)).to_equal("MIR program main binding differs")
+		mut incomplete := program_probe()
+		incomplete.scalar_mir.source_is_file.push(false)
+		expect(mir_program_error(incomplete.scalar_mir)).to_equal("MIR program source metadata count differs")
 	end
 
 	test("preserves compiler bindings and literal emission after complete frontend erasure") do

@@ -127,7 +127,7 @@ describe("MIR loop exit constants") do
 		overflow := array_loop_mir_check("def add(value: Integer): Integer\nmut remaining := value\nwhile remaining != 9007199254740991\nremaining += 1\nend\nreturn remaining + 1\nend\ndef main()\nputs(add(9007199254740991))\nend\n")
 		loop_exit_test_run(overflow, "panic: Integer is outside the portable range\n", true)
 		bounds := array_loop_mir_check("def read(values: Array<Integer>, index: Integer): Integer\nmut remaining := index\nwhile remaining != 0\nremaining -= 1\nend\nreturn values[remaining]\nend\ndef main()\nputs(read([], 0))\nend\n")
-		loop_exit_test_run(bounds, "panic: index is out of bounds\n", true)
+		loop_exit_test_run(bounds, "panic: index is out of bounds\n  index: 0\n", true)
 	end
 
 	test("keeps facts independent of source text storage order and repeated optimization") do

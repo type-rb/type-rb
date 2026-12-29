@@ -1,3 +1,4 @@
+import { panic_site } from backend/qbe/emit/panic
 import { mir_file_scope_needed } from backend/qbe/emit/file_scopes
 import { mir_type_kind_bytes } from mir/model/type_kinds
 import { mir_op_bytes_at, mir_op_bytes_concat, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_string_to_bytes } from mir/model/instructions
@@ -10,7 +11,7 @@ import { CompilerState } from state/state
 # Bytes rejects negative indexes. Its nonnegative length makes one unsigned
 # comparison reject both negative and past-end indexes without changing MIR
 # failure ordering. The adapter consumes the checked operation, not range facts.
-def emit_checked_bytes_at(owner: String, index: String, result: String, mut context: QbeEmitContext, mut output: QbeOutput)
+def emit_checked_bytes_at(location: String, owner: String, index: String, result: String, mut context: QbeEmitContext, mut output: QbeOutput)
 	length_slot := emit_temporary(context)
 	length := emit_temporary(context)
 	valid := emit_temporary(context)
@@ -24,7 +25,7 @@ def emit_checked_bytes_at(owner: String, index: String, result: String, mut cont
 	qbe_output_line(output, "\t" + valid + " =w cultl " + index + ", " + length)
 	qbe_output_branch(output, valid, accepted, rejected)
 	qbe_output_line(output, rejected)
-	qbe_output_line(output, "\tcall $trbn_fail(l $trbn_bytes_bounds_error, l 36)")
+	qbe_output_line(output, "\tcall $trbn_fail_detail(l $trbn_bytes_bounds_error, l 36, l " + location + ", l 1, l " + index + ")")
 	qbe_output_line(output, "\thlt")
 	qbe_output_line(output, accepted)
 	qbe_output_line(output, "\t" + data + " =l add " + owner + ", 24")
@@ -47,7 +48,7 @@ def emit_mir_bytes_instruction(state: CompilerState, value_types: Array<Integer>
 		qbe_output_line(output, "\t" + address + " =l add " + first + ", 8")
 		qbe_output_line(output, "\t" + result + " =l loadl " + address)
 	elsif instruction.kind == mir_op_bytes_at()
-		emit_checked_bytes_at(first, operands[instruction.second], result, context, output)
+		emit_checked_bytes_at(panic_site(instruction), first, operands[instruction.second], result, context, output)
 	elsif instruction.kind == mir_op_bytes_concat()
 		qbe_output_line(output, "\t" + result + " =l call $trbn_string_concat(l " + first + ", l " + operands[instruction.second] + ")")
 	elsif instruction.kind == mir_op_bytes_to_string()

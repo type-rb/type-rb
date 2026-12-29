@@ -42,7 +42,7 @@ describe("MIR ordered Array copy") do
 		expect(output.include?("@mir_copy_group_")).to_be_true()
 		expect_copy_execution(output, "4\ntrue\n5.0\n", 0)
 		short_source := array_loop_mir_check(copy_prefix_source("Integer", "target[index] = source[index]", "mut target := [0, 0, 0, 0, 0]\ncopy_prefix(target, [1, 2, 3, 4], 5)"))
-		expect_copy_execution(control_test_output(emit_qbe(short_source)), "panic: index is out of bounds\n", 2)
+		expect_copy_execution(control_test_output(emit_qbe(short_source)), "panic: index is out of bounds\n  index: 4\n", 2)
 	end
 
 	test("requires the same index, primitive elements and an effect-free body") do

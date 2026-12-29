@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at array-assignment-initial.trb:9
+  index: 2
