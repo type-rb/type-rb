@@ -4,9 +4,9 @@ import { string_starts_with } from support/path
 import { PackageCodecs, package_function, package_function_name, package_runtime } from script_npm
 import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse, script_browser_file, script_browser_stringify } from script_browser
 import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
-import { hash_action_copy, hash_action_update } from mir/model/hash_actions
-import { mir_convert_string_float_status, mir_convert_parsed_float, mir_guard_clamp_bounds, mir_guard_slice_size, mir_guard_concurrent_limit } from mir/model/operation_modes
-import { mir_op_array_copy, mir_op_bytes_concat, mir_op_file_scope, mir_op_guard, mir_op_hash_method, mir_op_jsx } from mir/model/instructions
+import { mir_scalar_contract_multiply } from mir/model/scalar_operators
+import { mir_convert_string_float_status, mir_convert_parsed_float, mir_guard_concurrent_limit } from mir/model/operation_modes
+import { mir_op_bytes_concat, mir_op_file_scope, mir_op_guard, mir_op_jsx } from mir/model/instructions
 import { sqlite_kind } from mir/model/sqlite_contract
 import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_bytes_valid_utf8, mir_op_callable_new, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_indirect_call, mir_op_integer_to_float, mir_op_literal_widen, mir_op_newtype_construct, mir_op_newtype_project, mir_op_object_convert, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
 import { mir_puts_array_base, mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
@@ -34,7 +34,7 @@ import { MirBlock, MirFunction, MirInstruction, MirModule, MirSignature, MirValu
 import { mir_type_float, mir_type_string } from mir/model/type_ids
 import { mir_element_type, mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
-import { unary_negate, unary_not, unary_positive } from frontend/types/operators
+import { binary_power, unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { integer_string } from support/literals
 
@@ -74,38 +74,57 @@ def script_array_text(m: MirModule, id: Integer, operand: String, mut functions:
 	return "\"[\" + " + operand + ".map(item => " + item + ").join(\", \") + \"]\""
 end
 
+def script_binary_operator(kind: Integer): String
+	if kind == mir_scalar_contract_multiply()
+		# Materialize the product before a subsequent addition, as in
+		# the reference script targets. No fused host operation is needed.
+		return "*"
+	elsif kind == binary_power()
+		return "**"
+	end
+	return source_binary_operator(kind)
+end
+
+def script_integer_power(ruby: Boolean): String
+	if ruby
+		# Bound intermediate products even for huge portable exponents.
+		return [
+			"def integer_power(base, exponent)",
+			"  raise RangeError, 'negative Integer exponent' if exponent < 0",
+			"  result = 1",
+			"  while exponent > 0",
+			"    result = integer(result * base) if exponent.odd?",
+			"    exponent >>= 1",
+			"    base = integer(base * base) unless exponent.zero?",
+			"  end",
+			"  result",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function integer_power(base: number, exponent: number): number {",
+		"  if (exponent < 0) throw new RangeError('negative Integer exponent');",
+		"  return integer(base ** exponent);",
+		"}",
+	].join("\n")
+end
+
 # Report source-level operations instead of internal instruction numbers.
-def script_operation(m: MirModule, sig: MirSignature, block: MirBlock, position: Integer): String
-	op := m.instructions[position]
+def script_operation(m: MirModule, sig: MirSignature, op: MirInstruction): String
 	if op.kind == mir_op_direct_call()
 		return m.signatures[m.calls[op.payload].callee].name
-	elsif op.kind == mir_op_array_copy()
-		return "Array#slice"
-	elsif op.kind == mir_op_bytes_concat()
-		return "Bytes#concat"
-	elsif op.kind == mir_op_hash_method() && op.payload == hash_action_update()
-		# Hash#merge lowers to an adjacent copy and update at one source site.
-		if position > block.instruction_start
-			copy := m.instructions[position - 1]
-			if copy.kind == mir_op_hash_method() && copy.payload == hash_action_copy() && copy.result == op.first && copy.line == op.line
-				return "Hash#merge"
-			end
-		end
-		return "Hash#update"
 	elsif op.kind == mir_op_file_scope()
 		return "File.open"
 	elsif op.kind == mir_op_scalar_conversion() && (op.payload == mir_convert_string_float_status() || op.payload == mir_convert_parsed_float())
-		return "String#to_f"
-	elsif op.kind == mir_op_guard()
-		if op.payload == mir_guard_clamp_bounds()
-			return "clamp"
-		elsif op.payload == mir_guard_slice_size()
-			return "each_slice"
-		elsif op.payload == mir_guard_concurrent_limit()
-			return "concurrent"
-		end
+		return "String#try_to_f"
+	elsif op.kind == mir_op_guard() && op.payload == mir_guard_concurrent_limit()
+		return "concurrent"
 	elsif op.kind == mir_op_scalar_binary()
-		return source_binary_operator(op.payload)
+		name := script_binary_operator(op.payload)
+		if name != ""
+			return name
+		end
+		return "a binary operator in " + sig.name
 	end
 	return "this operation in " + sig.name
 end
@@ -219,13 +238,20 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			end
 		end
 	elsif kind == mir_op_scalar_binary()
-		operator := source_binary_operator(op.payload)
+		operator := script_binary_operator(op.payload)
 		if operator == ""
 			return ""
 		end
 		expression = a + " " + operator + " " + b
 		if floats.key?(op.first) || floats.key?(op.second)
+			if ruby && operator == "**"
+				script_string_helper(functions.string_helpers, "def float_power(base, exponent)\n  value = base ** exponent\n  value.is_a?(Complex) ? Float::NAN : value\nend")
+				expression = "float_power(" + a + ", " + b + ")"
+			end
 			return source_operand(op.result) + " = " + expression
+		elsif operator == "**"
+			script_string_helper(functions.string_helpers, script_integer_power(ruby))
+			expression = "integer_power(" + a + ", " + b + ")"
 		elsif operator == "+" || operator == "-" || operator == "*"
 			expression = "integer(" + expression + ")"
 		elsif operator == "/"
@@ -287,6 +313,20 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		return a + ".push(" + b + ")"
 	elsif kind == mir_op_array_size() || kind == mir_op_bytes_size()
 		expression = a + ".length"
+	elsif kind == mir_op_bytes_concat()
+		if ruby
+			expression = a + " + " + b
+		else
+			script_string_helper(functions.string_helpers, [
+					"function concat_bytes(left: Uint8Array, right: Uint8Array): Uint8Array {",
+					"  const result = new Uint8Array(left.length + right.length);",
+					"  result.set(left);",
+					"  result.set(right, left.length);",
+					"  return result;",
+					"}",
+				].join("\n"))
+			expression = "concat_bytes(" + a + ", " + b + ")"
+		end
 	elsif kind == mir_op_bytes_to_string()
 		if ruby
 			expression = a + ".pack('C*').force_encoding('UTF-8').scrub"
@@ -554,7 +594,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 				return ""
 			end
 			if line == ""
-				source_output_error(state, op.source_id, op.line, "source output does not support " + script_operation(m, sig, block, position))
+				source_output_error(state, op.source_id, op.line, "source output does not support " + script_operation(m, sig, op))
 				return ""
 			end
 			if ruby

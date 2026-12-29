@@ -23,7 +23,7 @@ corpus_cases = [by_id[name] for name in (
     "string-slice-success", "string-slice-range-values", "string-slice-transfer",
     *(f"string-transform-split-{name}" for name in (
         "empty", "missing", "edges", "overlap", "wide-pattern", "unicode", "combining", "literal", "space", "nul")),
-    "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
+    "power-integer", "power-float", "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
     "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
 
@@ -242,13 +242,77 @@ def main()
 end
 """)
     assert "field access" in run([native, "check"], project, 1).stderr
-    for expression, operation in [
-        ('"x".to_bytes().concat("y".to_bytes()).size()', "Bytes#concat"),
-        ('{"x" => 1}.merge({"y" => 2}).size()', "Hash#merge"),
+    main.write_text("""def main()
+ i := 3
+ x := 2.5
+ puts(x * 2.0)
+ puts(x * i)
+ puts(i * x)
+ mut y := x
+ y *= 2.0
+ puts(y)
+ puts(x ** 2.0)
+ puts(i ** 2)
+ puts(2.0 ** i)
+ puts(4.0 ** 0.5)
+ huge := "1.0e300".to_f()
+ puts(huge * huge)
+ puts((-1.0) ** 0.5)
+ puts((0.0 / 0.0) * x)
+ puts(1.0 / (-0.0 * x))
+ puts(1.0 / ((-0.0) ** i))
+ puts(x * 0.1 + 0.2)
+ puts((-1) ** 9007199254740991)
+ puts(2 ** 52)
+ puts(i.clamp(0, 2))
+ puts(i.clamp(4, 5))
+ a := [1, 2, 3]
+ mut part := a.slice(0..1)
+ part[0] = 9
+ puts(a[0])
+ puts(part.size())
+ puts(a.slice(1...3)[1])
+ puts(a.slice(3...3).size())
+ a.each_slice(2) do |chunk|
+  puts(chunk[0])
+  puts(chunk.size())
+ end
+ mut h := {"green" => 1}
+ merged := h.merge({"green" => 2, "blue" => 3})
+ puts(h["green"])
+ puts(merged["green"])
+ h.update(merged)
+ puts(h["blue"])
+ bytes := "a".to_bytes()
+ joined := bytes.concat("🌱".to_bytes())
+ puts(joined.to_s())
+ puts(bytes.size())
+end
+""")
+    expected = ("5.0\n7.5\n7.5\n5.0\n6.25\n9\n8.0\n2.0\nInfinity\nNaN\nNaN\n-Infinity\n-Infinity\n"
+                "0.45\n-1\n4503599627370496\n2\n4\n1\n2\n3\n0\n1\n2\n3\n1\n1\n2\n3\na🌱\n1\n")
+    for compiler in [native] + ([reference] if reference else []):
+        actual = run([compiler, "run"], project).stdout
+        assert actual == expected, (runtime, compiler, actual)
+    if runtime != "ruby":
+        run([native, "build"], project)
+        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+             "dist/trb/entry/application/main.ts"], project)
+    for statement, reason in [
+        ("i := 2\n puts(i ** -1)", "negative Integer exponent"),
+        ("puts(2 ** 53)", "Integer is outside the portable range"),
+        ("puts(9007199254740991 * 2)", "Integer is outside the portable range"),
+        ("puts(2.clamp(3, 1))", "clamp minimum exceeds maximum"),
+        ("n := 0\n [1].each_slice(n) { |chunk| puts(chunk.size()) }", "each_slice size must be greater than zero"),
+        ("puts([1, 2].slice(-1...1).size())", "Array slice range is out of bounds"),
+        ("puts([1, 2].slice(2...1).size())", "Array slice range is out of bounds"),
+        ("puts([1, 2].slice(0..2).size())", "Array slice range is out of bounds"),
     ]:
-        main.write_text(f"def main()\n puts({expression})\nend\n")
-        error = run([native, "build"], project, 1).stderr
-        assert f"does not support {operation}" in error, error
+        main.write_text(f"def main()\n {statement}\nend\n")
+        run([native, "build"], project)
+        entry = project / "dist/trb/entry/application" / ("main.rb" if runtime == "ruby" else "main.ts")
+        result = subprocess.run([runtime, entry], cwd=project, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0 and reason in result.stderr, (runtime, statement, result)
     (src / "leaf.trb").unlink()
     (src / "branch.trb").unlink()
 

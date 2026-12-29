@@ -243,8 +243,11 @@ inclusive or exclusive Unicode code-point slices. Both outputs also support stri
 decimal `to_i` and `try_to_i` within the portable Integer range. Strings support
 `to_f`, `reverse`, `chars` and `codepoints`. Floats support `to_i`, `round`,
 `floor` and `ceil`. Array `reverse` returns a copy, while `shift` and `unshift`
-modify the original array. Hash operations include `values`, `dup`, `delete`
-and `each`.
+modify the original array. Hash operations include `values`, `dup`, `delete`,
+`each`, `merge` and `update`. A merge copies the hash before applying the
+new entries. Both outputs support `Bytes#concat`, checked array slices,
+`each_slice`, `Integer#clamp`, multiplication and exponentiation. Integer
+powers reject negative exponents and results outside the portable range.
 
 The generated entry initializes globals in dependency order. It skips
 modules outside the entry's imports. A module loaded directly by a Ruby

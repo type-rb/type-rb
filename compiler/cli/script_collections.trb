@@ -1,6 +1,6 @@
 import { mir_op_array_copy, mir_op_array_join, mir_op_array_mutate, mir_op_guard } from mir/model/instructions
 import { MirInstruction } from mir/model/module
-import { mir_array_copy_reverse, mir_array_mutate_unshift, mir_array_mutate_shift, mir_array_copy_duplicate, mir_array_mutate_pop, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_guard_array_not_empty } from mir/model/operation_modes
+import { mir_guard_clamp_bounds, mir_guard_slice_size, mir_array_copy_slice, mir_array_copy_reverse, mir_array_mutate_unshift, mir_array_mutate_shift, mir_array_copy_duplicate, mir_array_mutate_pop, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_guard_array_not_empty } from mir/model/operation_modes
 import { builder_append, builder_new, builder_to_string, builder_from_string } from mir/model/string_builder_contract
 import { script_string_helper } from script_strings
 
@@ -20,11 +20,43 @@ def script_builder(kind: Integer, args: Array<String>): String
 end
 
 def script_array_operation(op: MirInstruction, a: String, b: String, ruby: Boolean, mut helpers: Array<String>): String
-	if op.kind == mir_op_guard() && op.payload == mir_guard_array_not_empty()
-		if ruby
-			return "raise 'Array is empty' unless " + a
+	if op.kind == mir_op_guard()
+		mut message := ""
+		if op.payload == mir_guard_array_not_empty()
+			message = "Array is empty"
+		elsif op.payload == mir_guard_clamp_bounds()
+			message = "clamp minimum exceeds maximum"
+		elsif op.payload == mir_guard_slice_size()
+			message = "each_slice size must be greater than zero"
+		else
+			return ""
 		end
-		return "if (!" + a + ") throw new Error('Array is empty')"
+		if ruby
+			return "raise '" + message + "' unless " + a
+		end
+		return "if (!" + a + ") throw new Error('" + message + "')"
+	elsif op.kind == mir_op_array_copy() && op.payload == mir_array_copy_slice()
+		if ruby
+			script_string_helper(helpers, [
+					"def slice_array(items, bounds)",
+					"  first, last = bounds.begin, bounds.end",
+					"  if first < 0 || last < first || last > items.length || (!bounds.exclude_end? && last == items.length)",
+					"    raise IndexError, 'Array slice range is out of bounds'",
+					"  end",
+					"  items[bounds]",
+					"end",
+				].join("\n"))
+		else
+			script_string_helper(helpers, [
+					"function slice_array<T>(items: T[], [first, last, exclusive]: [number, number, boolean]): T[] {",
+					"  if (first < 0 || last < first || last > items.length || (!exclusive && last === items.length)) {",
+					"    throw new RangeError('Array slice range is out of bounds');",
+					"  }",
+					"  return items.slice(first, exclusive ? last : last + 1);",
+					"}",
+				].join("\n"))
+		end
+		return "slice_array(" + a + ", " + b + ")"
 	elsif op.kind == mir_op_array_copy() && op.payload == mir_array_copy_duplicate()
 		if ruby
 			return a + ".dup"
