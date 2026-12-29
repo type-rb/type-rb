@@ -755,8 +755,8 @@ def _decoding_path(parser: JsonParser, identity: Integer): String
 	return _path(parents, parts, positions, identity)
 end
 
-# Assemble each reachable child directly into its parent. The traversal stacks
-# hold only open containers, with one ordered key list per open object.
+# Only open containers need a stack entry. Each completed child advances
+# its parent's output size by one. Object keys are already unique here.
 def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, PublicJSON::Error>
 	root := parser.nodes[identity]
 	if _closing_byte(root) < 0
@@ -767,47 +767,35 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(_simple_value(root))
 		end
 	end
-	mut pending := [identity]
-	mut positions := [0]
+	mut pending: Array<JsonNode> := []
 	mut arrays: Array<Array<PublicJSON::Value>> := []
 	mut objects: Array<Hash<String, PublicJSON::Value>> := []
 	mut object_keys: Array<Array<String>> := []
+	mut current := identity
 	mut completed := PublicJSON::Value::Null
-	while !pending.empty?()
-		top := pending.size() - 1
-		current := pending[top]
-		index := positions[top]
+	while current >= 0
 		node := parser.nodes[current]
 		case node
 		when JsonNode::Array(items_index)
 			children := parser.arrays[items_index]
-			if index == 0
+			if !children.empty?()
+				pending.push(node)
 				arrays.push([])
-			end
-			if index < children.size()
-				positions[top] = index + 1
-				pending.push(children[index])
-				positions.push(0)
+				current = children[0]
 				next
 			end
-			completed = PublicJSON::Value::Array(arrays[arrays.size() - 1])
-			arrays.pop()
+			completed = PublicJSON::Value::Array([])
 		when JsonNode::Object(members_index)
 			children := parser.objects[members_index]
-			if index == 0
+			if children.size() > 0
+				keys := children.keys().sort()
+				pending.push(node)
 				objects.push({})
-				object_keys.push(children.keys().sort())
-			end
-			keys := object_keys[object_keys.size() - 1]
-			if index < keys.size()
-				positions[top] = index + 1
-				pending.push(children.fetch(keys[index]))
-				positions.push(0)
+				object_keys.push(keys)
+				current = children.fetch(keys[0])
 				next
 			end
-			completed = PublicJSON::Value::Object(objects[objects.size() - 1])
-			objects.pop()
-			object_keys.pop()
+			completed = PublicJSON::Value::Object({})
 		when JsonNode::Number(start, finish, finite)
 			case _number_value(parser, start, finish, finite)
 			when Result::Ok(value)
@@ -818,17 +806,36 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 		else
 			completed = _simple_value(node)
 		end
-		pending.pop()
-		positions.pop()
-		if !pending.empty?()
-			parent := pending.size() - 1
-			case parser.nodes[pending[parent]]
-			when JsonNode::Object(_members)
+		# Finish any ancestors whose last child just completed. Stop at
+		# the first sibling to preserve depth-first numeric error order.
+		current = -1
+		while !pending.empty?()
+			case pending[pending.size() - 1]
+			when JsonNode::Array(items_index)
+				mut items := arrays[arrays.size() - 1]
+				items.push(completed)
+				children := parser.arrays[items_index]
+				if items.size() < children.size()
+					current = children[items.size()]
+					break
+				end
+				completed = PublicJSON::Value::Array(items)
+				arrays.pop()
+			when JsonNode::Object(members_index)
+				mut members := objects[objects.size() - 1]
 				keys := object_keys[object_keys.size() - 1]
-				objects[objects.size() - 1][keys[positions[parent] - 1]] = completed
+				members[keys[members.size()]] = completed
+				if members.size() < keys.size()
+					current = parser.objects[members_index].fetch(keys[members.size()])
+					break
+				end
+				completed = PublicJSON::Value::Object(members)
+				objects.pop()
+				object_keys.pop()
 			else
-				arrays[arrays.size() - 1].push(completed)
+				nil
 			end
+			pending.pop()
 		end
 	end
 	return Result<PublicJSON::Value, PublicJSON::Error>::Ok(completed)

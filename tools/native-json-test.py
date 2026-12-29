@@ -109,6 +109,53 @@ with tempfile.TemporaryDirectory(prefix='native-json-') as temporary:
     run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
     assert run([forced_program]).stdout == expected
 
+    # Adding scalar children must not require more traversal stack pops.
+    # Count removals in the emitted program without invoking the serializer,
+    # which has independent traversal stacks of its own.
+    main.write_text('''import trb/std/json
+import trb/std/process
+import trb/std/result
+def main()
+args := Process.argv()
+case JSON.parse(args[0])
+when Result::Ok(value)
+case value
+when JSON::Value::Array(items)
+puts(items.size())
+when JSON::Value::Object(members)
+puts(members.size())
+else
+puts("scalar")
+end
+when Result::Err(error)
+puts(error.kind == JSON::ErrorKind::Syntax)
+puts(error.message)
+puts(error.line)
+puts(error.column)
+end
+end
+''')
+    emitted = run([binary, '--internal-driver', 'emit-qbe', main]).stdout
+    remove = re.search(r'^function l \$trbn_array_remove\([^\n]*\) \{\n@start\n', emitted, re.M)
+    assert remove
+    probe = ' %observed =l call $write(w 2, l $pop_marker, l 1)\n'
+    ssa.write_text(emitted[:remove.end()] + probe + emitted[remove.end():] + '\ndata $pop_marker = { b 46 }\n')
+    run([binary.with_name('qbe'), '-o', assembly, ssa])
+    run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
+
+    def removals(document, expected_size):
+        result = run([forced_program, document])
+        assert result.stdout == f'{expected_size}\n' and not result.stderr.strip('.'), result
+        return len(result.stderr)
+
+    for small, wide in (([0], [None, True, -3, 1.25, '日'] * 16),
+                        ({'a': 0}, {str(i): i for i in range(80)})):
+        counts = [removals(json.dumps(doc), len(doc)) for doc in (small, wide)]
+        assert counts[0] == counts[1], counts
+    removals('[' * 10000 + '0' + ']' * 10000, 1)
+    too_deep = run([forced_program, '[' * 10001 + '0' + ']' * 10001])
+    assert too_deep.stdout == 'true\nexceeded max depth\n1\n10001\n', too_deep
+
     project = root / 'project'
     (project / 'src').mkdir(parents=True)
     config = project / 'trbconfig.jsonc'
