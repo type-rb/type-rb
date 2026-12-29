@@ -145,7 +145,8 @@ end
 # and m=ceil(2^s/d). For 0<=n<2^31, e=m*d-2^s<d<=2^(s-31), so n*e<2^s.
 # Even at a remainder of d-1, that error cannot raise floor(n*m/2^s).
 # Thus the quotient is exact without correction, and n*m<2^63 because m<2^32.
-# Independently, 0<=n<2d has quotient zero or one. Other n retain signed rem.
+# For 0<=n<d the remainder is n even beyond the reciprocal range.
+# All other inputs outside the reciprocal range retain signed remainder.
 def mir_numeric_selection(native_module: MirModule, function: MirFunction, flow: MirFlow, index: Integer, mode: Integer, nonnegative: Boolean): MirNumericOperation
 	mut selected := mode
 	mut divisor := 0
