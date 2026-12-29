@@ -1,6 +1,6 @@
 import { TypeScriptIndex } from project/typescript_imports
 import { string_starts_with } from support/path
-import { PackageCodecs, package_function } from script_npm
+import { PackageCodecs, package_function, package_runtime } from script_npm
 import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse } from script_browser
 import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
 import { mir_op_jsx } from mir/model/instructions
@@ -536,6 +536,21 @@ def emit_script_source(mut state: CompilerState, ruby: Boolean, packages: Array<
 	return script_bundle(state, ruby, [], [], packages)
 end
 
+# Package declarations have synthetic locations. Report a failed conversion
+# at the expression that uses the import, including component references.
+def script_package_error(mut state: CompilerState, id: Integer)
+	m := state.scalar_mir
+	sig := m.signatures[id]
+	message := "unsupported TypeScript boundary for " + sig.name
+	m.instructions.each do |op|
+		if (op.kind == mir_op_direct_call() && m.calls[op.payload].callee == id) || (op.kind == mir_op_callable_new() && op.payload == id)
+			source_output_error(state, op.source_id, op.line, message)
+			return
+		end
+	end
+	source_output_error(state, sig.source_id, sig.line, message)
+end
+
 # Library roots are the module's public callables, not an executable entry.
 # The scheduler retains private functions and imported callees by MIR identity.
 def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>, packages: Array<TypeScriptIndex>): String
@@ -584,7 +599,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	m.functions.each.with_index do |function, position|
 		indices[function.id] = position
 	end
-	mut codecs := PackageCodecs.new(queue: [], seen: {}, layouts: layouts, awaited: functions.awaited)
+	mut codecs := PackageCodecs.new(queue: [], indices: {}, seen: {}, packages: packages, layouts: layouts, awaited: functions.awaited)
 	mut index := 0
 	while index < functions.queue.size() && !has_diagnostic(state)
 		id := functions.queue[index]
@@ -597,12 +612,11 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 			end
 			if !codecs.seen.key?(0)
 				codecs.seen[0] = true
-				lines.push("function $object(v: unknown): Record<string, unknown> { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('expected npm object'); return v as Record<string, unknown>; }")
-				lines.push("const $callbacks = new WeakMap<object, unknown>();")
+				lines.push(package_runtime())
 			end
-			definition := package_function(state, sig, specifier, packages, imports, codecs)
+			definition := package_function(state, sig, specifier, imports, codecs)
 			if definition == ""
-				source_output_error(state, sig.source_id, sig.line, "unsupported TypeScript boundary for " + sig.name)
+				script_package_error(state, id)
 				return ""
 			end
 			lines.push(definition)

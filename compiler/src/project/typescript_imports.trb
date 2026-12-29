@@ -135,12 +135,15 @@ def typescript_queue(mut expansion: TypeScriptExpansion, name: String)
 end
 
 def typescript_lookup(expansion: TypeScriptExpansion, name: String): Integer
-	doc := expansion.doc
-	item := package_json_member(doc, package_json_member(doc, expansion.module_id, "exports"), name)
+	return typescript_definition(expansion.doc, expansion.module_id, name)
+end
+
+def typescript_definition(doc: PackageJson, module_id: Integer, name: String): Integer
+	item := package_json_member(doc, package_json_member(doc, module_id, "exports"), name)
 	if item >= 0
 		return item
 	end
-	return package_json_member(doc, package_json_member(doc, expansion.module_id, "records"), name)
+	return package_json_member(doc, package_json_member(doc, module_id, "records"), name)
 end
 
 def typescript_annotation(mut expansion: TypeScriptExpansion, id: Integer, parameters: Array<Integer>): String
@@ -267,23 +270,34 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 		header += ">"
 	end
 	if kind == "record"
-		mut body := ""
+		if name == "String" || name == "Integer" || name == "Hash" || name == "Boolean" || name == "Float"
+			return ""
+		end
+		# Records are constructed with named fields. Keep the order within
+		# each group, but put defaults last as required by the parser.
+		mut fields := ""
+		mut defaults := ""
 		typescript_items(doc, id, "fields").each do |field|
 			key := typescript_text(doc, field, "name")
-			value := typescript_annotation(expansion, package_json_member(doc, field, "type"), parameters)
-			if !typescript_identifier(key) || value == ""
+			slot := package_json_member(doc, field, "type")
+			mut value := typescript_annotation(expansion, slot, parameters)
+			if !typescript_identifier(key) || key == "end" || value == ""
 				return ""
 			end
-			body += "\t" + key + ": " + value
 			if typescript_text(doc, field, "optional") == "true"
-				if value[value.size() - 1] != "?"
-					body += "?"
+				if typescript_text(doc, slot, "nullable") != "true"
+					shape := typescript_text(doc, slot, "kind")
+					if shape == "function" || shape == "union"
+						value = "(" + value + ")"
+					end
+					value += "?"
 				end
-				body += " = nil"
+				defaults += "\t" + key + ": " + value + " = nil\n"
+			else
+				fields += "\t" + key + ": " + value + "\n"
 			end
-			body += "\n"
 		end
-		return "record " + header + "\n" + body + "end\n"
+		return "record " + header + "\n" + fields + defaults + "end\n"
 	elsif kind == "type_alias"
 		target := typescript_annotation(expansion, package_json_member(doc, id, "aliasTarget"), parameters)
 		if target == ""

@@ -498,8 +498,12 @@ same output path can overwrite it even if the metadata has been cleared.
 On an extension change, move any occupied destination out of the way too.
 
 Named React components from npm can use indexed props, including fields
-declared by a package adapter. Compound names such as `Table.Row` are
-still unsupported.
+declared by a package adapter. Required and optional fields may appear in
+either order. A required field typed as `string | undefined` is present
+with value `undefined` when passed `nil`. Optional fields defaulted to
+`nil` are omitted. A handler that makes a browser request can be passed
+to a `() => void` prop. Compound names such as `Table.Row` are still
+unsupported.
 The formatter may preserve braces on a string attribute or a separate closing
 tag for an empty child expression where the reference formatter simplifies it.
 The React project tests cover a subset of `language.jsx`. Complete shared
@@ -1182,8 +1186,16 @@ a successful TypeRB result to its public value and rejects a failure with
 the converted error. An options helper can return the original callback.
 The compiler converts record slots to named object fields, unwraps
 nullable values and converts string-keyed hashes to objects at the npm
-boundary. Returned objects are converted back to typed fields. Do not
-assume that a converted record keeps its JavaScript object identity.
+boundary. Returned objects are converted back to typed fields. Arrays
+of plain strings, numbers and booleans share their storage across this
+boundary, so package mutations are visible to the caller. For records,
+hashes and arrays that need conversion, the generated bundle reuses
+the previous conversion of the same source object when the converted
+fields or elements are unchanged. An unchanged record passed back to npm
+retains extra properties on the original object. Callback wrappers are
+reused for the same function and conversion contract. The pinned indexer
+rejects callback signatures that require conversion of `undefined` values.
+
 Overload selection, converting arbitrary Promise callbacks back to TypeRB,
 and general-purpose class methods are outside this support. Importing
 records from npm does not change the restrictions on public exports
