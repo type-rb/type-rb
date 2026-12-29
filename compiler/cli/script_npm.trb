@@ -1,0 +1,347 @@
+import { literal_type_base } from frontend/types/literal_types
+import { mir_callable_id } from mir/lowering/callables
+import { MirModule, MirSignature } from mir/model/module
+import { mir_object_id } from mir/model/objects
+import { mir_test_value_id } from mir/model/test_contract
+import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_semantic_type_name, mir_storage_type_name, mir_union_id } from mir/model/types
+import { official_source_kind } from project/official_catalog
+import { package_json_quote } from project/package_json
+import { script_variant_id } from script_browser
+import { script_component_wrapper, script_literal_match, script_prop_kind, script_react_node } from script_react
+import { script_type } from script_runtime
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { sparse_integer_at, sparse_string_at } from support/storage
+
+# Each concrete type has a separate boundary in each direction. Queue
+# dependencies instead of inlining recursive shapes or re-evaluating getters.
+record PackageCodecs
+	queue: Array<Integer>
+	seen: Hash<Integer, Boolean>
+	awaited: Hash<Integer, Boolean>
+	layouts: Array<Integer>
+end
+
+def package_codec(mut codecs: PackageCodecs, id: Integer, outward: Boolean): String
+	key := outward ? id : -id
+	if !codecs.seen.key?(key)
+		codecs.seen[key] = true
+		codecs.queue.push(key)
+	end
+	return (outward ? "$to" : "$from") + integer_string(id)
+end
+
+def package_match(m: MirModule, id: Integer, value: String): String
+	name := mir_semantic_type_name(m, id)
+	if literal_type_base(name) != ""
+		return script_literal_match(name, value)
+	end
+	kind := script_prop_kind(m, id)
+	if kind == "null"
+		return value + " === null"
+	elsif kind == "array"
+		return "Array.isArray(" + value + ")"
+	elsif kind != ""
+		return "typeof " + value + " === " + package_json_quote(kind)
+	end
+	return ""
+end
+
+def package_union(m: MirModule, id: Integer, outward: Boolean, mut codecs: PackageCodecs): String
+	alternatives := m.unions[mir_union_id(m, id)].alternatives
+	mut lines: Array<String> := []
+	mut previous: Hash<String, String> := {}
+	# Try records with additional required fields first. Some response
+	# variants share a literal status, e.g. a refetch error also has data.
+	mut choices: Array<String> := []
+	mut scores: Array<Integer> := []
+	alternatives.each do |member|
+		tag := integer_string(member)
+		convert := package_codec(codecs, member, outward)
+		if outward
+			lines.push("if (v[0] === " + tag + ") return " + convert + "(v[1]);")
+			next
+		end
+		mut test := package_match(m, member, "v")
+		mut shape := ""
+		mut score := 0
+		record_id := mir_record_id(m, member)
+		if record_id >= 0
+			row := m.records[record_id]
+			mut checks: Array<String> := []
+			mut i := 0
+			while i < row.field_count
+				field := m.fields[row.field_start + i]
+				access := "(v as Record<string, unknown>)[" + package_json_quote(field.name) + "]"
+				name := mir_semantic_type_name(m, field.type_id)
+				shape += field.name + ":" + integer_string(field.type_id) + ";"
+				if literal_type_base(name) != ""
+					checks.push(script_literal_match(name, access))
+				elsif mir_nullable_element(m, field.type_id) <= 0
+					checks.push(access + " !== undefined")
+				end
+				i += 1
+			end
+			if checks.size() > 0
+				test = "v !== null && typeof v === 'object' && " + checks.join(" && ")
+				score = checks.size()
+			end
+		end
+		if test == ""
+			return ""
+		end
+		if previous.key?(test)
+			# Identical structural variants expose the same fields.
+			if record_id < 0 || previous[test] != shape
+				return ""
+			end
+			next
+		end
+		previous[test] = shape
+		choices.push("if (" + test + ") return [" + tag + ", " + convert + "(v)];")
+		scores.push(score)
+		mut j := scores.size() - 1
+		while j > 0 && scores[j] > scores[j - 1]
+			scores[j] = scores[j - 1]
+			scores[j - 1] = score
+			line := choices[j]
+			choices[j] = choices[j - 1]
+			choices[j - 1] = line
+			j -= 1
+		end
+	end
+	return lines.join("\n") + choices.join("\n") + "\nthrow new TypeError('invalid npm union');"
+end
+
+def package_callback(m: MirModule, id: Integer, outward: Boolean, mut codecs: PackageCodecs): String
+	call := m.callables[mir_callable_id(m, id)]
+	mut args: Array<String> := []
+	mut parameters: Array<String> := []
+	call.parameters.each.with_index do |item, i|
+		name := "a" + integer_string(i)
+		parameters.push(name + (outward ? ": unknown" : ""))
+		args.push(package_codec(codecs, item, !outward) + "(" + name + ")")
+	end
+	body := "v(" + args.join(", ") + ")"
+	signature := "(" + parameters.join(", ") + ") => "
+	result := mir_enum_id(m, call.result)
+	if result >= 0
+		ok := script_variant_id(m, result, "Ok")
+		err := script_variant_id(m, result, "Err")
+		if ok >= 0 && err >= 0 && m.enum_variants[ok].field_count == 1 && m.enum_variants[err].field_count == 1
+			if !outward
+				# An options helper may return the exact callback it received.
+				# Never reinterpret an arbitrary Promise as a synchronous Result.
+				return "if (typeof v !== 'function' || !$callbacks.has(v)) throw new TypeError('unknown Promise callback'); return $callbacks.get(v) as " + script_type(m, mir_storage_type_name(m, id), codecs.layouts, codecs.awaited) + ";"
+			end
+			success := package_codec(codecs, m.enum_fields[m.enum_variants[ok].field_start].type_id, true)
+			failure := package_codec(codecs, m.enum_fields[m.enum_variants[err].field_start].type_id, true)
+			return "const fn = async " + signature + "{ const result = await " + body + "; if (result[0] === " + integer_string(err) + ") throw " + failure + "(result[1]); return " + success + "(result[1]); }; $callbacks.set(fn, v); return fn;"
+		end
+	end
+	if codecs.awaited.key?(-id)
+		return ""
+	end
+	mut check := ""
+	if !outward
+		check = "if (typeof v !== 'function') throw new TypeError('expected callback'); "
+	end
+	if call.result != 0
+		return check + "return " + signature + package_codec(codecs, call.result, outward) + "(" + body + ");"
+	end
+	return check + "return " + signature + "{ " + body + "; };"
+end
+
+def package_enum(m: MirModule, owner: Integer, outward: Boolean): String
+	row := m.enums[owner]
+	mut lines: Array<String> := []
+	mut i := row.variant_start
+	while i < row.variant_start + row.variant_count
+		variant := m.enum_variants[i]
+		if variant.field_count != 0
+			return ""
+		end
+		mut value := package_json_quote(variant.name)
+		m.enum_scalars.each do |scalar|
+			if scalar.variant == i
+				value = mir_storage_type_name(m, scalar.type_id) == "String" ? package_json_quote(scalar.text) : scalar.text
+			end
+		end
+		if outward
+			lines.push("if (v[0] === " + integer_string(i) + ") return " + value + ";")
+		else
+			lines.push("if (v === " + value + ") return [" + integer_string(i) + "];")
+		end
+		i += 1
+	end
+	return lines.join("\n") + "\nthrow new TypeError('invalid npm enum');"
+end
+
+def package_convert(state: CompilerState, id: Integer, outward: Boolean, target: String, mut codecs: PackageCodecs): String
+	m := state.scalar_mir
+	if script_react_node(m, id)
+		return "return v as React.ReactNode;"
+	end
+	optional := mir_nullable_element(m, id)
+	if optional > 0
+		inner := package_codec(codecs, optional, outward)
+		return outward ? "return v === null ? null : " + inner + "(v[0]);" : "return v == null ? null : [" + inner + "(v)];"
+	end
+	element := mir_element_type(m, id)
+	if element > 0
+		return "if (!Array.isArray(v)) throw new TypeError('expected array'); return v.map(" + package_codec(codecs, element, outward) + ");"
+	end
+	if mir_union_id(m, id) >= 0
+		return package_union(m, id, outward, codecs)
+	end
+	if mir_callable_id(m, id) >= 0
+		return package_callback(m, id, outward, codecs)
+	end
+	enum_owner := mir_enum_id(m, id)
+	if enum_owner >= 0
+		return package_enum(m, enum_owner, outward)
+	end
+	if mir_hash_key_type(m, id) > 0 && mir_storage_type_name(m, mir_hash_key_type(m, id)) == "String"
+		inner := package_codec(codecs, mir_hash_value_type(m, id), outward)
+		if outward
+			return "return Object.fromEntries(Array.from(v, ([k,x]) => [k, " + inner + "(x)]));"
+		end
+		return "return new Map(Object.entries($object(v)).map(([k,x]) => [k, " + inner + "(x)]));"
+	end
+	record_id := mir_record_id(m, id)
+	mut items: Array<String> := []
+	if record_id >= 0
+		row := m.records[record_id]
+		mut i := 0
+		while i < row.field_count
+			field := m.fields[row.field_start + i]
+			key := package_json_quote(field.name)
+			convert := package_codec(codecs, field.type_id, outward)
+			if outward
+				slot := "v[" + integer_string(i) + "]"
+				mut property := "[" + key + "]: " + convert + "(" + slot + ")"
+				if sparse_string_at(state.module_graph.typescript_modules, row.source_id) != "" && sparse_integer_at(state.parsed.field_defaults, row.field_start + i) > 0
+					property = "...(" + slot + " === null ? {} : {" + property + "})"
+				end
+				items.push(property)
+			else
+				items.push(convert + "(x[" + key + "])")
+			end
+			i += 1
+		end
+		return outward ? "return {" + items.join(", ") + "};" : "const x = $object(v); return [" + items.join(", ") + "];"
+	end
+	owner := mir_object_id(m, id)
+	if owner >= 0
+		object := m.objects[owner]
+		if sparse_string_at(state.module_graph.typescript_modules, object.source_id) != ""
+			return outward ? "return v.native;" : "return Object.assign(new " + target + "(), {native:v});"
+		end
+		kind := sparse_integer_at(state.standard_modules, object.source_id)
+		if kind != official_source_kind("trb/platform/typescript/browser") && kind != official_source_kind("trb/http")
+			return ""
+		end
+		object.fields.each.with_index do |field, slot|
+			convert := package_codec(codecs, field.type_id, outward)
+			key := package_json_quote("__trb_" + field.name.replace_all("@", ""))
+			if outward
+				items.push("[" + key + "]: " + convert + "(v[" + integer_string(slot) + "])")
+			else
+				items.push(integer_string(slot) + ": " + convert + "(x[" + key + "])")
+			end
+		end
+		return outward ? "return {" + items.join(", ") + "};" : "const x = $object(v); return Object.assign(new " + target + "(), {" + items.join(", ") + "});"
+	end
+	if target == "Uint8Array"
+		return "if (!(v instanceof Uint8Array)) throw new TypeError('expected bytes'); return v;"
+	end
+	test := package_match(m, id, "v")
+	if test != ""
+		if outward
+			return "return v;"
+		end
+		mut guard := test
+		if mir_storage_type_name(m, id) == "Integer"
+			guard += " && Number.isSafeInteger(v)"
+		end
+		return "if (!(" + guard + ")) throw new TypeError('invalid npm scalar'); return v as " + target + ";"
+	end
+	return ""
+end
+
+def package_function(state: CompilerState, sig: MirSignature, specifier: String, mut imports: Array<String>, mut codecs: PackageCodecs): String
+	m := state.scalar_mir
+	number := integer_string(sig.id)
+	host := "$host" + number
+	mut name := sig.name
+	state.type_resolution.generic_function_instances.each do |instance|
+		if instance.function == sig.id
+			name = state.type_resolution.generic_functions[instance.definition].name
+		end
+	end
+	mut constructor := false
+	if sig.parameter_types.size() > 0
+		owner := mir_object_id(m, mir_test_value_id(m, sig.parameter_types[0]))
+		if owner >= 0 && m.objects[owner].initializer == sig.id
+			constructor = true
+			name = state.nominal.objects[state.nominal.object_instances[owner].definition].name
+		end
+	end
+	mut parameters: Array<String> := []
+	mut args: Array<String> := []
+	sig.parameter_types.each.with_index do |parameter, i|
+		item := "p" + integer_string(i)
+		id := mir_test_value_id(m, parameter)
+		target := script_type(m, mir_storage_type_name(m, id), codecs.layouts, codecs.awaited)
+		if target == ""
+			return ""
+		end
+		parameters.push(item + ": " + target)
+		if !constructor || i != 0
+			args.push(package_codec(codecs, id, true) + "(" + item + ")")
+		end
+	end
+	imports.push("import { " + name + " as " + host + " } from " + package_json_quote(specifier) + ";")
+	values := args.join(", ")
+	mut call := "Reflect.apply(" + host + ", undefined, [" + values + "])"
+	mut wrapper := ""
+	mut result := "void"
+	if constructor
+		call = "p0.native = Reflect.construct(" + host + ", [" + values + "])"
+	elsif sig.result_type != "Void"
+		id := mir_test_value_id(m, sig.result_type)
+		result = script_type(m, mir_storage_type_name(m, id), codecs.layouts, codecs.awaited)
+		if result == ""
+			return ""
+		end
+		if script_react_node(m, id)
+			wrapper = script_component_wrapper(m, sig, codecs.layouts)
+			if wrapper == ""
+				return ""
+			end
+			call = "return React.createElement(" + host + " as React.ElementType, " + (values == "" ? "null" : values + " as React.Attributes") + ")"
+		else
+			call = "return " + package_codec(codecs, id, false) + "(" + call + ")"
+		end
+	end
+	mut index := 0
+	mut functions: Array<String> := []
+	while index < codecs.queue.size()
+		key := codecs.queue[index]
+		id := key > 0 ? key : -key
+		target := script_type(m, mir_storage_type_name(m, id), codecs.layouts, codecs.awaited)
+		conversion := package_convert(state, id, key > 0, target, codecs)
+		if conversion == "" || target == ""
+			return ""
+		end
+		header := "function " + package_codec(codecs, id, key > 0) + "(v: " + (key > 0 ? target : "unknown") + "): " + (key > 0 ? "unknown" : target)
+		functions.push(header + " { " + conversion + " }")
+		index += 1
+	end
+	while codecs.queue.size() > 0
+		codecs.queue.pop()
+	end
+	functions.push("function function" + number + "(" + parameters.join(", ") + "): " + result + " { " + call + "; }")
+	functions.push(wrapper)
+	return functions.join("\n")
+end

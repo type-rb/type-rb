@@ -493,9 +493,9 @@ A missing receipt or a local edit prevents automatic removal. Rebuilding the
 same output path can overwrite it even if the metadata has been cleared.
 On an extension change, move any occupied destination out of the way too.
 
-Automatic declaration indexing and native compound components such as
-`Table.Row` need an external component adapter. The current provider checks
-TypeRB components and emits a diagnostic for unresolved component names.
+Named React components from npm can use indexed props, including fields
+declared by a package adapter. Compound names such as `Table.Row` are
+still unsupported.
 The formatter may preserve braces on a string attribute or a separate closing
 tag for an empty child expression where the reference formatter simplifies it.
 The React project tests cover a subset of `language.jsx`. Complete shared
@@ -1161,14 +1161,25 @@ For example, a catalog for a package depending on `sample-text` can contain
 ```
 
 Use `import { render } from "sample-text"` in a configured TypeScript project.
-Project check and build support direct functions with fixed, required
-`String`, `Integer` and `Boolean` parameters and scalar or `Void` results.
-The emitted module imports each reachable function from its declared package.
+The compiler expands imported names and their referenced types on demand.
+The supported declarations include fixed-arity functions with explicit type
+arguments, opaque class constructors, React components, records with
+optional fields and aliases for unions discriminated by literal fields.
 Rerun install after editing a catalog. Even a frozen installation can refresh
 the local declaration checksums without changing the portable package lock.
-Imported object and generic signatures,
-JSX declaration adapters for npm components, Promise conversion and runtime
-adapters remain separate work.
+
+For example, the public TanStack Query adapter uses a generic options record
+with a `queryFn` callback. Its `result_to_promise_rejection` bridge resolves
+a successful TypeRB result to its public value and rejects a failure with
+the converted error. An options helper can return the original callback.
+The compiler converts record slots to named object fields, unwraps
+nullable values and converts string-keyed hashes to objects at the npm
+boundary. Returned objects are converted back to typed fields. Do not
+assume that a converted record keeps its JavaScript object identity.
+Overload selection, converting arbitrary Promise callbacks back to TypeRB,
+and general-purpose class methods are outside this support. Importing
+records from npm does not change the restrictions on public exports
+from a TypeRB library.
 
 Git requirements accept exact semantic-version tags, `latest` (the greatest
 semantic-version tag), or a commit revision. Exact refs retain short versions

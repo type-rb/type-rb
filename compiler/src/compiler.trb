@@ -37,7 +37,7 @@ import { mir_program_error } from mir/verify/program
 import { package_checksum, package_checksum_bytes, package_json_checksum } from project/package_checksum
 import { emit_bytes_runtime } from backend/qbe/emit/bytes
 import { package_manifest_parse, package_requirements_json } from project/package_manifest
-import { TypeScriptEntry, TypeScriptImports, typescript_dependency, typescript_import_error, typescript_imports, typescript_read, typescript_signature } from project/typescript_imports
+import { TypeScriptEntry, TypeScriptImports, typescript_dependency, typescript_import_error, typescript_imports, typescript_read, typescript_source } from project/typescript_imports
 import { package_json_member, package_name_less, package_sorted_indices } from project/package_json
 import { ProjectPackages, ResolvedLocalPackage, package_canonical_import, package_path_safe, project_packages_fail, project_packages_new } from project/packages
 import { emit_object_dispatch } from backend/qbe/emit/object_dispatch
@@ -877,20 +877,18 @@ def project_typescript_import(mut state: CompilerState, mut imports: TypeScriptI
 	# per specifier, including only its requested exports. Report errors
 	# later at each actual import, even across files and aliases.
 	id := package_json_member(doc, package_json_member(doc, 0, "modules"), specifier)
-	exports := package_json_member(doc, id, "exports")
-	mut seen: Hash<String, Integer> := {}
-	mut source := ""
+	mut names: Array<String> := []
 	index = 0
 	while index < state.module_graph.import_count[0]
 		if sparse_integer_at(state.module_graph.quoted_imports, index) != 0 && load_string(state.module_graph.import_paths, index) == specifier
 			name := load_string(state.module_graph.import_declarations, index)
-			if !seen.key?(name)
-				seen[name] = 1
-				source += typescript_signature(doc, package_json_member(doc, exports, name), name)
+			if typescript_import_error(doc, specifier, name) == ""
+				names.push(name)
 			end
 		end
 		index += 1
 	end
+	source := typescript_source(doc, id, names)
 	previous := state.module_graph.active_module[0]
 	compiler_reserve_source(state, source.size())
 	target := add_module(state, "typescript:" + specifier, specifier)

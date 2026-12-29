@@ -2,7 +2,7 @@ import { resource_unknown_call } from frontend/checking/body/resource_calls
 import { checked_category_value } from frontend/types/value_categories
 import { mir_type_composite_start } from mir/model/type_ids
 import { mir_type_kind_callable } from mir/model/type_kinds
-import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
 import { mir_function_fixture } from mir/model/control
 import { mir_op_callable_new, mir_op_indirect_call } from mir/model/instructions
 import { callable_type } from frontend/types/callable_types
@@ -117,15 +117,21 @@ def mir_callable_instruction_error(flow: MirFlow, native_module: MirModule, func
 			return "MIR function value declaration is missing"
 		end
 		signature := native_module.signatures[instruction.payload]
-		if signature.kind != mir_signature_ordinary()
-			return "MIR function value requires an ordinary declaration"
-		end
-		body := mir_function_index(native_module, signature.id)
-		if body < 0
-			return "MIR function value body is missing"
-		end
-		if native_module.functions[body].kind == mir_function_fixture()
-			return "MIR function value requires a checked body"
+		if signature.kind == mir_signature_typescript()
+			if instruction.second != 0
+				return "MIR TypeScript function value cannot capture locals"
+			end
+		else
+			if signature.kind != mir_signature_ordinary()
+				return "MIR function value requires an ordinary declaration"
+			end
+			body := mir_function_index(native_module, signature.id)
+			if body < 0
+				return "MIR function value body is missing"
+			end
+			if native_module.functions[body].kind == mir_function_fixture()
+				return "MIR function value requires a checked body"
+			end
 		end
 		if instruction.second < 0 || instruction.second > signature.parameter_types.size() || !mir_table_span_valid(instruction.first, instruction.second, native_module.arguments.size())
 			return "MIR closure capture span differs"

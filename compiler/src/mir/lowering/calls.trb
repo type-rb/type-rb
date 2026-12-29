@@ -1,3 +1,4 @@
+import { string_starts_with } from support/path
 import { math_adapter, math_parameters } from mir/model/math_contract
 import { mir_adapter_web_log_observe, mir_signature_typescript } from mir/model/call_kinds
 import { standard_web_log_observe } from frontend/resolution/logger_intrinsics
@@ -201,7 +202,7 @@ def mir_declare_signatures(mut state: CompilerState)
 			adapter = mir_adapter_entropy()
 			name = "trb/internal/entropy.read"
 		end
-		if sparse_string_at(state.module_graph.typescript_modules, source) != ""
+		if sparse_string_at(state.module_graph.typescript_modules, source) != "" && !string_starts_with(name, "$default")
 			kind = mir_signature_typescript()
 		end
 		if compiler_runtime_intrinsic(state, index)

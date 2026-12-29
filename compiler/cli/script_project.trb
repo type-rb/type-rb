@@ -188,7 +188,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 				end
 			end
 			artifacts.push(ScriptArtifact.new(path: bootstrap + ".tsx", text: text))
-			artifacts.push(ScriptArtifact.new(path: entry, text: "import \"./bundle\";\n"))
+			artifacts.push(ScriptArtifact.new(path: entry, text: "import \"./bundle.js\";\n"))
 		else
 			artifacts.push(ScriptArtifact.new(path: entry, text: text))
 		end

@@ -283,6 +283,54 @@ def consumer(root, compiler):
     check("types are stale")
 
 
+def query_screen(root, app, compiler, reference):
+    fixture = ROOT / "tools/fixtures/query"
+    # Keep the upstream managed install intact. Make the new test component
+    # a separate, local package and index its public declarations directly.
+    kit = app / "node_modules/demo-list"
+    kit.mkdir()
+    save(kit / "package.json", dict(name="demo-list", version="1.0.0", type="commonjs",
+                                    main="./index.js", types="./index.d.ts"))
+    for name in ("index.js", "index.d.ts"):
+        shutil.copy(fixture / name, kit)
+    for name in ("package.json", "trbconfig.jsonc"):
+        file = app / name
+        config = json.loads(file.read_text())
+        config.setdefault("dependencies", {})["demo-list"] = "1.0.0"
+        if name == "trbconfig.jsonc":
+            config["packageManagement"] = "external"
+        save(file, config)
+    source = app / "src/app.trb"
+    text = source.read_text()
+    assert text.count("title: String") == 1
+    source.write_text('import { Panel } from "demo-list"\n' +
+                      text[:text.index("def Todos")].replace("title: String", "title: String\n\titems: Array<String>") +
+                      (fixture / "todos.trb").read_text() + "\n" + text[text.index("def App"):])
+    shutil.copy(fixture / "main.trb", app / "src")
+    shutil.copy(fixture / "render.cjs", app)
+    dom = root / "dom"
+    dom.mkdir()
+    for name in ("package.json", "package-lock.json"):
+        shutil.copy(ROOT / "tools/fixtures/jsx" / name, dom)
+    subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=dom, check=True, timeout=120)
+    env = dict(os.environ, TEST_DOM=str(dom / "node_modules/jsdom"))
+    observations = []
+    for tool in filter(None, (reference, compiler)):
+        install(tool, app)
+        subprocess.run([tool, "check"], cwd=app, check=True, timeout=30)
+        subprocess.run([tool, "build"], cwd=app, check=True, stdout=subprocess.DEVNULL, timeout=60)
+        subprocess.run(["node_modules/.bin/tsc", "-p", "tsconfig.json"], cwd=app, check=True, timeout=60)
+        entry = "build/main.tsx" if tool == reference else "build/trb/entry/application/main.ts"
+        subprocess.run(["bun", "build", entry, "--target=node", "--format=cjs", "--packages=external",
+                        "--outfile=view.cjs"], cwd=app, check=True, timeout=30)
+        data = subprocess.check_output(["node", "render.cjs"], cwd=app, env=env, timeout=30)
+        observations.append(json.loads(data))
+        print("Reference" if tool == reference else "Native", observations[-1])
+        (app / "build").rename(root / f"build-{len(observations)}")
+    assert observations[0] == observations[-1], observations
+    assert observations[-1]["unchanged"] == 0, observations
+
+
 def conformance(root, compiler, reference, checkout):
     # Use only committed files from the same reference pin as the indexer.
     revision = (ROOT / "TYPE_RB_REVISION").read_text().strip()
@@ -298,6 +346,9 @@ def conformance(root, compiler, reference, checkout):
     exports = json.loads(data)["modules"]["@tanstack/react-query"]["exports"]
     assert "useQuery" in exports and "QueryClient" in exports
     print(f"Public query adapter: {len(data)} identical bytes")
+    for tool in filter(None, (reference, compiler)):
+        subprocess.run([tool, "check"], cwd=app, check=True, timeout=30)
+    query_screen(root, app, compiler, reference)
 
 
 if __name__ == "__main__":

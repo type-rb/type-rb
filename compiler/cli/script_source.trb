@@ -1,3 +1,4 @@
+import { PackageCodecs, package_function } from script_npm
 import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse } from script_browser
 import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
 import { mir_op_jsx } from mir/model/instructions
@@ -569,6 +570,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	m.functions.each.with_index do |function, position|
 		indices[function.id] = position
 	end
+	mut codecs := PackageCodecs.new(queue: [], seen: {}, layouts: layouts, awaited: functions.awaited)
 	mut index := 0
 	while index < functions.queue.size() && !has_diagnostic(state)
 		id := functions.queue[index]
@@ -579,7 +581,17 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 				source_output_error(state, sig.source_id, sig.line, "missing TypeScript declaration module")
 				return ""
 			end
-			imports.push("import { " + sig.name + " as function" + integer_string(id) + " } from " + package_json_quote(specifier) + ";")
+			if !codecs.seen.key?(0)
+				codecs.seen[0] = true
+				lines.push("function $object(v: unknown): Record<string, unknown> { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('expected npm object'); return v as Record<string, unknown>; }")
+				lines.push("const $callbacks = new WeakMap<object, unknown>();")
+			end
+			definition := package_function(state, sig, specifier, imports, codecs)
+			if definition == ""
+				source_output_error(state, sig.source_id, sig.line, "unsupported TypeScript boundary for " + sig.name)
+				return ""
+			end
+			lines.push(definition)
 			index += 1
 			next
 		end
@@ -639,6 +651,9 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 				next
 			end
 			mut members: Array<String> := []
+			if sparse_string_at(state.module_graph.typescript_modules, object.source_id) != ""
+				members.push("native!: unknown;")
+			end
 			object.fields.each.with_index do |field, slot|
 				member := script_type(m, mir_storage_type_name(m, field.type_id), layouts, functions.awaited)
 				if member == ""
