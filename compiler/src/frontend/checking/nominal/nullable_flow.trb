@@ -208,6 +208,19 @@ def nullable_inherit(mut locals: CheckedLocals, slot: Integer, fields: Array<Cap
 	end
 end
 
+# Only stable lexical receivers can contribute member proofs to a
+# compound condition. A nil comparison produces one fact per edge, and
+# each operand is filtered before we link those facts into a list.
+def nullable_logical_facts(locals: CheckedLocals, facts: Integer): Integer
+	if facts >= 0
+		fact := locals.nullable_facts[facts]
+		if fact.field != -1 && fact.identity < 0
+			return -1
+		end
+	end
+	return facts
+end
+
 # Both operands hold on an AND's true edge or an OR's false edge. Keep the
 # original replacement versions so conditional calls cannot revive stale facts.
 # The other edge has alternative paths and grants no additional narrowing.
@@ -218,6 +231,8 @@ def nullable_logical_condition(mut locals: CheckedLocals, left: CheckedValue, ri
 		first = left.falsity
 		combined = right.falsity
 	end
+	first = nullable_logical_facts(locals, first)
+	combined = nullable_logical_facts(locals, combined)
 	while first >= 0
 		fact := locals.nullable_facts[first]
 		index := locals.nullable_facts.size()
