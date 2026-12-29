@@ -143,6 +143,41 @@ end
         error = f'panic: index is out of bounds\n  at main.trb:4\n  index: {index}\n'
         assert not failed.stdout and failed.stderr == error.encode(), failed
 
+    # QBE can propagate the same symbol and index through locals and joins.
+    # An unchecked symbol addend can fail at link time, even on a dead path.
+    literals = '''import trb/std/process
+NAME := "abcdefghijklmnopqrstuvwxyz0123"
+def main()
+text := "abcdefghijklmnopqrstuvwxyz0123"
+mut selected := ""
+mut index := 0
+if Process.argv().size() == 0
+selected = "abcdefghijklmnopqrstuvwxyz0123"
+index = -25
+else
+selected = "abcdefghijklmnopqrstuvwxyz0123"
+index = -25
+end
+puts("abcdefghijklmnopqrstuvwxyz0123"[-25])
+puts("abcdefghijklmnopqrstuvwxyz0123"[-30])
+puts(text[-25])
+puts(text[-30])
+puts(selected[-25])
+puts(selected[-30])
+puts(NAME[-25])
+puts(NAME[-30])
+puts(selected[index])
+end
+'''
+    compile_source(literals, b'f\na\n' * 4 + b'f\n')
+
+    for index in (20000000, 9007199254740991, -9007199254740991):
+        source.write_text(f'def main()\nputs("ab"[{index}])\nend\n')
+        run([binary, 'build', '--compile', '--outfile', root / 'bounds', source])
+        failed = run([root / 'bounds'], success=False)
+        error = f'panic: index is out of bounds\n  at main.trb:2\n  index: {index}\n'
+        assert not failed.stdout and failed.stderr == error.encode(), failed
+
     # Escaped byte fragments form a scalar only when joined. Retain earlier
     # results while later joins allocate, including an embedded NUL.
     compile_source(r'''def join(left: String, right: String): String
