@@ -35,12 +35,12 @@ end
 
 # A slot remains absent until its initializer returns. An initialized slot
 # containing nil must still be readable. Keep storage local to this bundle.
-def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<Integer>, active: Hash<Integer, Boolean>): String
+def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<Integer>, active: Hash<Integer, Boolean>, awaited: Hash<Integer, Boolean>): String
 	m := state.scalar_mir
 	mut lines: Array<String> := []
 	mut initializers: Array<String> := []
 	m.globals.each do |global|
-		target := script_type(m, mir_storage_type_name(m, global.type_id), layouts)
+		target := script_type(m, mir_storage_type_name(m, global.type_id), layouts, awaited)
 		# Tagged unions are internal to functions and model values. Keep
 		# the existing source diagnostic at the global declaration.
 		if target == "" || mir_union_id(m, global.type_id) >= 0

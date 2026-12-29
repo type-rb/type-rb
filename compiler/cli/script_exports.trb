@@ -184,7 +184,7 @@ end
 
 # Internally a present optional occupies a one-element tuple. Only the host
 # entry wraps arguments and unwraps the result, preserving array references.
-def script_optional_wrapper(m: MirModule, sig: MirSignature, ruby: Boolean): String
+def script_optional_wrapper(m: MirModule, sig: MirSignature, ruby: Boolean, awaited: Hash<Integer, Boolean>): String
 	mut parameters: Array<String> := []
 	mut arguments: Array<String> := []
 	return_optional := script_optional_payload(m, sig.result_type) != ""
@@ -207,7 +207,7 @@ def script_optional_wrapper(m: MirModule, sig: MirSignature, ruby: Boolean): Str
 		end
 		if !ruby
 			mut layouts: Array<Integer> := []
-			parameter += ": " + script_type(m, type_name, layouts) + suffix
+			parameter += ": " + script_type(m, type_name, layouts, {}) + suffix
 		end
 		parameters.push(parameter)
 		arguments.push(value)
@@ -224,13 +224,19 @@ def script_optional_wrapper(m: MirModule, sig: MirSignature, ruby: Boolean): Str
 		end
 		return "def " + signature + "\n" + call + "\nend"
 	end
+	if awaited.key?(sig.id)
+		if return_optional
+			return "async function " + signature + " {\nconst value = await " + call + ";\nreturn value === null ? null : value[0];\n}"
+		end
+		return "async function " + signature + " {\nreturn " + call + ";\n}"
+	end
 	if return_optional
 		return "function " + signature + " {\nconst value = " + call + ";\nreturn value === null ? null : value[0];\n}"
 	end
 	return "function " + signature + " {\nreturn " + call + ";\n}"
 end
 
-def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
+def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, names: Array<String>, awaited: Hash<Integer, Boolean>): String
 	mut wrappers: Array<String> := []
 	mut bindings: Array<String> := []
 	mut exported: Array<String> := []
@@ -238,7 +244,7 @@ def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, name
 	roots.each.with_index do |root, index|
 		name := names[index]
 		mut function := "function" + integer_string(root)
-		wrapper := script_optional_wrapper(m, m.signatures[root], ruby)
+		wrapper := script_optional_wrapper(m, m.signatures[root], ruby, awaited)
 		if wrapper != ""
 			wrappers.push(wrapper)
 			function = "export" + integer_string(root)

@@ -501,6 +501,21 @@ tag for an empty child expression where the reference formatter simplifies it.
 The React project tests cover a subset of `language.jsx`. Complete shared
 contract and release qualification remain open.
 
+### Browser requests in TypeScript
+
+Import `HttpClient` and `RequestError` from `trb/platform/typescript/browser`.
+A call to `client.request(path)` uses Fetch. The method defaults to GET and
+accepts named method, query, headers, body and timeout_milliseconds arguments.
+HTTP error statuses are still responses. Transport errors distinguish
+network failure, abort and timeout. Use `try raw.json<Array<Item>>()` on
+the raw response to decode a typed body. Invalid UTF-8, malformed JSON and
+schema errors yield a contract error carrying the raw response.
+
+The emitter propagates asynchronous calls to the enclosing functions. Use
+a callback for requests in React. Requests during rendering and global
+initialization are unsupported. Browser file selection, ambient cancellation
+and additional response formats are outside this slice.
+
 ### MySQL models in generated Go
 
 The [reports project](../tools/fixtures/mysql-reports/trbconfig.jsonc) uses

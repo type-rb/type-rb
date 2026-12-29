@@ -364,6 +364,23 @@ class OfficialSourceTests(unittest.TestCase):
             self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
 
 
+    def test_browser_requires_typescript_and_the_pinned_class_boundaries(self):
+        name = 'trb/platform/typescript/browser'
+        manifest = {'name': name, 'module': name + '/index', 'source': 'src/index.trb', 'kind': 'platform',
+                    'targets': ['typescript'], 'semanticProvider': 'trb.typescript.browser'}
+        path = 'packages/' + name + '/trbpackage.json'
+        source = b'import { Body, Header, Headers } from trb/http\nclass Response<T>\nend\nclass HttpClient\nend\n'
+        files = {path: json.dumps(manifest).encode(), 'packages/' + name + '/src/index.trb': source}
+        self.assertIn('return true', self.admission_body(bundle.catalog_source(files).decode()))
+        for key, value in [('targets', ['ruby']), ('semanticProvider', 'other'), ('nativeDependencies', {'x': '1'})]:
+            files[path] = json.dumps(dict(manifest, **{key: value})).encode()
+            self.assertIn('return false', self.admission_body(bundle.catalog_source(files).decode()).split('end')[0])
+        extra = 'class Response<T>\n\tdef json<U>()\n\tend\nend\nclass HttpClient\n\tdef request()\n\tend\nend\n'
+        self.assertIn('def json<U>', bundle.browser_source(source, extra))
+        for invalid in (source + source, source.replace(b'HttpClient', b'Client'), source[:-4]):
+            with self.assertRaises(bundle.ValidationError):
+                bundle.browser_source(invalid, extra)
+
     def test_react_admission_requires_the_target_providers_and_dependencies(self):
         manifest = {'name': 'trb/platform/typescript/react', 'module': 'trb/platform/typescript/react/index',
                     'source': 'src/index.trb', 'kind': 'platform', 'targets': ['typescript'],

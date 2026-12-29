@@ -277,7 +277,7 @@ end
         ('import { Missing } from trb/http', 'Missing'),
         ('import trb/not_a_package', 'package imports'),
         ('import trb/internal/runtime', 'package imports'),
-        ('import trb/platform/typescript/browser', 'unimplemented platform or semantic provider'),
+        ('import trb/platform/typescript/browser', 'requires TypeScript mode'),
         ('import trb/platform/go/cli', 'unimplemented platform or semantic provider'),
         # The provider exports named dispatch; it has no default root value.
         ('import trb/web/testing', 'no record root declaration matching testing'),
