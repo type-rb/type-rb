@@ -66,6 +66,13 @@ describe("Object field initialization and storage") do
 		[
 			"if @next != nil && @next.value != nil\nreturn @next.value\nend",
 			"if @next != nil\nif !(@next.value == nil)\nreturn @next.value\nend\nend",
+			"if @next == nil || @next.value == nil\nreturn \"none\"\nend\nif @next.value.size() > 0\nreturn @next.value\nend",
+		].each do |body|
+			mut state := object_execution_state(prefix + body + suffix)
+			object_execution_run(state, "ok\n")
+		end
+		[
+			"if @next != nil || true\nreturn @next.value\nend",
 			"if @next != nil\nif @next&.value != nil\nreturn @next&.value\nend\nend",
 			"if @next != nil\nif self.next.value != nil\nreturn self.next.value\nend\nend",
 			"if @next != nil\nif @next.value != nil\nreturn @value\nend\nend",

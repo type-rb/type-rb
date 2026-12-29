@@ -1,3 +1,5 @@
+import { format_continues_expression } from format/printer
+import { format_lex } from format/tokens
 import { repl_style_callable, repl_style_comment, repl_style_incomplete, repl_style_keyword, repl_style_literal, repl_style_plain, repl_style_string, repl_style_type } from repl/display_kinds
 import { token_kind_identifier, token_kind_newline, token_kind_number, token_kind_string } from state/token_kinds
 import { token_is, skip_newlines } from frontend/syntax/syntax_tokens
@@ -546,8 +548,12 @@ def repl_incomplete(text: String): Boolean
 		end
 		index += 1
 	end
-	if depth > 0
+	if depth > 0 || delimiters > 0
 		return true
 	end
-	return delimiters > 0
+	trimmed := text.strip()
+	if trimmed.size() > 0 && character_in(trimmed[trimmed.size() - 1], "+-*/%=<>!&|.")
+		return format_continues_expression(format_lex(trimmed).tokens)
+	end
+	return false
 end

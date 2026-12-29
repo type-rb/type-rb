@@ -238,7 +238,8 @@ response records, not URL parameters.
 The initial schema generator supports Boolean, portable Integer, Float,
 String, Array, `Hash<String, V>`, records, String- or Integer-backed raw enums,
 transparent aliases, nominal newtypes, nullable values, and the portable time
-types. It rejects unsupported JSON shapes, generic schemas, recursive records,
+types. Array items retain a component reference to a nominal newtype even
+when its wire value is a scalar. It rejects unsupported JSON shapes, generic schemas, recursive records,
 and catch-all routes with source-located diagnostics when this command is
 invoked. Those OpenAPI-only restrictions do not make `trb check` fail.
 `Unit` declares a response without content and is required for 1xx, 204, 205,

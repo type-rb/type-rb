@@ -512,7 +512,7 @@ def check_block_value(mut state: CompilerState, mut position: Array<Integer>, mu
 			if saved_region == 0
 				locals.inference_active_region[0] = position[0] + 1
 			end
-			result = check_control_value(state, position, locals, last, "", checked_value("Invalid", checked_category_value(), 9007199254740991, 0))
+			result = check_control_value(state, position, locals, last, contextual, checked_value("Invalid", checked_category_value(), 9007199254740991, 0))
 			locals.inference_active_region[0] = saved_region
 			finish_statement(state, position)
 		elsif token_is(state, position[0], "while")

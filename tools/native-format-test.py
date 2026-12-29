@@ -59,8 +59,14 @@ with tempfile.TemporaryDirectory(prefix='native format ') as directory:
         print(f"{len(data['cases'])} frozen reference formatting observations verified")
         raise SystemExit(0)
 
+    continued = 'def main()\n\ttotal := 1 +\n\t\t2 +\n\t\t3\n\tready := total > 0 &&\n\t\ttotal != 1\n\tputs(ready)\nend\n'
+    formatted = run(binary, 'fmt', '-', source=continued)
+    assert formatted.returncode == 0 and formatted.stdout == continued, formatted
+    submission = run(binary, 'repl', source='total := 1 +\n2\nputs(total)\n:quit\n')
+    assert submission.stdout == '3 : Integer\n3\n' and not submission.stderr, submission
+
     # Validation must precede writes. A rejected file remains byte-identical.
-    for index, source in enumerate(['s := "unterminated\n', 'if true\nputs(1)\n', 'puts(,)\n']):
+    for index, source in enumerate(['def main\nend\n', 's := "unterminated\n', 'if true\nputs(1)\n', 'puts(,)\n']):
         file = root / f'invalid-{index}.trb'
         file.write_text(source)
         result = run(binary, 'fmt', file)

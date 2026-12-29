@@ -164,16 +164,6 @@ def nullable_nil_condition(mut state: CompilerState, mut locals: CheckedLocals, 
 	return checked_condition_value(result, truth, falsity)
 end
 
-# Member narrowing requires a direct nil comparison. Its proof is usable
-# while checking a short-circuit RHS, but not after wrapping the comparison
-# in a logical expression. Compound lists therefore contain only bindings.
-def nullable_binding_facts(locals: CheckedLocals, facts: Integer): Integer
-	if facts >= 0 && locals.nullable_facts[facts].field != -1
-		return -1
-	end
-	return facts
-end
-
 # Both operands hold on an AND's true edge or an OR's false edge. Keep the
 # original replacement versions so conditional calls cannot revive stale facts.
 # The other edge has alternative paths and grants no additional narrowing.
@@ -184,8 +174,6 @@ def nullable_logical_condition(mut locals: CheckedLocals, left: CheckedValue, ri
 		first = left.falsity
 		combined = right.falsity
 	end
-	first = nullable_binding_facts(locals, first)
-	combined = nullable_binding_facts(locals, combined)
 	while first >= 0
 		fact := locals.nullable_facts[first]
 		index := locals.nullable_facts.size()
