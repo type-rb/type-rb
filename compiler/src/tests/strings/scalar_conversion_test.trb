@@ -48,7 +48,7 @@ describe("Scalar String conversion MIR") do
 			expect(generated.include?("export function w $main")).to_be_true()
 			case logical_run_qbe(qbe, generated)
 			when Result::Ok(actual)
-				expect(actual).to_equal("1\nword\ntrue\n<nil>\n1.5\n2\n")
+				expect(actual).to_equal("1\nword\ntrue\nnil\n1.5\n2\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -130,7 +130,7 @@ describe("Scalar String conversion MIR") do
 		if qbe != nil
 			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
 			when Result::Ok(actual)
-				expect(actual).to_equal("&[1.5 2]\nmap[a:2.25 b:1.5]\n&[1 x <nil>]\n")
+				expect(actual).to_equal("&[1.5 2]\nmap[a:2.25 b:1.5]\n&[1 x nil]\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()

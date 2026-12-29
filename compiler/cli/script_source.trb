@@ -25,7 +25,7 @@ import { mir_function_value_groups } from mir/analysis/flow
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_type_float, mir_type_string } from mir/model/type_ids
-import { mir_element_type, mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
+import { mir_element_type, mir_enum_id, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
 import { unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
@@ -52,16 +52,33 @@ def script_schedule(mut functions: ScriptFunctions, callee: Integer)
 	end
 end
 
-def script_array_text(m: MirModule, id: Integer, operand: String, mut functions: ScriptFunctions): String
-	element := mir_element_type(m, id)
-	mut item := "String(item)"
-	if element == mir_type_string()
-		item = "JSON.stringify(item)"
+def script_array_text(m: MirModule, id: Integer, operand: String, ruby: Boolean, mut functions: ScriptFunctions): String
+	mut element := mir_element_type(m, id)
+	optional := mir_nullable_element(m, element)
+	mut payload := "item"
+	if optional > 0
+		element = optional
+		payload = "item[0]"
+	end
+	mut item := "String(" + payload + ")"
+	if mir_element_type(m, element) > 0
+		item = script_array_text(m, element, payload, ruby, functions)
+	elsif ruby
+		item = payload + ".inspect"
+	elsif element == mir_type_string()
+		item = "JSON.stringify(" + payload + ")"
 	elsif element == mir_type_float()
 		script_string_helper(functions.string_helpers, script_decimal(false))
-		item = "decimal(item)"
-	elsif mir_element_type(m, element) > 0
-		item = script_array_text(m, element, "item", functions)
+		item = "decimal(" + payload + ")"
+	end
+	if ruby
+		if optional > 0
+			item = "item.nil? ? \"nil\" : " + item
+		end
+		return "\"[\" + " + operand + ".map { |item| " + item + " }.join(\", \") + \"]\""
+	end
+	if optional > 0
+		item = "item == null ? \"nil\" : " + item
 	end
 	return "\"[\" + " + operand + ".map(item => " + item + ").join(\", \") + \"]\""
 end
@@ -121,10 +138,11 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		end
 	elsif kind == mir_op_puts()
 		if op.payload >= mir_puts_array_base()
+			text := script_array_text(m, op.payload - mir_puts_array_base(), a, ruby, functions)
 			if ruby
-				return "$stdout.puts(" + a + ".inspect)"
+				return "$stdout.puts(" + text + ")"
 			end
-			return "console.log(" + script_array_text(m, op.payload - mir_puts_array_base(), a, functions) + ")"
+			return "console.log(" + text + ")"
 		end
 		if ruby
 			return "$stdout.puts(" + a + ")"

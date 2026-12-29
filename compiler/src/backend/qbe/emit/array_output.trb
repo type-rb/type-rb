@@ -1,7 +1,7 @@
 import { mir_op_puts } from mir/model/instructions
 import { MirModule } from mir/model/module
 import { mir_type_boolean, mir_type_float, mir_type_string } from mir/model/type_ids
-import { mir_element_type } from mir/model/types
+import { mir_element_type, mir_nullable_direct, mir_nullable_element } from mir/model/types
 import { mir_puts_array_base } from mir/model/operation_modes
 import { qbe_runtime_array_output_slot, qbe_runtime_boolean_output_slot, qbe_runtime_float_string_slot, qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { integer_string } from support/literals
@@ -35,13 +35,22 @@ def emit_array_output(m: MirModule, mut output: QbeOutput)
 	qbe_output_line(output, "data $trbn_output_open = align 8 { l 0, l 1, l 1, b 91 }\ndata $trbn_output_close = align 8 { l 0, l 1, l 1, b 93 }\ndata $trbn_output_separator = align 8 { l 0, l 2, l 2, b 44, b 32 }")
 	mut emitted: Array<Integer> := []
 	mut strings := false
+	mut nil_text := false
 	roots.each do |root|
 		suffix := integer_string(root)
 		qbe_output_line(output, "function $trbn_puts_array_" + suffix + "(l %value) {\n@start\n %roots =l loadl $trbn_gc_temp_count\n call $trbn_gc_temp_push(l %value)\n %builder =l call $trbn_builder_new()\n call $trbn_gc_temp_push(l %builder)\n call $trbn_output_array_" + suffix + "(l %builder, l %value)\n %storagep =l add %builder, 8\n %storage =l loadl %storagep\n %data =l add %storage, 24\n %lengthp =l add %builder, 16\n %length =l loadl %lengthp\n call $trbn_puts_bytes(l %data, l %length)\n storel %roots, $trbn_gc_temp_count\n ret\n}")
 		mut id := root
 		while mir_element_type(m, id) > 0 && !array_writer_seen(emitted, id)
 			emitted.push(id)
-			element := mir_element_type(m, id)
+			mut element := mir_element_type(m, id)
+			optional := mir_nullable_element(m, element)
+			if optional > 0
+				if !nil_text
+					qbe_output_line(output, "data $trbn_output_nil = align 8 { l 0, l 3, l 3, b 110, b 105, b 108 }")
+					nil_text = true
+				end
+				element = optional
+			end
 			if element == mir_type_string() && !strings
 				emit_quoted_output(output)
 				strings = true
@@ -55,8 +64,19 @@ end
 def emit_array_writer(m: MirModule, id: Integer, element: Integer, mut output: QbeOutput)
 	qbe_output_line(output, "function $trbn_output_array_" + integer_string(id) + "(l %builder, l %value) {")
 	qbe_output_line(output, "@start\n %decimal =l alloc8 48\n call $trbn_builder_append(l %builder, l $trbn_output_open)\n %lenp =l add %value, 8\n %length =l loadl %lenp\n %datap =l add %value, 24\n %data =l loadl %datap\n jmp @loop")
-	qbe_output_line(output, "@loop\n %index =l phi @start 0, @item %next\n %done =w ceql %index, %length\n jnz %done, @close, @test\n@test\n %first =w ceql %index, 0\n jnz %first, @item, @separator\n@separator\n call $trbn_builder_append(l %builder, l $trbn_output_separator)\n jmp @item")
-	qbe_output_line(output, "@item\n %offset =l mul %index, 8\n %slot =l add %data, %offset")
+	qbe_output_line(output, "@loop\n %index =l phi @start 0, @step %next\n %done =w ceql %index, %length\n jnz %done, @close, @test\n@test\n %first =w ceql %index, 0\n jnz %first, @item, @separator\n@separator\n call $trbn_builder_append(l %builder, l $trbn_output_separator)\n jmp @item")
+	qbe_output_line(output, "@item\n %offset =l mul %index, 8\n %entry =l add %data, %offset")
+	original := mir_element_type(m, id)
+	if mir_nullable_element(m, original) > 0
+		qbe_output_line(output, " %optional =l loadl %entry\n %absent =w ceql %optional, 0\n jnz %absent, @none, @present\n@none\n call $trbn_builder_append(l %builder, l $trbn_output_nil)\n jmp @step\n@present")
+		if !mir_nullable_direct(m, original)
+			qbe_output_line(output, " %slot =l add %optional, 8")
+		else
+			qbe_output_line(output, " %slot =l copy %entry")
+		end
+	else
+		qbe_output_line(output, " %slot =l copy %entry")
+	end
 	if mir_element_type(m, element) > 0
 		qbe_output_line(output, " %child =l loadl %slot\n call $trbn_output_array_" + integer_string(element) + "(l %builder, l %child)")
 	elsif element == mir_type_string()
@@ -74,7 +94,7 @@ def emit_array_writer(m: MirModule, id: Integer, element: Integer, mut output: Q
 		end
 		qbe_output_line(output, " call $trbn_builder_append(l %builder, l %text)")
 	end
-	qbe_output_line(output, " %next =l add %index, 1\n jmp @loop\n@close\n call $trbn_builder_append(l %builder, l $trbn_output_close)\n ret\n}")
+	qbe_output_line(output, " jmp @step\n@step\n %next =l add %index, 1\n jmp @loop\n@close\n call $trbn_builder_append(l %builder, l $trbn_output_close)\n ret\n}")
 end
 
 # Flush unchanged UTF-8 spans together. Escape quotes, backslashes and

@@ -80,7 +80,7 @@ def emit_any_output_runtime(state: CompilerState, mut output: QbeOutput)
 	end
 	output.runtime_flags[qbe_runtime_process_slot()] = 1
 	output.runtime_flags[qbe_runtime_float_string_slot()] = 1
-	qbe_output_line(output, "data $trbn_any_array_open = { b \"&[\" }\ndata $trbn_any_hash_open = { b \"map[\" }\ndata $trbn_any_close = { b \"]\" }\ndata $trbn_any_space = { b \" \" }\ndata $trbn_any_colon = { b \":\" }\ndata $trbn_any_dot = { b \".\" }\ndata $trbn_any_minus = { b \"-\" }\ndata $trbn_any_zero = { b \"0\" }\ndata $trbn_any_nil = { b \"<nil>\" }\ndata $trbn_any_true = { b \"true\" }\ndata $trbn_any_false = { b \"false\" }\ndata $trbn_any_positive_inf = { b \"+Inf\" }\ndata $trbn_any_negative_inf = { b \"-Inf\" }\ndata $trbn_any_exponent = { b \"e%+03d\", b 0 }\ndata $trbn_any_newline = { b 10 }\ndata $trbn_any_error = { b \"panic: Any value cannot be printed\", b 10 }")
+	qbe_output_line(output, "data $trbn_any_array_open = { b \"&[\" }\ndata $trbn_any_hash_open = { b \"map[\" }\ndata $trbn_any_close = { b \"]\" }\ndata $trbn_any_space = { b \" \" }\ndata $trbn_any_colon = { b \":\" }\ndata $trbn_any_dot = { b \".\" }\ndata $trbn_any_minus = { b \"-\" }\ndata $trbn_any_zero = { b \"0\" }\ndata $trbn_any_nil = { b \"nil\" }\ndata $trbn_any_true = { b \"true\" }\ndata $trbn_any_false = { b \"false\" }\ndata $trbn_any_positive_inf = { b \"+Inf\" }\ndata $trbn_any_negative_inf = { b \"-Inf\" }\ndata $trbn_any_exponent = { b \"e%+03d\", b 0 }\ndata $trbn_any_newline = { b 10 }\ndata $trbn_any_error = { b \"panic: Any value cannot be printed\", b 10 }")
 	qbe_output_line(output, "\nfunction $trbn_any_write_string(l %value) {\n@start\n %length_address =l add %value, 8\n %length =l loadl %length_address\n %data =l add %value, 24\n call $write(w 1, l %data, l %length)\n ret\n}\n")
 	qbe_output_line(output, "\nfunction $trbn_any_write_integer(l %value) {\n@start\n %string =l call $trbn_integer_to_string(l %value)\n call $trbn_any_write_string(l %string)\n ret\n}\n")
 	qbe_output_line(output, "data $trbn_any_bytes_open = { b \"[\" }")
@@ -148,7 +148,7 @@ def emit_any_type_writer(state: CompilerState, type_id: Integer, mut output: Qbe
 			return
 		end
 		if row.kind == mir_type_kind_nil()
-			qbe_output_line(output, " call $write(w 1, l $trbn_any_nil, l 5)\n ret\n}\n")
+			qbe_output_line(output, " call $write(w 1, l $trbn_any_nil, l 3)\n ret\n}\n")
 			return
 		end
 		if row.kind == mir_type_kind_any() || row.kind == mir_type_kind_union()
