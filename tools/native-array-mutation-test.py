@@ -25,8 +25,79 @@ with tempfile.TemporaryDirectory(prefix='native-array-mutation-') as temporary:
         assert result.returncode == 0, (command, result.stdout, result.stderr)
         return result
 
-    fixture = repository / 'compiler/conformance/valid/array-mutation-managed-mir'
     source = root / 'main.trb'
+    il, assembly, program = [root / name for name in ('program.ssa', 'program.s', 'program')]
+    # Narrowing a nullable element does not invalidate the loop's length
+    # and data. Only the guarded element load can drop its bounds check.
+    scan = '''def sum(values: Array<Integer?>): Integer
+    mut total := 0
+    values.each do |value|
+        if value != nil
+            total += value
+        end
+    end
+    return total
+end
+'''
+    source.write_text(scan + '''def main()
+    values: Array<Integer?> := [nil, 7, -2, nil]
+    puts(sum(values))
+end
+''')
+    emitted = run([binary, '--internal-driver', 'emit-qbe', source]).stdout
+    assert '%mir_array_length' in emitted and '%mir_array_data' in emitted, 'missing stable nullable loop'
+    assert 'call $trbn_array_bounds_fail(' not in emitted
+    assert 'call $trbn_fail_at(l $trbn_nullable_error' in emitted
+
+    # An alias can still replace the backing store. Keep the original
+    # element alive through growth and observe the updated, longer Array.
+    source.write_text(scan + '''def main()
+    mut values: Array<Integer?> := [5, nil, 3]
+    mut other := values
+    mut total := 0
+    values.each.with_index do |value, index|
+        if index == 0
+            other[0] = nil
+            mut n := 1
+            while n <= 40
+                other.push(n)
+                n += 1
+            end
+            other[1] = 2
+        end
+        if value != nil
+            total += value
+        end
+    end
+    puts(total)
+    puts(sum(values))
+end
+''')
+    emitted = run([binary, '--internal-driver', 'emit-qbe', source]).stdout
+    il.write_text(collect_at_allocations(emitted))
+    run([binary.with_name('qbe'), '-o', assembly, il])
+    run(['/usr/bin/cc', assembly, '-lm', '-o', program])
+    result = run([program], stats=True)
+    assert result.stdout == '830\n825\n', result
+    stats = {line.split(',')[1]: int(line.split(',')[2]) for line in result.stderr.splitlines()}
+    assert stats['collections'] >= 40 and stats['live-bytes'] == 0, stats
+
+    source.write_text('''def main()
+    values: Array<Integer?> := [nil, 5]
+    mut total := 0
+    values.each.with_index do |value, index|
+        if value != nil && values[index + 1] != nil
+            total += value
+        end
+    end
+    puts(total)
+end
+''')
+    run([binary, 'build', '--compile', '--outfile', program, source])
+    failure = subprocess.run([program], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    assert failure.returncode != 0 and 'index is out of bounds' in failure.stderr, failure
+
+    fixture = repository / 'compiler/conformance/valid/array-mutation-managed-mir'
     source.write_text(fixture.with_suffix('.trb').read_text().replace('def main()', 'def exercise()') +
                       '\ndef main()\n(0...30).each { |_index| exercise() }\nend\n')
     emitted = run([binary, '--internal-driver', 'emit-qbe', source])
@@ -36,7 +107,6 @@ with tempfile.TemporaryDirectory(prefix='native-array-mutation-') as temporary:
     marker = ' call $trbn_array_push_paced(l %array, l %value)'
     assert emitted.stdout.count(marker) == 1
     forced = emitted.stdout.replace(marker, ' call $trbn_gc_collect(w 0)\n' + marker)
-    il, assembly, program = [root / name for name in ('program.ssa', 'program.s', 'program')]
     il.write_text(forced)
     run([binary.with_name('qbe'), '-o', assembly, il])
     run(['/usr/bin/cc', assembly, '-lm', '-o', program])
