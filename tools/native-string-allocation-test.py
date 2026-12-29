@@ -12,7 +12,7 @@ parser.add_argument('--compiler', type=Path, required=True)
 args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix='native-string-emission-') as temporary:
     source = Path(temporary) / 'main.trb'
-    source.write_text('def main()\nnumber := 123\nputs(number.to_s())\n'
+    source.write_text('def main()\nnumber := 123\nputs(number.to_s())\nputs("n=" + number.to_s())\n'
                       'text := number.to_s()\nputs("[" + text + "]")\n'
                       'puts("<" + text + "|" + text + ">")\nputs("raw".to_bytes().to_s())\nend\n')
     emitted = subprocess.run([str(args.compiler.resolve()), 'emit-qbe', str(source)],
@@ -22,7 +22,8 @@ with tempfile.TemporaryDirectory(prefix='native-string-emission-') as temporary:
 names = ['trbn_heap_page', 'trbn_heap_refill', 'trbn_heap_large_new', 'trbn_heap_release',
          'trbn_heap_sweep_page', 'trbn_heap_sweep_class', 'trbn_heap_sweep_large', 'trbn_heap_trim',
          'trbn_gc_sweep', 'trbn_gc_update_peak', 'trbn_array_backing_release', 'trbn_gc_alloc', 'trbn_string_alloc', 'trbn_string_from_bytes',
-         'trbn_string_concat', 'trbn_string_concat_three', 'trbn_string_concat_many', 'trbn_integer_to_string', 'trbn_string_from_codepoint',
+         'trbn_string_concat', 'trbn_string_concat_three', 'trbn_string_concat_many', 'trbn_integer_to_string',
+         'trbn_integer_to_stack_string', 'trbn_string_from_codepoint',
          'trbn_utf8_width', 'trbn_utf8_count', 'trbn_bytes_utf8_span', 'trbn_bytes_to_string',
          'trbn_gc_temp_push', 'trbn_gc_temp_grow']
 bodies = []
@@ -30,6 +31,8 @@ for name in names:
     matches = re.findall(r'^function (?:l )?\$' + name + r'\([^\n]*\) \{.*?^\}', decoded, re.M | re.S)
     assert len(matches) == 1, name
     body = matches[0].replace('call $malloc(', 'call $poison_malloc(')
+    if name in ('trbn_integer_to_string', 'trbn_integer_to_stack_string'):
+        assert 'call $memcpy(' not in body, name
     if name == 'trbn_gc_alloc':
         # Observe the real append's completed state, without replacing it.
         assert body.count('ret %object') == 1
@@ -61,6 +64,7 @@ extern struct string *trbn_string_concat_three(struct string *, struct string *,
 extern struct string *trbn_string_concat_many(struct string **, int64_t);
 extern int64_t trbn_utf8_count(const void *, int64_t);
 extern struct string *trbn_integer_to_string(int64_t);
+extern struct string *trbn_integer_to_stack_string(int64_t, void *);
 extern struct string *trbn_string_from_codepoint(int64_t);
 int64_t trbn_desc_string[2], other_descriptor[3] = {1, 0, 0};
 int64_t trbn_gc_heap_bytes, trbn_gc_heap_target = INT64_MAX, trbn_gc_reclaimed_bytes, trbn_gc_peak_heap_bytes, trbn_gc_temp_count, trbn_gc_temp_capacity;
@@ -109,6 +113,25 @@ static void expect_bytes(struct string *s, const void *bytes, size_t size, int64
 static void expect(struct string *s, const void *bytes, size_t size, int64_t points) {
     assert(s->descriptor == (uintptr_t)trbn_desc_string);
     expect_bytes(s, bytes, size, points);
+}
+static void expect_integer(int64_t value) {
+    char buffer[32];
+    int size = snprintf(buffer, sizeof buffer, "%lld", (long long)value);
+    struct string *heap = trbn_integer_to_string(value);
+    uint64_t storage[6];
+    memset(storage, 0xa5, sizeof storage);
+    struct string *local = trbn_integer_to_stack_string(value, storage);
+    if (value >= 0 && value < 100) {
+        assert(heap->descriptor == 0 && local == heap);
+    } else {
+        assert(heap->descriptor == (uintptr_t)trbn_desc_string);
+        assert((void *)local == storage && local->descriptor == 0);
+        for (size_t i = 24 + size + 1; i < sizeof storage; ++i)
+            assert(((unsigned char *)storage)[i] == 0xa5);
+    }
+    expect_bytes(heap, buffer, size, size);
+    expect_bytes(local, buffer, size, size);
+    clear();
 }
 int main(int argc, char **argv) {
     if (argc > 1) {
@@ -246,12 +269,18 @@ int main(int argc, char **argv) {
         assert(trbn_gc_temp_count == 0);
     }
     fail_allocation = 0;
-    int64_t values[] = {-9007199254740991LL, -10001, -10000, -1000, -123, -1,
-                        100, 101, 123, 1000, 10000, 10001, 9007199254740991LL};
-    for (unsigned i = 0; i < sizeof values / sizeof *values; ++i) {
-        char buffer[32]; int size = snprintf(buffer, sizeof buffer, "%lld", (long long)values[i]);
-        expect(trbn_integer_to_string(values[i]), buffer, size, size); clear();
+    /* Cross every decimal width, including signed internal inputs beyond
+       the portable Integer range. Stop before the next power overflows. */
+    for (int64_t power = 1; ; power *= 10) {
+        for (int delta = -1; delta <= 1; ++delta) {
+            expect_integer(power + delta);
+            expect_integer(-(power + delta));
+        }
+        if (power > INT64_MAX / 10) break;
     }
+    int64_t values[] = {-9007199254740991LL, -123, 123, 9007199254740991LL, INT64_MIN, INT64_MAX};
+    for (unsigned i = 0; i < sizeof values / sizeof *values; ++i)
+        expect_integer(values[i]);
     expect(trbn_string_from_codepoint(0), "\0", 1, 1);
     expect(trbn_string_from_codepoint(0x7ff), "\xdf\xbf", 2, 1);
     expect(trbn_string_from_codepoint(0x3042), "\xe3\x81\x82", 3, 1);

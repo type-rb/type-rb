@@ -38,7 +38,17 @@ def emit_integer_string_formatter(mut output: QbeOutput, stack_decimal: Boolean)
 		# The zero descriptor exempts the caller's 48-byte String slot from marking.
 		allocation = " %string =l copy %storage\n storel 0, %string\n"
 	end
-	qbe_output_line(output, "@finish\n %start =l phi @decimal_digits_done %decimal_start, @negative_sign %sign_start\n %length =l sub %end, %start\n" + allocation + " %length_address =l add %string, 8\n storel %length, %length_address\n %data =l add %string, 24\n call $memcpy(l %data, l %start, l %length)\n %terminator =l add %data, %length\n storeb 0, %terminator\n %points_address =l add %string, 16\n storel %length, %points_address\n ret %string\n}\n")
+	qbe_output_line(output, "@finish\n %start =l phi @decimal_digits_done %decimal_start, @negative_sign %sign_start\n %length =l sub %end, %start\n" + allocation + " %length_address =l add %string, 8\n storel %length, %length_address\n %data =l add %string, 24\n %terminator =l add %data, %length\n")
+	# The cache handles 0..99, so the shortest remaining text is "-1".
+	# Copy the first and last 2, 4 or 8 bytes within the formatted span.
+	# Overlapping writes agree. A signed 64-bit value takes at most 20
+	# bytes including its sign, so one middle word covers any gap.
+	qbe_output_line(output, " %tiny =w cultl %length, 4\n jnz %tiny, @two, @normal\n@normal\n %medium =w culel %length, 8\n jnz %medium, @four, @large\n@large\n %wide =w cugtl %length, 16\n jnz %wide, @extra, @eight\n")
+	qbe_output_line(output, "@extra\n %middle =l add %start, 8\n %middle_target =l add %data, 8\n blit %middle, %middle_target, 8\n jmp @eight\n")
+	qbe_output_line(output, "@two\n blit %start, %data, 2\n %last2 =l sub %end, 2\n %dest2 =l sub %terminator, 2\n blit %last2, %dest2, 2\n jmp @copied\n")
+	qbe_output_line(output, "@four\n blit %start, %data, 4\n %last4 =l sub %end, 4\n %dest4 =l sub %terminator, 4\n blit %last4, %dest4, 4\n jmp @copied\n")
+	qbe_output_line(output, "@eight\n blit %start, %data, 8\n %last8 =l sub %end, 8\n %dest8 =l sub %terminator, 8\n blit %last8, %dest8, 8\n jmp @copied\n")
+	qbe_output_line(output, "@copied\n storeb 0, %terminator\n %points_address =l add %string, 16\n storel %length, %points_address\n ret %string\n}\n")
 end
 
 def emit_integer_to_string_runtime(mut output: QbeOutput, fragments: Array<Array<Integer>>)
