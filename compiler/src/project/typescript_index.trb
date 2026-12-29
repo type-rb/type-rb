@@ -1,0 +1,246 @@
+import { json_array, json_boolean, json_null, json_number, json_object, json_string } from project/json_kinds
+import { PackageJson, package_json_fail, package_json_member, package_json_parse } from project/package_json
+import { declaration_index } from support/literals
+
+# Keep one JSON node arena. Replace pool references by the referenced node
+# after its children have been checked. Arrays of child indices remain shared.
+# No source declarations or diagnostics are materialized by the decoder.
+record TypeScriptPools
+	types: Array<Integer>
+	fields: Array<Integer>
+	diagnostics: Array<Integer>
+	depths: Array<Integer>
+end
+
+def ts_index_children(mut doc: PackageJson, parent: Integer, key: String, kind: Integer): Array<Integer>
+	id := package_json_member(doc, parent, key)
+	if id < 0 || doc.nodes[id].kind == json_null()
+		return []
+	end
+	if doc.nodes[id].kind != kind
+		package_json_fail(doc, "invalid native type index field " + key)
+		return []
+	end
+	return doc.nodes[id].children
+end
+
+def ts_index_object(mut doc: PackageJson, id: Integer, allowed: Array<String>): Boolean
+	if id < 0 || doc.nodes[id].kind != json_object()
+		package_json_fail(doc, "expected a native type index object")
+		return false
+	end
+	doc.nodes[id].keys.each do |key|
+		if !allowed.include?(key)
+			package_json_fail(doc, "unknown native type index field " + key)
+		end
+	end
+	return doc.error[0] == ""
+end
+
+def ts_index_text(mut doc: PackageJson, parent: Integer, key: String, required: Boolean): String
+	id := package_json_member(doc, parent, key)
+	if id < 0 && !required
+		return ""
+	end
+	if id < 0 || doc.nodes[id].kind != json_string()
+		package_json_fail(doc, "expected string in native type index field " + key)
+		return ""
+	end
+	return doc.nodes[id].text
+end
+
+def ts_index_flag(mut doc: PackageJson, parent: Integer, key: String): Boolean
+	id := package_json_member(doc, parent, key)
+	if id < 0
+		return false
+	end
+	if doc.nodes[id].kind != json_boolean()
+		package_json_fail(doc, "expected Boolean in native type index field " + key)
+	end
+	return doc.nodes[id].text == "true"
+end
+
+def ts_index_reference(mut doc: PackageJson, id: Integer, size: Integer, kind: String): Integer
+	if id >= 0 && doc.nodes[id].kind == json_number()
+		value := declaration_index(doc.nodes[id].text, 0, size + 1)
+		if value > 0
+			return value - 1
+		end
+	end
+	package_json_fail(doc, "invalid native type index " + kind + " reference")
+	return -1
+end
+
+def ts_index_bridge(mut doc: PackageJson, mut pools: TypeScriptPools, parent: Integer, depth: Integer): Integer
+	id := package_json_member(doc, parent, "resultBridge")
+	if id < 0 || !ts_index_object(doc, id, ["kind", "error"])
+		return 0
+	end
+	ts_index_text(doc, id, "kind", true)
+	return ts_index_type_ref(doc, pools, package_json_member(doc, id, "error"), depth + 1) + 1
+end
+
+def ts_index_type_ref(mut doc: PackageJson, mut pools: TypeScriptPools, id: Integer, depth: Integer): Integer
+	index := ts_index_reference(doc, id, pools.types.size(), "type")
+	if index < 0
+		return 0
+	end
+	height := ts_index_type(doc, pools, index, depth)
+	if doc.error[0] == ""
+		doc.nodes[id] = doc.nodes[pools.types[index]]
+	end
+	return height
+end
+
+def ts_index_type(mut doc: PackageJson, mut pools: TypeScriptPools, index: Integer, depth: Integer): Integer
+	if depth > 64
+		package_json_fail(doc, "native type index nesting exceeds 64 levels")
+		return 0
+	end
+	cached := pools.depths[index]
+	if cached < 0
+		package_json_fail(doc, "cyclic type reference in native type index")
+		return 0
+	end
+	if cached > 0
+		return cached - 1
+	end
+	pools.depths[index] = -1
+	id := pools.types[index]
+	if !ts_index_object(doc, id, ["kind", "name", "args", "resultBridge", "nullable", "readonly", "nativeNil"])
+		return 0
+	end
+	kind := ts_index_text(doc, id, "kind", true)
+	ts_index_text(doc, id, "name", false)
+	ts_index_flag(doc, id, "readonly")
+	nullable := ts_index_flag(doc, id, "nullable")
+	absence := ts_index_text(doc, id, "nativeNil", false)
+	if absence != "" && ((!nullable && kind != "nil") || !["null", "undefined", "null_or_undefined"].include?(absence))
+		package_json_fail(doc, "invalid nativeNil in native type index")
+	end
+	mut height := ts_index_bridge(doc, pools, id, depth)
+	ts_index_children(doc, id, "args", json_array()).each do |child|
+		value := ts_index_type_ref(doc, pools, child, depth + 1) + 1
+		if value > height
+			height = value
+		end
+	end
+	if height > 64
+		package_json_fail(doc, "native type index nesting exceeds 64 levels")
+	end
+	pools.depths[index] = height + 1
+	return height
+end
+
+def ts_index_diagnostics(mut doc: PackageJson, pools: TypeScriptPools, parent: Integer, key: String)
+	mut seen: Hash<String, Boolean> := {}
+	ts_index_children(doc, parent, key, json_array()).each do |child|
+		index := ts_index_reference(doc, child, pools.diagnostics.size(), "diagnostic")
+		if index >= 0
+			id := pools.diagnostics[index]
+			name := ts_index_text(doc, id, "name", true)
+			if seen.key?(name)
+				package_json_fail(doc, "duplicate native type diagnostic " + name)
+			end
+			seen[name] = true
+			doc.nodes[child] = doc.nodes[id]
+		end
+	end
+end
+
+def ts_index_exports(mut doc: PackageJson, mut pools: TypeScriptPools, parent: Integer, key: String, depth: Integer)
+	ts_index_children(doc, parent, key, json_object()).each do |id|
+		if depth > 64
+			package_json_fail(doc, "native export nesting exceeds 64 levels")
+			return
+		end
+		if !ts_index_object(doc, id, ["kind", "type", "aliasTarget", "parameters", "required", "variadic", "typeParameters", "fields", "members", "instanceMembers", "classMembers", "resultBridge", "unsupportedFields"])
+			return
+		end
+		ts_index_text(doc, id, "kind", true)
+		ts_index_type_ref(doc, pools, package_json_member(doc, id, "type"), 0)
+		alias_id := package_json_member(doc, id, "aliasTarget")
+		if alias_id >= 0
+			ts_index_type_ref(doc, pools, alias_id, 0)
+		end
+		args := ts_index_children(doc, id, "parameters", json_array())
+		args.each do |arg|
+			ts_index_type_ref(doc, pools, arg, 0)
+		end
+		required := package_json_member(doc, id, "required")
+		if required >= 0
+			if doc.nodes[required].kind != json_number() || declaration_index(doc.nodes[required].text, 0, args.size() + 1) < 0
+				package_json_fail(doc, "invalid native required parameter count")
+			end
+		end
+		ts_index_flag(doc, id, "variadic")
+		ts_index_children(doc, id, "typeParameters", json_array()).each do |child|
+			if doc.nodes[child].kind != json_string()
+				package_json_fail(doc, "invalid native type parameter")
+			end
+		end
+		ts_index_children(doc, id, "fields", json_array()).each do |child|
+			index := ts_index_reference(doc, child, pools.fields.size(), "field")
+			if index >= 0
+				doc.nodes[child] = doc.nodes[pools.fields[index]]
+			end
+		end
+		["members", "classMembers", "instanceMembers"].each do |group|
+			ts_index_exports(doc, pools, id, group, depth + 1)
+		end
+		ts_index_bridge(doc, pools, id, 0)
+		ts_index_diagnostics(doc, pools, id, "unsupportedFields")
+	end
+end
+
+def typescript_index_parse(text: String): PackageJson
+	mut doc := package_json_parse(text)
+	if !ts_index_object(doc, 0, ["formatVersion", "typescriptVersion", "dependencies", "declarationAdapterChecksums", "types", "fields", "diagnostics", "modules"])
+		return doc
+	end
+	version := package_json_member(doc, 0, "formatVersion")
+	if version < 0 || doc.nodes[version].kind != json_number() || doc.nodes[version].text != "7"
+		package_json_fail(doc, "unsupported native type index formatVersion, expected 7")
+		return doc
+	end
+	ts_index_text(doc, 0, "typescriptVersion", false)
+	["dependencies", "declarationAdapterChecksums"].each do |key|
+		ts_index_children(doc, 0, key, json_object()).each do |child|
+			if doc.nodes[child].kind != json_string()
+				package_json_fail(doc, "invalid native type index mapping " + key)
+			end
+		end
+	end
+	mut pools := TypeScriptPools.new(types: ts_index_children(doc, 0, "types", json_array()), fields: ts_index_children(doc, 0, "fields", json_array()), diagnostics: ts_index_children(doc, 0, "diagnostics", json_array()), depths: [])
+	mut i := 0
+	while i < pools.types.size()
+		pools.depths.push(0)
+		i += 1
+	end
+	i = 0
+	while i < pools.types.size() && doc.error[0] == ""
+		ts_index_type(doc, pools, i, 0)
+		i += 1
+	end
+	pools.fields.each do |id|
+		if ts_index_object(doc, id, ["name", "type", "optional"])
+			ts_index_text(doc, id, "name", true)
+			ts_index_flag(doc, id, "optional")
+			ts_index_type_ref(doc, pools, package_json_member(doc, id, "type"), 0)
+		end
+	end
+	pools.diagnostics.each do |id|
+		if ts_index_object(doc, id, ["name", "message"])
+			ts_index_text(doc, id, "name", true)
+			ts_index_text(doc, id, "message", true)
+		end
+	end
+	ts_index_children(doc, 0, "modules", json_object()).each do |id|
+		if ts_index_object(doc, id, ["exports", "records", "unsupported"])
+			ts_index_exports(doc, pools, id, "exports", 1)
+			ts_index_exports(doc, pools, id, "records", 1)
+			ts_index_diagnostics(doc, pools, id, "unsupported")
+		end
+	end
+	return doc
+end
