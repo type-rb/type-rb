@@ -148,6 +148,9 @@ end
         assert result.stdout == f'{expected_size}\n' and not result.stderr.strip('.'), result
         return len(result.stderr)
 
+    # The parser keeps the active container in locals. Empty roots also
+    # finish immediately during value assembly, so neither pass needs a pop.
+    assert removals('[]', 0) == removals('{}', 0) == 0
     for small, wide in (([0], [None, True, -3, 1.25, '日'] * 16),
                         ({'a': 0}, {str(i): i for i in range(80)})):
         counts = [removals(json.dumps(doc), len(doc)) for doc in (small, wide)]
@@ -511,6 +514,11 @@ def main()
                                      '{"n":3,"n":' + number + '}'))
         cursor_documents.extend([' \t\r\n', '[ \r\n 0 , \t -2E+3 \n ]', '{} []',
                                  '{ \t "a" \r\n : \t [false, ]}', '[0, - ]'])
+        # Resume the parent after empty and nonempty children. A closing
+        # delimiter after a comma must still fail at that delimiter.
+        cursor_documents.extend(['[{},[1,[]],2]', '{"a":[{}],"b":{},"a":[1]}',
+                                 '[[],[1],\n ]', '{"a":[],\n }', '[{} 1]', '{"a":[1] "b":2}',
+                                 '{"a":1e999,"a":[]}', '[1e999,{},\n ]'])
         # Syntax and escape errors use different quote rules at these boundaries.
         for point in (8, 9, 13, 14, 31, 32, 33, 39, 92, 96, 126, 127, 128, 160, 161, 0xfffd):
             character = chr(point)

@@ -566,23 +566,19 @@ end
 
 def _node(mut parser: JsonParser, first: Integer): Integer
 	root := _atom(parser, 0, first)
-	if root < 0 || _closing_byte(parser.nodes[root]) < 0
+	if root < 0 || (first != 91 && first != 123)
 		return root
 	end
-	mut frames := [root]
-	mut phases := [0]
-	while !frames.empty?() && parser.failure == nil
-		top := frames.size() - 1
-		node := parser.nodes[frames[top]]
-		closing := _closing_byte(node)
-		character := _next_token_byte(parser)
-		if phases[top] == 0 && character == closing
-			parser.position += 1
-			frames.pop()
-			phases.pop()
-			next
-		end
-		if phases[top] != 2
+	# Only suspended parents need a stack entry. They always resume at
+	# a separator or closing delimiter once the nested value is complete.
+	mut parents: Array<JsonNode> := []
+	mut node := parser.nodes[root]
+	mut closing := _closing_byte(node)
+	mut opening := true
+	while parser.failure == nil
+		mut character := _next_token_byte(parser)
+		# A closing delimiter is legal just after opening, never after a comma.
+		if !opening || character != closing
 			mut key := ""
 			mut value_byte := character
 			if closing == 125
@@ -598,7 +594,7 @@ def _node(mut parser: JsonParser, first: Integer): Integer
 				parser.position += 1
 				value_byte = _next_token_byte(parser)
 			end
-			child := _atom(parser, frames.size(), value_byte)
+			child := _atom(parser, parents.size() + 1, value_byte)
 			if child < 0
 				return -1
 			end
@@ -608,25 +604,30 @@ def _node(mut parser: JsonParser, first: Integer): Integer
 			when JsonNode::Array(items_index)
 				parser.arrays[items_index].push(child)
 			else
-				# Only containers enter frames; fail closed if that invariant breaks.
+				# Only containers enter the stack; fail closed if that invariant breaks.
 				_syntax(parser, "unexpected scalar in container stack", -1)
 				return -1
 			end
-			phases[top] = 2
-			if _closing_byte(parser.nodes[child]) >= 0
-				frames.push(child)
-				phases.push(0)
+			if value_byte == 91 || value_byte == 123
+				parents.push(node)
+				node = parser.nodes[child]
+				closing = _closing_byte(node)
+				opening = true
+				next
 			end
-			next
+			character = _next_token_byte(parser)
 		end
-		if character == closing
+		while character == closing
 			parser.position += 1
-			frames.pop()
-			phases.pop()
-		elsif character == 44
-			parser.position += 1
-			phases[top] = 1
-		else
+			if parents.empty?()
+				return root
+			end
+			node = parents[parents.size() - 1]
+			parents.pop()
+			closing = _closing_byte(node)
+			character = _next_token_byte(parser)
+		end
+		if character != 44
 			if closing == 125
 				_bad(parser, "after object key:value pair")
 			else
@@ -634,6 +635,8 @@ def _node(mut parser: JsonParser, first: Integer): Integer
 			end
 			return -1
 		end
+		parser.position += 1
+		opening = false
 	end
 	return root
 end
