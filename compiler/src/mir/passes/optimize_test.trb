@@ -28,7 +28,7 @@ describe("Native TypeRB frontend") do
 		expect(qbe.include?("call $trbn_integer_divide")).to_be_false()
 		# The pure scalar call preserves one earlier bound proof; the remaining
 		# independent accesses still retain their checks in typed MIR.
-		expect(occurrence_count(qbe, "call $trbn_fail(l $trbn_bounds_error, l 30)") >= 2).to_be_true()
+		expect(occurrence_count(qbe, "call $trbn_terminal(l $trbn_bounds_error, l 30,") >= 2).to_be_true()
 	end
 
 	test("keeps the loop reserve independent when the non-loop reserve is exhausted") do
@@ -43,7 +43,7 @@ describe("Native TypeRB frontend") do
 		expect(qbe.include?("call $trbn_integer_add")).to_be_false()
 		expect(qbe.include?("@integer_range_failure")).to_be_true()
 		# A verified failure-only call keeps the captured position valid.
-		expect(occurrence_count(qbe, "call $trbn_fail(l $trbn_bounds_error, l 30)") >= 2).to_be_true()
+		expect(occurrence_count(qbe, "call $trbn_terminal(l $trbn_bounds_error, l 30,") >= 2).to_be_true()
 	end
 
 	test("inlines eligible scalar and branching helpers in managed caller loops") do

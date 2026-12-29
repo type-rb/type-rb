@@ -31,7 +31,8 @@ runtime_literals = '\n'.join(json.loads(s) for s in re.findall(r'"(?:[^"\\]|\\.)
 source_slice = re.findall(r'^function l \$trbn_source_slice\([^\n]*\) \{.*?^\}', runtime_literals, re.M | re.S)
 assert len(source_slice) == 1
 decoded += '\n' + source_slice[0]
-names = ['trbn_string_index', 'trbn_utf8_width', 'trbn_utf8_count', 'trbn_utf8_span',
+names = ['trbn_terminal', 'trbn_panic_detail', 'trbn_panic_number', 'trbn_panic_key',
+         'trbn_string_index', 'trbn_utf8_width', 'trbn_utf8_count', 'trbn_utf8_span',
          'trbn_string_offset', 'trbn_string_from_codepoint', 'trbn_utf8_scalar', 'trbn_source_slice',
          'trbn_string_is_utf8', 'trbn_string_query', 'trbn_string_codepoint_query',
          'trbn_string_search_probe', 'trbn_string_find_bytes', 'trbn_string_bounds_fail', 'trbn_failure_notice',
@@ -47,7 +48,8 @@ for name in names:
     if name == 'trbn_utf8_width':
         body = body.replace('@start\n', '@start\n call $observe_width()\n', 1)
     bodies.append('export ' + body)
-data_names = ['string_byte_values', 'trbn_bounds_error', 'trbn_string_caught_bounds',
+data_names = ['trbn_newline', 'trbn_at', 'trbn_quote', 'trbn_index_label', 'trbn_key_label', 'trbn_colon',
+              'string_byte_values', 'trbn_bounds_error', 'trbn_string_caught_bounds',
               'trbn_recovery_scope', 'trbn_resource_scope', 'trbn_resource_error']
 if '$trbn_utf8_cursor' in '\n'.join(bodies):
     data_names.append('trbn_utf8_cursor')
@@ -56,7 +58,7 @@ for name in data_names:
     matches = re.findall(r'^data \$' + name + r' = [^\n]+', decoded, re.M)
     assert len(matches) == 1, name
     data.append(matches[0])
-il = '\n'.join(data + bodies) + '\n'
+il = 'data $trbn_sources = { l 0 }\n' + '\n'.join(data + bodies) + '\n'
 # The observer supplies inputs and counts allocations; String indexing itself
 # is extracted from the candidate compiler's emitted runtime, including its
 # actual bounds failure, notification and resource cleanup dependencies.
@@ -71,7 +73,7 @@ observer = r'''
 #include <unistd.h>
 struct string { uint64_t descriptor; int64_t length, points; unsigned char bytes[]; };
 _Static_assert(sizeof(void *) == 8 && offsetof(struct string, bytes) == 24, "String ABI");
-extern struct string *trbn_string_index(struct string *, int64_t);
+extern struct string *trbn_string_index(struct string *, int64_t, int64_t);
 extern struct string *trbn_string_from_codepoint(int64_t);
 extern struct string *trbn_source_slice(struct string *, int64_t, int64_t);
 extern int64_t trbn_utf8_count(const unsigned char *, int64_t);
@@ -200,14 +202,14 @@ int main(int argc, char **argv) {
     struct string *source = make(ascii, sizeof ascii);
     if (argc == 3) {
         source->points = strtoll(argv[1], NULL, 10);
-        trbn_string_index(source, strtoll(argv[2], NULL, 10));
+        trbn_string_index(source, strtoll(argv[2], NULL, 10), 0);
         return 1;
     }
     assert(argc == 1);
     struct string *retained[128];
     for (int i = 0; i < 128; ++i) {
-        retained[i] = trbn_string_index(source, i);
-        assert(retained[i] == trbn_string_index(source, i - 128));
+        retained[i] = trbn_string_index(source, i, 0);
+        assert(retained[i] == trbn_string_index(source, i - 128, 0));
     }
     memset(source->bytes, 255, 128); free(source);
     for (int i = 0; i < 128; ++i) {
@@ -222,8 +224,8 @@ int main(int argc, char **argv) {
     assert(source->length == 10 && source->points == 4);
     struct string *values[4];
     for (int i = 0; i < 4; ++i) {
-        values[i] = trbn_string_index(source, i);
-        struct string *negative = trbn_string_index(source, i - 4);
+        values[i] = trbn_string_index(source, i, 0);
+        struct string *negative = trbn_string_index(source, i - 4, 0);
         assert(values[i]->points == 1 && values[i]->length == i + 1);
         assert(trbn_utf8_scalar(values[i]->bytes, values[i]->length) == points[i]);
         assert(negative->length == values[i]->length);
@@ -257,7 +259,7 @@ int main(int argc, char **argv) {
         size_t length = strlen((const char *)invalid[i]);
         source = make(invalid[i], length);
         assert(source->points == (int64_t)length);
-        struct string *value = trbn_string_index(source, 0);
+        struct string *value = trbn_string_index(source, 0, 0);
         assert(value->length == 3 && value->points == 1);
         assert(!memcmp(value->bytes, "\xef\xbf\xbd", 4));
         free(value); free(source);
@@ -486,7 +488,7 @@ with tempfile.TemporaryDirectory(prefix='native String index ') as directory:
         # This is the actual runtime fatal path (exit 2), not an observer's
         # replacement exit code.
         assert result.returncode == 2 and result.stdout == b'', result
-        assert result.stderr == b'panic: index is out of bounds\n', result
+        assert result.stderr == f'panic: index is out of bounds\n  index: {index}\n'.encode(), result
         observations.append({'case': 'required-bounds-failure', 'length': length, 'index': index})
 report = {'compilerSha256': hashlib.sha256(args.compiler.read_bytes()).hexdigest(),
           'sourceSliceSha256': hashlib.sha256(source_slice[0].encode()).hexdigest(),

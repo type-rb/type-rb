@@ -1,0 +1,66 @@
+import { string_starts_with } from support/path
+import { QbeOutput, qbe_output_line } from backend/qbe/output
+import { compiler_string_bytes } from support/compiler_bytes
+import { integer_string } from support/literals
+
+# Encode each logical module once. Synthetic modules have no user location.
+def panic_source(name: String, symbol: String, mut output: QbeOutput): String
+	if name == "" || string_starts_with(name, "/")
+		return "0"
+	end
+	bytes := compiler_string_bytes(name + ".trb")
+	if bytes.size() == 0
+		return "0"
+	end
+	mut data := ""
+	mut i := 0
+	while i < bytes.size()
+		byte := bytes[i]
+		if byte < 32 || byte == 127
+			return "0"
+		end
+		data += "b " + integer_string(byte) + ", "
+		i += 1
+	end
+	qbe_output_line(output, "data " + symbol + " = { " + data + "b 0 }")
+	return symbol
+end
+
+# Only terminal failures reach this renderer. No managed allocations, shared
+# current-location state or changes to the recovery callback protocol.
+def emit_panic_runtime(mut output: QbeOutput)
+	mut index := 0
+	mut table := ""
+	while index < output.panic_sources.size()
+		symbol := "$trbn_source_" + integer_string(index)
+		path := panic_source(output.panic_sources[index], symbol, output)
+		table += "l " + path + ", "
+		index += 1
+	end
+	qbe_output_line(output, "data $trbn_sources = align 8 { " + table + "l 0 }")
+	qbe_output_line(output, "data $trbn_at = { b \"  at \" }\ndata $trbn_colon = { b 58 }\ndata $trbn_index_label = { b \"  index: \" }\ndata $trbn_key_label = { b \"  key: \" }\ndata $trbn_quote = { b 34 }")
+	qbe_output_line(output, "function $trbn_panic_number(l %value) {\n@start\n %buffer =l alloc8 24\n %end =l add %buffer, 24\n %last =l sub %end, 1\n storeb 10, %last")
+	qbe_output_line(output, " %negative =w csltl %value, 0\n jnz %negative, @negate, @digits\n@negate\n %absolute =l sub 0, %value\n jmp @digits\n@digits")
+	qbe_output_line(output, " %number =l phi @start %value, @negate %absolute, @digits %next\n %cursor =l phi @start %last, @negate %last, @digits %digit\n %digit =l sub %cursor, 1\n %remainder =l urem %number, 10\n %ascii =l add %remainder, 48\n storeb %ascii, %digit")
+	qbe_output_line(output, " %next =l udiv %number, 10\n %more =w cnel %next, 0\n jnz %more, @digits, @sign\n@sign\n jnz %negative, @minus, @print\n@minus")
+	qbe_output_line(output, " %signed =l sub %digit, 1\n storeb 45, %signed\n jmp @print\n@print\n %first =l phi @sign %digit, @minus %signed\n %length =l sub %end, %first")
+	qbe_output_line(output, " call $write(w 2, l %first, l %length)\n ret\n}")
+	qbe_output_line(output, "function $trbn_panic_key(l %key) {\n@start\n %lengthp =l add %key, 8\n %length =l loadl %lengthp\n %data =l add %key, 24\n %long =w cugtl %length, 48")
+	qbe_output_line(output, " jnz %long, @done, @check\n@check\n %i =l phi @start 0, @byte %next\n %end =w ceql %i, %length\n jnz %end, @print, @byte\n@byte")
+	qbe_output_line(output, " %address =l add %data, %i\n %byte =w loadub %address\n %offset =w sub %byte, 32\n %unsafe =w cugtw %offset, 94\n %quote =w ceqw %byte, 34\n %slash =w ceqw %byte, 92")
+	qbe_output_line(output, " %special =w or %quote, %slash\n %skip =w or %special, %unsafe\n %next =l add %i, 1\n jnz %skip, @done, @check\n@print\n call $write(w 2, l $trbn_key_label, l 7)")
+	qbe_output_line(output, " call $write(w 2, l $trbn_quote, l 1)\n call $write(w 2, l %data, l %length)\n call $write(w 2, l $trbn_quote, l 1)\n call $write(w 2, l $trbn_newline, l 1)\n@done\n ret")
+	qbe_output_line(output, "}")
+	qbe_output_line(output, "function $trbn_panic_detail(l %site, l %kind, l %value) {\n@start\n %known =w cnel %site, 0\n jnz %known, @location, @detail\n@location\n %module =l shr %site, 20")
+	qbe_output_line(output, " %offset =l shl %module, 3\n %slot =l add $trbn_sources, %offset\n %path =l loadl %slot\n %present =w cnel %path, 0\n jnz %present, @print, @detail\n@print")
+	qbe_output_line(output, " %length =l call $strlen(l %path)\n %line =l and %site, 1048575\n call $write(w 2, l $trbn_at, l 5)\n call $write(w 2, l %path, l %length)\n call $write(w 2, l $trbn_colon, l 1)\n call $trbn_panic_number(l %line)")
+	qbe_output_line(output, "@detail\n %index =w ceql %kind, 1\n jnz %index, @index, @key\n@index\n call $write(w 2, l $trbn_index_label, l 9)\n call $trbn_panic_number(l %value)")
+	qbe_output_line(output, " ret\n@key\n %integer =w ceql %kind, 2\n jnz %integer, @integer, @string\n@integer\n call $write(w 2, l $trbn_key_label, l 7)")
+	qbe_output_line(output, " call $trbn_panic_number(l %value)\n ret\n@string\n %text =w ceql %kind, 3\n jnz %text, @text, @done\n@text")
+	qbe_output_line(output, " call $trbn_panic_key(l %value)\n@done\n ret\n}")
+	qbe_output_line(output, "function $trbn_terminal(l %message, l %size, l %site, l %kind, l %value) {\n@start\n call $write(w 2, l %message, l %size)\n call $trbn_panic_detail(l %site, l %kind, l %value)\n call $exit(w 2)\n hlt")
+	qbe_output_line(output, "}")
+	qbe_output_line(output, "function $trbn_fail_detail(l %message, l %size, l %site, l %kind, l %value) {\n@start\n call $trbn_failure_notice(l %message, l %size, l 1, l 0, l 0, l 0)\n call $trbn_unwind()\n call $trbn_terminal(l %message, l %size, l %site, l %kind, l %value)\n hlt")
+	qbe_output_line(output, "}")
+	qbe_output_line(output, "function $trbn_fail_at(l %message, l %size, l %site) {\n@start\n call $trbn_fail_detail(l %message, l %size, l %site, l 0, l 0)\n hlt\n}")
+end

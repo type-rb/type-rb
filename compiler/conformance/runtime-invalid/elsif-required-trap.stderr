@@ -1,1 +1,2 @@
 panic: division by zero
+  at elsif-required-trap.trb:4

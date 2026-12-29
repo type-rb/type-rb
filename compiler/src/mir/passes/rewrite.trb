@@ -179,7 +179,7 @@ end
 # in independent tables and publish only a complete accepted transaction; a
 # rejected candidate never needs destructive truncation of the input module.
 def mir_rewrite_fork(native_module: MirModule): MirModule
-	mut result := MirModule.new(enum_scalars: native_module.enum_scalars, source_names: native_module.source_names,
+	mut result := MirModule.new(enum_scalars: native_module.enum_scalars, source_names: native_module.source_names, source_is_file: native_module.source_is_file,
 		program: native_module.program,
 		object_methods: native_module.object_methods,
 		object_witnesses: native_module.object_witnesses,

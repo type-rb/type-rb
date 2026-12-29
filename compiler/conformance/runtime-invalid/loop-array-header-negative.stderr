@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at loop-array-header-negative.trb:6
+  index: -3

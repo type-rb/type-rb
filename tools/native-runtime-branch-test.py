@@ -91,14 +91,15 @@ def main():
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-extern int64_t trbn_integer_power(int64_t, int64_t);
-void trbn_fail(const char *message, int64_t length) {
+extern int64_t trbn_integer_power(int64_t, int64_t, int64_t);
+void trbn_fail_at(const char *message, int64_t length, int64_t site) {
+ if (site != 9) abort();
  if(write(2,message,(size_t)length)!=length)exit(71);
  exit(70);
 }
 int main(int argc, char **argv) {
  if(argc!=3)return 64;
- printf("%" PRId64 "\n",trbn_integer_power(strtoll(argv[1],NULL,10),strtoll(argv[2],NULL,10)));
+ printf("%" PRId64 "\n",trbn_integer_power(strtoll(argv[1],NULL,10),strtoll(argv[2],NULL,10),9));
  return 0;
 }
 ''')

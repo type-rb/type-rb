@@ -46,6 +46,7 @@ record CheckedBody
 	ranges: Array<MirRangeConstruction>
 	range_origins: IntegerStorage
 	hash_operations: Array<MirHashOperation>
+	nested_empty_hashes: IntegerStorage
 	hash_origins: IntegerStorage
 	hash_initial_types: StringStorage
 	checked_operator_plans: IntegerStorage
@@ -90,6 +91,7 @@ def checked_body_new(function: Integer, origin: Integer, finish: Integer): Check
 		ranges: [],
 		range_origins: integer_storage_span(origin, finish),
 		hash_operations: [],
+		nested_empty_hashes: integer_storage_span(origin, finish),
 		hash_origins: integer_storage_span(origin, finish),
 		hash_initial_types: string_storage_span(origin, finish),
 		checked_operator_plans: integer_storage_span(origin, finish),
@@ -142,6 +144,7 @@ def checked_body_lowering(previous: CheckedBody, function: Integer, origin: Inte
 		ranges: [],
 		range_origins: integer_storage_span(origin, finish),
 		hash_operations: [],
+		nested_empty_hashes: integer_storage_span(origin, finish),
 		hash_origins: integer_storage_span(origin, finish),
 		hash_initial_types: hash_initial_types,
 		checked_operator_plans: integer_storage_span(origin, finish),

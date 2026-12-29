@@ -92,7 +92,7 @@ describe("MIR combined Array guards") do
 				when Result::Ok(_actual)
 					expect(false).to_be_true()
 				when Result::Err(error)
-					expect(error).to_equal("panic: index is out of bounds\n")
+					expect(error).to_equal("panic: index is out of bounds\n  index: 1\n")
 				end
 			end
 		end

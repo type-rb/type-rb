@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at record-array-past-end.trb:5
+  index: 1

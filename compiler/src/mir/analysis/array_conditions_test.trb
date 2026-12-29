@@ -28,7 +28,7 @@ def array_conditions_checked(body: String): Integer
 			found = index
 		end
 	end
-	return output.split("$trbnf" + found.to_s() + "(l %p0")[1].split("\n}\n")[0].split("call $trbn_array_bounds_fail()").size() - 1
+	return output.split("$trbnf" + found.to_s() + "(l %p0")[1].split("\n}\n")[0].split("call $trbn_array_bounds_fail(").size() - 1
 end
 
 describe("MIR Array index conditions") do

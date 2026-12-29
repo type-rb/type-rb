@@ -66,7 +66,7 @@ def checked_hash_method(method: String): Integer
 	return hash_action_none()
 end
 
-def checked_hash_empty_constant(state: CompilerState, plan: MirHashOperation): Boolean
+def checked_hash_allows_empty(state: CompilerState, plan: MirHashOperation): Boolean
 	if plan.type_name != "Hash" || plan.entries != 0
 		return false
 	end
@@ -75,6 +75,9 @@ def checked_hash_empty_constant(state: CompilerState, plan: MirHashOperation): B
 	end
 	if plan.kind != hash_action_literal()
 		return false
+	end
+	if sparse_integer_at(state.callables.checked[0].nested_empty_hashes, plan.origin) == 1
+		return true
 	end
 	mut index := 0
 	while index < state.global_bindings.globals.size()
@@ -95,7 +98,7 @@ end
 
 def checked_hash_valid(state: CompilerState, plan: MirHashOperation, pending: Boolean): Boolean
 	mut allow_pending := pending
-	if checked_hash_empty_constant(state, plan)
+	if checked_hash_allows_empty(state, plan)
 		allow_pending = true
 	end
 	if !mir_hash_valid(plan, state.source_tokens.token_count[0], allow_pending)
@@ -187,7 +190,7 @@ def checked_hash_value_layout(state: CompilerState, type_name: String): Boolean
 	if nullable_element(type_name) != ""
 		return checked_hash_value_layout(state, nullable_element(type_name))
 	end
-	if type_name == "Any" || type_name == "Nil" || type_name == "Integer" || type_name == "Float" || type_name == "Boolean" || type_name == "String" || type_name == "Bytes" || type_name == "Range<Integer>"
+	if type_name == "Hash" || type_name == "Any" || type_name == "Nil" || type_name == "Integer" || type_name == "Float" || type_name == "Boolean" || type_name == "String" || type_name == "Bytes" || type_name == "Range<Integer>"
 		return true
 	end
 	if hash_key_type(type_name) != ""

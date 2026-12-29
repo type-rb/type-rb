@@ -1,3 +1,4 @@
+import { panic_site } from backend/qbe/emit/panic
 import { mir_nil_test_not_equal } from mir/model/operation_modes
 import { mir_type_composite_start } from mir/model/type_ids
 import { mir_type_kind_nullable } from mir/model/type_kinds
@@ -57,7 +58,7 @@ def emit_mir_nullable_instruction(state: CompilerState, types: Array<Integer>, i
 		qbe_output_line(output, "\t" + valid + " =w cnel " + operands[instruction.first] + ", 0")
 		qbe_output_branch(output, valid, present, absent)
 		qbe_output_line(output, absent)
-		qbe_output_line(output, "\tcall $trbn_fail(l $trbn_nullable_error, l 33)")
+		qbe_output_line(output, "\tcall $trbn_fail_at(l $trbn_nullable_error, l 33, l " + panic_site(instruction) + ")")
 		qbe_output_line(output, "\thlt")
 		qbe_output_line(output, present)
 		if mir_nullable_direct(state.scalar_mir, mir_operand_type(types, instruction.first))

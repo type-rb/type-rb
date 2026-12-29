@@ -21,7 +21,7 @@ import { advance, expect, expect_identifier, finish_statement, parse_type, skip_
 import { mir_enum_operation } from mir/lowering/enums
 import { enum_uppercase } from frontend/types/enum_types
 import { checked_retained_presentation, checked_submission_boundary, checked_submission_result } from frontend/checking/program/submission
-import { nullable_apply, nullable_finish, nullable_replace, nullable_replace_type } from frontend/checking/nominal/nullable_flow
+import { nullable_apply, nullable_finish, nullable_instance_write, nullable_replace, nullable_replace_type } from frontend/checking/nominal/nullable_flow
 import { nullable_element } from frontend/types/nullable_types
 import { mir_nullable_coerce } from mir/lowering/nullable
 import { mir_value_complete, mir_value_exit, mir_value_join } from mir/build/value_control
@@ -286,6 +286,8 @@ def check_simple_statement(
 			nullable_replace(locals, left.nullable_binding, right.flow_type)
 		elsif left.nullable_binding < -1 && left.nullable_field == -1
 			nullable_replace_type(locals, left.nullable_binding, expected, right.flow_type)
+		elsif left.nullable_binding < -1 - state.global_bindings.globals.size() && left.nullable_field == 0
+			nullable_instance_write(locals, left.nullable_binding, expected, right.flow_type)
 		end
 		mut display_type := expected
 		if right.flow_type == "Nil"

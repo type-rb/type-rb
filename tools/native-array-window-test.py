@@ -29,14 +29,15 @@ extern void trbn_array_push(Array *, uint64_t);
 extern void trbn_array_push_paced(Array *, uint64_t);
 extern void trbn_array_push_d(Array *, double);
 extern void trbn_array_unshift(Array *, uint64_t);
-extern uint64_t trbn_array_remove(Array *, int);
+extern uint64_t trbn_array_remove(Array *, int, int64_t);
 extern void *trbn_array_make_room(Array *, uint64_t, uint64_t, uint64_t, int);
 void trbn_gc_maybe_collect(uint64_t growth) { assert(growth > 0); ++collections; }
 void trbn_gc_update_peak(uint64_t bytes) { assert(bytes == trbn_gc_heap_bytes); }
 void trbn_fatal(const char *message, uint64_t length) {
     (void)length; assert(message == trbn_allocation_error); longjmp(failure, 1);
 }
-void trbn_fail(const char *message, uint64_t length) {
+void trbn_fail_at(const char *message, uint64_t length, int64_t site) {
+    assert(site == 7);
     (void)length; assert(message == trbn_array_empty_error); longjmp(failure, 2);
 }
 extern void trbn_array_backing_release(void *, int64_t);
@@ -78,7 +79,7 @@ int main(void) {
     assert(cached);
     trbn_array_backing_release(cached, 16);
     for (uint64_t i = 0; i < 4; ++i) trbn_array_push_paced(&a, 10 + i);
-    assert(trbn_array_remove(&a, 2) == 10);
+    assert(trbn_array_remove(&a, 2, 7) == 10);
     fail_realloc = 1;
     trbn_array_push_paced(&a, 14);
     fail_realloc = 0;
@@ -93,7 +94,7 @@ int main(void) {
     for (uint64_t i = 0; i < 4; ++i) trbn_array_push_paced(&a, i);
     size_t moves = reallocations;
     for (uint64_t i = 0; i < 1000; ++i) {
-        assert(trbn_array_remove(&a, 2) == i);
+        assert(trbn_array_remove(&a, 2, 7) == i);
         inspect(&a);
         trbn_array_push_paced(&a, i + 4);
         inspect(&a);
@@ -102,17 +103,17 @@ int main(void) {
     /* The first small-prefix push grows; subsequent FIFO cycles compact. */
     assert(reallocations == moves + 1);
     uint64_t *before = a.data;
-    assert(trbn_array_remove(&a, 2) == 1000);
+    assert(trbn_array_remove(&a, 2, 7) == 1000);
     trbn_array_unshift(&a, 1000);
     assert(a.data == before && a.length == 4);
     for (uint64_t i = 1004; i < 1100; ++i) trbn_array_push_paced(&a, i);
-    for (uint64_t i = 1000; i < 1100; ++i) assert(trbn_array_remove(&a, 2) == i);
+    for (uint64_t i = 1000; i < 1100; ++i) assert(trbn_array_remove(&a, 2, 7) == i);
     inspect(&a); assert(a.data == a.base && a.length == 0);
     trbn_array_unshift(&a, 42);
-    assert(trbn_array_remove(&a, 1) == 42);
+    assert(trbn_array_remove(&a, 1, 7) == 42);
     assert(a.data == a.base);
     int empty = setjmp(failure);
-    if (!empty) { trbn_array_remove(&a, 2); abort(); }
+    if (!empty) { trbn_array_remove(&a, 2, 7); abort(); }
     assert(empty == 2);
     destroy(&a);
 
@@ -129,15 +130,15 @@ int main(void) {
     for (int i = 0; i < 4; ++i) {
         double value; memcpy(&value, &bits[i], 8); trbn_array_push_d(&a, value);
     }
-    assert(trbn_array_remove(&a, 2) == bits[0]);
+    assert(trbn_array_remove(&a, 2, 7) == bits[0]);
     double value; memcpy(&value, &bits[0], 8); trbn_array_push_d(&a, value);
-    for (int i = 1; i < 4; ++i) assert(trbn_array_remove(&a, 2) == bits[i]);
-    assert(trbn_array_remove(&a, 2) == bits[0]);
+    for (int i = 1; i < 4; ++i) assert(trbn_array_remove(&a, 2, 7) == bits[i]);
+    assert(trbn_array_remove(&a, 2, 7) == bits[0]);
     destroy(&a);
 
     a = create();
     for (uint64_t i = 0; i < 4; ++i) trbn_array_push_paced(&a, i);
-    assert(trbn_array_remove(&a, 2) == 0);
+    assert(trbn_array_remove(&a, 2, 7) == 0);
     fail_realloc = 1;
     int oom = setjmp(failure);
     if (!oom) { trbn_array_push_paced(&a, 4); abort(); }

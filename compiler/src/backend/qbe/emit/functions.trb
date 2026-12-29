@@ -1,3 +1,4 @@
+import { integer_range_failure_label } from backend/qbe/emit/numeric
 import { emit_file_scope_storage } from backend/qbe/emit/file_scopes
 import { mir_array_join_size_inline } from mir/analysis/array_joins
 import { mir_function_control } from mir/model/control
@@ -176,10 +177,12 @@ def emit_function(mut state: CompilerState, function_index: Integer, value_group
 		qbe_output_line(output, load_string(body.lines, index))
 		index += 1
 	end
-	if context.integer_range_failure_used[0]
-		qbe_output_line(output, "@integer_range_failure")
-		qbe_output_line(output, "\tcall $trbn_fail(l $trbn_integer_range_error, l 45)")
+	index = 0
+	while index < context.integer_failure_sites.size()
+		qbe_output_line(output, integer_range_failure_label(index))
+		qbe_output_line(output, "\tcall $trbn_fail_at(l $trbn_integer_range_error, l 45, l " + context.integer_failure_sites[index] + ")")
 		qbe_output_line(output, "\thlt")
+		index += 1
 	end
 	qbe_output_line(output, "@return")
 	if uses_roots

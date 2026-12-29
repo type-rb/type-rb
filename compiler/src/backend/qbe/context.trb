@@ -5,7 +5,7 @@ import { QbeOutput, qbe_output_line } from backend/qbe/output
 record QbeEmitContext
 	temporary_count: Array<Integer>
 	label_count: Array<Integer>
-	integer_range_failure_used: Array<Boolean>
+	integer_failure_sites: Array<String>
 	float_parse_slot_used: Array<Boolean>
 	enum_stack_type: Array<Integer>
 	local_enum_slots: Array<Integer>
@@ -22,7 +22,7 @@ record QbeValue
 end
 
 def emit_context_new(value_groups: Array<Array<MirValue>>): QbeEmitContext
-	return QbeEmitContext.new(temporary_count: [0], label_count: [0], integer_range_failure_used: [false], float_parse_slot_used: [false], enum_stack_type: [0], local_enum_slots: [], global_checks: [true], value_groups: value_groups)
+	return QbeEmitContext.new(temporary_count: [0], label_count: [0], integer_failure_sites: [], float_parse_slot_used: [false], enum_stack_type: [0], local_enum_slots: [], global_checks: [true], value_groups: value_groups)
 end
 
 def emitted_value(operand: String, type_name: String): QbeValue

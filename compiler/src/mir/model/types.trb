@@ -19,7 +19,7 @@ import { enum_type } from frontend/types/enum_types
 import { nullable_element } from frontend/types/nullable_types
 import { hash_key_type, hash_scalar_key, hash_type, hash_value_type } from frontend/types/hash_types
 import { integer_string } from support/literals
-import { string_starts_with } from support/path
+import { string_ends_with, string_starts_with } from support/path
 import { MirCallable, MirField, MirModule, MirRecord, MirType, MirUnion, mir_array_element_type, mir_control_value_type, mir_origin_valid, mir_table_span_valid, mir_type_id, mir_type_name } from mir/model/module
 import { CompilerState } from state/state
 import { load_integer, load_string } from support/storage
@@ -230,6 +230,7 @@ def mir_declare_types(mut state: CompilerState)
 	mut source := 0
 	while source < count
 		native_module.source_names.push(load_string(state.module_graph.module_names, source))
+		native_module.source_is_file.push(string_ends_with(load_string(state.module_graph.module_files, source), ".trb"))
 		source += 1
 	end
 	mut declaration := 0

@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at elsif-array-bounds.trb:10
+  index: -2

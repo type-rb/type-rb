@@ -1,1 +1,2 @@
 panic: clamp minimum exceeds maximum
+  at integer-clamp-range.trb:2

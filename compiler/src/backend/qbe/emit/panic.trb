@@ -1,0 +1,11 @@
+import { MirInstruction } from mir/model/module
+import { integer_string } from support/literals
+
+# A single immediate carries the verified MIR origin. Reserve zero for
+# synthetic operations and never truncate a line to a different location.
+def panic_site(instruction: MirInstruction): String
+	if instruction.source_id < 0 || instruction.line <= 0 || instruction.line >= 1048576
+		return "0"
+	end
+	return integer_string(instruction.source_id * 1048576 + instruction.line)
+end

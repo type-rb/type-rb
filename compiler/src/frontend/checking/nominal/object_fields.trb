@@ -1,3 +1,4 @@
+import { nullable_instance_binding, nullable_member, nullable_read } from frontend/checking/nominal/nullable_flow
 import { standard_source_orm_sql } from state/standard_source_kinds
 import { concurrent_active, concurrent_capture, concurrent_mutation, concurrent_value } from frontend/checking/body/concurrency
 import { checked_category_value } from frontend/types/value_categories
@@ -7,7 +8,6 @@ import { mir_op_object_field, mir_op_object_store } from mir/model/instructions
 import { CheckedValue, checked_bound_value, checked_mir_value, checked_nullable_target, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
 import { MirIndexedTarget } from mir/model/module
 import { mir_binding_read } from mir/build/bindings
-import { nullable_field_read } from frontend/checking/nominal/nullable_flow
 import { mir_control_active, mir_control_prepare } from mir/build/control
 import { find_object_type, object_field_index, object_initializer_owner } from frontend/types/object_types
 import { CompilerState, diagnostic } from state/state
@@ -21,13 +21,15 @@ import { token_is } from frontend/syntax/syntax_tokens
 def checked_object_field(mut state: CompilerState, mut locals: CheckedLocals, receiver: CheckedValue, field: Integer, origin: Integer, next_token: Integer, internal: Boolean): CheckedValue
 	owner := find_object_type(state, receiver.type_name)
 	row := state.nominal.object_instances[owner].fields[field]
+	mut implicit := false
 	mut readonly := row.readonly
 	mut mutable := receiver.mutable
 	mut binding := receiver.binding
 	if internal
+		implicit = load_string(state.source_tokens.token_texts, origin) == row.name
 		mutable = 1
 		binding = true
-		if object_initializer_owner(state, locals.mir_state[mir_state_function_slot()]) == owner
+		if implicit && object_initializer_owner(state, locals.mir_state[mir_state_function_slot()]) == owner
 			readonly = false
 		elsif readonly
 			# A readonly field is an immutable root for destructive operations.
@@ -61,10 +63,22 @@ def checked_object_field(mut state: CompilerState, mut locals: CheckedLocals, re
 		end
 	end
 	value := CheckedValue.new(concurrent_borrowed: receiver.concurrent_borrowed, presentation: "", type_name: row.type_name, category: category, origin: origin, mutable: mutable, binding: binding, readonly: readonly, immutable_reference: false, nullable_binding: -1, nullable_field: -1, truth: -1, falsity: -1, flow_type: row.type_name)
-	if !readonly || assignment || compound
-		return value
+	if row.readonly && !compound
+		if implicit
+			root := nullable_instance_binding(state, field)
+			if assignment
+				return checked_nullable_target(value, root, 0)
+			end
+			return nullable_read(state, locals, value, root, 0, origin)
+		elsif !assignment && receiver.nullable_binding != -1
+			if internal && token_is(state, receiver.origin, "self")
+				return nullable_read(state, locals, value, nullable_instance_binding(state, field), 1, origin)
+			end
+			path := nullable_member(locals, receiver.nullable_field, field)
+			return nullable_read(state, locals, value, receiver.nullable_binding, path, origin)
+		end
 	end
-	return nullable_field_read(state, locals, receiver, value, field, origin)
+	return value
 end
 
 # Common union members use the same typed field read after their payload has
@@ -91,7 +105,7 @@ def checked_instance_field(mut state: CompilerState, mut locals: CheckedLocals, 
 		if owner >= 0
 			field := object_field_index(state, owner, load_string(state.source_tokens.token_texts, origin))
 			if field >= 0
-				return checked_object_field(state, locals, checked_nullable_target(receiver, slot, -1), field, origin, next_token, true)
+				return checked_object_field(state, locals, receiver, field, origin, next_token, true)
 			end
 		end
 	end

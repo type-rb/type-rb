@@ -1,3 +1,4 @@
+import { emit_array_output } from backend/qbe/emit/array_output
 import { emit_split_span_runtime } from backend/qbe/runtime/split_spans
 import { qbe_runtime_static_strings_slot } from backend/qbe/runtime_slots
 import { mir_op_range_new, mir_op_singleton_literal, mir_op_string_literal } from mir/model/instructions
@@ -253,6 +254,7 @@ def emit_record_descriptors(state: CompilerState, mut output: QbeOutput)
 	emit_object_descriptors(state, output)
 	emit_nullable_descriptors(state, output)
 	emit_union_descriptors(state, output)
+	emit_array_output(state.scalar_mir, output)
 	emit_enum_descriptors(state, output)
 	mut range_descriptor := false
 	state.scalar_mir.instructions.each do |instruction|

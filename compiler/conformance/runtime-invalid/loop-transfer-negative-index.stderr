@@ -1,1 +1,3 @@
 panic: index is out of bounds
+  at loop-transfer-negative-index.trb:5
+  index: -2

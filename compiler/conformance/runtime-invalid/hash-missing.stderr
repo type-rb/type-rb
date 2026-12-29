@@ -1,1 +1,3 @@
 panic: Hash key is missing
+  at hash-missing.trb:3
+  key: 3

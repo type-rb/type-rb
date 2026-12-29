@@ -37,6 +37,18 @@ class CompilerSourceStagingTest(unittest.TestCase):
             self.assertEqual((self.output / name).read_text(), source)
         self.assertFalse((self.output / 'checking/value_test.trb').exists())
 
+    def test_combined_cli_keeps_only_its_own_entry_marker(self):
+        library = 'def helper()\nend\n'
+        marker = '\ndef main()\n\treturn\nend\n'
+        self.write(self.core, 'compiler.trb', library + marker)
+        self.write(self.cli, 'main.trb', 'import { helper } from compiler\n' + marker)
+        stage_sources([self.core, self.cli], self.output)
+        self.assertEqual((self.output / 'compiler.trb').read_text(), library)
+        self.assertEqual((self.output / 'main.trb').read_text(), (self.cli / 'main.trb').read_text())
+        standalone = self.root / 'standalone'
+        stage_sources([self.core], standalone)
+        self.assertEqual((standalone / 'compiler.trb').read_text(), library + marker)
+
     def test_collisions_fail_before_any_copy(self):
         self.write(self.core, 'first.trb', 'first')
         self.write(self.core, 'shared/value.trb', 'core')

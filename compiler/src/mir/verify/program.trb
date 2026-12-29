@@ -27,6 +27,9 @@ def mir_program_error(native_module: MirModule): String
 	if native_module.program.size() != 1
 		return "MIR program metadata count differs"
 	end
+	if native_module.source_names.size() != native_module.source_count[0] || native_module.source_is_file.size() != native_module.source_count[0]
+		return "MIR program source metadata count differs"
+	end
 	program := native_module.program[0]
 	if program.entry_source < 0 || program.entry_source >= native_module.source_count[0]
 		return "MIR program entry source is invalid"

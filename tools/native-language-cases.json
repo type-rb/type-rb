@@ -1024,7 +1024,12 @@
         "type-alias-target-literal-nullable",
         "type-alias-target-record-nullable",
         "nullable-field-mutable-check",
-        "nullable-field-local-check"
+        "nullable-field-local-check",
+        "nullable-readonly-field",
+        "nullable-readonly-receiver",
+        "nullable-readonly-path",
+        "nullable-initializer-write",
+        "nullable-initializer-branch"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120)",
@@ -3168,7 +3173,8 @@
         "math-exponential-logarithm",
         "math-logarithm-special-values",
         "math-reject-logarithm-type",
-        "io-puts-own-function"
+        "io-puts-own-function",
+        "io-puts-arrays"
       ],
       "pending": [
         "Bare/named aliases, graph conflicts, missing/unused imports and file/project/REPL identity"
@@ -12414,7 +12420,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: division by zero\n"
+          "stderr": "panic: division by zero\n  at main.trb:7\n"
         },
         "repl": {
           "code": 0,
@@ -22438,7 +22444,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22489,7 +22495,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22540,7 +22546,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22591,7 +22597,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22642,7 +22648,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22693,7 +22699,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -22948,7 +22954,7 @@
         "execute": {
           "code": 2,
           "stdout": "first\nlast\n",
-          "stderr": "panic: String slice range is out of bounds\n"
+          "stderr": "panic: String slice range is out of bounds\n  at main.trb:11\n"
         },
         "repl": {
           "code": 0,
@@ -25195,7 +25201,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -25246,7 +25252,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -25297,7 +25303,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26105,7 +26111,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26156,7 +26162,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26207,7 +26213,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26258,7 +26264,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26309,7 +26315,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -26360,7 +26366,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array slice range is out of bounds\n"
+          "stderr": "panic: Array slice range is out of bounds\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -27673,7 +27679,7 @@
         "execute": {
           "code": 2,
           "stdout": "2\n",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:7\n  index: 1\n"
         },
         "repl": {
           "code": 0,
@@ -27724,7 +27730,7 @@
         "execute": {
           "code": 2,
           "stdout": "2\n",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:7\n  index: 1\n"
         },
         "repl": {
           "code": 0,
@@ -27775,7 +27781,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:8\n  index: 1\n"
         },
         "repl": {
           "code": 0,
@@ -27826,7 +27832,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: index is out of bounds\n"
+          "stderr": "panic: index is out of bounds\n  at main.trb:6\n  index: 0\n"
         },
         "repl": {
           "code": 0,
@@ -28272,7 +28278,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -28323,7 +28329,7 @@
         "execute": {
           "code": 2,
           "stdout": "",
-          "stderr": "panic: Array is empty\n"
+          "stderr": "panic: Array is empty\n  at main.trb:3\n"
         },
         "repl": {
           "code": 0,
@@ -141310,6 +141316,296 @@
           "code": 0,
           "stdout": "3\n",
           "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-readonly-field",
+      "title": "Narrow a readonly instance field after a nil check",
+      "declarations": "class Box\nreadonly @value: String?\ndef initialize(value: String?)\n@value = value\nend\ndef label(): String\nif @value != nil\nreturn @value\nend\nreturn \"none\"\nend\nend\n",
+      "body": "puts(Box.new(\"ok\").label())\nputs(Box.new(nil).label())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-readonly-receiver",
+      "title": "Narrow a readonly field on a local receiver",
+      "declarations": "class Box\nreadonly @value: String?\ndef initialize(value: String?)\n@value = value\nend\ndef label(): String\nif @value != nil\nreturn \"yes\"\nend\nreturn \"none\"\nend\nend\ndef label(box: Box): String\nif box.value == nil\nreturn \"none\"\nelse\nreturn box.value\nend\nend\n",
+      "body": "puts(label(Box.new(\"ok\")))\nputs(label(Box.new(nil)))",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "io-puts-arrays",
+      "title": "Print scalar arrays with puts and an IO alias",
+      "declarations": "import trb/std/io as Output\n",
+      "body": "puts([1, 2])\nOutput.puts([\"a\", \"b\"])\nputs([true, false])\nputs([1.5, 2.0])",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-readonly-path",
+      "title": "Narrow a readonly member of a guarded instance field",
+      "declarations": "class Link\nreadonly @label: String?\nreadonly @child: Link?\ndef initialize(label: String?, child: Link?)\n@label = label\n@child = child\nend\ndef text(): String\nif @child != nil\nif @child.label != nil\nreturn @child.label\nend\nend\nreturn \"none\"\nend\nend\n",
+      "body": "puts(Link.new(nil, Link.new(\"ok\", nil)).text())\nputs(Link.new(\"x\", Link.new(nil, nil)).text())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "ok\nnone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-initializer-write",
+      "title": "Reject stale readonly field narrowing after a direct write",
+      "declarations": "class Label\nreadonly @label: String?\ndef initialize(input: String?, flag: Boolean)\n@label = input\nif @label != nil\n@label = nil\nputs(@label.size())\nend\nend\nend\n",
+      "body": "Label.new(\"ok\", true)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type Nil has no member size\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type Nil has no member size\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):7:6: error[TRB3000]: type Nil has no member size\n(trb):1:1: error: Label is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7: error[TRBN4004]: size is unavailable on Nil\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:7: error[TRBN4004]: size is unavailable on Nil\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):7: error[TRBN4004]: size is unavailable on Nil\n(trb):1: error[TRBN4003]: unresolved record Label\n"
+        }
+      }
+    },
+    {
+      "id": "nullable-initializer-branch",
+      "title": "Reject stale readonly field narrowing after a conditional write",
+      "declarations": "class Label\nreadonly @label: String?\ndef initialize(input: String?, flag: Boolean)\n@label = input\nif @label != nil\nif flag\n@label = input\nend\nputs(@label.size())\nend\nend\nend\n",
+      "body": "Label.new(\"ok\", true)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9:6: error[TRB3000]: type String? has no member size\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9:6: error[TRB3000]: type String? has no member size\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):9:6: error[TRB3000]: type String? has no member size\n(trb):1:1: error: Label is not available in the REPL environment\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:9: error[TRBN4004]: size is unavailable on String?\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):9: error[TRBN4004]: size is unavailable on String?\n(trb):1: error[TRBN4003]: unresolved record Label\n"
         }
       }
     }

@@ -302,7 +302,7 @@ describe("MIR Boolean edge threading") do
 		state := array_loop_mir_check("def work(flag: Boolean): Integer\nmut running := flag\nmut count := 0\nwhile running\nputs(\"body\")\ncount += 1\nrunning = false\nend\nreturn count\nend\ndef main()\nputs(work(false))\nputs(work(true))\nend\n")
 		boolean_edge_run(control_test_output(emit_qbe(state)), "0\nbody\n1\n", false)
 		failure := array_loop_mir_check("def work(flag: Boolean): Integer\nmut running := flag\nwhile running\nempty: Array<Integer> := []\nputs(empty[0])\nrunning = false\nend\nreturn 0\nend\ndef main()\nputs(work(true))\nend\n")
-		boolean_edge_run(control_test_output(emit_qbe(failure)), "panic: index is out of bounds\n", true)
+		boolean_edge_run(control_test_output(emit_qbe(failure)), "panic: index is out of bounds\n  index: 0\n", true)
 	end
 
 	test("retains substituted managed arguments across forced collection") do

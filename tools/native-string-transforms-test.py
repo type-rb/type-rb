@@ -239,8 +239,8 @@ end
         assert statistics(result)['collections'] >= len(pieces)
 
     for source, separator, before_error, diagnostic in [
-        (b"one", b",", b"1\n", b"panic: index is out of bounds\n"),
-        (b"a,b,c", b"", b"", b"panic: String split separator is empty\n"),
+        (b"one", b",", b"1\n", b"panic: index is out of bounds\n  at main.trb:6\n  index: 1\n"),
+        (b"a,b,c", b"", b"", b"panic: String split separator is empty\n  at main.trb:4\n"),
     ]:
         failure = subprocess.run([program, source, separator], capture_output=True, env=env, cwd=root, timeout=30)
         assert (failure.returncode, failure.stdout, failure.stderr) == (2, before_error, diagnostic), failure

@@ -1,3 +1,4 @@
+import { panic_site } from backend/qbe/emit/panic
 import { mir_managed_contains, mir_site_present } from mir/analysis/liveness
 import { mir_array_copy_slice, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_array_mutate_unshift } from mir/model/operation_modes
 import { qbe_runtime_float_array_slot } from backend/qbe/runtime_slots
@@ -51,7 +52,7 @@ end
 # indexes; all other values reach a terminal failure. The verifier owns the
 # Array operation; hot-path values are not live across the failure call.
 # A captured assignment target needs only its checked logical index before RHS.
-def emit_checked_array_access(owner: String, requested: String, capture_index: Boolean, nonnegative: Boolean, cached_length: String, cached_data: String, checked_name: String, mut context: QbeEmitContext, mut output: QbeOutput): String
+def emit_checked_array_access(location: String, owner: String, requested: String, capture_index: Boolean, nonnegative: Boolean, cached_length: String, cached_data: String, checked_name: String, mut context: QbeEmitContext, mut output: QbeOutput): String
 	mut length := cached_length
 	if length == ""
 		length_slot := emit_temporary(context)
@@ -67,7 +68,7 @@ def emit_checked_array_access(owner: String, requested: String, capture_index: B
 		qbe_output_line(output, "\t" + valid + " =w cultl " + requested + ", " + length)
 		qbe_output_branch(output, valid, accepted, rejected)
 		qbe_output_line(output, rejected)
-		qbe_output_line(output, "\tcall $trbn_array_bounds_fail()")
+		qbe_output_line(output, "\tcall $trbn_array_bounds_fail(l " + location + ", l " + requested + ")")
 		qbe_output_line(output, "\thlt")
 		qbe_output_line(output, accepted)
 	else
@@ -94,7 +95,7 @@ def emit_checked_array_access(owner: String, requested: String, capture_index: B
 		qbe_output_line(output, "\t" + negative_index + " =l copy " + adjusted)
 		qbe_output_line(output, "\tjmp " + accepted)
 		qbe_output_line(output, rejected)
-		qbe_output_line(output, "\tcall $trbn_array_bounds_fail()")
+		qbe_output_line(output, "\tcall $trbn_array_bounds_fail(l " + location + ", l " + requested + ")")
 		qbe_output_line(output, "\thlt")
 		qbe_output_line(output, accepted)
 		index = emit_temporary(context)
@@ -131,7 +132,7 @@ def emit_split_span_read(plan: MirStringSplit, instruction: MirInstruction, site
 		return emitted_value(count, "Integer")
 	end
 	source := operands[instruction.first]
-	checked := emit_checked_array_access(source, operands[instruction.second], true, true, count, "", "", context, output)
+	checked := emit_checked_array_access(panic_site(instruction), source, operands[instruction.second], true, true, count, "", "", context, output)
 	field := emit_temporary(context)
 	offset := emit_temporary(context)
 	slots := emit_temporary(context)
@@ -292,7 +293,7 @@ def emit_mir_array_instruction(state: CompilerState, value_types: Array<Integer>
 			if type_name == "Float"
 				raw = emit_temporary(context)
 			end
-			qbe_output_line(output, "\t" + raw + " =l call $trbn_array_remove(l " + owner + ", w " + integer_string(instruction.payload) + ")")
+			qbe_output_line(output, "\t" + raw + " =l call $trbn_array_remove(l " + owner + ", w " + integer_string(instruction.payload) + ", l " + panic_site(instruction) + ")")
 			if type_name == "Float"
 				qbe_output_line(output, "\t" + result + " =d cast " + raw)
 			end
@@ -311,7 +312,7 @@ def emit_mir_array_instruction(state: CompilerState, value_types: Array<Integer>
 		if instruction.payload == mir_array_copy_slice()
 			bounds = operands[instruction.second]
 		end
-		qbe_output_line(output, "\t" + result + " =l call $trbn_array_copy(l " + owner + ", l " + bounds + ", w " + integer_string(instruction.payload) + ", l " + descriptor + ")")
+		qbe_output_line(output, "\t" + result + " =l call $trbn_array_copy(l " + owner + ", l " + bounds + ", w " + integer_string(instruction.payload) + ", l " + descriptor + ", l " + panic_site(instruction) + ")")
 		return emitted_value(result, type_name)
 	end
 	mut selected := -1
@@ -418,7 +419,7 @@ def emit_mir_array_instruction(state: CompilerState, value_types: Array<Integer>
 		qbe_output_line(output, "\t" + offset + " =l shl " + second + ", 3")
 		qbe_output_line(output, "\t" + address + " =l add " + data + ", " + offset)
 	else
-		address = emit_checked_array_access(owner, second, kind == mir_op_array_position(), nonnegative, cached_length, cached_data, checked_name, context, output)
+		address = emit_checked_array_access(panic_site(instruction), owner, second, kind == mir_op_array_position(), nonnegative, cached_length, cached_data, checked_name, context, output)
 	end
 	if kind == mir_op_array_position()
 		return emitted_value(address, type_name)

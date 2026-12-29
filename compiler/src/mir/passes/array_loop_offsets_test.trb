@@ -149,11 +149,11 @@ describe("MIR Array offset loop versions") do
 
 	test("reports the original failure after the original work") do
 		short := offset_sum("row * width + column", "puts(sum([1, 2, 3], 1, 2))\n")
-		offset_fail(short, "panic: index is out of bounds\n")
+		offset_fail(short, "panic: index is out of bounds\n  index: 3\n")
 		wide := offset_sum("row * width + column", "puts(sum([1, 2, 3], 9007199254740991, 2))\n")
 		offset_fail(wide, "panic: Integer is outside the portable range\n")
 		added := offset_sum("row + column", "puts(sum([1, 2, 3], 9007199254740991, 2))\n")
-		offset_fail(added, "panic: index is out of bounds\n")
+		offset_fail(added, "panic: index is out of bounds\n  index: 9007199254740991\n")
 	end
 
 	test("rejects changing bases, resized arrays and enclosing loops") do

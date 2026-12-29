@@ -1,3 +1,4 @@
+import { panic_site } from backend/qbe/emit/panic
 import { hash_action_copy, hash_action_delete, hash_action_empty, hash_action_has_key, hash_action_keys, hash_action_size, hash_action_update, hash_action_values } from mir/model/hash_actions
 import { mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set } from mir/model/instructions
 import { mir_hash_concat_at_membership } from mir/analysis/hash_concats
@@ -79,7 +80,7 @@ def emit_mir_hash_instruction(state: CompilerState, value_types: Array<Integer>,
 		if membership >= 0
 			qbe_output_line(output, "\t" + slot + " =l copy %hash_membership_" + integer_string(membership))
 		else
-			qbe_output_line(output, "\t" + slot + " =l call $trbn_hash_existing_slot" + suffix + "(l " + owner + ", l " + argument + ")")
+			qbe_output_line(output, "\t" + slot + " =l call $trbn_hash_existing_slot" + suffix + "(l " + owner + ", l " + argument + ", l " + panic_site(instruction) + ")")
 		end
 		address := emit_hash_slot_address(owner, slot, context, output)
 		qbe_output_line(output, "\t" + result + " =l loadl " + address)
@@ -111,12 +112,14 @@ def emit_mir_hash_instruction(state: CompilerState, value_types: Array<Integer>,
 		qbe_output_line(output, "\t" + result + " =l call $trbn_hash_entries(l " + owner + ", l " + integer_string(method - 10) + ")")
 	else
 		mut operation := "get"
+		mut location := ", l " + panic_site(instruction)
 		if instruction.kind == mir_op_hash_method() && method == hash_action_has_key()
 			operation = "contains"
+			location = ""
 		elsif instruction.kind == mir_op_hash_method() && method == hash_action_delete()
 			operation = "delete"
 		end
-		qbe_output_line(output, "\t" + result + " =l call $trbn_hash_" + operation + suffix + "(l " + owner + ", l " + argument + ")")
+		qbe_output_line(output, "\t" + result + " =l call $trbn_hash_" + operation + suffix + "(l " + owner + ", l " + argument + location + ")")
 		if result_type == "Float"
 			value := emit_temporary(context)
 			qbe_output_line(output, "\t" + value + " =d cast " + result)
