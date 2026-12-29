@@ -1,0 +1,38 @@
+import { package_json_member } from project/package_json
+import { typescript_index_parse } from project/typescript_index
+import { describe, expect, test } from trb/std/test
+
+def index_example(pools: String, entries: String): String
+	return "{\"formatVersion\":7,\"dependencies\":{\"kit\":\"1\"}," + pools + ",\"modules\":{\"kit\":{" + entries + "}}}"
+end
+
+describe("TypeScript v7 index") do
+	test("shares interned field, type, callback and diagnostic nodes") do
+		pools := "\"types\":[{\"kind\":\"function\",\"args\":[2],\"resultBridge\":{\"kind\":\"result_to_promise_rejection\",\"error\":2}},{\"kind\":\"string\",\"name\":\"String\"}],\"fields\":[{\"name\":\"get\",\"type\":1}],\"diagnostics\":[{\"name\":\"skip\",\"message\":\"unsupported\"}]"
+		entries := "\"exports\":{\"Kit\":{\"kind\":\"record\",\"type\":2,\"fields\":[1]}},\"unsupported\":[1]"
+		doc := typescript_index_parse(index_example(pools, entries))
+		expect(doc.error[0]).to_equal("")
+		item := package_json_member(doc, package_json_member(doc, 0, "modules"), "kit")
+		declaration := package_json_member(doc, package_json_member(doc, item, "exports"), "Kit")
+		fields := package_json_member(doc, declaration, "fields")
+		field := doc.nodes[fields].children[0]
+		callback := package_json_member(doc, field, "type")
+		bridge := package_json_member(doc, callback, "resultBridge")
+		error := package_json_member(doc, bridge, "error")
+		expect(doc.nodes[package_json_member(doc, error, "name")].text).to_equal("String")
+		name := package_json_member(doc, doc.nodes[package_json_member(doc, callback, "args")].children[0], "name")
+		expect(name).to_equal(package_json_member(doc, error, "name"))
+		unsupported := doc.nodes[package_json_member(doc, item, "unsupported")].children[0]
+		expect(doc.nodes[package_json_member(doc, unsupported, "name")].text).to_equal("skip")
+	end
+
+	test("rejects broken pool references, cycles and inconsistent native absence") do
+		entries := "\"exports\":{}"
+		bad := ["\"types\":[{\"kind\":\"named\",\"args\":[2]},{\"kind\":\"named\",\"args\":[1]}]", "\"types\":[{\"kind\":\"named\",\"args\":[0]}]", "\"types\":[{\"kind\":\"named\",\"args\":[-1]}]", "\"types\":[{\"kind\":\"string\",\"nativeNil\":\"undefined\"}]", "\"fields\":[{\"name\":\"x\",\"type\":1}]", "\"types\":[{\"kind\":\"named\",\"unknown\":true}]"]
+		bad.each do |pools|
+			expect(typescript_index_parse(index_example(pools, entries)).error[0] != "").to_be_true()
+		end
+		expect(typescript_index_parse(index_example("\"types\":null", "\"unsupported\":[1]")).error[0] != "").to_be_true()
+		expect(typescript_index_parse("{\"formatVersion\":6}").error[0] != "").to_be_true()
+	end
+end

@@ -1,5 +1,5 @@
 import { JsonCodecSchema } from frontend/providers/json_schema
-import { json_provider_decode, json_provider_encode, json_provider_request } from frontend/providers/json_declarations
+import { json_provider_browser, json_provider_decode, json_provider_encode, json_provider_request } from frontend/providers/json_declarations
 import { package_json_quote } from project/package_json
 import { integer_string } from support/literals
 
@@ -166,8 +166,12 @@ def json_codec_request_body(): String
 end
 
 def json_codec_body(schemas: Array<JsonCodecSchema>, root: Integer, kind: Integer): String
-	if kind == json_provider_decode()
-		return "case parse(source)\nwhen Result::Ok(parsed)\nvalue: Target := " + json_codec_decode_body(schemas, root, "parsed", "\"\"") + "\nreturn Result<Target, JSON::Error>::Ok(value)\nwhen Result::Err(error)\nreturn Result<Target, JSON::Error>::Err(error)\nend\nend\n"
+	if kind == json_provider_browser() || kind == json_provider_decode()
+		mut parser := "parse"
+		if kind == json_provider_browser()
+			parser = "_browser_parse"
+		end
+		return "case " + parser + "(source)\nwhen Result::Ok(parsed)\nvalue: Target := " + json_codec_decode_body(schemas, root, "parsed", "\"\"") + "\nreturn Result<Target, JSON::Error>::Ok(value)\nwhen Result::Err(error)\nreturn Result<Target, JSON::Error>::Err(error)\nend\nend\n"
 	end
 	if kind == json_provider_encode()
 		return "encoded: JSON::Value := " + json_codec_encode_body(schemas, root, "value") + "\nreturn stringify(encoded)\nend\n"

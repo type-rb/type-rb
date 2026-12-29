@@ -2,6 +2,7 @@
   "name": "typescript-jsx-tests",
   "private": true,
   "devDependencies": {
+    "@tanstack/react-query": "5.101.4",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "jsdom": "31.3.0",

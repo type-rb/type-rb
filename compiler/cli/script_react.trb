@@ -35,7 +35,7 @@ def script_react_type(m: MirModule, id: Integer, mut layouts: Array<Integer>): S
 	elsif name == "FormEvent"
 		return "React.FormEvent<HTMLFormElement>"
 	elsif row.arguments.size() == 1
-		value := script_type(m, mir_storage_type_name(m, row.arguments[0]), layouts)
+		value := script_type(m, mir_storage_type_name(m, row.arguments[0]), layouts, {})
 		return "{readonly value: " + value + "; set(next: " + value + "): void}"
 	end
 	return "React." + name + "<HTMLElement>"
@@ -325,7 +325,7 @@ def script_prop_type(m: MirModule, id: Integer, mut layouts: Array<Integer>): St
 		end
 		return names.join(" | ")
 	end
-	return script_type(m, mir_storage_type_name(m, id), layouts)
+	return script_type(m, mir_storage_type_name(m, id), layouts, {})
 end
 
 # A generated component can accept opaque TypeRB fields directly. For

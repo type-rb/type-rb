@@ -1,0 +1,29 @@
+import { cacheKeys, echoKey } from "demo-board"
+
+enum Shelf
+	Open = "open"
+	Closed = "closed"
+end
+
+record Filter
+	shelf: Shelf
+	cursor: String?
+	labels: Hash<String, String>
+end
+
+def check_keys(): String
+	first := Filter.new(shelf: Shelf::Open, cursor: nil, labels: { "zone" => "n", "size" => "s" })
+	equal := Filter.new(shelf: Shelf::Open, cursor: nil, labels: { "size" => "s", "zone" => "n" })
+	closed := Filter.new(shelf: Shelf::Closed, cursor: nil, labels: first.labels)
+	next_page := Filter.new(shelf: Shelf::Open, cursor: "2", labels: first.labels)
+	wide := Filter.new(shelf: Shelf::Open, cursor: nil, labels: { "zone" => "n", "size" => "l" })
+	copy := echoKey<Filter>(next_page)
+	cursor := copy.cursor
+	if cursor == nil
+		return "missing cursor"
+	end
+	if copy.shelf != Shelf::Open || cursor != "2" || copy.labels["zone"] != "n"
+		return "invalid round trip"
+	end
+	return cacheKeys<Filter>([first, equal, closed, next_page, wide])
+end

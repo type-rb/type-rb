@@ -459,5 +459,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["frontend/syntax/jsx", "\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"", "\"ABCDEFGHIJKLMNOPQRSTUVWXYZ~\""],
 		["frontend/checking/body/jsx", "\"initial\"", "\"initial~\""],
 		["mir/lowering/jsx", "\"ReactNode\"", "\"ReactNode~\""],
+		["project/typescript_imports", "\", run trb install\"", "\", run trb install~\""],
+		["project/typescript_index", "\"invalid native type index field \"", "\"invalid native type index field ~\""],
 	]
 end

@@ -1,5 +1,5 @@
 import { mir_type_composite_start } from mir/model/type_ids
-import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
 import { mir_terminator_return } from mir/model/control
 import { mir_op_object_field, mir_op_object_store } from mir/model/instructions
 import { integer_string } from support/literals
@@ -238,7 +238,10 @@ def mir_object_initializers_error(native_module: MirModule): String
 		end
 		if definition.initializer >= 0
 			signature := native_module.signatures[definition.initializer]
-			if definition.interface_type || signature.kind != mir_signature_ordinary() || signature.result_type != "Void" || signature.parameter_types.size() == 0
+			if signature.kind == mir_signature_typescript() && (definition.fields.size() != 0 || definition.source_id != signature.source_id)
+				return "MIR TypeScript initializer requires an opaque host class"
+			end
+			if definition.interface_type || (signature.kind != mir_signature_ordinary() && signature.kind != mir_signature_typescript()) || signature.result_type != "Void" || signature.parameter_types.size() == 0
 				return "MIR class initializer signature differs"
 			end
 			if signature.parameter_types[0] != native_module.types[definition.type_id - mir_type_composite_start()].name

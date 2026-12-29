@@ -1,0 +1,12 @@
+def Todos(): ReactNode
+	query := useQuery<Todo, RequestError>(todo_options())
+	case query.status
+	when "pending"
+		return <Panel label="Loading" items={["Please wait"]} />
+	when "error"
+		label := query.error.message == "" ? "Missing message" : "Failed"
+		return <Panel label={label} items={["Try again"]} />
+	when "success"
+		return <Panel label={query.data.title} items={query.data.items} />
+	end
+end

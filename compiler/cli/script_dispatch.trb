@@ -4,7 +4,7 @@ import { source_output_error } from source_operands
 import { CompilerState } from state/state
 import { integer_string } from support/literals
 
-def script_interface(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>): String
+def script_interface(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
 	m := state.scalar_mir
 	mut members: Array<String> := []
 	m.object_methods.each do |method|
@@ -15,7 +15,7 @@ def script_interface(mut state: CompilerState, owner: Integer, mut layouts: Arra
 		mut args: Array<String> := []
 		mut i := 1
 		while i < sig.parameter_types.size()
-			target := script_type(m, sig.parameter_types[i], layouts)
+			target := script_type(m, sig.parameter_types[i], layouts, awaited)
 			if target == ""
 				source_output_error(state, sig.source_id, sig.line, "unsupported interface parameter " + sig.parameter_types[i])
 				return ""
@@ -23,12 +23,16 @@ def script_interface(mut state: CompilerState, owner: Integer, mut layouts: Arra
 			args.push("p" + integer_string(i) + ": " + target)
 			i += 1
 		end
-		result := script_type(m, sig.result_type, layouts)
+		result := script_type(m, sig.result_type, layouts, awaited)
 		if result == ""
 			source_output_error(state, sig.source_id, sig.line, "unsupported interface result " + sig.result_type)
 			return ""
 		end
-		members.push("method" + integer_string(sig.id) + "(" + args.join(", ") + "): " + result + ";")
+		mut effect := result
+		if awaited.key?(sig.id)
+			effect += " | Promise<" + result + ">"
+		end
+		members.push("method" + integer_string(sig.id) + "(" + args.join(", ") + "): " + effect + ";")
 	end
 	return "interface Row" + integer_string(m.objects[owner].type_id) + " { " + members.join(" ") + " }"
 end

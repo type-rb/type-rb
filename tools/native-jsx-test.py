@@ -146,7 +146,7 @@ def render(root, compiler):
     run(root, compiler, "build")
     dist = root / "dist"
     app = dist / "trb/entry/application"
-    assert (app / "main.ts").read_text() == 'import "./bundle";\n'
+    assert (app / "main.ts").read_text() == 'import "./bundle.js";\n'
     assert (app / "bundle.tsx").is_file()
     # Panel reaches JSX through a call. Its own source has no element.
     assert (dist / "panel.tsx").is_file() and not (dist / "panel.ts").exists()
