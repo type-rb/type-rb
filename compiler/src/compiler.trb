@@ -843,7 +843,7 @@ def project_typescript_load(mut imports: TypeScriptImports): String
 		return imports.error[0]
 	end
 	if imports.path[0] == ""
-		return "native TypeScript package types are not indexed, run trb install"
+		return "native TypeScript package types are not indexed (.trb/native-types.json), run trb install"
 	end
 	mut checksums: Array<TypeScriptEntry> := []
 	imports.adapters.each do |entry|
@@ -1131,8 +1131,8 @@ def load_configured_project_with_entry(config_source: String, config_path: Strin
 	return load_configured_sources_with_mode(config, config_path, source_root, out_root, bundle, require_entry, false)
 end
 
-def load_configured_test_sources(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, tests: Array<String>, reporter: String): CompilerState
-	mut state := load_configured_sources_with_tests(config, config_path, source_root, out_root, bundle, false, false, tests)
+def load_configured_test_sources(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, tests: Array<String>, reporter: String, packages: ProjectPackages, mut imports: TypeScriptImports): CompilerState
+	mut state := load_configured_package_sources(config, config_path, source_root, out_root, bundle, false, false, tests, packages, imports)
 	if !has_diagnostic(state)
 		append_native_test_runner(state, reporter)
 	end

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import signal
 import statistics
 import subprocess
 import tempfile
@@ -247,6 +248,10 @@ def consumer(root, compiler):
     saved = index.read_bytes()
     index.unlink()
     check("run trb install", 2)
+    for invalid in (b"", b"broken", saved.replace(b'"formatVersion":7', b'"formatVersion":6')):
+        assert invalid != saved
+        index.write_bytes(invalid)
+        check(".trb/native-types.json", 2)
     index.write_text("broken")
     source.write_text('def main()\n  puts("demo-kit")\nend\n')
     check()
@@ -281,6 +286,106 @@ def consumer(root, compiler):
     config["dependencies"]["demo-kit"] = "2.0.0"
     save(app / "trbconfig.jsonc", config)
     check("types are stale")
+
+
+def execution(root, compiler, manager, runtime):
+    app = root / manager
+    src = app / "src"
+    src.mkdir(parents=True)
+    modules = app / "node_modules"
+    package = modules / "local-text"
+    package.mkdir(parents=True)
+    (modules / "typescript").symlink_to(Path(shutil.which("tsc")).resolve().parents[1],
+                                       target_is_directory=True)
+    save(package / "package.json", dict(name="local-text", version="1.0.0", type="module",
+                                       main="./index.js", types="./index.d.ts"))
+    (package / "index.d.ts").write_text("export function _wrap(x: string): string;\n"
+                                         "export function add(x: number): number;\n")
+    (package / "index.js").write_text("""
+import { writeFileSync } from "node:fs";
+export function _wrap(x) {
+  if (process.env.TEST_READY) {
+    writeFileSync(process.env.TEST_READY, "running");
+    setInterval(() => {}, 500);
+  }
+  return "[" + x + "]";
+}
+export function add(x) { return x + 0.25; }
+""")
+    deps = {"local-text": "1.0.0"}
+    save(app / "package.json", dict(name="example", type="commonjs", dependencies=deps))
+    save(app / "trbconfig.jsonc", dict(name="example", mode="typescript", sourceDir="src", outDir="build",
+                                      dependencies=deps, packageManagement="external",
+                                      typescript=dict(packageManager=manager, runtime=runtime)))
+    imp = 'import { _wrap as wrap, add } from "local-text"\n'
+    production = src / "main.trb"
+    test = src / "main_test.trb"
+    production.write_text(imp + """def display(): String
+  return wrap("blue")
+end
+def main()
+  puts(display())
+  puts(add(2.5))
+end
+""")
+    checks = '''import { describe, test, expect } from trb/std/test
+%sdescribe("colors") do
+  test("renders a label") do
+    expect(%s).to_equal("[blue]")
+  end
+end
+'''
+    test.write_text(checks % ('import { display } from main\n', 'display()'))
+    install(compiler, app)
+    metadata = app / ".trb"
+
+    def invoke(cmd, expected=0):
+        result = subprocess.run([compiler, cmd], cwd=src, text=True, capture_output=True, timeout=25)
+        assert result.returncode == expected, result
+        assert not list(metadata.glob(cmd + "-*")), list(metadata.iterdir())
+        return result
+
+    assert invoke("run").stdout.splitlines() == ["[blue]", "2.75"]
+    invoke("test")
+    # Prove the runner observes the imported value even on a failing assertion.
+    correct = test.read_text()
+    test.write_text(correct.replace("[blue]", "[red]"))
+    failed = invoke("test", 1)
+    assert "[blue]" in failed.stdout + failed.stderr, failed
+    test.write_text(correct)
+    for cmd, sig in (("run", signal.SIGINT), ("test", signal.SIGTERM)):
+        ready = app / (cmd + ".ready")
+        with subprocess.Popen([compiler, cmd], cwd=src, env=dict(os.environ, TEST_READY=str(ready)),
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                for _ in range(500):
+                    if ready.exists() or process.poll() is not None:
+                        break
+                    time.sleep(.02)
+                assert ready.exists(), cmd
+                assert len(list(metadata.glob(cmd + "-*"))) == 1
+                process.send_signal(sig)
+                out, err = process.communicate(timeout=10)
+                assert process.returncode == 130, (cmd, process.returncode, out, err)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=10)
+        assert not list(metadata.glob(cmd + "-*"))
+    held = app / "saved"
+    metadata.rename(held)
+    metadata.symlink_to(held, target_is_directory=True)
+    try:
+        for cmd in ("run", "test"):
+            assert "native-types.json" in invoke(cmd, 1).stderr
+    finally:
+        metadata.unlink()
+        held.rename(metadata)
+    production.write_text('def main()\n  puts("local")\nend\n')
+    test.write_text(checks % ('import { _wrap } from "local-text"\n', '_wrap("blue")'))
+    install(compiler, app)
+    invoke("test")
+    print(f"{manager}/{runtime} project and test-only npm imports passed")
 
 
 def query_screen(root, app, compiler, reference):
@@ -366,6 +471,8 @@ if __name__ == "__main__":
         empty(root, compiler, reference)
         offline(root, compiler, reference)
         consumer(root / "consumer", compiler)
+        execution(root, compiler, "npm", "node")
+        execution(root, compiler, "bun", "bun")
         if args.checkout:
             conformance(root, compiler, reference, args.checkout.resolve())
     print("TypeScript index installation and publication passed")

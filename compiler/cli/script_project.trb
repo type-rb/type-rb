@@ -1,3 +1,4 @@
+import { cli_execute_script, script_execution_root } from script_execute
 import { script_is_tsx, script_publish_typescript } from script_typescript
 import { typescript_imports } from project/typescript_imports
 import { cli_typescript_inputs } from declaration_adapters
@@ -75,7 +76,7 @@ def script_source_modules(state: CompilerState, authored: Hash<String, Boolean>,
 	return modules
 end
 
-def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, check_only: Boolean): Integer
+def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, command: String, runtime: String): Integer
 	config := parse_project_config(compiler_read_source(config_path))
 	root := path_directory(config_path)
 	source_dir := path_normalize(cli_absolute(config.source_dir, root))
@@ -91,9 +92,9 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	mut packages := load_project_packages(config, config_path)
 	mut imports := typescript_imports([])
 	cli_typescript_inputs(imports, config, packages, root)
-	mut state := load_configured_package_sources(config, config_path, source_dir, output, bundle, false, false, [], packages, imports)
-	mut application := false
-	if !has_diagnostic(state)
+	mut state := load_configured_package_sources(config, config_path, source_dir, output, bundle, command == "run", false, [], packages, imports)
+	mut application := command == "run"
+	if !application && !has_diagnostic(state)
 		application = script_project_entry(state)
 	end
 	if !has_diagnostic(state)
@@ -109,6 +110,14 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 		return 1
+	end
+	if command == "run"
+		contents := emit_script_source(state, false)
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+			return 1
+		end
+		return cli_execute_script(contents, runtime, options.arguments, script_execution_root(state, root), "run")
 	end
 	mut npm_text := ""
 	if !ruby
@@ -127,7 +136,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		end
 		npm_text = manifest.text
 	end
-	if check_only
+	if command == "check"
 		puts("ok")
 		return 0
 	end

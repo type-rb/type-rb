@@ -62,7 +62,7 @@ def typescript_read(mut imports: TypeScriptImports, text: String, checksums: Arr
 	if imports.cache.size() == 0 || imports.cache[0].text != text
 		doc := typescript_index_parse(text)
 		if doc.error[0] != ""
-			return doc.error[0] + ", run trb install"
+			return ".trb/native-types.json: " + doc.error[0] + ", run trb install"
 		end
 		entry := TypeScriptIndex.new(text: text, doc: doc)
 		if imports.cache.size() == 0
@@ -99,7 +99,7 @@ def typescript_identifier(name: String): Boolean
 	mut i := 0
 	while i < name.size()
 		ch := name[i]
-		if !character_in(ch, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") && !unicode_identifier_start(ch)
+		if !character_in(ch, "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") && !unicode_identifier_start(ch)
 			if i == 0 || (!character_in(ch, "0123456789_") && !unicode_identifier_part(ch))
 				return false
 			end

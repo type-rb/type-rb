@@ -1,10 +1,12 @@
+import { typescript_imports } from project/typescript_imports
+import { cli_typescript_inputs } from declaration_adapters
 import { go_module_text } from go_module
-import { cli_execute_script } from script_command
+import { cli_execute_script, script_execution_root } from script_execute
 import { emit_script_source } from script_source
 import { emit_go_source } from go_source
 import { package_json_quote } from project/package_json
 import { cli_absolute, cli_create_directory, cli_error, cli_execute_go, cli_find_config, cli_program_path } from main
-import { CompilerProjectSources, check, compiler_collect_test_paths, compiler_file_exists, compiler_read_source, emit_program_qbe, load_configured_test_sources } from compiler
+import { CompilerProjectSources, check, compiler_collect_test_paths, compiler_file_exists, compiler_read_source, emit_program_qbe, load_configured_test_sources, load_project_packages } from compiler
 import { cli_diagnostic } from diagnostics
 import { parse_project_config, project_config_trimmed } from project/config
 import { parse_test_options } from project/test_options
@@ -115,7 +117,10 @@ def cli_test_command(arguments: Array<String>): Integer
 		sources.push(compiler_read_source(path))
 	end
 	bundle := CompilerProjectSources.new(paths: selected.paths, sources: sources, error: "")
-	mut state := load_configured_test_sources(config, config_path, source_root, out_root, bundle, tests, options.reporter)
+	packages := load_project_packages(config, config_path)
+	mut imports := typescript_imports([])
+	cli_typescript_inputs(imports, config, packages, root)
+	mut state := load_configured_test_sources(config, config_path, source_root, out_root, bundle, tests, options.reporter, packages, imports)
 	if options.debug
 		state.callables.source_debug.push([])
 	end
@@ -139,7 +144,7 @@ def cli_test_command(arguments: Array<String>): Integer
 		if config.mode == "ruby"
 			runtime = "ruby"
 		end
-		return cli_execute_script(contents, runtime, [])
+		return cli_execute_script(contents, runtime, [], script_execution_root(state, root), "test")
 	end
 	mut destination := ""
 	if options.compile

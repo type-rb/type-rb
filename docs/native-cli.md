@@ -295,7 +295,11 @@ and ORM support. See the
 
 Run the project with `trb run`. Ruby uses `ruby` on `PATH`. TypeScript
 uses the configured `typescript.runtime`, which defaults to Node. Bun
-projects use `bun run`. Browser projects produce a TypeScript entry for
+projects use `bun run`. For a configured project using npm imports,
+`trb run` and `trb test` load the same declaration index as `trb check`.
+They execute a temporary module under the project's `.trb` directory so
+the runtime can find local packages. The directory must be writable and
+must not be a symbolic link. Browser projects produce a TypeScript entry for
 an application or bundler and report an error for process execution.
 A standalone entry can import local files and select its runtime explicitly.
 
