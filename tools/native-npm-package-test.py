@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,7 +13,17 @@ def save(path, value):
     path.write_text(json.dumps(value) + "\n")
 
 
+def install_toolchain(root):
+    # Keep the offline package graphs unchanged. Resolve the same TypeScript
+    # as the host tsc in a parent directory, outside the managed npm project.
+    directory = root / "node_modules"
+    directory.mkdir(parents=True)
+    typescript = Path(shutil.which("tsc")).resolve().parents[1]
+    (directory / "typescript").symlink_to(typescript, target_is_directory=True)
+
+
 def exercise(root, compiler, compare_reference):
+    install_toolchain(root)
     app = root / "app"
     words = root / "words"
     numbers = words / "numbers"
@@ -38,8 +49,6 @@ def exercise(root, compiler, compare_reference):
     nested = npm_package("acme-nested")
     types = npm_package("@types/acme-example")
     development = {"acme-direct": direct}
-    if compare_reference:
-        development["typescript"] = "6.0.3"  # Pinned reference declaration indexer.
     config = {"name": "package-example", "version": "1.0.0", "mode": "typescript",
               "sourceDir": "src", "outDir": "dist", "devDependencies": development,
               "typescript": {"runtime": "node", "packageManager": "npm",
@@ -135,6 +144,7 @@ def exercise(root, compiler, compare_reference):
 
 def declarations(root, compiler):
     """An installed package supplies types without a declaration-file export."""
+    install_toolchain(root)
     app, package = root / "app", root / "package"
     module = app / "node_modules" / "sample-text"
     for directory in (app / "src", package / "src", module):

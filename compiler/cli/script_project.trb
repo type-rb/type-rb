@@ -88,7 +88,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	end
 	mut packages := load_project_packages(config, config_path)
 	if !ruby && packages.error[0] == ""
-		error := cli_declaration_catalogs(packages, root, false)
+		error := cli_declaration_catalogs(packages, root)
 		if error != ""
 			return cli_error(error)
 		end

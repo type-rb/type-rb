@@ -143,7 +143,13 @@ end
 
 # The portable lock covers manifests. Index exact catalog bytes separately
 # and revalidate the declarations on every invocation, even with a frozen lock.
-def cli_declaration_catalogs(mut packages: ProjectPackages, root: String, install: Boolean): String
+def cli_declaration_catalogs(mut packages: ProjectPackages, root: String): String
+	mut adapters: Array<String> := []
+	mut checksums: Hash<String, String> := {}
+	return cli_load_catalogs(packages, root, false, adapters, checksums)
+end
+
+def cli_load_catalogs(mut packages: ProjectPackages, root: String, install: Boolean, mut adapters: Array<String>, mut checksums: Hash<String, String>): String
 	mut owners: Hash<String, String> := {}
 	mut names: Array<String> := []
 	packages.packages.each do |package|
@@ -162,7 +168,12 @@ def cli_declaration_catalogs(mut packages: ProjectPackages, root: String, instal
 			return path_error
 		end
 		text := compiler_read_source(path_join(package.root, manifest.declaration_catalog))
-		entries.push(package_json_quote(manifest.name) + ":" + package_json_quote(package_checksum(text)))
+		checksum := package_checksum(text)
+		entries.push(package_json_quote(manifest.name) + ":" + package_json_quote(checksum))
+		if install
+			adapters.push(text)
+			checksums[manifest.name + "#typescript"] = checksum
+		end
 		if error == ""
 			failure := declaration_catalog(text, manifest, owners, packages)
 			if failure != ""

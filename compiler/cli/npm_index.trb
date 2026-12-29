@@ -1,0 +1,201 @@
+import { compiler_collect_project_sources } from compiler
+import { cli_load_catalogs } from declaration_adapters
+import { declaration_fields } from declaration_protocol
+import { lex } from frontend/syntax/lexer
+import { parse_module } from frontend/syntax/parser
+import { native_cli_cwd, native_cli_directory_mkdir, native_cli_directory_stat, native_cli_env, native_cli_interrupt, native_cli_process_capture, native_cli_process_error_message, native_cli_save, native_cli_tempdir } from host
+import { cli_absolute, cli_find_program } from main
+import { npm_encode_index, npm_index_encoder, npm_index_text, npm_quote } from npm_index_codec
+import { npm_indexer_source } from npm_indexer_source
+import { cli_npm_entries } from npm_packages
+import { cli_package_remove_tree, cli_package_save } from packages
+import { ProjectConfig } from project/config
+import { json_object } from project/json_kinds
+import { package_json_member, package_json_parse, package_json_string_field } from project/package_json
+import { ProjectPackages } from project/packages
+import { compiler_new } from state/state
+import { path_join, path_normalize, string_starts_with } from support/path
+import { load_string } from support/storage
+
+def npm_index_version(): String
+	return "7.0.2"
+end
+
+# Index declared packages and the subpaths actually imported from them.
+# Use the parser so comments and quoted lookalikes cannot add specifiers.
+def npm_collect_imports(source_root: String, output: String, dependencies: Hash<String, String>, mut modules: Hash<String, Boolean>): String
+	bundle := compiler_collect_project_sources(source_root, output)
+	if bundle.error != ""
+		return "cannot collect project source " + bundle.error
+	end
+	bundle.sources.each do |source|
+		if !source.include?("import")
+			next
+		end
+		mut state := compiler_new(source.size() * 3 + 16)
+		if lex(state, source)
+			parse_module(state, 0, 0)
+		end
+		mut i := 0
+		while i < state.module_graph.import_count[0]
+			path := load_string(state.module_graph.import_paths, i)
+			if !modules.key?(path)
+				dependencies.keys().each do |name|
+					if string_starts_with(path, name + "/")
+						modules[path] = true
+					end
+				end
+			end
+			i += 1
+		end
+	end
+	return ""
+end
+
+def npm_requested_modules(root: String, config: ProjectConfig, packages: ProjectPackages, dependencies: Hash<String, String>, mut modules: Hash<String, Boolean>): String
+	dependencies.keys().each do |name|
+		modules[name] = true
+	end
+	output := path_normalize(cli_absolute(config.out_dir, root))
+	failure := npm_collect_imports(path_normalize(cli_absolute(config.source_dir, root)), output, dependencies, modules)
+	if failure != ""
+		return failure
+	end
+	config.local_packages.each do |package|
+		error := npm_collect_imports(path_normalize(cli_absolute(package.path, root)), output, dependencies, modules)
+		if error != ""
+			return error
+		end
+	end
+	packages.packages.each do |package|
+		source_root := path_normalize(path_join(package.root, package.manifest.source_dir))
+		error := npm_collect_imports(source_root, source_root, dependencies, modules)
+		if error != ""
+			return error
+		end
+	end
+	return ""
+end
+
+# Keep the pinned script unchanged. A fixed launcher sets the working
+# directory using argv, including for installs from a project subdirectory.
+def npm_index_run(root: String, runtime: String, temporary: String, request: String, mut streams: Array<String>): String
+	program := cli_find_program(native_cli_cwd(), runtime)
+	if program == ""
+		return "cannot find " + runtime + " on PATH"
+	end
+	script := path_join(temporary, "index.mjs")
+	launcher := path_join(temporary, "launch.mjs")
+	input := path_join(temporary, "request.json")
+	if native_cli_save(script, npm_indexer_source(), 0) != 0 || native_cli_save(input, request, 0) != 0 || native_cli_save(launcher, "process.chdir(process.argv[3])\nawait import('./index.mjs')\n", 0) != 0
+		return "cannot prepare TypeScript indexer"
+	end
+	mut status := [0]
+	failure := native_cli_process_capture(program, [launcher, input, root], streams, status)
+	if failure != 0
+		return "cannot start TypeScript indexer: " + native_cli_process_error_message(failure)
+	end
+	if status[0] != 0
+		return "index native TypeScript package types: " + streams[1].strip()
+	end
+	return ""
+end
+
+def npm_index_generate(root: String, manager: String, modules: Hash<String, Boolean>, mut streams: Array<String>): String
+	mut runtime := "node"
+	if manager == "bun"
+		runtime = "bun"
+	elsif manager != "npm"
+		return "unsupported TypeScript package manager " + manager
+	end
+	mut names: Array<String> := []
+	modules.keys().sort().each do |name|
+		names.push(npm_quote(name))
+	end
+	request := "{\"modules\":[" + names.join(",") + "],\"typescriptVersion\":" + npm_quote(npm_index_version()) + "}"
+	mut base := native_cli_env("TMPDIR")
+	if base == ""
+		base = "/tmp"
+	end
+	temporary := native_cli_tempdir(path_join(cli_absolute(base, native_cli_cwd()), "trb-native-types-"))
+	if temporary == ""
+		return "cannot create TypeScript indexer directory"
+	end
+	error := npm_index_run(root, runtime, temporary, request, streams)
+	if !cli_package_remove_tree(temporary)
+		return error + " cannot remove TypeScript indexer directory"
+	end
+	return error
+end
+
+def npm_publish_index(root: String, text: String): String
+	directory := path_join(root, ".trb")
+	mut kind := [0]
+	status := native_cli_directory_stat(directory, 0, kind)
+	if status == 2
+		if native_cli_directory_mkdir(directory) != 0
+			return "cannot create TypeScript index directory"
+		end
+	elsif status != 0 || kind[0] != 1
+		return "invalid TypeScript index directory"
+	end
+	return cli_package_save(path_join(directory, "native-types.json"), text)
+end
+
+def cli_npm_index(mut packages: ProjectPackages, config: ProjectConfig, root: String): String
+	mut checksums: Hash<String, String> := {}
+	mut inputs := [""]
+	error := cli_load_catalogs(packages, root, true, inputs, checksums)
+	if error != ""
+		return error
+	end
+	mut dependencies := cli_npm_entries(config.npm.dependency_names, config.npm.dependency_versions)
+	packages.native_dependencies.each do |dependency|
+		dependencies[dependency.name] = dependency.version
+	end
+	if dependencies.size() == 0
+		return npm_publish_index(root, npm_index_text(npm_index_encoder(), dependencies, checksums, "", []))
+	end
+	mut modules: Hash<String, Boolean> := {}
+	failure := npm_requested_modules(root, config, packages, dependencies, modules)
+	if failure != ""
+		return failure
+	end
+	mut streams := ["", ""]
+	index_error := npm_index_generate(root, config.npm.manager, modules, streams)
+	if index_error != ""
+		return index_error
+	end
+	version := npm_index_version()
+	inputs[0] = streams[0]
+	if native_cli_interrupt(0) != 0
+		return "package operation interrupted"
+	end
+	mut doc := package_json_parse("[" + inputs.join(",") + "]")
+	if doc.error[0] != "" || doc.nodes[0].children.size() != inputs.size()
+		return "invalid TypeScript indexer output: " + doc.error[0]
+	end
+	automatic := doc.nodes[0].children[0]
+	result := package_json_member(doc, automatic, "modules")
+	if !declaration_fields(doc, automatic, ["typescriptVersion", "modules"]) || result < 0 || doc.nodes[result].kind != json_object() || package_json_string_field(doc, automatic, "typescriptVersion") != version
+		return "invalid TypeScript indexer output"
+	end
+	if doc.nodes[result].keys.size() != modules.size()
+		return "incomplete TypeScript indexer output"
+	end
+	doc.nodes[result].keys.each do |name|
+		if !modules.key?(name)
+			return "unexpected TypeScript module " + name
+		end
+	end
+	text := npm_encode_index(doc, dependencies, checksums, version)
+	if doc.error[0] != ""
+		return "invalid TypeScript declaration index: " + doc.error[0]
+	end
+	save_error := npm_publish_index(root, text)
+	if save_error == ""
+		path := path_join(root, ".trb/native-types.json")
+		puts("indexed " + modules.size().to_s() + " native TypeScript module(s) from " + dependencies.size().to_s() + " package(s) -> " + path)
+	end
+	return save_error
+end
