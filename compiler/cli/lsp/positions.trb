@@ -2,7 +2,8 @@ import { native_cli_character } from host
 import { project_json_hex_digit } from project/config_json
 import { lex_source_offsets } from frontend/syntax/lexer
 import { compiler_new } from state/state
-import { token_kind_end_of_input, token_kind_identifier } from state/token_kinds
+import { jsx_component_name } from frontend/syntax/jsx
+import { token_jsx_close, token_jsx_open, token_kind_end_of_input, token_kind_identifier } from state/token_kinds
 import { compiler_string_bytes } from support/compiler_bytes
 import { load_integer, load_string } from support/storage
 import { integer_string } from support/literals
@@ -148,7 +149,9 @@ def lsp_token(source: String, offset: Integer, line: Integer, column: Integer, d
 		name := load_string(tokens.token_texts, i)
 		mut finish := start + name.size()
 		at_line := load_integer(tokens.token_lines, i) == line
-		is_id := load_integer(tokens.token_kinds, i) == token_kind_identifier()
+		kind := load_integer(tokens.token_kinds, i)
+		component := (kind == token_jsx_open() || kind == token_jsx_close()) && jsx_component_name(name)
+		is_id := kind == token_kind_identifier() || component
 		mut match := is_id && start <= offset && offset < finish
 		if at_line && declaration != ""
 			match = is_id && name == declaration && i > 0 &&["record", "def", "class", "enum"].include?(load_string(tokens.token_texts, i - 1))
@@ -163,6 +166,10 @@ def lsp_token(source: String, offset: Integer, line: Integer, column: Integer, d
 			end
 			if i + 1 < offsets.size()
 				following = load_string(tokens.token_texts, i + 1)
+			end
+			if component
+				previous = "<"
+				following = "("
 			end
 			if !is_id
 				finish = start + 1

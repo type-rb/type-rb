@@ -1,3 +1,4 @@
+import { mir_op_jsx } from mir/model/instructions
 import { mir_hash_entry_copies } from mir/analysis/hash_entry_copies
 import { mir_function_decimal_fragments } from mir/analysis/decimal_fragments
 import { mir_deadline_checkpoints_error } from mir/verify/deadlines
@@ -250,7 +251,7 @@ def mir_adapter_error(flow: MirFlow, native_module: MirModule, function: MirFunc
 		mut index := block.instruction_start
 		while index < block.instruction_start + block.instruction_count
 			kind := native_module.instructions[index].kind
-			if kind != mir_op_deadline_checkpoint() && ((kind < mir_op_scalar_literal() || kind > mir_op_integer_to_float()) && (function.kind != mir_function_control() || kind < mir_op_direct_call() || kind > mir_op_file_scope()))
+			if kind != mir_op_deadline_checkpoint() && ((kind < mir_op_scalar_literal() || kind > mir_op_integer_to_float()) && (function.kind != mir_function_control() || kind < mir_op_direct_call() || (kind > mir_op_file_scope() && kind != mir_op_jsx())))
 				return "MIR scalar control operation is unsupported"
 			end
 			index += 1

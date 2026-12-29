@@ -1,0 +1,6 @@
+import { ReactNode } from trb/platform/typescript/react
+import { Left } from left
+
+def Panel(): ReactNode
+	return Left()
+end

@@ -1,0 +1,10 @@
+import { ReactNode } from trb/platform/typescript/react
+import { allocate, INITIAL } from shared
+
+def Value(): ReactNode
+	return <span id="left">{INITIAL}:{allocate()}</span>
+end
+
+def Left(): ReactNode
+	return <Value />
+end

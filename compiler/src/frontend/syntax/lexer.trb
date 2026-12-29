@@ -1,3 +1,4 @@
+import { jsx_previous, jsx_start, lex_jsx } from frontend/syntax/jsx
 import { token_kind_attribute, token_kind_end_of_input, token_kind_end_of_module, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_number, token_kind_string, token_kind_symbol } from state/token_kinds
 import { store_fused_literal } from state/source_state
 import { decode_escape } from frontend/syntax/string_escapes
@@ -547,15 +548,20 @@ end
 # An editor needs authored scalar offsets to convert the lexer's diagnostic
 # columns to UTF-16. Ordinary compilation retains no offset table.
 def lex_source_offsets(mut state: CompilerState, source: String, terminal_kind: Integer, mut offsets: Array<Integer>, capture: Boolean): Boolean
+	return lex_source_at_line(state, source, terminal_kind, offsets, capture, 1)
+end
+
+# Use the enclosing line during scanning. A lexical diagnostic can be
+# emitted before any tokens exist to map back to the original source.
+def lex_source_at_line(mut state: CompilerState, source: String, terminal_kind: Integer, mut offsets: Array<Integer>, capture: Boolean, mut line: Integer): Boolean
 	if !compiler_source_is_utf8(source)
-		diagnostic(state, "TRBN4001", 1, "source is not valid UTF-8")
-		push_token(state, terminal_kind, "", 1)
+		diagnostic(state, "TRBN4001", line, "source is not valid UTF-8")
+		push_token(state, terminal_kind, "", line)
 		return false
 	end
 	source_length := source.size()
 	classes := lexer_character_classes(compiler_string_bytes(source), source_length)
 	mut position := [0]
-	mut line := 1
 	mut column := 1
 	mut character := ""
 	while position[0] < source_length
@@ -563,7 +569,9 @@ def lex_source_offsets(mut state: CompilerState, source: String, terminal_kind: 
 		start_line := line
 		state.source_tokens.lexer_column[0] = column
 		character = source[position[0]]
-		if character == " "
+		if character == "<" && jsx_start(source, start, jsx_previous(state))
+			line = lex_jsx(state, source, position, line, column, offsets, capture)
+		elsif character == " "
 			position[0] += 1
 		else
 			if character == "\t"

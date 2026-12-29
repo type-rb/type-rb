@@ -1,3 +1,4 @@
+import { mir_op_jsx } from mir/model/instructions
 import { math_member } from mir/model/math_contract
 import { mir_op_deadline_checkpoint, mir_op_nil_test, mir_op_object_field, mir_op_record_field } from mir/model/instructions
 import { test_adapter_fail } from mir/model/test_contract
@@ -8,7 +9,7 @@ import { mir_adapter_runtime_fail, mir_signature_ordinary, mir_signature_standar
 import { mir_function_control, mir_function_scalar, mir_terminator_jump, mir_terminator_trap } from mir/model/control
 import { mir_op_array_copy, mir_op_array_join, mir_op_array_load, mir_op_array_mutate, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_concat, mir_op_bytes_to_string, mir_op_callable_new, mir_op_direct_call, mir_op_enum_field, mir_op_enum_new, mir_op_global_read, mir_op_global_write, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_object_convert, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_range_new, mir_op_record_new, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_string_case, mir_op_string_concat, mir_op_string_index, mir_op_string_sequence, mir_op_string_slice, mir_op_string_split, mir_op_string_trim, mir_op_union_extract, mir_op_union_inject } from mir/model/instructions
 import { mir_effect_allocation_failure, mir_effect_allocation_io_failure, mir_effect_allocation_mutation_failure, mir_effect_conservative, mir_effect_failure, mir_effect_io_failure, mir_effect_mutation, mir_effect_mutation_failure, mir_effect_none } from mir/model/effects
-import { MirCall, MirFunction, MirInstruction, MirModule, MirSignature, mir_function_index, mir_table_span_valid } from mir/model/module
+import { MirCall, MirFunction, MirInstruction, MirModule, MirSignature, mir_function_index, mir_provider_body, mir_table_span_valid } from mir/model/module
 
 # Effects are allocation, mutation, I/O and failure bits. Runtime-internal
 # terminal failures stay with their operation; they never resume a MIR edge.
@@ -65,7 +66,7 @@ def mir_instruction_effects(native_module: MirModule, instruction: MirInstructio
 	if kind == mir_op_nullable_extract() || kind == mir_op_enum_field() || kind == mir_op_global_read() || kind == mir_op_union_extract()
 		return mir_effect_failure()
 	end
-	if kind == mir_op_array_new() || kind == mir_op_record_new() || kind == mir_op_hash_new() || kind == mir_op_range_new() || kind == mir_op_object_new() || kind == mir_op_object_convert() || kind == mir_op_object_copy()
+	if kind == mir_op_array_new() || kind == mir_op_jsx() || kind == mir_op_record_new() || kind == mir_op_hash_new() || kind == mir_op_range_new() || kind == mir_op_object_new() || kind == mir_op_object_convert() || kind == mir_op_object_copy()
 		return mir_effect_allocation_failure()
 	end
 	if kind == mir_op_hash_get()
@@ -193,7 +194,7 @@ def mir_call_effect_summaries(native_module: MirModule): Array<Integer>
 	index = 0
 	while index < native_module.signatures.size()
 		signature := native_module.signatures[index]
-		if signature.kind == mir_signature_ordinary()
+		if signature.kind == mir_signature_ordinary() && !mir_provider_body(native_module, index)
 			body_index := mir_function_index(native_module, signature.id)
 			if body_index >= 0
 				effects[index] = mir_body_call_effects(native_module, native_module.functions[body_index], index, callers)

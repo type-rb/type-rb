@@ -1,3 +1,4 @@
+import { mir_op_jsx } from mir/model/instructions
 import { mir_function_control } from mir/model/control
 import { mir_op_array_position, mir_op_array_store, mir_op_callable_new, mir_op_direct_call, mir_op_enum_new, mir_op_hash_new, mir_op_hash_set, mir_op_indirect_call, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_literal, mir_op_singleton_literal, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_replace } from mir/model/instructions
 import { mir_count_definition, mir_identity_key } from mir/analysis/identities
@@ -38,7 +39,7 @@ def mir_concat_uses(native_module: MirModule, function: MirFunction): Hash<Strin
 			elsif kind == mir_op_direct_call()
 				call := native_module.calls[instruction.payload]
 				mir_concat_argument_uses(native_module, function.id, call.argument_start, call.argument_count, uses)
-			elsif kind == mir_op_record_new() || kind == mir_op_enum_new() || kind == mir_op_callable_new()
+			elsif kind == mir_op_jsx() || kind == mir_op_record_new() || kind == mir_op_enum_new() || kind == mir_op_callable_new()
 				mir_concat_argument_uses(native_module, function.id, instruction.first, instruction.second, uses)
 			elsif kind != mir_op_scalar_literal() && kind != mir_op_string_literal() && kind != mir_op_singleton_literal() && kind != mir_op_hash_new()
 				mir_count_definition(uses, function.id, instruction.first)

@@ -198,7 +198,7 @@ def official_source_supported(kind: Integer): Boolean
 		return false
 	end
 	if kind == 107
-		return false
+		return true
 	end
 	if kind == 108
 		return true

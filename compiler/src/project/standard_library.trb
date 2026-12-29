@@ -1,3 +1,4 @@
+import { react_declarations, react_provider } from frontend/providers/react
 import { native_web_logger_source } from project/official/web
 import { standard_source_web_logger } from state/standard_source_kinds
 import { unicode_package_header } from project/unicode_package_tables
@@ -662,6 +663,10 @@ def load_standard_source(mut state: CompilerState, kind: Integer, line: Integer)
 			return -1
 		end
 	end
+	if kind == react_provider() && !state.module_graph.typescript_target[0]
+		diagnostic(state, "TRBN4003", line, "trb/platform/typescript/react requires TypeScript mode")
+		return -1
+	end
 	if kind >= standard_source_official_start() && !official_source_supported(kind)
 		diagnostic(state, "TRBN4003", line, "official package requires an unimplemented platform or semantic provider: " + official_source_name(kind))
 		return -1
@@ -694,7 +699,10 @@ def load_standard_source(mut state: CompilerState, kind: Integer, line: Integer)
 	store_integer(state.standard_modules, owner, kind)
 	state.module_graph.active_module[0] = owner
 	start := state.source_tokens.token_count[0]
-	if kind == official_source_kind("trb/web/testing")
+	if kind == react_provider()
+		state.module_graph.react_source[0] = owner
+		source = react_declarations()
+	elsif kind == official_source_kind("trb/web/testing")
 		source += web_dispatch_source(state, false)
 	end
 	if kind == standard_source_web_server()

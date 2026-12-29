@@ -1,0 +1,13 @@
+import { ReactNode } from trb/platform/typescript/react
+
+record LinesProps
+	labels: Array<String?>?
+	last: Integer | String
+end
+
+def Lines(props: LinesProps): ReactNode
+	return <b>
+		{props.labels}
+		{props.last}
+	</b>
+end
