@@ -1,5 +1,6 @@
 import { script_is_tsx, script_publish_typescript } from script_typescript
-import { cli_declaration_catalogs } from declaration_adapters
+import { typescript_imports } from project/typescript_imports
+import { cli_typescript_inputs } from declaration_adapters
 import { check, compiler_collect_project_sources, compiler_read_source, load_configured_package_sources, load_project_packages, project_select_entry } from compiler
 import { cli_diagnostic } from diagnostics
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
@@ -88,13 +89,9 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		authored[file] = true
 	end
 	mut packages := load_project_packages(config, config_path)
-	if !ruby && packages.error[0] == ""
-		error := cli_declaration_catalogs(packages, root)
-		if error != ""
-			return cli_error(error)
-		end
-	end
-	mut state := load_configured_package_sources(config, config_path, source_dir, output, bundle, false, false, [], packages)
+	mut imports := typescript_imports([])
+	cli_typescript_inputs(imports, config, packages, root)
+	mut state := load_configured_package_sources(config, config_path, source_dir, output, bundle, false, false, [], packages, imports)
 	mut application := false
 	if !has_diagnostic(state)
 		application = script_project_entry(state)

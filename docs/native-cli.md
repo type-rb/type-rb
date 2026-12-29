@@ -1103,7 +1103,17 @@ Install invokes the configured npm or Bun package manager at the project root.
 Its registry and offline settings apply to that invocation. Managed TypeScript
 builds also write the manifest beside the generated source in `outDir`.
 With `"packageManagement": "external"`, the host project manages its own npm
-manifest and installation.
+manifest and installation. Projects with npm dependencies must still make
+TypeScript 7.0.2 available to `trb install`, even with external management.
+Add `"typescript": "7.0.2"` to the host's `devDependencies`, install the
+host dependencies and rerun `trb install`. Installation runs the indexer
+with Node for npm or Bun for Bun. It reads declared dependencies and imported
+subpaths (including test imports), applies declaration adapters and replaces
+`.trb/native-types.json` only after the full version 7 index succeeds.
+
+Check and build read this index on the first npm import. A missing or stale
+index is reported at the import. The editor reuses the decoded index while
+its contents are unchanged. None of these commands run the indexer.
 
 A TypeScript package can declare `"declarationAdapters": {"typescript":
 "declarations/typescript.json"}` beside its native dependencies. Install
@@ -1141,7 +1151,7 @@ Project check and build support direct functions with fixed, required
 The emitted module imports each reachable function from its declared package.
 Rerun install after editing a catalog. Even a frozen installation can refresh
 the local declaration checksums without changing the portable package lock.
-Automatic declaration-file indexing, imported object and generic signatures,
+Imported object and generic signatures,
 JSX declaration adapters for npm components, Promise conversion and runtime
 adapters remain separate work.
 

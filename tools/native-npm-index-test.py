@@ -5,9 +5,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
+import statistics
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / ".typescript-version").read_text().strip()
@@ -155,6 +158,131 @@ def offline(root, compiler, reference):
     assert list(index.parent.glob("native-types.json*")) == [index]
 
 
+def editor(app, compiler, source, index):
+    # Synthetic diagnostics, all unrelated to the requested subpath. Measure
+    # the entire check process and didChange through publishDiagnostics.
+    server = runpy.run_path(str(ROOT / "tools/native-lsp-test.py"))["server"]
+    good = source.read_text()
+    local = 'def main()\n  puts("ok")\nend\n'
+    data = json.loads(index.read_bytes())
+    data["diagnostics"] = [{"name": f"unused{i}", "message": "unsupported generic declaration " + "x" * 30}
+                           for i in range(1900)]
+    data["modules"]["demo-kit"]["unsupported"] = list(range(1, len(data["diagnostics"]) + 1))
+    packed = json.dumps(data, separators=(",", ":")).encode()
+    index.write_bytes(packed)
+    uri = source.as_uri()
+    document = {"uri": uri}
+
+    def elapsed(start):
+        return (time.perf_counter_ns() - start) / 1_000_000
+
+    for title, program in (("local", local), ("import", good)):
+        source.write_text(program)
+        checks, changes = [], []
+        for _ in range(7):
+            start = time.perf_counter_ns()
+            subprocess.run([compiler, "check"], cwd=app, capture_output=True, check=True, timeout=30)
+            checks.append(elapsed(start))
+        with server([compiler, "lsp", "--config", app / "trbconfig.jsonc"], app) as client:
+            client.request("initialize", {"capabilities": {}}, 1)
+            client.send("initialized", {})
+            start = time.perf_counter_ns()
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                document, version=1, languageId="trb", text=program)})
+            errors = client.diagnostics(uri, 1)
+            opened = elapsed(start)
+            assert not errors, errors
+
+            def edit(version):
+                client.send("textDocument/didChange", {
+                    "textDocument": dict(document, version=version),
+                    "contentChanges": [{"text": program + f"# edit {version}\n"}]})
+                return client.diagnostics(uri, version)
+
+            for version in range(2, 13):
+                start = time.perf_counter_ns()
+                errors = edit(version)
+                changes.append(elapsed(start))
+                assert not errors, errors
+            changed = packed.replace(b'"label":', b'"other":')
+            assert packed != changed and len(changed) == len(packed)
+            index.write_bytes(changed)
+            errors = edit(13)
+            if title == "import":
+                assert errors and "does not export label" in errors[0]["message"], errors
+            else:
+                assert not errors, errors
+            index.write_bytes(packed)
+            assert not edit(14)
+            client.request("shutdown", None, 3)
+            client.send("exit", None)
+            assert client.proc.wait(timeout=5) == 0
+        print(f"{title}, {len(packed)} bytes: median of 7 checks {statistics.median(checks):.2f} ms, "
+              f"open {opened:.2f} ms, median of 11 edits {statistics.median(changes):.2f} ms")
+
+
+def consumer(root, compiler):
+    app, adapter = fixture(root)
+    for name in ("escape", "invalid"):
+        (app / f"src/{name}.trb").unlink()
+    config = {"name": "client", "mode": "typescript", "sourceDir": "src", "outDir": "src/build",
+              "packageManagement": "external", "typescript": {"packageManager": "npm"},
+              "packages": {"example/kit": {"path": "../adapter"}}}
+    save(app / "trbconfig.jsonc", config)
+    source = app / "src/main.trb"
+    original = source.read_text()
+    index = app / ".trb/native-types.json"
+
+    def check(expected="", line=1):
+        result = subprocess.run([compiler, "check"], cwd=app, capture_output=True, text=True, timeout=30)
+        if expected:
+            assert result.returncode == 1 and expected in result.stderr, result
+            assert f"main.trb:{line}:" in result.stderr, result
+        else:
+            assert result.returncode == 0, result
+
+    install(compiler, app)
+    check()
+    assert not (index.parent / "typescript-declarations.json").exists()
+    saved = index.read_bytes()
+    index.unlink()
+    check("run trb install", 2)
+    index.write_text("broken")
+    source.write_text('def main()\n  puts("demo-kit")\nend\n')
+    check()
+    source.write_text(original)
+    check("run trb install", 2)
+    index.write_bytes(saved)
+    source.write_text(original.replace("choose", "skip"))
+    check("unsupported TypeScript declaration skip", 2)
+    source.write_text(original)
+    check()
+
+    # An interrupted refresh must not validate a new adapter against an old index.
+    adapter.write_bytes(adapter.read_bytes() + b"\n")
+    toolchain = app / "node_modules/typescript"
+    toolchain.rename(toolchain.with_name("held"))
+    assert "TypeScript is not installed" in install(compiler, app, fail=True)
+    assert index.read_bytes() == saved
+    check("adapters are stale", 2)
+    toolchain.with_name("held").rename(toolchain)
+    install(compiler, app)
+    check()
+
+    # A direct dependency uses the same index without any TypeRB packages.
+    del config["packages"]
+    config["dependencies"] = {"demo-kit": "1.0.0"}
+    save(app / "trbconfig.jsonc", config)
+    source.write_text('import { label } from "demo-kit/text"\ndef main()\n  puts(label("ok"))\nend\n')
+    check("adapters are stale")
+    install(compiler, app)
+    check()
+    editor(app, compiler, source, index)
+    config["dependencies"]["demo-kit"] = "2.0.0"
+    save(app / "trbconfig.jsonc", config)
+    check("types are stale")
+
+
 def conformance(root, compiler, reference, checkout):
     # Use only committed files from the same reference pin as the indexer.
     revision = (ROOT / "TYPE_RB_REVISION").read_text().strip()
@@ -186,6 +314,7 @@ if __name__ == "__main__":
         reference = args.reference.resolve() if args.reference else None
         empty(root, compiler, reference)
         offline(root, compiler, reference)
+        consumer(root / "consumer", compiler)
         if args.checkout:
             conformance(root, compiler, reference, args.checkout.resolve())
     print("TypeScript index installation and publication passed")

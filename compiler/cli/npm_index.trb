@@ -1,5 +1,5 @@
 import { compiler_collect_test_paths, compiler_read_source } from compiler
-import { cli_load_catalogs } from declaration_adapters
+import { cli_declaration_dependencies, cli_load_catalogs } from declaration_adapters
 import { declaration_fields } from declaration_protocol
 import { lex } from frontend/syntax/lexer
 import { parse_module, parse_named_import } from frontend/syntax/parser
@@ -8,7 +8,6 @@ import { native_cli_cwd, native_cli_directory_mkdir, native_cli_directory_stat, 
 import { cli_absolute, cli_find_program } from main
 import { npm_encode_index, npm_index_encoder, npm_index_text, npm_quote } from npm_index_codec
 import { npm_indexer_source } from npm_indexer_source
-import { cli_npm_entries } from npm_packages
 import { cli_package_remove_tree, cli_package_save } from packages
 import { ProjectConfig } from project/config
 import { json_object } from project/json_kinds
@@ -175,17 +174,14 @@ def npm_publish_index(root: String, text: String): String
 	return cli_package_save(path_join(directory, "native-types.json"), text)
 end
 
-def cli_npm_index(mut packages: ProjectPackages, config: ProjectConfig, root: String): String
+def cli_npm_index(packages: ProjectPackages, config: ProjectConfig, root: String): String
 	mut checksums: Hash<String, String> := {}
 	mut inputs := [""]
-	error := cli_load_catalogs(packages, root, true, inputs, checksums)
+	error := cli_load_catalogs(packages, inputs, checksums)
 	if error != ""
 		return error
 	end
-	mut dependencies := cli_npm_entries(config.npm.dependency_names, config.npm.dependency_versions)
-	packages.native_dependencies.each do |dependency|
-		dependencies[dependency.name] = dependency.version
-	end
+	dependencies := cli_declaration_dependencies(config, packages)
 	if dependencies.size() == 0
 		return npm_publish_index(root, npm_index_text(npm_index_encoder(), dependencies, checksums, "", []))
 	end

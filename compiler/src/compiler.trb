@@ -1,3 +1,4 @@
+import { compiler_reserve_source } from state/source_capacity
 import { emit_web_log_runtime, web_log_runtime_needed } from backend/qbe/runtime/web_logger
 import { emit_sqlite_transaction_runtime } from backend/qbe/runtime/sqlite_transactions
 import { emit_sqlite_error_runtime, emit_sqlite_write_runtime, sqlite_runtime_needed } from backend/qbe/runtime/sqlite_write
@@ -33,10 +34,11 @@ import { mir_signature_compiler_runtime, mir_signature_standard } from mir/model
 import { validate_compilation_units } from frontend/resolution/module_components
 import { qbe_runtime_needs } from backend/qbe/runtime/requirements
 import { mir_program_error } from mir/verify/program
-import { package_checksum_bytes, package_json_checksum } from project/package_checksum
+import { package_checksum, package_checksum_bytes, package_json_checksum } from project/package_checksum
 import { emit_bytes_runtime } from backend/qbe/emit/bytes
 import { package_manifest_parse, package_requirements_json } from project/package_manifest
-import { package_name_less, package_sorted_indices } from project/package_json
+import { TypeScriptEntry, TypeScriptImports, typescript_dependency, typescript_import_error, typescript_imports, typescript_read, typescript_signature } from project/typescript_imports
+import { package_json_member, package_name_less, package_sorted_indices } from project/package_json
 import { ProjectPackages, ResolvedLocalPackage, package_canonical_import, package_path_safe, project_packages_fail, project_packages_new } from project/packages
 import { emit_object_dispatch } from backend/qbe/emit/object_dispatch
 import { object_abstract_function } from frontend/types/object_types
@@ -836,34 +838,32 @@ def validate_new_module_root(mut state: CompilerState, name: String, line: Integ
 	return true
 end
 
-# Declared native packages retain ownership even with an empty catalog.
-# Quoted local imports still use the ordinary project resolver.
-def project_typescript_dependency(packages: ProjectPackages, path: String): Boolean
-	packages.native_dependencies.each do |dependency|
-		if path == dependency.name || string_starts_with(path, dependency.name + "/")
-			return true
-		end
+def project_typescript_load(mut imports: TypeScriptImports): String
+	if imports.error[0] != ""
+		return imports.error[0]
 	end
-	return false
+	if imports.path[0] == ""
+		return "native TypeScript package types are not indexed, run trb install"
+	end
+	mut checksums: Array<TypeScriptEntry> := []
+	imports.adapters.each do |entry|
+		checksums.push(TypeScriptEntry.new(name: entry.name, value: package_checksum(compiler_read_source(entry.value))))
+	end
+	return typescript_read(imports, compiler_read_source(imports.path[0]), checksums)
 end
 
-def project_typescript_import(mut state: CompilerState, packages: ProjectPackages, specifier: String, symbol: String, line: Integer): Integer
-	mut source := ""
-	mut found := false
-	packages.typescript_exports.each do |item|
-		if item.specifier == specifier
-			if item.name == symbol
-				if item.signature == ""
-					diagnostic(state, "TRBN4003", line, "unsupported TypeScript declaration " + symbol + " from " + specifier)
-					return -1
-				end
-				found = true
-			end
-			source += item.signature
+def project_typescript_import(mut state: CompilerState, mut imports: TypeScriptImports, specifier: String, symbol: String, line: Integer): Integer
+	if !imports.loaded[0]
+		failure := project_typescript_load(imports)
+		if failure != ""
+			diagnostic(state, "TRBN4003", line, failure)
+			return -1
 		end
 	end
-	if !found
-		diagnostic(state, "TRBN4003", line, "native package " + specifier + " does not export " + symbol)
+	doc := imports.cache[0].doc
+	error := typescript_import_error(doc, specifier, symbol)
+	if error != ""
+		diagnostic(state, "TRBN4003", line, error)
 		return -1
 	end
 	mut index := 0
@@ -873,7 +873,26 @@ def project_typescript_import(mut state: CompilerState, packages: ProjectPackage
 		end
 		index += 1
 	end
+	# All project modules have been parsed. Generate one declaration module
+	# per specifier, including only its requested exports. Report errors
+	# later at each actual import, even across files and aliases.
+	id := package_json_member(doc, package_json_member(doc, 0, "modules"), specifier)
+	exports := package_json_member(doc, id, "exports")
+	mut seen: Hash<String, Integer> := {}
+	mut source := ""
+	index = 0
+	while index < state.module_graph.import_count[0]
+		if sparse_integer_at(state.module_graph.quoted_imports, index) != 0 && load_string(state.module_graph.import_paths, index) == specifier
+			name := load_string(state.module_graph.import_declarations, index)
+			if !seen.key?(name)
+				seen[name] = 1
+				source += typescript_signature(doc, package_json_member(doc, exports, name), name)
+			end
+		end
+		index += 1
+	end
 	previous := state.module_graph.active_module[0]
+	compiler_reserve_source(state, source.size())
 	target := add_module(state, "typescript:" + specifier, specifier)
 	store_string(state.module_graph.typescript_modules, target, specifier)
 	state.module_graph.active_module[0] = target
@@ -886,7 +905,7 @@ def project_typescript_import(mut state: CompilerState, packages: ProjectPackage
 	return target
 end
 
-def resolve_project_imports(mut state: CompilerState, owners: Array<Integer>, packages: ProjectPackages): Boolean
+def resolve_project_imports(mut state: CompilerState, owners: Array<Integer>, packages: ProjectPackages, mut imports: TypeScriptImports): Boolean
 	mut module_index := 0
 	while module_index < state.module_graph.module_count[0]
 		mut import_index := load_integer(state.module_graph.module_import_starts, module_index)
@@ -895,8 +914,8 @@ def resolve_project_imports(mut state: CompilerState, owners: Array<Integer>, pa
 			state.module_graph.active_module[0] = module_index
 			raw_path := load_string(state.module_graph.import_paths, import_index)
 			line := load_integer(state.module_graph.import_lines, import_index)
-			if sparse_integer_at(state.module_graph.quoted_imports, import_index) != 0 && project_typescript_dependency(packages, raw_path)
-				external := project_typescript_import(state, packages, raw_path, load_string(state.module_graph.import_declarations, import_index), line)
+			if sparse_integer_at(state.module_graph.quoted_imports, import_index) != 0 && typescript_dependency(imports, raw_path)
+				external := project_typescript_import(state, imports, raw_path, load_string(state.module_graph.import_declarations, import_index), line)
 				if has_diagnostic(state)
 					return false
 				end
@@ -1157,10 +1176,11 @@ end
 
 def load_configured_sources_with_tests(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, require_entry: Boolean, interactive: Boolean, tests: Array<String>): CompilerState
 	packages := load_project_packages(config, config_path)
-	return load_configured_package_sources(config, config_path, source_root, out_root, bundle, require_entry, interactive, tests, packages)
+	mut imports := typescript_imports([])
+	return load_configured_package_sources(config, config_path, source_root, out_root, bundle, require_entry, interactive, tests, packages, imports)
 end
 
-def load_configured_package_sources(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, require_entry: Boolean, interactive: Boolean, tests: Array<String>, packages: ProjectPackages): CompilerState
+def load_configured_package_sources(config: ProjectConfig, config_path: String, source_root: String, out_root: String, bundle: CompilerProjectSources, require_entry: Boolean, interactive: Boolean, tests: Array<String>, packages: ProjectPackages, mut imports: TypeScriptImports): CompilerState
 	if packages.error[0] != ""
 		return project_error_state(config_path, 1, packages.error[0])
 	end
@@ -1254,7 +1274,7 @@ def load_configured_package_sources(config: ProjectConfig, config_path: String, 
 	options := parse_project_database(orm_text, [0], [1], option_error, [0], true)
 	adapter := project_config_lower_ascii(project_config_trimmed(options.adapter))
 	mysql := adapter == "mysql"
-	mut state := load_package_project_sources_for_adapter(config_path, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), names, owners, packages, require_entry, interactive, tests, mysql, config.jobs_configuration, config.mode)
+	mut state := load_package_project_sources_for_adapter(config_path, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), names, owners, packages, require_entry, interactive, tests, mysql, config.jobs_configuration, config.mode, imports)
 	if !has_diagnostic(state) && find_module(state, "trb/orm/index") >= 0
 		if config.mode == "typescript" && config.typescript_runtime != "bun"
 			return project_error_state(config_path, 1, "trb/orm in mode: typescript currently requires typescript.runtime: \"bun\"")
@@ -1347,10 +1367,11 @@ def load_package_project_sources_with_mode(config_path: String, bundle: Compiler
 end
 
 def load_package_project_sources_with_tests(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>): CompilerState
-	return load_package_project_sources_for_adapter(config_path, bundle, names, owners, packages, require_entry, interactive, tests, false, "", "")
+	mut imports := typescript_imports([])
+	return load_package_project_sources_for_adapter(config_path, bundle, names, owners, packages, require_entry, interactive, tests, false, "", "", imports)
 end
 
-def load_package_project_sources_for_adapter(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>, mysql: Boolean, jobs_configuration: String, mode: String): CompilerState
+def load_package_project_sources_for_adapter(config_path: String, bundle: CompilerProjectSources, names: Array<String>, owners: Array<Integer>, packages: ProjectPackages, require_entry: Boolean, interactive: Boolean, tests: Array<String>, mysql: Boolean, jobs_configuration: String, mode: String, mut imports: TypeScriptImports): CompilerState
 	if bundle.paths.size() == 0
 		return project_error_state(config_path, 1, "no production .trb files found")
 	end
@@ -1412,7 +1433,7 @@ def load_package_project_sources_for_adapter(config_path: String, bundle: Compil
 	if !select_jobs_dialect(state, jobs_configuration, mode)
 		return state
 	end
-	resolve_project_imports(state, ordered_owners, packages)
+	resolve_project_imports(state, ordered_owners, packages, imports)
 	return state
 end
 

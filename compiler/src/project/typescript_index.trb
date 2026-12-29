@@ -30,7 +30,11 @@ def ts_index_object(mut doc: PackageJson, id: Integer, allowed: Array<String>): 
 		return false
 	end
 	doc.nodes[id].keys.each do |key|
-		if !allowed.include?(key)
+		mut i := 0
+		while i < allowed.size() && allowed[i] != key
+			i += 1
+		end
+		if i == allowed.size()
 			package_json_fail(doc, "unknown native type index field " + key)
 		end
 	end
@@ -115,7 +119,7 @@ def ts_index_type(mut doc: PackageJson, mut pools: TypeScriptPools, index: Integ
 	ts_index_flag(doc, id, "readonly")
 	nullable := ts_index_flag(doc, id, "nullable")
 	absence := ts_index_text(doc, id, "nativeNil", false)
-	if absence != "" && ((!nullable && kind != "nil") || !["null", "undefined", "null_or_undefined"].include?(absence))
+	if absence != "" && ((!nullable && kind != "nil") || (absence != "null" && absence != "undefined" && absence != "null_or_undefined"))
 		package_json_fail(doc, "invalid nativeNil in native type index")
 	end
 	mut height := ts_index_bridge(doc, pools, id, depth)
@@ -133,7 +137,7 @@ def ts_index_type(mut doc: PackageJson, mut pools: TypeScriptPools, index: Integ
 end
 
 def ts_index_diagnostics(mut doc: PackageJson, pools: TypeScriptPools, parent: Integer, key: String)
-	mut seen: Hash<String, Boolean> := {}
+	mut seen: Hash<String, Integer> := {}
 	ts_index_children(doc, parent, key, json_array()).each do |child|
 		index := ts_index_reference(doc, child, pools.diagnostics.size(), "diagnostic")
 		if index >= 0
@@ -142,7 +146,7 @@ def ts_index_diagnostics(mut doc: PackageJson, pools: TypeScriptPools, parent: I
 			if seen.key?(name)
 				package_json_fail(doc, "duplicate native type diagnostic " + name)
 			end
-			seen[name] = true
+			seen[name] = 1
 			doc.nodes[child] = doc.nodes[id]
 		end
 	end

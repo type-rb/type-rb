@@ -1,0 +1,176 @@
+import { character_in } from frontend/syntax/lexer
+import { PackageJson, package_json_member } from project/package_json
+import { typescript_index_parse } from project/typescript_index
+import { integer_string } from support/literals
+import { string_starts_with } from support/path
+import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
+
+# Keep only one complete index per editor workspace. The parsed pool is
+# immutable after decoding. File paths, checksums and requested names belong
+# to a single analysis and must not survive a change of configuration.
+record TypeScriptIndex
+	text: String
+	doc: PackageJson
+end
+
+record TypeScriptEntry
+	name: String
+	value: String
+end
+
+record TypeScriptImports
+	dependencies: Array<TypeScriptEntry>
+	adapters: Array<TypeScriptEntry>
+	path: Array<String>
+	error: Array<String>
+	cache: Array<TypeScriptIndex>
+	loaded: Array<Boolean>
+end
+
+def typescript_imports(cache: Array<TypeScriptIndex>): TypeScriptImports
+	return TypeScriptImports.new(dependencies: [], adapters: [], path: [""], error: [""], cache: cache, loaded: [false])
+end
+
+def typescript_dependency(imports: TypeScriptImports, path: String): Boolean
+	imports.dependencies.each do |dependency|
+		if path == dependency.name || string_starts_with(path, dependency.name + "/")
+			return true
+		end
+	end
+	return false
+end
+
+def typescript_matches(doc: PackageJson, name: String, expected: Array<TypeScriptEntry>): Boolean
+	id := package_json_member(doc, 0, name)
+	if id < 0
+		return expected.size() == 0
+	end
+	if doc.nodes[id].keys.size() != expected.size()
+		return false
+	end
+	expected.each do |entry|
+		value := package_json_member(doc, id, entry.name)
+		if value < 0 || doc.nodes[value].text != entry.value
+			return false
+		end
+	end
+	return true
+end
+
+def typescript_read(mut imports: TypeScriptImports, text: String, checksums: Array<TypeScriptEntry>): String
+	if imports.cache.size() == 0 || imports.cache[0].text != text
+		doc := typescript_index_parse(text)
+		if doc.error[0] != ""
+			return doc.error[0] + ", run trb install"
+		end
+		entry := TypeScriptIndex.new(text: text, doc: doc)
+		if imports.cache.size() == 0
+			imports.cache.push(entry)
+		else
+			imports.cache[0] = entry
+		end
+	end
+	doc := imports.cache[0].doc
+	if !typescript_matches(doc, "dependencies", imports.dependencies)
+		return "native TypeScript package types are stale, run trb install"
+	end
+	if !typescript_matches(doc, "declarationAdapterChecksums", checksums)
+		return "native TypeScript package declaration adapters are stale, run trb install"
+	end
+	imports.loaded[0] = true
+	return ""
+end
+
+def typescript_text(doc: PackageJson, parent: Integer, key: String): String
+	id := package_json_member(doc, parent, key)
+	if id < 0
+		return ""
+	end
+	return doc.nodes[id].text
+end
+
+# The index is data, not source. Only identifier characters and a closed
+# vocabulary of scalar annotations can enter a generated declaration.
+def typescript_identifier(name: String): Boolean
+	if name == "" || name == "main"
+		return false
+	end
+	mut i := 0
+	while i < name.size()
+		ch := name[i]
+		if !character_in(ch, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") && !unicode_identifier_start(ch)
+			if i == 0 || (!character_in(ch, "0123456789_") && !unicode_identifier_part(ch))
+				return false
+			end
+		end
+		i += 1
+	end
+	return true
+end
+
+def typescript_scalar(doc: PackageJson, id: Integer, result: Boolean): String
+	name := typescript_text(doc, id, "name")
+	kind := typescript_text(doc, id, "kind")
+	if typescript_text(doc, id, "nullable") == "true"
+		return ""
+	end
+	if (kind == "string" && name == "String") || (kind == "int" && name == "Integer") || (kind == "bool" && name == "Boolean") || (result && kind == "void" && name == "Void")
+		return name
+	end
+	return ""
+end
+
+def typescript_items(doc: PackageJson, id: Integer, key: String): Array<Integer>
+	child := package_json_member(doc, id, key)
+	if child < 0
+		return []
+	end
+	return doc.nodes[child].children
+end
+
+def typescript_signature(doc: PackageJson, id: Integer, name: String): String
+	if typescript_text(doc, id, "kind") != "function" || !typescript_identifier(name)
+		return ""
+	end
+	args := typescript_items(doc, id, "parameters")
+	required := typescript_text(doc, id, "required")
+	if (required != integer_string(args.size()) && !(required == "" && args.size() == 0)) || typescript_text(doc, id, "variadic") == "true" || typescript_items(doc, id, "typeParameters").size() != 0 || package_json_member(doc, id, "resultBridge") >= 0
+		return ""
+	end
+	result := typescript_scalar(doc, package_json_member(doc, id, "type"), true)
+	if result == ""
+		return ""
+	end
+	mut parameters := ""
+	args.each.with_index do |arg, i|
+		value := typescript_scalar(doc, arg, false)
+		if value == ""
+			return ""
+		end
+		if i > 0
+			parameters += ", "
+		end
+		parameters += "_arg" + integer_string(i) + ": " + value
+	end
+	return "def " + name + "(" + parameters + "): " + result + "\nend\n"
+end
+
+def typescript_import_error(doc: PackageJson, specifier: String, name: String): String
+	id := package_json_member(doc, package_json_member(doc, 0, "modules"), specifier)
+	if id < 0
+		return "native package " + specifier + " is not indexed, run trb install"
+	end
+	item := package_json_member(doc, package_json_member(doc, id, "exports"), name)
+	if item >= 0
+		if typescript_signature(doc, item, name) != ""
+			return ""
+		end
+		return "unsupported TypeScript declaration " + name + " from " + specifier
+	end
+	typescript_items(doc, id, "unsupported").each do |entry|
+		if typescript_text(doc, entry, "name") == name
+			return "unsupported TypeScript declaration " + name + " from " + specifier + ": " + typescript_text(doc, entry, "message")
+		end
+	end
+	return "native package " + specifier + " does not export " + name
+end
