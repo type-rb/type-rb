@@ -135,7 +135,7 @@ def cli_test_command(arguments: Array<String>): Integer
 		return 1
 	end
 	if config.mode == "ruby" || config.mode == "typescript"
-		contents := emit_script_source(state, config.mode == "ruby")
+		contents := emit_script_source(state, config.mode == "ruby", imports.cache)
 		if has_diagnostic(state)
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1

@@ -1166,9 +1166,13 @@ For example, a catalog for a package depending on `sample-text` can contain
 
 Use `import { render } from "sample-text"` in a configured TypeScript project.
 The compiler expands imported names and their referenced types on demand.
-The supported declarations include fixed-arity functions with explicit type
-arguments, opaque class constructors, React components, records with
-optional fields and aliases for unions discriminated by literal fields.
+The supported declarations include functions with explicit type arguments,
+opaque class constructors, React components, records with optional fields
+and aliases for unions discriminated by literal fields. TypeScript
+`number` maps to `Float`. A trailing optional parameter with a nullable
+indexed type may be omitted. For `label(text?: string)`, calling `label()`
+passes zero arguments and `label(nil)` passes one `undefined` argument.
+An explicit `nil` passes `null` when the type also accepts `null`.
 Rerun install after editing a catalog. Even a frozen installation can refresh
 the local declaration checksums without changing the portable package lock.
 

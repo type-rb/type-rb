@@ -1,6 +1,6 @@
 import { cli_execute_script, script_execution_root } from script_execute
 import { script_is_tsx, script_publish_typescript } from script_typescript
-import { typescript_imports } from project/typescript_imports
+import { TypeScriptIndex, typescript_imports } from project/typescript_imports
 import { cli_typescript_inputs } from declaration_adapters
 import { check, compiler_collect_project_sources, compiler_read_source, load_configured_package_sources, load_project_packages, project_select_entry } from compiler
 import { cli_diagnostic } from diagnostics
@@ -29,7 +29,7 @@ def script_project_entry(mut state: CompilerState): Boolean
 	return false
 end
 
-def script_module_source(mut state: CompilerState, module_id: Integer, ruby: Boolean, application: Boolean): String
+def script_module_source(mut state: CompilerState, module_id: Integer, ruby: Boolean, application: Boolean, packages: Array<TypeScriptIndex>): String
 	if !application && !script_check_library_declarations(state, module_id)
 		return ""
 	end
@@ -60,7 +60,7 @@ def script_module_source(mut state: CompilerState, module_id: Integer, ruby: Boo
 		end
 		return "export {};\n"
 	end
-	return script_bundle(state, ruby, roots, names)
+	return script_bundle(state, ruby, roots, names, packages)
 end
 
 def script_source_modules(state: CompilerState, authored: Hash<String, Boolean>, selected: String): Array<Integer>
@@ -112,7 +112,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		return 1
 	end
 	if command == "run"
-		contents := emit_script_source(state, false)
+		contents := emit_script_source(state, false, imports.cache)
 		if has_diagnostic(state)
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
@@ -167,7 +167,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		if application && path == entry
 			return cli_error("source output conflicts with the application entry: " + path)
 		end
-		text := script_module_source(state, id, ruby, application)
+		text := script_module_source(state, id, ruby, application, imports.cache)
 		if has_diagnostic(state)
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
@@ -182,7 +182,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		return 0
 	end
 	if application
-		text := emit_script_source(state, ruby)
+		text := emit_script_source(state, ruby, imports.cache)
 		if has_diagnostic(state)
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1

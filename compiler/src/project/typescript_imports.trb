@@ -2,7 +2,7 @@ import { character_in } from frontend/syntax/lexer
 import { PackageJson, package_json_member, package_json_parse, package_json_quote } from project/package_json
 import { json_string } from project/json_kinds
 import { typescript_index_parse } from project/typescript_index
-import { integer_string } from support/literals
+import { declaration_index, integer_string } from support/literals
 import { string_starts_with } from support/path
 import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
 
@@ -292,8 +292,14 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 		return "alias " + header + " = " + target + "\n"
 	end
 	args := typescript_items(doc, id, "parameters")
-	required := typescript_text(doc, id, "required")
-	if (required != integer_string(args.size()) && !(required == "" && args.size() == 0)) || typescript_text(doc, id, "variadic") == "true" || package_json_member(doc, id, "resultBridge") >= 0
+	# v7 omits a zero required count. Omitted trailing slots use a
+	# generated default, distinct in MIR from an explicitly passed nil.
+	required_text := typescript_text(doc, id, "required")
+	mut required := 0
+	if required_text != ""
+		required = declaration_index(required_text, 0, args.size() + 1)
+	end
+	if required < 0 || (required != args.size() && kind != "function") || typescript_text(doc, id, "variadic") == "true" || package_json_member(doc, id, "resultBridge") >= 0
 		return ""
 	end
 	mut signature := ""
@@ -306,6 +312,12 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 			signature += ", "
 		end
 		signature += "_arg" + integer_string(i) + ": " + value
+		if i >= required
+			if typescript_text(doc, arg, "nullable") != "true"
+				return ""
+			end
+			signature += " = nil"
+		end
 	end
 	if kind == "class"
 		return "class " + header + "\n\tdef initialize(" + signature + ")\n\tend\nend\n"

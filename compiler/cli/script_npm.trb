@@ -1,3 +1,4 @@
+import { TypeScriptIndex, typescript_items, typescript_text } from project/typescript_imports
 import { literal_type_base } from frontend/types/literal_types
 import { mir_callable_id } from mir/lowering/callables
 import { MirModule, MirSignature } from mir/model/module
@@ -5,13 +6,13 @@ import { mir_object_id } from mir/model/objects
 import { mir_test_value_id } from mir/model/test_contract
 import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_semantic_type_name, mir_storage_type_name, mir_union_id } from mir/model/types
 import { official_source_kind } from project/official_catalog
-import { package_json_quote } from project/package_json
+import { package_json_member, package_json_quote } from project/package_json
 import { script_variant_id } from script_browser
 import { script_component_wrapper, script_literal_match, script_prop_kind, script_react_node } from script_react
 import { script_type } from script_runtime
 import { CompilerState } from state/state
 import { integer_string } from support/literals
-import { sparse_integer_at, sparse_string_at } from support/storage
+import { load_integer, sparse_integer_at, sparse_string_at } from support/storage
 
 # Each concrete type has a separate boundary in each direction. Queue
 # dependencies instead of inlining recursive shapes or re-evaluating getters.
@@ -269,7 +270,7 @@ def package_convert(state: CompilerState, id: Integer, outward: Boolean, target:
 	return ""
 end
 
-def package_function(state: CompilerState, sig: MirSignature, specifier: String, mut imports: Array<String>, mut codecs: PackageCodecs): String
+def package_function(state: CompilerState, sig: MirSignature, specifier: String, packages: Array<TypeScriptIndex>, mut imports: Array<String>, mut codecs: PackageCodecs): String
 	m := state.scalar_mir
 	number := integer_string(sig.id)
 	host := "$host" + number
@@ -287,6 +288,18 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 			name = state.nominal.objects[state.nominal.object_instances[owner].definition].name
 		end
 	end
+	if packages.size() != 1
+		return ""
+	end
+	doc := packages[0].doc
+	module_id := package_json_member(doc, package_json_member(doc, 0, "modules"), specifier)
+	definition := package_json_member(doc, package_json_member(doc, module_id, "exports"), name)
+	host_types := typescript_items(doc, definition, "parameters")
+	offset := constructor ? 1 : 0
+	if definition < 0 || host_types.size() + offset != sig.parameter_types.size()
+		return ""
+	end
+	start := load_integer(state.declarations.function_parameter_starts, sig.id)
 	mut parameters: Array<String> := []
 	mut args: Array<String> := []
 	sig.parameter_types.each.with_index do |parameter, i|
@@ -296,9 +309,17 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 		if target == ""
 			return ""
 		end
-		parameters.push(item + ": " + target)
-		if !constructor || i != 0
-			args.push(package_codec(codecs, id, true) + "(" + item + ")")
+		optional := sparse_integer_at(state.parsed.parameter_defaults, start + i) > 0
+		parameters.push(item + (optional ? "?: " : ": ") + target)
+		if i >= offset
+			mut value := package_codec(codecs, id, true) + "(" + item + ")"
+			if typescript_text(doc, host_types[i - offset], "nativeNil") == "undefined"
+				value = item + " === null ? undefined : " + value
+			end
+			if optional
+				value = "...(" + item + " === undefined ? [] : [" + value + "])"
+			end
+			args.push(value)
 		end
 	end
 	imports.push("import { " + name + " as " + host + " } from " + package_json_quote(specifier) + ";")

@@ -1,3 +1,5 @@
+import { TypeScriptIndex } from project/typescript_imports
+import { string_starts_with } from support/path
 import { PackageCodecs, package_function } from script_npm
 import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse } from script_browser
 import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
@@ -69,7 +71,7 @@ def script_array_text(m: MirModule, id: Integer, operand: String, mut functions:
 	return "\"[\" + " + operand + ".map(item => " + item + ").join(\", \") + \"]\""
 end
 
-def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>): String
+def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>, omitted: Hash<Integer, Boolean>): String
 	kind := op.kind
 	a := source_operand(op.first)
 	b := source_operand(op.second)
@@ -135,7 +137,15 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		return "console.log(" + a + ")"
 	elsif kind == mir_op_direct_call()
 		call := m.calls[op.payload]
-		args := source_operands(m, call.argument_start, call.argument_count)
+		mut count := call.argument_count
+		if m.signatures[call.callee].kind == mir_signature_typescript()
+			# Do not turn an omitted argument into a JavaScript argument
+			# carrying null or undefined. Explicit nil still occupies a slot.
+			while count > 0 && omitted.key?(m.arguments[call.argument_start + count - 1])
+				count -= 1
+			end
+		end
+		args := source_operands(m, call.argument_start, count)
 		if m.signatures[call.callee].kind == mir_signature_ordinary() || (!ruby && m.signatures[call.callee].kind == mir_signature_typescript())
 			script_schedule(functions, call.callee)
 			expression = "function" + integer_string(call.callee) + "(" + args.join(", ") + ")"
@@ -456,6 +466,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		lines.push("let " + entry + ";\nwhile (true) {\nswitch (block) {")
 	end
 	mut transaction := false
+	mut omitted: Hash<Integer, Boolean> := {}
 	index = f.block_start
 	while index < f.block_start + f.block_count
 		block := m.blocks[index]
@@ -470,6 +481,9 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			mut line := ""
 			if op.kind == mir_op_direct_call()
 				callee := m.signatures[m.calls[op.payload].callee]
+				if !ruby && string_starts_with(callee.name, "$default") && sparse_string_at(state.module_graph.typescript_modules, callee.source_id) != ""
+					omitted[op.result] = true
+				end
 				if callee.kind == mir_signature_standard() && sqlite_kind(callee.adapter) == 5
 					transaction = true
 				end
@@ -480,7 +494,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			if line != ""
 				position += 1
 			else
-				line = script_instruction(m, op, ruby, functions, floats, async_values)
+				line = script_instruction(m, op, ruby, functions, floats, async_values, omitted)
 			end
 			if line == "" && op.kind == mir_op_jsx()
 				source_output_error(state, op.source_id, op.line, "unsupported JSX intrinsic attribute type")
@@ -518,13 +532,13 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	return lines.join("\n")
 end
 
-def emit_script_source(mut state: CompilerState, ruby: Boolean): String
-	return script_bundle(state, ruby, [], [])
+def emit_script_source(mut state: CompilerState, ruby: Boolean, packages: Array<TypeScriptIndex> = []): String
+	return script_bundle(state, ruby, [], [], packages)
 end
 
 # Library roots are the module's public callables, not an executable entry.
 # The scheduler retains private functions and imported callees by MIR identity.
-def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
+def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>, packages: Array<TypeScriptIndex>): String
 	m := state.scalar_mir
 	error := mir_program_error(m)
 	if error != ""
@@ -586,7 +600,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 				lines.push("function $object(v: unknown): Record<string, unknown> { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('expected npm object'); return v as Record<string, unknown>; }")
 				lines.push("const $callbacks = new WeakMap<object, unknown>();")
 			end
-			definition := package_function(state, sig, specifier, imports, codecs)
+			definition := package_function(state, sig, specifier, packages, imports, codecs)
 			if definition == ""
 				source_output_error(state, sig.source_id, sig.line, "unsupported TypeScript boundary for " + sig.name)
 				return ""

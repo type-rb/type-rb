@@ -300,7 +300,8 @@ def execution(root, compiler, manager, runtime):
     save(package / "package.json", dict(name="local-text", version="1.0.0", type="module",
                                        main="./index.js", types="./index.d.ts"))
     (package / "index.d.ts").write_text("export function _wrap(x: string): string;\n"
-                                         "export function add(x: number): number;\n")
+                                         "export function add(x: number): number;\n"
+                                         "export function shape(a?: string | null, b?: string): string;\n")
     (package / "index.js").write_text("""
 import { writeFileSync } from "node:fs";
 export function _wrap(x) {
@@ -311,13 +312,14 @@ export function _wrap(x) {
   return "[" + x + "]";
 }
 export function add(x) { return x + 0.25; }
+export function shape(a, b) { return [arguments.length, String(a), String(b)].join(":"); }
 """)
     deps = {"local-text": "1.0.0"}
     save(app / "package.json", dict(name="example", type="commonjs", dependencies=deps))
     save(app / "trbconfig.jsonc", dict(name="example", mode="typescript", sourceDir="src", outDir="build",
                                       dependencies=deps, packageManagement="external",
                                       typescript=dict(packageManager=manager, runtime=runtime)))
-    imp = 'import { _wrap as wrap, add } from "local-text"\n'
+    imp = 'import { _wrap as wrap, add, shape } from "local-text"\n'
     production = src / "main.trb"
     test = src / "main_test.trb"
     production.write_text(imp + """def display(): String
@@ -326,6 +328,10 @@ end
 def main()
   puts(display())
   puts(add(2.5))
+  puts(shape())
+  puts(shape(nil))
+  puts(shape("a", nil))
+  puts(shape("a", "b"))
 end
 """)
     checks = '''import { describe, test, expect } from trb/std/test
@@ -345,7 +351,12 @@ end
         assert not list(metadata.glob(cmd + "-*")), list(metadata.iterdir())
         return result
 
-    assert invoke("run").stdout.splitlines() == ["[blue]", "2.75"]
+    expected = ["[blue]", "2.75", "0:undefined:undefined", "1:null:undefined", "2:a:undefined", "2:a:b"]
+    invoke("check")
+    invoke("build")
+    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--strict", "--module", "nodenext",
+                    "--target", "es2023", "build/trb/entry/application/main.ts"], cwd=app, check=True, timeout=60)
+    assert invoke("run").stdout.splitlines() == expected
     invoke("test")
     # Prove the runner observes the imported value even on a failing assertion.
     correct = test.read_text()
