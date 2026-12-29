@@ -1,3 +1,7 @@
+import { TypeScriptIndex } from project/typescript_imports
+import { string_starts_with } from support/path
+import { PackageCodecs, package_function, package_function_name, package_runtime } from script_npm
+import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse } from script_browser
 import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
 import { mir_op_jsx } from mir/model/instructions
 import { sqlite_kind } from mir/model/sqlite_contract
@@ -34,6 +38,7 @@ import { integer_string } from support/literals
 # An application bundle owns the closure of its entry. Function values add
 # the same dependency as direct calls, including cases passed to the runner.
 record ScriptFunctions
+	awaited: Hash<Integer, Boolean>
 	react: Array<Boolean>
 	jsx: Array<Boolean>
 	mount: Array<Boolean>
@@ -66,7 +71,7 @@ def script_array_text(m: MirModule, id: Integer, operand: String, mut functions:
 	return "\"[\" + " + operand + ".map(item => " + item + ").join(\", \") + \"]\""
 end
 
-def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>): String
+def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>, omitted: Hash<Integer, Boolean>): String
 	kind := op.kind
 	a := source_operand(op.first)
 	b := source_operand(op.second)
@@ -132,10 +137,21 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		return "console.log(" + a + ")"
 	elsif kind == mir_op_direct_call()
 		call := m.calls[op.payload]
-		args := source_operands(m, call.argument_start, call.argument_count)
+		mut count := call.argument_count
+		if m.signatures[call.callee].kind == mir_signature_typescript()
+			# Do not turn an omitted argument into a JavaScript argument
+			# carrying null or undefined. Explicit nil still occupies a slot.
+			while count > 0 && omitted.key?(m.arguments[call.argument_start + count - 1])
+				count -= 1
+			end
+		end
+		args := source_operands(m, call.argument_start, count)
 		if m.signatures[call.callee].kind == mir_signature_ordinary() || (!ruby && m.signatures[call.callee].kind == mir_signature_typescript())
 			script_schedule(functions, call.callee)
 			expression = "function" + integer_string(call.callee) + "(" + args.join(", ") + ")"
+			if functions.awaited.key?(call.callee)
+				expression = "await " + expression
+			end
 		elsif m.signatures[call.callee].kind == mir_signature_interface()
 			method := "method" + integer_string(call.callee)
 			arguments := source_operands(m, call.argument_start + 1, call.argument_count - 1)
@@ -144,6 +160,9 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 				expression = args[0] + ".fetch(:" + method + ").call"
 			end
 			expression += "(" + arguments.join(", ") + ")"
+			if functions.awaited.key?(call.callee)
+				expression = "await " + expression
+			end
 		elsif m.signatures[call.callee].kind == mir_signature_standard()
 			if m.signatures[call.callee].adapter == mir_adapter_argv()
 				expression = "((globalThis as typeof globalThis & {process?: {argv: string[]}}).process?.argv ?? []).slice(2)"
@@ -218,6 +237,9 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		end
 	elsif kind == mir_op_indirect_call()
 		expression = a
+		if async_values.key?(op.first)
+			expression = "await " + a
+		end
 		if ruby
 			expression += ".call"
 		end
@@ -364,7 +386,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	sig.parameter_types.each do |name|
 		id := m.arguments[f.parameter_start + index]
 		inputs.push(id)
-		target_type := script_type(m, name, layouts)
+		target_type := script_type(m, name, layouts, functions.awaited)
 		if target_type == ""
 			source_output_error(state, f.source_id, f.line, "source output does not support parameter type " + name)
 			return ""
@@ -377,12 +399,32 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		index += 1
 	end
 	name := "function" + integer_string(f.id) + "(" + parameters.join(", ") + ")"
-	result := script_type(m, sig.result_type, layouts)
+	result := script_type(m, sig.result_type, layouts, functions.awaited)
 	if result == ""
 		source_output_error(state, f.source_id, f.line, "source output does not support return type " + sig.result_type)
 		return ""
 	end
 	mut lines := ["function " + name + ": " + result + " {"]
+	if functions.awaited.key?(f.id)
+		if script_component(m, sig)
+			source_output_error(state, sig.source_id, sig.line, "a React component cannot perform a request during render")
+			return ""
+		end
+		lines[0] = "async function " + name + ": Promise<" + result + "> {"
+	end
+	if !ruby && script_browser_host(state, sig) && (sig.name == "_browser_fetch" || sig.name == "_browser_parse")
+		mut body := ""
+		if sig.name == "_browser_fetch"
+			body = script_browser_fetch(m, sig, inputs)
+		else
+			body = script_browser_parse(m, sig, inputs[0])
+		end
+		if body == ""
+			source_output_error(state, sig.source_id, sig.line, "unsupported browser host layout for " + sig.name)
+			return ""
+		end
+		return lines[0] + "\n" + body + "\n}"
+	end
 	if !ruby && m.react_source[0] >= 0 && sig.source_id == m.react_source[0]
 		functions.react[0] = true
 		body := script_react_body(m, sig, inputs, functions.mount)
@@ -396,12 +438,16 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		lines[0] = "def " + name
 	end
 	mut floats: Hash<Integer, Boolean> := {}
+	mut async_values: Hash<Integer, Boolean> := {}
 	values.each do |v|
+		if functions.awaited.key?(-v.type_id)
+			async_values[v.id] = true
+		end
 		if mir_storage_type_name(m, v.type_id) == "Float"
 			floats[v.id] = true
 		end
 		if !inputs.include?(v.id)
-			target_type := script_type(m, mir_storage_type_name(m, v.type_id), layouts)
+			target_type := script_type(m, mir_storage_type_name(m, v.type_id), layouts, functions.awaited)
 			if target_type == ""
 				source_output_error(state, v.source_id, v.line, "source output does not support " + mir_storage_type_name(m, v.type_id))
 				return ""
@@ -420,6 +466,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		lines.push("let " + entry + ";\nwhile (true) {\nswitch (block) {")
 	end
 	mut transaction := false
+	mut omitted: Hash<Integer, Boolean> := {}
 	index = f.block_start
 	while index < f.block_start + f.block_count
 		block := m.blocks[index]
@@ -434,6 +481,9 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			mut line := ""
 			if op.kind == mir_op_direct_call()
 				callee := m.signatures[m.calls[op.payload].callee]
+				if !ruby && string_starts_with(callee.name, "$default") && sparse_string_at(state.module_graph.typescript_modules, callee.source_id) != ""
+					omitted[op.result] = true
+				end
 				if callee.kind == mir_signature_standard() && sqlite_kind(callee.adapter) == 5
 					transaction = true
 				end
@@ -444,7 +494,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			if line != ""
 				position += 1
 			else
-				line = script_instruction(m, op, ruby, functions, floats)
+				line = script_instruction(m, op, ruby, functions, floats, async_values, omitted)
 			end
 			if line == "" && op.kind == mir_op_jsx()
 				source_output_error(state, op.source_id, op.line, "unsupported JSX intrinsic attribute type")
@@ -482,13 +532,28 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	return lines.join("\n")
 end
 
-def emit_script_source(mut state: CompilerState, ruby: Boolean): String
-	return script_bundle(state, ruby, [], [])
+def emit_script_source(mut state: CompilerState, ruby: Boolean, packages: Array<TypeScriptIndex> = []): String
+	return script_bundle(state, ruby, [], [], packages)
+end
+
+# Package declarations have synthetic locations. Report a failed conversion
+# at the expression that uses the import, including component references.
+def script_package_error(mut state: CompilerState, id: Integer)
+	m := state.scalar_mir
+	sig := m.signatures[id]
+	message := "unsupported TypeScript boundary for " + package_function_name(state, sig)
+	m.instructions.each do |op|
+		if (op.kind == mir_op_direct_call() && m.calls[op.payload].callee == id) || (op.kind == mir_op_callable_new() && op.payload == id)
+			source_output_error(state, op.source_id, op.line, message)
+			return
+		end
+	end
+	source_output_error(state, sig.source_id, sig.line, message)
 end
 
 # Library roots are the module's public callables, not an executable entry.
 # The scheduler retains private functions and imported callees by MIR identity.
-def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
+def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>, packages: Array<TypeScriptIndex>): String
 	m := state.scalar_mir
 	error := mir_program_error(m)
 	if error != ""
@@ -505,7 +570,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	mut lines := [script_runtime(ruby, library)]
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
-	mut functions := ScriptFunctions.new(react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
+	mut functions := ScriptFunctions.new(awaited: script_awaited(state, grouped), react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
 	if library
 		roots.each do |root|
 			script_schedule(functions, root)
@@ -516,13 +581,17 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	active := script_active_globals(state, roots)
 	mut globals := ""
 	if m.globals.size() > 0 && !has_diagnostic(state)
-		globals = script_globals(state, ruby, layouts, active)
+		globals = script_globals(state, ruby, layouts, active, functions.awaited)
 	end
 	if has_diagnostic(state)
 		return ""
 	end
 	m.globals.each do |global|
 		if active.key?(global.id)
+			if functions.awaited.key?(global.initializer)
+				source_output_error(state, m.signatures[global.initializer].source_id, m.signatures[global.initializer].line, "global initialization cannot perform a browser request")
+				return ""
+			end
 			script_schedule(functions, global.initializer)
 		end
 	end
@@ -530,6 +599,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	m.functions.each.with_index do |function, position|
 		indices[function.id] = position
 	end
+	mut codecs := PackageCodecs.new(queue: [], indices: {}, seen: {}, packages: packages, layouts: layouts, awaited: functions.awaited)
 	mut index := 0
 	while index < functions.queue.size() && !has_diagnostic(state)
 		id := functions.queue[index]
@@ -540,7 +610,16 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 				source_output_error(state, sig.source_id, sig.line, "missing TypeScript declaration module")
 				return ""
 			end
-			imports.push("import { " + sig.name + " as function" + integer_string(id) + " } from " + package_json_quote(specifier) + ";")
+			if !codecs.seen.key?(0)
+				codecs.seen[0] = true
+				lines.push(package_runtime())
+			end
+			definition := package_function(state, sig, specifier, imports, codecs)
+			if definition == ""
+				script_package_error(state, id)
+				return ""
+			end
+			lines.push(definition)
 			index += 1
 			next
 		end
@@ -581,7 +660,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		id := layouts[index]
 		enum_owner := mir_enum_id(m, id)
 		if enum_owner >= 0
-			layout := script_enum_layout(state, enum_owner, layouts)
+			layout := script_enum_layout(state, enum_owner, layouts, functions.awaited)
 			if !ruby
 				lines.push(layout)
 			end
@@ -592,7 +671,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		if owner >= 0
 			object := m.objects[owner]
 			if object.interface_type
-				layout := script_interface(state, owner, layouts)
+				layout := script_interface(state, owner, layouts, functions.awaited)
 				if !ruby
 					lines.push(layout)
 				end
@@ -600,8 +679,11 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 				next
 			end
 			mut members: Array<String> := []
+			if sparse_string_at(state.module_graph.typescript_modules, object.source_id) != ""
+				members.push("native!: unknown;")
+			end
 			object.fields.each.with_index do |field, slot|
-				member := script_type(m, mir_storage_type_name(m, field.type_id), layouts)
+				member := script_type(m, mir_storage_type_name(m, field.type_id), layouts, functions.awaited)
 				if member == ""
 					source_output_error(state, object.source_id, field.line, "unsupported source field " + field.name)
 					return ""
@@ -619,7 +701,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		mut slot := 0
 		while slot < row.field_count
 			field := m.fields[row.field_start + slot]
-			target_type := script_type(m, mir_storage_type_name(m, field.type_id), layouts)
+			target_type := script_type(m, mir_storage_type_name(m, field.type_id), layouts, functions.awaited)
 			if target_type == ""
 				source_output_error(state, field.source_id, field.line, "unsupported source record field " + field.name)
 				return ""
@@ -646,7 +728,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		lines.push(globals)
 	end
 	if library
-		lines.push(script_bind_exports(m, ruby, roots, names))
+		lines.push(script_bind_exports(m, ruby, roots, names, functions.awaited))
 		return lines.join("\n") + "\n"
 	end
 	mut call := "function" + integer_string(entry) + "()"

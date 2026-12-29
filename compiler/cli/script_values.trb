@@ -135,7 +135,7 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 	return dest + " = " + expression
 end
 
-def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>): String
+def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
 	m := state.scalar_mir
 	definition := m.enums[owner]
 	mut variants: Array<String> := []
@@ -146,7 +146,7 @@ def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Ar
 		mut index := variant.field_start
 		while index < variant.field_start + variant.field_count
 			field := m.enum_fields[index]
-			target := script_type(m, mir_storage_type_name(m, field.type_id), layouts)
+			target := script_type(m, mir_storage_type_name(m, field.type_id), layouts, awaited)
 			if target == ""
 				source_output_error(state, field.source_id, field.line, "unsupported source enum field " + field.name)
 				return ""

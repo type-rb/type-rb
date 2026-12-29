@@ -1,0 +1,246 @@
+import { declaration_fields, declaration_flag, declaration_items, declaration_required } from declaration_protocol
+import { json_array, json_object, json_string } from project/json_kinds
+import { PackageJson, package_json_fail, package_json_member, package_json_quote, package_json_string_field } from project/package_json
+
+# v7 uses one-based references to three pools. Intern the serialized entries
+# after their children so the numbering is stable across implementations.
+record NpmIndexPool
+	entries: Array<String>
+	ids: Hash<String, Integer>
+end
+
+record NpmIndexEncoder
+	types: NpmIndexPool
+	fields: NpmIndexPool
+	diagnostics: NpmIndexPool
+end
+
+def npm_index_pool(): NpmIndexPool
+	return NpmIndexPool.new(entries: [], ids: {})
+end
+
+def npm_intern(mut pool: NpmIndexPool, entry: String): String
+	if !pool.ids.key?(entry)
+		pool.entries.push(entry)
+		pool.ids[entry] = pool.entries.size()
+	end
+	return pool.ids[entry].to_s()
+end
+
+# The reference uses encoding/json with its default HTML escaping.
+def npm_quote(value: String): String
+	return package_json_quote(value).replace_all("<", "\\u003c").replace_all(">", "\\u003e").replace_all("&", "\\u0026")
+end
+
+def npm_mapping(entries: Hash<String, String>): String
+	mut parts: Array<String> := []
+	entries.keys().sort().each do |name|
+		parts.push(npm_quote(name) + ":" + npm_quote(entries[name]))
+	end
+	return "{" + parts.join(",") + "}"
+end
+
+def npm_list(name: String, entries: Array<String>): String
+	if entries.size() == 0
+		return ""
+	end
+	return ",\"" + name + "\":[" + entries.join(",") + "]"
+end
+
+def npm_string(mut doc: PackageJson, id: Integer, key: String): String
+	value := package_json_string_field(doc, id, key)
+	if value == ""
+		return ""
+	end
+	return ",\"" + key + "\":" + npm_quote(value)
+end
+
+def npm_flag(mut doc: PackageJson, id: Integer, key: String): String
+	if declaration_flag(doc, id, key)
+		return ",\"" + key + "\":true"
+	end
+	return ""
+end
+
+def npm_bridge(mut encoder: NpmIndexEncoder, mut doc: PackageJson, id: Integer, depth: Integer): String
+	bridge := package_json_member(doc, id, "resultBridge")
+	if bridge < 0 || !declaration_fields(doc, bridge, ["kind", "error"])
+		return ""
+	end
+	kind := package_json_string_field(doc, bridge, "kind")
+	error := npm_type_id(encoder, doc, package_json_member(doc, bridge, "error"), depth + 1)
+	return ",\"resultBridge\":{\"kind\":" + npm_quote(kind) + ",\"error\":" + error + "}"
+end
+
+def npm_type_id(mut encoder: NpmIndexEncoder, mut doc: PackageJson, id: Integer, depth: Integer): String
+	if depth > 64
+		package_json_fail(doc, "type nesting exceeds 64 levels")
+	end
+	if !declaration_fields(doc, id, ["kind", "name", "args", "arguments", "resultBridge", "nullable", "readonly", "nativeNil"])
+		return ""
+	end
+	mut argument_key := "args"
+	if package_json_member(doc, id, "arguments") >= 0
+		argument_key = "arguments"
+	end
+	mut args: Array<String> := []
+	declaration_items(doc, id, argument_key, json_array()).each do |child|
+		args.push(npm_type_id(encoder, doc, child, depth + 1))
+	end
+	mut entry := "{\"kind\":" + npm_quote(package_json_string_field(doc, id, "kind"))
+	entry += npm_string(doc, id, "name") + npm_list("args", args)
+	entry += npm_bridge(encoder, doc, id, depth)
+	entry += npm_flag(doc, id, "nullable") + npm_flag(doc, id, "readonly") + npm_string(doc, id, "nativeNil")
+	return npm_intern(encoder.types, entry + "}")
+end
+
+def npm_members(mut doc: PackageJson, id: Integer, key: String): Hash<String, Integer>
+	mut values: Hash<String, Integer> := {}
+	parent := package_json_member(doc, id, key)
+	declaration_items(doc, id, key, json_object()).each.with_index do |child, i|
+		values[doc.nodes[parent].keys[i]] = child
+	end
+	return values
+end
+
+def npm_diagnostic_ids(mut encoder: NpmIndexEncoder, mut doc: PackageJson, entries: Hash<String, Integer>): Array<String>
+	mut ids: Array<String> := []
+	entries.keys().sort().each do |name|
+		node := doc.nodes[entries[name]]
+		if node.kind != json_string()
+			package_json_fail(doc, "invalid TypeScript declaration diagnostic")
+		end
+		ids.push(npm_intern(encoder.diagnostics, "{\"name\":" + npm_quote(name) + ",\"message\":" + npm_quote(node.text) + "}"))
+	end
+	return ids
+end
+
+def npm_export(mut encoder: NpmIndexEncoder, mut doc: PackageJson, id: Integer, depth: Integer): String
+	if depth > 64
+		package_json_fail(doc, "export nesting exceeds 64 levels")
+	end
+	if !declaration_fields(doc, id, ["kind", "type", "aliasTarget", "parameters", "required", "variadic", "typeParameters", "fields", "members", "instanceMembers", "classMembers", "resultBridge", "unsupportedFields"])
+		return ""
+	end
+	mut entry := "{\"kind\":" + npm_quote(package_json_string_field(doc, id, "kind"))
+	entry += ",\"type\":" + npm_type_id(encoder, doc, package_json_member(doc, id, "type"), 0)
+	diagnostics := npm_diagnostic_ids(encoder, doc, npm_members(doc, id, "unsupportedFields"))
+	alias_id := package_json_member(doc, id, "aliasTarget")
+	if alias_id >= 0
+		entry += ",\"aliasTarget\":" + npm_type_id(encoder, doc, alias_id, 0)
+	end
+	mut parameters: Array<String> := []
+	declaration_items(doc, id, "parameters", json_array()).each do |child|
+		parameters.push(npm_type_id(encoder, doc, child, 0))
+	end
+	entry += npm_list("parameters", parameters)
+	required := declaration_required(doc, id, parameters.size())
+	if required != 0
+		entry += ",\"required\":" + required.to_s()
+	end
+	entry += npm_flag(doc, id, "variadic")
+	mut generics: Array<String> := []
+	declaration_items(doc, id, "typeParameters", json_array()).each do |child|
+		generics.push(npm_quote(doc.nodes[child].text))
+	end
+	entry += npm_list("typeParameters", generics)
+	mut fields: Array<String> := []
+	declaration_items(doc, id, "fields", json_array()).each do |child|
+		if declaration_fields(doc, child, ["name", "type", "optional"])
+			name := package_json_string_field(doc, child, "name")
+			value := npm_type_id(encoder, doc, package_json_member(doc, child, "type"), 0)
+			fields.push(npm_intern(encoder.fields, "{\"name\":" + npm_quote(name) + ",\"type\":" + value + npm_flag(doc, child, "optional") + "}"))
+		end
+	end
+	entry += npm_list("fields", fields)
+	["members", "instanceMembers", "classMembers"].each do |key|
+		members := npm_members(doc, id, key)
+		if members.size() > 0
+			entry += ",\"" + key + "\":" + npm_exports(encoder, doc, members, depth)
+		end
+	end
+	entry += npm_bridge(encoder, doc, id, 0)
+	return entry + npm_list("unsupportedFields", diagnostics) + "}"
+end
+
+def npm_exports(mut encoder: NpmIndexEncoder, mut doc: PackageJson, entries: Hash<String, Integer>, depth: Integer): String
+	mut parts: Array<String> := []
+	entries.keys().sort().each do |name|
+		parts.push(npm_quote(name) + ":" + npm_export(encoder, doc, entries[name], depth + 1))
+	end
+	return "{" + parts.join(",") + "}"
+end
+
+# Ownership, conflicts between adapters and protocol validation are checked
+# before this step. A patch replaces a same-name automatic diagnostic too.
+def npm_module(mut encoder: NpmIndexEncoder, mut doc: PackageJson, sources: Array<Integer>): String
+	mut exports: Hash<String, Integer> := {}
+	mut records: Hash<String, Integer> := {}
+	mut unsupported: Hash<String, Integer> := {}
+	sources.each do |id|
+		if !declaration_fields(doc, id, ["exports", "records", "unsupported"])
+			return ""
+		end
+		npm_members(doc, id, "exports").each do |name, child|
+			exports[name] = child
+			if unsupported.key?(name)
+				unsupported.delete(name)
+			end
+		end
+		npm_members(doc, id, "records").each do |name, child|
+			records[name] = child
+			if unsupported.key?(name)
+				unsupported.delete(name)
+			end
+		end
+		# Only automatic declarations may supply module diagnostics.
+		npm_members(doc, id, "unsupported").each do |name, child|
+			unsupported[name] = child
+		end
+	end
+	mut entry := "{\"exports\":" + npm_exports(encoder, doc, exports, 0)
+	if records.size() > 0
+		entry += ",\"records\":" + npm_exports(encoder, doc, records, 0)
+	end
+	return entry + npm_list("unsupported", npm_diagnostic_ids(encoder, doc, unsupported)) + "}"
+end
+
+def npm_index_encoder(): NpmIndexEncoder
+	return NpmIndexEncoder.new(types: npm_index_pool(), fields: npm_index_pool(), diagnostics: npm_index_pool())
+end
+
+def npm_encode_index(mut doc: PackageJson, dependencies: Hash<String, String>, checksums: Hash<String, String>, version: String): String
+	mut encoder := npm_index_encoder()
+	mut sources: Hash<String, Array<Integer>> := {}
+	doc.nodes[0].children.each do |catalog|
+		npm_members(doc, catalog, "modules").each do |name, id|
+			if !sources.key?(name)
+				sources[name] = []
+			end
+			sources[name].push(id)
+		end
+	end
+	mut modules: Array<String> := []
+	sources.keys().sort().each do |name|
+		modules.push(npm_quote(name) + ":" + npm_module(encoder, doc, sources[name]))
+	end
+	return npm_index_text(encoder, dependencies, checksums, version, modules)
+end
+
+def npm_index_text(encoder: NpmIndexEncoder, dependencies: Hash<String, String>, checksums: Hash<String, String>, version: String, modules: Array<String>): String
+	mut text := "{\"formatVersion\":7"
+	if version != ""
+		text += ",\"typescriptVersion\":" + npm_quote(version)
+	end
+	text += ",\"dependencies\":" + npm_mapping(dependencies)
+	if checksums.size() > 0
+		text += ",\"declarationAdapterChecksums\":" + npm_mapping(checksums)
+	end
+	if encoder.types.entries.size() == 0
+		text += ",\"types\":null"
+	else
+		text += npm_list("types", encoder.types.entries)
+	end
+	text += npm_list("fields", encoder.fields.entries) + npm_list("diagnostics", encoder.diagnostics.entries)
+	return text + ",\"modules\":{" + modules.join(",") + "}}\n"
+end

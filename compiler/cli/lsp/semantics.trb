@@ -297,7 +297,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 		if repaired_text != source
 			mut overlay := workspace.text.dup()
 			overlay[path] = repaired_text
-			mut repaired := LspWorkspace.new(config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
+			mut repaired := LspWorkspace.new(typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
 			state = lsp_analyze(repaired, queries)
 		end
 	end

@@ -1,4 +1,4 @@
-import { json_provider_decode, json_provider_request } from frontend/providers/json_declarations
+import { json_provider_browser, json_provider_decode, json_provider_request } from frontend/providers/json_declarations
 import { JsonCodecSchema, json_codec_schema } from frontend/providers/json_schema
 import { json_codec_body } from frontend/providers/json_bodies
 import { TypeAlias } from frontend/types/alias_model
@@ -15,7 +15,7 @@ def specialize_json_codec(mut state: CompilerState, function: Integer, target: S
 	end
 	mut schemas: Array<JsonCodecSchema> := []
 	mut inbound := false
-	if kind == json_provider_decode() || kind == json_provider_request()
+	if kind == json_provider_browser() || kind == json_provider_decode() || kind == json_provider_request()
 		inbound = true
 	end
 	root := json_codec_schema(state, target, inbound, line, [], schemas)

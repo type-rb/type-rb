@@ -1,0 +1,6 @@
+import { App } from app
+import { mount } from trb/platform/typescript/react
+
+def main()
+	mount(<App />, "root")
+end

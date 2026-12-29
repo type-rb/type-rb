@@ -1,0 +1,80 @@
+import { native_cli_cwd, native_cli_execute, native_cli_interrupt, native_cli_remove, native_cli_save, native_cli_package_signals, native_cli_temp, native_cli_tempdir } from host
+import { cli_error, cli_find_program } from main
+import { script_output_parent } from script_publish
+import { script_is_tsx } from script_typescript
+import { CompilerState } from state/state
+import { path_join } from support/path
+import { sparse_string_at } from support/storage
+
+# Node and Bun resolve a bare specifier relative to the importing file.
+# A standalone script, Ruby or a project without these imports should not
+# need write access to the project tree.
+def script_execution_root(state: CompilerState, root: String): String
+	if state.module_graph.react_source[0] >= 0
+		return root
+	end
+	mut i := 0
+	while i < state.module_graph.module_count[0]
+		if sparse_string_at(state.module_graph.typescript_modules, i) != ""
+			return root
+		end
+		i += 1
+	end
+	return ""
+end
+
+def script_extension(runtime: String): String
+	if runtime == "ruby"
+		return ".rb"
+	end
+	return ".ts"
+end
+
+def cli_execute_script(contents: String, runtime: String, arguments: Array<String>, root: String, command_name: String): Integer
+	program := cli_find_program(native_cli_cwd(), runtime)
+	if program == ""
+		return cli_error("cannot find " + runtime + " on PATH")
+	end
+	# Defer termination through cleanup even between writing the script
+	# and starting the child process.
+	native_cli_package_signals()
+	mut workspace := ""
+	if root == ""
+		workspace = native_cli_temp()
+	else
+		parent := path_join(root, ".trb")
+		if !script_output_parent(root, parent)
+			return cli_error("invalid TypeScript execution directory .trb")
+		end
+		workspace = native_cli_tempdir(path_join(parent, command_name + "-"))
+	end
+	if workspace == ""
+		return cli_error("cannot create a temporary execution directory")
+	end
+	mut extension := script_is_tsx(contents) ? ".tsx" : script_extension(runtime)
+	if root != "" && runtime == "node" && extension == ".ts"
+		# The bundle has ES imports even in a CommonJS host package.
+		extension = ".mts"
+	end
+	path := path_join(workspace, "main" + extension)
+	mut status := native_cli_save(path, contents, 0)
+	if status == 0 && native_cli_interrupt(0) == 0
+		mut command := [program]
+		if runtime == "bun"
+			command.push("run")
+		end
+		command.push(path)
+		arguments.each do |argument|
+			command.push(argument)
+		end
+		status = native_cli_execute(command, 0)
+	end
+	native_cli_remove(path, 0)
+	if native_cli_remove(workspace, 1) != 0
+		return cli_error("cannot remove the temporary execution directory")
+	end
+	if native_cli_interrupt(0) != 0
+		return 130
+	end
+	return status
+end

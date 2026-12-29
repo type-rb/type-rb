@@ -1,4 +1,6 @@
-import { check, compiler_collect_project_sources, compiler_file_exists, compiler_read_source, CompilerProjectSources, load_configured_sources_with_mode, load_file_root_with_overlays, project_error_state } from compiler
+import { TypeScriptIndex, typescript_imports } from project/typescript_imports
+import { cli_typescript_inputs } from declaration_adapters
+import { check, compiler_collect_project_sources, compiler_file_exists, compiler_read_source, CompilerProjectSources, load_project_packages, load_configured_package_sources, load_file_root_with_overlays, project_error_state } from compiler
 import { resolve } from frontend/checking/program/resolution
 import { find_function_in_module, find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { lsp_file_uri, lsp_offset, lsp_range, lsp_token } from lsp/positions
@@ -10,10 +12,11 @@ import { parse_project_config } from project/config
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
-import { string_ends_with, string_starts_with } from support/path
+import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
 record LspWorkspace
+	typescript_cache: Array<TypeScriptIndex>
 	config: String
 	entry: String
 	root: String
@@ -44,7 +47,7 @@ def lsp_owns(workspace: LspWorkspace, path: String): Boolean
 	return !path.include?("/.trb/") && !path.include?("/.git/") && !path.include?("/node_modules/")
 end
 
-def lsp_configured(workspace: LspWorkspace): CompilerState
+def lsp_configured(mut workspace: LspWorkspace): CompilerState
 	config := parse_project_config(compiler_read_source(workspace.config))
 	if config.error != ""
 		return project_error_state(workspace.config, config.error_line, config.error)
@@ -67,7 +70,10 @@ def lsp_configured(workspace: LspWorkspace): CompilerState
 			sources.push(workspace.text[path])
 		end
 	end
-	return load_configured_sources_with_mode(config, workspace.config, workspace.root, workspace.output, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), false, false)
+	packages := load_project_packages(config, workspace.config)
+	mut imports := typescript_imports(workspace.typescript_cache)
+	cli_typescript_inputs(imports, config, packages, path_directory(workspace.config))
+	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), false, false, [], packages, imports)
 end
 
 def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = []): CompilerState
