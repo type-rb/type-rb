@@ -74,8 +74,8 @@ not a performance improvement.
 - Constant Integer remainders retain their literal divisor, exact reciprocal and shift
   in the verified numeric selection. Existing expansion budgets select positive
   non-power divisors below `2^32`; QBE consumes those facts with an unsigned
-  numerator guard. Numerators below twice the divisor use quotient-zero/one
-  paths; other nonnegative 31-bit numerators use an exact wide product and shift
+  numerator guard. Nonnegative numerators below the divisor pass through
+  unchanged. Other nonnegative 31-bit numerators use an exact wide product and shift
   without correction. Remaining numerators keep signed remainder. Zero, negative, dynamic,
   oversized and power-of-two divisors retain the ordinary selection. Verification
   rederives the complete selection rather than trusting stored reciprocal facts.

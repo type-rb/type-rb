@@ -134,32 +134,24 @@ def emit_literal_integer_remainder(mut context: QbeEmitContext, mut output: QbeO
 	return result
 end
 
-# MIR proves the quotient-zero/one range and the correction-free reciprocal.
+# MIR proves the quotient-zero range and the correction-free reciprocal.
 # Unsigned guards exclude negative inputs. Other values retain signed remainder;
 # the reciprocal product stays below 2^63 and is never a portable Integer value.
 def emit_constant_integer_remainder(mut context: QbeEmitContext, mut output: QbeOutput, left: String, divisor: Integer, reciprocal: Integer, shift: Integer): String
 	result := emit_temporary(context)
 	small := emit_temporary(context)
-	near := emit_temporary(context)
 	zero := emit_temporary(context)
-	near_path := emit_label(context)
 	zero_path := emit_label(context)
-	one_path := emit_label(context)
 	wide := emit_label(context)
 	fast := emit_label(context)
 	slow := emit_label(context)
 	complete := emit_label(context)
 	right := integer_string(divisor)
-	qbe_output_line(output, "\t" + near + " =w cultl " + left + ", " + integer_string(divisor * 2))
-	qbe_output_branch(output, near, near_path, wide)
-	qbe_output_line(output, near_path)
+	# Return an already reduced nonnegative value after one comparison.
 	qbe_output_line(output, "\t" + zero + " =w cultl " + left + ", " + right)
-	qbe_output_branch(output, zero, zero_path, one_path)
+	qbe_output_branch(output, zero, zero_path, wide)
 	qbe_output_line(output, zero_path)
 	qbe_output_line(output, "\t" + result + " =l copy " + left)
-	qbe_output_line(output, "\tjmp " + complete)
-	qbe_output_line(output, one_path)
-	qbe_output_line(output, "\t" + result + " =l sub " + left + ", " + right)
 	qbe_output_line(output, "\tjmp " + complete)
 	qbe_output_line(output, wide)
 	qbe_output_line(output, "\t" + small + " =w cultl " + left + ", 2147483648")
