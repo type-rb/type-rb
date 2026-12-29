@@ -76,6 +76,44 @@ with tempfile.TemporaryDirectory(prefix='native-string-transforms-') as temporar
         assert values['allocated-bytes'] == values['reclaimed-bytes'], values
         return values
 
+    # Both arrays have the same backing size. ASCII characters reuse the
+    # immutable byte slots, so only the array itself needs managed storage.
+    ascii_text = ''.join('\\x%02x' % byte for byte in range(128))
+    allocations = {}
+    for method in ('codepoints', 'chars'):
+        il = emit(f'def main()\ntext := "{ascii_text}"\nputs(text.{method}().size())\nend\n')
+        result = run([assemble(il)], stats=True)
+        assert result.stdout == b'128\n', result
+        allocations[method] = statistics(result)['allocated-bytes']
+    assert allocations['chars'] == allocations['codepoints'], allocations
+
+    # Check both the reserved prefix and ordinary growth. Force collection
+    # before each non-ASCII allocation, while previous characters are live.
+    sequence = emit(r'''def main()
+text := "\x00A\x7f日B\xff😀Aé"
+mut letters := text.chars()
+points := text.codepoints()
+letters.push("!")
+puts(letters.join("|"))
+points.each { |point| puts(point) }
+puts(text.chars().size())
+end
+''')
+    start = sequence.index(b'function l $trbn_string_sequence(')
+    end = sequence.index(b'\n}', start)
+    body = sequence[start:end]
+    allocation = b' %text =l call $trbn_string_from_codepoint('
+    count = b' %points =l loadl %points_address'
+    push = b' call $trbn_array_push_paced(l %result, l %element)'
+    assert body.count(allocation) == body.count(count) == body.count(push) == 1
+    forced = body.replace(allocation, b' call $trbn_gc_collect(w 0)\n' + allocation)
+    for variant in (forced.replace(push, b' call $abort()'),
+                    forced.replace(count, b' %points =l copy 1')):
+        result = run([assemble(sequence[:start] + variant + sequence[end:])], stats=True)
+        expected = '\0|A|\x7f|日|B|�|😀|A|é|!\n0\n65\n127\n26085\n66\n65533\n128512\n65\n233\n9\n'
+        assert result.stdout == expected.encode(), result
+        assert statistics(result)['collections'] >= 8
+
     # Go's complete mapping tables are independently regenerated in quick CI.
     # Compare the actual QBE binary-search implementation at every code point.
     maps = {}
