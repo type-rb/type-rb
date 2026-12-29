@@ -14,6 +14,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOT = "internal/official/packages"
 BUNDLE = Path("vendor/type-rb/official")
+INDEXER_SOURCE = "internal/nativepackage/indexer.mjs"
+INDEXER_MODULE = Path("compiler/cli/npm_indexer_source.trb")
 CATALOG = Path("compiler/src/project/official_catalog.trb")
 URL_SOURCE = "internal/stdlib/url.go"
 URL_ADAPTER = Path("compiler/packages/internal/url.trb")
@@ -91,6 +93,7 @@ def reference_files(root, checkout):
     objects = {}
     required = {source: ("stdlib/" + name + ".go", name.upper() + " source")
                 for name, source in STDLIB_SOURCES.items()}
+    required[INDEXER_SOURCE] = (INDEXER_SOURCE, "TypeScript declaration indexer")
     required["LICENSE"] = ("LICENSE", "reference license")
     entries = git(checkout, "ls-tree", "-rz", "--full-tree", revision, "--", SOURCE_ROOT, *required)
     for entry in entries.split(b"\0"):
@@ -135,7 +138,8 @@ def reference_files(root, checkout):
         "sourceRoot": SOURCE_ROOT,
         "files": [
             {"path": name,
-             "source": ("LICENSE" if name == "LICENSE" else STDLIB_SOURCES[PurePosixPath(name).stem] if name.startswith("stdlib/")
+             "source": (name if name in ("LICENSE", INDEXER_SOURCE)
+                        else STDLIB_SOURCES[PurePosixPath(name).stem] if name.startswith("stdlib/")
                         else SOURCE_ROOT + "/" + name[len("packages/"):]),
              "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             for name, data in sorted(files.items())
@@ -304,7 +308,8 @@ def catalog_files(files, adapters):
     owned = [name for names in NATIVE_FAMILIES.values() for name in names]
     if len(owned) != len(set(owned)) or set(owned) != set(adapters):
         raise ValidationError("every Native adapter needs exactly one catalog family")
-    result = {CATALOG: catalog_source(files),
+    result = {INDEXER_MODULE: source_module([("npm_indexer_source", files[INDEXER_SOURCE].decode("utf-8"))]),
+              CATALOG: catalog_source(files),
               CATALOG_MODULES / "standard.trb": source_module(
                   ("pinned_" + name + "_source", pinned_standard_source(files["stdlib/" + name + ".go"], name))
                   for name in STDLIB_SOURCES)}

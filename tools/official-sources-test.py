@@ -49,6 +49,9 @@ class OfficialSourceTests(unittest.TestCase):
         (self.root / bundle.JSON_ADAPTER).write_text("module JSON\nend\n")
         for name in bundle.NATIVE_ADAPTERS:
             (self.root / "compiler/packages/internal" / (name + ".trb")).write_text("module TimeAdapter\nend\n")
+        self.indexer = self.reference / bundle.INDEXER_SOURCE
+        self.indexer.parent.mkdir(parents=True)
+        self.indexer.write_bytes(b'const marker = "#{unexpanded}";\r\n')
         (self.reference / "LICENSE").write_text("Synthetic license\n")
         self.git("add", ".")
         self.git("commit", "-qm", "Synthetic reference")
@@ -63,10 +66,23 @@ class OfficialSourceTests(unittest.TestCase):
     def test_exact_bytes_and_deterministic_sync(self):
         first = bundle.bundle_files(self.root)
         self.assertEqual(self.vendored.read_bytes(), self.source.read_bytes())
-        self.assertEqual(bundle.check(self.root, self.reference), 3 + len(bundle.STDLIB_SOURCES))
-        self.assertEqual(bundle.sync(self.root, self.reference), 3 + len(bundle.STDLIB_SOURCES))
+        self.assertEqual(bundle.check(self.root, self.reference), 4 + len(bundle.STDLIB_SOURCES))
+        self.assertEqual(bundle.sync(self.root, self.reference), 4 + len(bundle.STDLIB_SOURCES))
         self.assertEqual(first, bundle.bundle_files(self.root))
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_cli_indexer_tracks_pin_and_preserves_bytes(self):
+        path = self.root / bundle.INDEXER_MODULE
+        self.assertIn(bundle.typerb_string(self.indexer.read_bytes().decode()), path.read_text())
+        self.indexer.write_text("const updated = true;\n")
+        bundle.check(self.root, self.reference)  # Ignore uncommitted changes.
+        self.pin_changes()
+        with self.assertRaisesRegex(bundle.ValidationError, "indexer.mjs"):
+            bundle.check(self.root, self.reference)
+        bundle.sync(self.root, self.reference)
+        path.write_text("stale")
+        with self.assertRaisesRegex(bundle.ValidationError, "npm_indexer_source.trb"):
+            bundle.check(self.root, self.reference)
 
     def test_one_tree_and_one_batch_with_binary_and_repeated_blobs(self):
         for name in ["a.bin", "b.bin"]:
