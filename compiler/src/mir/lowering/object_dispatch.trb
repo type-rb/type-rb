@@ -107,8 +107,8 @@ def mir_object_dispatch_error(native_module: MirModule): String
 				return "MIR interface method signature ownership differs"
 			end
 		elsif signature.kind == mir_signature_typescript()
-			if method.class_member || method.name != "initialize" || signature.result_type != "Void" || signature.source_id != owner.source_id || mir_function_index(native_module, signature.id) >= 0
-				return "MIR TypeScript constructor ownership differs"
+			if method.class_member || (method.name == "initialize" && (owner.initializer != signature.id || signature.result_type != "Void")) || signature.source_id != owner.source_id || mir_function_index(native_module, signature.id) >= 0
+				return "MIR TypeScript method ownership differs"
 			end
 		elsif signature.kind != mir_signature_ordinary() || mir_function_index(native_module, signature.id) < 0
 			return "MIR object method body is missing"

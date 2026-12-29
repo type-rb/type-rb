@@ -240,7 +240,11 @@ union signatures remain unsupported. Both outputs support Unicode whitespace
 trimming, literal replacement, prefix/suffix/substring tests, and code-point
 offsets from `String#index` and `rindex`. Integer ranges support iteration and
 inclusive or exclusive Unicode code-point slices. Both outputs also support strict
-decimal `to_i` and `try_to_i` within the portable Integer range.
+decimal `to_i` and `try_to_i` within the portable Integer range. Strings support
+`to_f`, `reverse`, `chars` and `codepoints`. Floats support `to_i`, `round`,
+`floor` and `ceil`. Array `reverse` returns a copy, while `shift` and `unshift`
+modify the original array. Hash operations include `values`, `dup`, `delete`
+and `each`.
 
 The generated entry initializes globals in dependency order. It skips
 modules outside the entry's imports. A module loaded directly by a Ruby
@@ -532,10 +536,17 @@ network failure, abort and timeout. Use `try raw.json<Array<Item>>()` on
 the raw response to decode a typed body. Invalid UTF-8, malformed JSON and
 schema errors yield a contract error carrying the raw response.
 
+For other payloads, use `raw.bytes()` or `raw.text()`. Both preserve the
+response metadata. Text decoding replaces invalid UTF-8 with U+FFFD.
+`raw.no_body()` returns an error carrying the response if any bytes remain.
+Use `try json_body(value)` to prepare a typed request body with the JSON
+content type. A browser `File` received through an npm callback retains the
+original host object. Its asynchronous `read()` and `read_text()` methods
+return bytes or text in a `Result` with a `FileReadError` on failure.
+
 The emitter propagates asynchronous calls to the enclosing functions. Use
 a callback for requests in React. Requests during rendering and global
-initialization are unsupported. Browser file selection, ambient cancellation
-and additional response formats are outside this slice.
+initialization are unsupported. Ambient cancellation remains unsupported.
 
 ### MySQL models in generated Go
 
@@ -1184,7 +1195,7 @@ For example, a catalog for a package depending on `sample-text` can contain
 Use `import { render } from "sample-text"` in a configured TypeScript project.
 The compiler expands imported names and their referenced types on demand.
 The supported declarations include functions with explicit type arguments,
-opaque class constructors, React components, records with optional fields
+opaque classes and interfaces, React components, records with optional fields
 and aliases for unions discriminated by literal fields. A function returning
 `ReactNode` is called with its positional arguments. A declaration marked
 as a component creates a React element. Adapter parameters and results of
@@ -1221,8 +1232,10 @@ Query this can subscribe a component to changes in `data` even if its
 TypeRB code reads only `status`. Refetching changed data can therefore
 trigger an extra render without changing the displayed status.
 
-Overload selection, converting arbitrary Promise callbacks back to TypeRB,
-and general-purpose class methods are outside this support. Importing
+Indexed instance methods call the host object with its original receiver.
+Only classes can be constructed. Interfaces describe objects obtained from
+the host. Overload selection, method-specific type parameters and converting
+arbitrary Promise callbacks back to TypeRB remain unsupported. Importing
 records from npm does not change the restrictions on public exports
 from a TypeRB library.
 

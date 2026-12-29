@@ -1,9 +1,32 @@
+import trb/std/result
 import { File } from trb/platform/typescript/browser
 import { FormEvent, MouseEvent, ReactNode, use_state } from trb/platform/typescript/react
-import { Ribbon as Banner, Options, caption, original, Auto, actions, invoke, legend, rotate } from "demo-board"
+import { Ribbon as Banner, Log, Reader, Options, caption, original, Auto, actions, invoke, legend, rotate } from "demo-board"
+
+record Tag
+	id: String
+end
+
+def initial_tag(): Tag?
+	return Tag.new(id: "mark")
+end
+
+def Controls(enabled: Boolean, title: String): ReactNode
+	if enabled
+		return <button type="button" title={title + "!"}>plain</button>
+	end
+	return <input inputMode="numeric" aria-label={title} />
+end
 
 def App(): ReactNode
 	status := use_state("ready")
+	selection := use_state(initial_tag())
+	if selection.value != nil
+		title := selection.value.id
+		if title != "mark"
+			return <p>invalid state</p>
+		end
+	end
 	click := fn(event: MouseEvent)
 		event.preventDefault()
 		status.set(event.currentTarget.id + event.button.to_s())
@@ -15,13 +38,28 @@ def App(): ReactNode
 		end
 	end
 	select := fn(file: File)
-		status.set(file.name + file.size.to_s() + original(file))
+		case file.read()
+		when Result::Ok(data)
+			case file.read_text()
+			when Result::Ok(text)
+				status.set(file.name + file.size.to_s() + original(file) + data.to_s() + text)
+			when Result::Err(problem)
+				status.set(problem.message)
+			end
+		when Result::Err(problem)
+			status.set(problem.message)
+		end
 	end
 	clear := fn()
 		status.set("clear")
 	end
 	shade: "warm" | "cool" | "bright" | "neutral" := "neutral"
+	log := Log.new("a")
+	reader: Reader := log.append(Options.new(text: "b"))
 	return <section>
+		{Controls(true, "go")}
+		{Controls(false, "quantity")}
+		<samp>{reader.join(["c", "d"])}</samp>
 		<Banner><Banner.Mark aria-label="orbit" tone="bright" onPick={click} onSend={submit} onFile={select} onClear={clear} /></Banner>
 		<Banner.Mark tone={shade} />
 		<Banner />

@@ -142,6 +142,117 @@ end
 
 
 
+def browser_values(project, runtime):
+    src = project / "src"
+    (src / "leaf.trb").write_text("record Leaf\n id: Integer\nend\n")
+    (src / "branch.trb").write_text("""import leaf
+record Branch
+ ok: Boolean
+ tip: Leaf?
+end
+
+def sample(): Branch
+ return Branch.new(ok: true, tip: Leaf.new(id: 12))
+end
+""")
+    main = src / "main.trb"
+    main.write_text("""import leaf
+import { sample, Branch } from branch
+
+def inspect_tip(b: Branch): Integer
+ return 0 if !b.ok || b.tip == nil
+ read := fn(): Integer
+  return b.tip.id
+ end
+ return read()
+end
+
+def main()
+ b := sample()
+ if b.ok && b.tip != nil
+  puts(b.tip.id)
+ end
+ puts(inspect_tip(b))
+ puts(b.ok && b.tip != nil ? b.tip.id : 0)
+ if !b.ok
+  puts(0)
+ elsif !(!b.ok || b.tip == nil)
+  puts(b.tip.id)
+ end
+ f := "-2.75".to_f()
+ puts(f.to_i())
+ puts(f.round())
+ puts(f.floor())
+ puts(f.ceil())
+ text := "a🌱"
+ puts(text.reverse())
+ puts(text.chars()[1])
+ puts(text.codepoints()[1])
+ mut a := [2, 3]
+ other := a.reverse()
+ a.unshift(1)
+ puts(a.shift())
+ puts(other[0])
+ mut h := {"z" => 4, "a" => 7}
+ copy := h.dup()
+ h.delete("z")
+ puts(h.size())
+ puts(copy.values().size())
+ copy.each do |key, value|
+  puts(key + value.to_s())
+ end
+end
+""")
+    expected = "12\n" * 4 + "-2\n-3\n-3\n-2\n🌱a\n🌱\n127793\n1\n3\n1\n2\nz4\na7\n"
+    for compiler in [native] + ([reference] if reference else []):
+        output = run([compiler, "run"], project).stdout
+        assert output == expected, (runtime, compiler, output)
+    run([native, "build"], project)
+    if runtime != "ruby":
+        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+             "dist/trb/entry/application/main.ts"], project)
+    for body in (
+        "b = sample()\n  puts(b.tip.id)",
+        "read := fn(): Integer\n   return b.tip.id\n  end\n  puts(read())",
+    ):
+        main.write_text(f"""import {{ sample }} from branch
+def main()
+ mut b := sample()
+ if b.ok && b.tip != nil
+  {body}
+ end
+end
+""")
+        error = run([native, "check"], project, 1).stderr
+        assert "field access" in error, error
+    main.write_text("""import leaf
+import { sample } from branch
+def main()
+ b := sample()
+ puts(b.ok)
+end
+""")
+    assert "unused import Leaf" in run([native, "check"], project, 1).stderr
+    main.write_text("""import { sample } from branch
+def main()
+ b := sample()
+ if b.ok || b.tip != nil
+  puts(b.tip.id)
+ end
+end
+""")
+    assert "field access" in run([native, "check"], project, 1).stderr
+    for expression, operation in [
+        ('"x".to_bytes().concat("y".to_bytes()).size()', "Bytes#concat"),
+        ('{"x" => 1}.merge({"y" => 2}).size()', "Hash#merge"),
+    ]:
+        main.write_text(f"def main()\n puts({expression})\nend\n")
+        error = run([native, "build"], project, 1).stderr
+        assert f"does not support {operation}" in error, error
+    (src / "leaf.trb").unlink()
+    (src / "branch.trb").unlink()
+
+
 with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
     root = Path(temporary).resolve()
     for flags in (["--mode", "ruby"], ["--mode", "typescript", "--runtime=node"]):
@@ -283,6 +394,8 @@ end
         if runtime != "browser":
             for compiler in [native] + ([reference] if reference else []):
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
+        if runtime in ("ruby", "node"):
+            browser_values(project, runtime)
         # Exercise the same inputs and expected output as the Native language corpus.
         for case in corpus_cases:
             main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
@@ -313,6 +426,9 @@ end
                 ('"words".replace_all("", "!")', "String replacement pattern is empty"),
                 ('"words".split("").size()', "String split separator is empty"),
                 ('"1\\n".to_i()', "invalid Integer"),
+                ('"1_0".to_f()', "invalid Float"),
+                ('"1e500".to_f()', "Float is outside the portable range"),
+                ('9007199254740992.0.to_i()', "Integer is outside the portable range"),
                 ('"9007199254740992".to_i()', "Integer is outside the portable range"),
                 ('"ab".slice(-1...1)', "String slice range is out of bounds"),
                 ('"ab".slice(2...1)', "String slice range is out of bounds"),

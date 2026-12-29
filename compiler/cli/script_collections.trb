@@ -1,6 +1,6 @@
 import { mir_op_array_copy, mir_op_array_join, mir_op_array_mutate, mir_op_guard } from mir/model/instructions
 import { MirInstruction } from mir/model/module
-import { mir_array_copy_duplicate, mir_array_mutate_pop, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_guard_array_not_empty } from mir/model/operation_modes
+import { mir_array_copy_reverse, mir_array_mutate_unshift, mir_array_mutate_shift, mir_array_copy_duplicate, mir_array_mutate_pop, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_guard_array_not_empty } from mir/model/operation_modes
 import { builder_append, builder_new, builder_to_string, builder_from_string } from mir/model/string_builder_contract
 import { script_string_helper } from script_strings
 
@@ -30,16 +30,24 @@ def script_array_operation(op: MirInstruction, a: String, b: String, ruby: Boole
 			return a + ".dup"
 		end
 		return a + ".slice()"
+	elsif op.kind == mir_op_array_copy() && op.payload == mir_array_copy_reverse()
+		if ruby
+			return a + ".reverse"
+		end
+		return a + ".slice().reverse()"
 	elsif op.kind == mir_op_array_join()
 		return a + ".join(" + b + ")"
 	elsif op.kind == mir_op_array_mutate()
-		if op.payload == mir_array_mutate_pop()
+		if op.payload == mir_array_mutate_unshift()
+			return a + ".unshift(" + b + ")"
+		elsif op.payload == mir_array_mutate_shift() || op.payload == mir_array_mutate_pop()
+			method := op.payload == mir_array_mutate_shift() ? "shift" : "pop"
 			if ruby
-				script_string_helper(helpers, "def pop_item(items)\n  raise 'Array is empty' if items.empty?\n  items.pop\nend")
+				script_string_helper(helpers, "def " + method + "_item(items)\n  raise 'Array is empty' if items.empty?\n  items." + method + "\nend")
 			else
-				script_string_helper(helpers, "function pop_item<T>(items: T[]): T {\n  if (!items.length) throw new Error('Array is empty');\n  return items.pop()!;\n}")
+				script_string_helper(helpers, "function " + method + "_item<T>(items: T[]): T {\n  if (!items.length) throw new Error('Array is empty');\n  return items." + method + "()!;\n}")
 			end
-			return "pop_item(" + a + ")"
+			return method + "_item(" + a + ")"
 		elsif op.payload == mir_array_mutate_sort_ascending() || op.payload == mir_array_mutate_sort_descending()
 			if ruby
 				script_string_helper(helpers, "def sort_strings(items, reverse)\n  items.sort!\n  items.reverse! if reverse\n  true\nend")

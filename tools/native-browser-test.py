@@ -75,18 +75,75 @@ assert.equal(requests, 1);
 """
 
 
+BODIES = '''import { HttpClient, json_body } from trb/platform/typescript/browser
+import { HttpMethod } from trb/http
+import trb/std/result
+
+record Message
+ title: String
+ counts: Array<Integer>
+end
+
+def main()
+ client := HttpClient.new("https://example.com")
+ case json_body(Message.new(title: "晴れ", counts: [1, 2]))
+ when Result::Ok(payload)
+  case client.request("/save", method: HttpMethod.post(), body: payload)
+  when Result::Ok(raw)
+   puts(raw.text().body)
+   puts(raw.bytes().body.size())
+   case raw.no_body()
+   when Result::Ok(empty)
+    puts(empty.status)
+   when Result::Err(problem)
+    puts(problem.message)
+   end
+  when Result::Err(problem)
+   puts(problem.message)
+  end
+ when Result::Err(problem)
+  puts(problem.message)
+ end
+end
+'''
+
+BODY_HOST = """
+import assert from 'node:assert/strict';
+globalThis.fetch = async (url, {method, body, headers}) => {
+  assert.equal(method, 'POST');
+  assert.equal(headers.get('content-type'), 'application/json');
+  assert.deepEqual(JSON.parse(body), {title: '晴れ', counts: [1,2]});
+  return process.argv[2] === 'empty' ? new Response(null, {status:204})
+    : new Response(new Uint8Array([65,255]));
+};
+const mod = await import('./dist/main.ts');
+await mod.__trb_start();
+"""
+
+
 def run(root, *command):
     result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=45)
     assert result.returncode == 0, (command, result.stdout, result.stderr)
     return result.stdout
 
 
-def exercise(root, binary, source):
+def compile_app(root, binary, source):
     (root / "src/main.trb").write_text(source)
     run(root, binary, "check")
     run(root, binary, "build")
     run(root, "tsc", "--ignoreConfig", "--strict", "--noEmit", "--target", "es2023",
         "--module", "esnext", "--allowImportingTsExtensions", "dist/main.ts")
+
+
+def bodies(root, binary):
+    compile_app(root, binary, BODIES)
+    (root / "body.mjs").write_text(BODY_HOST)
+    assert run(root, "bun", "body.mjs", "empty") == "\n0\n204\n"
+    assert run(root, "bun", "body.mjs", "bytes") == "A�\n2\nexpected an empty response body\n"
+
+
+def exercise(root, binary, source):
+    compile_app(root, binary, source)
     for case in ("ok", "missing", "bytes", "invalid", "unsafe", "wrong", "network", "abort", "timeout"):
         expected = {"ok": "404:read", "network": "network", "abort": "abort", "timeout": "timeout"}
         output = run(root, "bun", "driver.mjs", case)
@@ -105,6 +162,7 @@ if __name__ == "__main__":
             "name": "browser-app", "mode": "typescript", "sourceDir": "src", "outDir": "dist",
             "packageManagement": "external", "typescript": {"runtime": "browser", "moduleType": "module"}}))
         (root / "driver.mjs").write_text(HOST)
+        bodies(root, args.binary.resolve())
         exercise(root, args.binary.resolve(), SOURCE)
         indirect = SOURCE.replace("case load(client)", """read := fn(): Result<String, RequestError>
   return load(client)
@@ -112,5 +170,6 @@ if __name__ == "__main__":
  case read()""")
         exercise(root, args.binary.resolve(), indirect)
         if args.reference:
+            bodies(root, args.reference.resolve())
             exercise(root, args.reference.resolve(), SOURCE)
         print("Browser request and typed JSON checks passed")

@@ -1,3 +1,4 @@
+import { CaptureField } from frontend/types/callable_types
 import { find_object_type, object_field_index } from frontend/types/object_types
 import { integer_string } from support/literals
 import { mir_nil_test_equal, mir_nil_test_not_equal } from mir/model/operation_modes
@@ -95,8 +96,12 @@ def nullable_member(mut locals: CheckedLocals, parent: Integer, field: Integer):
 end
 
 def nullable_path(mut locals: CheckedLocals, parent: Integer, member: String): Integer
-	key := integer_string(parent) + "." + member
+	return nullable_intern(locals, integer_string(parent) + "." + member)
+end
+
+def nullable_intern(mut locals: CheckedLocals, key: String): Integer
 	if !locals.nullable_paths.key?(key)
+		locals.nullable_path_keys.push(key)
 		locals.nullable_paths[key] = locals.nullable_state[nullable_state_path_slot()]
 		locals.nullable_state[nullable_state_path_slot()] -= 1
 	end
@@ -164,14 +169,43 @@ def nullable_nil_condition(mut state: CompilerState, mut locals: CheckedLocals, 
 	return checked_condition_value(result, truth, falsity)
 end
 
-# Member narrowing requires a direct nil comparison. Its proof is usable
-# while checking a short-circuit RHS, but not after wrapping the comparison
-# in a logical expression. Compound lists therefore contain only bindings.
-def nullable_binding_facts(locals: CheckedLocals, facts: Integer): Integer
-	if facts >= 0 && locals.nullable_facts[facts].field != -1
-		return -1
+# Copy only current proofs on immutable lexical roots. Path numbers are
+# local to one body, so replay their interned keys before using nested facts.
+def nullable_captured_fields(parent: CheckedLocals, slot: Integer): Array<CaptureField>
+	mut fields: Array<CaptureField> := []
+	if load_integer(parent.mutable, slot) != 0
+		return fields
 	end
-	return facts
+	identity := local_identity(parent, slot)
+	mut cursor := parent.nullable_state[nullable_state_head_slot()]
+	while cursor >= 0
+		fact := parent.nullable_facts[cursor]
+		if fact.identity == identity
+			if fact.field == -2
+				break
+			end
+			if fact.field != -1
+				fields.push(CaptureField.new(field: fact.field, type_name: fact.type_name))
+			end
+		end
+		cursor = fact.previous
+	end
+	return fields
+end
+
+def nullable_inherit(mut locals: CheckedLocals, slot: Integer, fields: Array<CaptureField>, paths: Array<String>)
+	if fields.size() == 0
+		return
+	end
+	while locals.nullable_path_keys.size() < paths.size()
+		nullable_intern(locals, paths[locals.nullable_path_keys.size()])
+	end
+	mut index := fields.size()
+	while index > 0
+		index -= 1
+		fact := fields[index]
+		locals.nullable_state[nullable_state_head_slot()] = nullable_fact(locals, slot, fact.field, fact.type_name, locals.nullable_state[nullable_state_head_slot()])
+	end
 end
 
 # Both operands hold on an AND's true edge or an OR's false edge. Keep the
@@ -184,8 +218,6 @@ def nullable_logical_condition(mut locals: CheckedLocals, left: CheckedValue, ri
 		first = left.falsity
 		combined = right.falsity
 	end
-	first = nullable_binding_facts(locals, first)
-	combined = nullable_binding_facts(locals, combined)
 	while first >= 0
 		fact := locals.nullable_facts[first]
 		index := locals.nullable_facts.size()

@@ -36,7 +36,47 @@ class HttpClient
 	end
 end
 
-# Only the two private host functions below are supplied by the TS emitter.
+def _browser_response_text(response: Response<Body>): Response<String>
+	return _map_response<String>(response, _browser_text(response.body.bytes()))
+end
+
+def _browser_response_bytes(response: Response<Body>): Response<Bytes>
+	return _map_response<Bytes>(response, response.body.bytes())
+end
+
+def _browser_response_no_body(response: Response<Body>): Result<Response<NoBody>, RequestError>
+	if response.body.bytes().size() != 0
+		return Result<Response<NoBody>, RequestError>::Err(RequestError.new(RequestErrorKind::Contract, "expected an empty response body", response))
+	end
+	return Result<Response<NoBody>, RequestError>::Ok(_map_response<NoBody>(response, NoBody.new()))
+end
+
+def _browser_json_body(value: JSON::Value): Result<RequestBody, RequestError>
+	case _browser_stringify(value)
+	when Result::Ok(text)
+		return Result<RequestBody, RequestError>::Ok(RequestBody::Json(text))
+	when Result::Err(message)
+		return Result<RequestBody, RequestError>::Err(RequestError.new(RequestErrorKind::Contract, message))
+	end
+end
+
+# The TypeScript emitter supplies the private browser primitives below.
+def _browser_stringify(value: JSON::Value): Result<String, String>
+	return Result<String, String>::Err("browser encoding unavailable")
+end
+
+def _browser_text(bytes: Bytes): String
+	return bytes.to_s()
+end
+
+def _browser_read(file: File): Result<Bytes, FileReadError>
+	return Result<Bytes, FileReadError>::Err(FileReadError.new(message: "file unavailable"))
+end
+
+def _browser_read_text(file: File): Result<String, FileReadError>
+	return Result<String, FileReadError>::Err(FileReadError.new(message: "file unavailable"))
+end
+
 record _BrowserReply
 	status: Integer
 	headers: Array<Header>

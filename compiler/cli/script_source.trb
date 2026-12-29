@@ -1,9 +1,12 @@
+import { official_source_kind } from project/official_catalog
 import { TypeScriptIndex } from project/typescript_imports
 import { string_starts_with } from support/path
 import { PackageCodecs, package_function, package_function_name, package_runtime } from script_npm
-import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse } from script_browser
+import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse, script_browser_file, script_browser_stringify } from script_browser
 import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
-import { mir_op_jsx } from mir/model/instructions
+import { hash_action_copy, hash_action_update } from mir/model/hash_actions
+import { mir_convert_string_float_status, mir_convert_parsed_float, mir_guard_clamp_bounds, mir_guard_slice_size, mir_guard_concurrent_limit } from mir/model/operation_modes
+import { mir_op_array_copy, mir_op_bytes_concat, mir_op_file_scope, mir_op_guard, mir_op_hash_method, mir_op_jsx } from mir/model/instructions
 import { sqlite_kind } from mir/model/sqlite_contract
 import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_bytes_valid_utf8, mir_op_callable_new, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_indirect_call, mir_op_integer_to_float, mir_op_literal_widen, mir_op_newtype_construct, mir_op_newtype_project, mir_op_object_convert, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
 import { mir_puts_array_base, mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
@@ -13,7 +16,7 @@ import { script_system_call, script_entropy_pair } from script_system
 import { script_active_globals, script_globals } from script_globals
 import { script_interface, script_witness } from script_dispatch
 import { mir_signature_interface, mir_adapter_argv, mir_signature_ordinary, mir_signature_standard, mir_signature_typescript } from mir/model/call_kinds
-import { sparse_string_at } from support/storage
+import { sparse_integer_at, sparse_string_at } from support/storage
 import { script_string_expression, script_string_helper } from script_strings
 import { script_structures_runtime } from script_test_structures
 import { script_test_shapes } from script_test_shapes
@@ -27,7 +30,7 @@ import { script_bind_exports } from script_exports
 import { script_runtime, script_type } from script_runtime
 import { mir_function_value_groups } from mir/analysis/flow
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
-import { MirBlock, MirFunction, MirInstruction, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
+import { MirBlock, MirFunction, MirInstruction, MirModule, MirSignature, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_type_float, mir_type_string } from mir/model/type_ids
 import { mir_element_type, mir_enum_id, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
@@ -71,14 +74,50 @@ def script_array_text(m: MirModule, id: Integer, operand: String, mut functions:
 	return "\"[\" + " + operand + ".map(item => " + item + ").join(\", \") + \"]\""
 end
 
-def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>, omitted: Hash<Integer, Boolean>): String
+# Report source-level operations instead of internal instruction numbers.
+def script_operation(m: MirModule, sig: MirSignature, block: MirBlock, position: Integer): String
+	op := m.instructions[position]
+	if op.kind == mir_op_direct_call()
+		return m.signatures[m.calls[op.payload].callee].name
+	elsif op.kind == mir_op_array_copy()
+		return "Array#slice"
+	elsif op.kind == mir_op_bytes_concat()
+		return "Bytes#concat"
+	elsif op.kind == mir_op_hash_method() && op.payload == hash_action_update()
+		# Hash#merge lowers to an adjacent copy and update at one source site.
+		if position > block.instruction_start
+			copy := m.instructions[position - 1]
+			if copy.kind == mir_op_hash_method() && copy.payload == hash_action_copy() && copy.result == op.first && copy.line == op.line
+				return "Hash#merge"
+			end
+		end
+		return "Hash#update"
+	elsif op.kind == mir_op_file_scope()
+		return "File.open"
+	elsif op.kind == mir_op_scalar_conversion() && (op.payload == mir_convert_string_float_status() || op.payload == mir_convert_parsed_float())
+		return "String#to_f"
+	elsif op.kind == mir_op_guard()
+		if op.payload == mir_guard_clamp_bounds()
+			return "clamp"
+		elsif op.payload == mir_guard_slice_size()
+			return "each_slice"
+		elsif op.payload == mir_guard_concurrent_limit()
+			return "concurrent"
+		end
+	elsif op.kind == mir_op_scalar_binary()
+		return source_binary_operator(op.payload)
+	end
+	return "this operation in " + sig.name
+end
+
+def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>, omitted: Hash<Integer, Boolean>, strings: Hash<Integer, String>): String
 	kind := op.kind
 	a := source_operand(op.first)
 	b := source_operand(op.second)
 	mut expression := ""
 	if kind == mir_op_jsx() && !ruby
 		functions.jsx[0] = true
-		expression = script_jsx(m, op)
+		expression = script_jsx(m, op, strings)
 		if expression == ""
 			return ""
 		end
@@ -412,10 +451,16 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		end
 		lines[0] = "async function " + name + ": Promise<" + result + "> {"
 	end
-	if !ruby && script_browser_host(state, sig) && (sig.name == "_browser_fetch" || sig.name == "_browser_parse")
+	if !ruby && script_browser_host(state, sig) && (sig.name == "_browser_fetch" || sig.name == "_browser_parse" || sig.name == "_browser_text" || sig.name == "_browser_read" || sig.name == "_browser_read_text" || sig.name == "_browser_stringify")
 		mut body := ""
 		if sig.name == "_browser_fetch"
 			body = script_browser_fetch(m, sig, inputs)
+		elsif sig.name == "_browser_stringify"
+			body = script_browser_stringify(m, sig, inputs[0])
+		elsif sig.name == "_browser_text"
+			body = "return new TextDecoder().decode(" + source_operand(inputs[0]) + ");"
+		elsif sig.name == "_browser_read" || sig.name == "_browser_read_text"
+			body = script_browser_file(m, sig, inputs[0])
 		else
 			body = script_browser_parse(m, sig, inputs[0])
 		end
@@ -466,6 +511,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		lines.push("let " + entry + ";\nwhile (true) {\nswitch (block) {")
 	end
 	mut transaction := false
+	mut strings: Hash<Integer, String> := {}
 	mut omitted: Hash<Integer, Boolean> := {}
 	index = f.block_start
 	while index < f.block_start + f.block_count
@@ -479,6 +525,13 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		while position < block.instruction_start + block.instruction_count
 			op := m.instructions[position]
 			mut line := ""
+			if !ruby && m.react_source[0] >= 0
+				if op.kind == mir_op_string_literal() || (op.kind == mir_op_singleton_literal() && op.first == mir_type_string())
+					strings[op.result] = m.literal_texts[op.payload]
+				elsif op.kind == mir_op_literal_widen() && strings.key?(op.first)
+					strings[op.result] = strings[op.first]
+				end
+			end
 			if op.kind == mir_op_direct_call()
 				callee := m.signatures[m.calls[op.payload].callee]
 				if !ruby && string_starts_with(callee.name, "$default") && sparse_string_at(state.module_graph.typescript_modules, callee.source_id) != ""
@@ -494,14 +547,14 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			if line != ""
 				position += 1
 			else
-				line = script_instruction(m, op, ruby, functions, floats, async_values, omitted)
+				line = script_instruction(m, op, ruby, functions, floats, async_values, omitted, strings)
 			end
 			if line == "" && op.kind == mir_op_jsx()
 				source_output_error(state, op.source_id, op.line, "unsupported JSX intrinsic attribute type")
 				return ""
 			end
 			if line == ""
-				source_output_error(state, op.source_id, op.line, "source output does not support operation " + integer_string(op.kind))
+				source_output_error(state, op.source_id, op.line, "source output does not support " + script_operation(m, sig, block, position))
 				return ""
 			end
 			if ruby
@@ -568,6 +621,13 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	end
 	mut layouts: Array<Integer> := []
 	mut lines := [script_runtime(ruby, library)]
+	if !ruby
+		m.records.each do |row|
+			if row.name == "File" && sparse_integer_at(state.standard_modules, row.source_id) == official_source_kind("trb/platform/typescript/browser")
+				lines.push("const $browserFiles = new WeakMap<object, globalThis.File>();")
+			end
+		end
+	end
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
 	mut functions := ScriptFunctions.new(awaited: script_awaited(state, grouped), react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
