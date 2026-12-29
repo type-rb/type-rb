@@ -502,8 +502,21 @@ declared by a package adapter. Required and optional fields may appear in
 either order. A required field typed as `string | undefined` is present
 with value `undefined` when passed `nil`. Optional fields defaulted to
 `nil` are omitted. A handler that makes a browser request can be passed
-to a `() => void` prop. Compound names such as `Table.Row` are still
-unsupported.
+to a `() => void` prop.
+
+An adapter can declare optional callbacks, literal unions and compound
+components such as `Ribbon.Mark`. Use the imported name or its local alias
+as the root of the JSX tag. The element keeps the actual React component,
+including memo and forwarded refs. Hyphenated attributes such as
+`aria-label` keep their original spelling. An unsupported indexed prop
+reports an error at the attribute when used.
+
+Event callbacks receive the original React event. The browser `File`
+record exposes the file metadata and retains the original file on an
+unchanged round trip to the package. Optional props objects and trailing
+arguments can be omitted. Omission alone does not allow an explicit `nil`
+argument when the adapter declares a non-null type.
+
 The formatter may preserve braces on a string attribute or a separate closing
 tag for an empty child expression where the reference formatter simplifies it.
 The React project tests cover a subset of `language.jsx`. Complete shared

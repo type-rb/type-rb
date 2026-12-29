@@ -1,0 +1,34 @@
+import { File } from trb/platform/typescript/browser
+import { FormEvent, MouseEvent, ReactNode, use_state } from trb/platform/typescript/react
+import { Ribbon as Banner, Options, caption, original, Auto, actions, invoke } from "demo-board"
+
+def App(): ReactNode
+	status := use_state("ready")
+	click := fn(event: MouseEvent)
+		event.preventDefault()
+		status.set(event.currentTarget.id + event.button.to_s())
+	end
+	submit := fn(event: FormEvent)
+		event.preventDefault()
+		if event.defaultPrevented
+			status.set(event.currentTarget.id)
+		end
+	end
+	select := fn(file: File)
+		status.set(file.name + file.size.to_s() + original(file))
+	end
+	clear := fn()
+		status.set("clear")
+	end
+	return <section>
+		<Banner><Banner.Mark aria-label="orbit" tone="warm" onPick={click} onSend={submit} onFile={select} onClear={clear} /></Banner>
+		<Banner />
+		<Auto aria-label="day" />
+		<small>{invoke(actions())}</small>
+		<output>{status.value}</output>
+		<b>
+			{caption()}
+			{caption(Options.new(text: "sky"))}
+		</b>
+	</section>
+end

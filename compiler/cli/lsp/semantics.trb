@@ -4,7 +4,7 @@ import { find_field, find_record_type, type_display } from frontend/resolution/t
 import { lsp_offset, lsp_range } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
-import { repl_function_detail } from repl/session
+import { repl_function_detail, repl_package_parameter } from repl/session
 import { CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation } from state/source_state
 import { CompilerState, compiler_new, has_diagnostic } from state/state
@@ -180,6 +180,7 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 	mut labels: Array<String> := []
 	mut label := ""
 	mut constructor := -1
+	mut function := -1
 	if lsp_syntax_token(cursor, i - 2, ".")
 		if name == "new"
 			constructor = find_visible_record(state, owner, lsp_spelling(cursor, i - 3))
@@ -195,7 +196,7 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 		start = load_integer(catalog.record_field_starts, constructor)
 		count = load_integer(catalog.record_field_counts, constructor)
 	else
-		function := find_visible_function(state, owner, name)
+		function = find_visible_function(state, owner, name)
 		if function < 0
 			return "null"
 		end
@@ -208,7 +209,10 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 		slot := start + n
 		parameter := constructor >= 0 ? load_string(catalog.field_names, slot) : load_string(catalog.parameter_names, slot)
 		type_name := constructor >= 0 ? load_string(catalog.field_types, slot) : load_string(catalog.parameter_types, slot)
-		field := parameter + ": " + type_display(state, type_name)
+		mut field := repl_package_parameter(state, function, slot)
+		if field == ""
+			field = parameter + ": " + type_display(state, type_name)
+		end
 		if keyword == parameter
 			argument = n
 		end

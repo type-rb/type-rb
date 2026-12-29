@@ -1,4 +1,5 @@
-import { character_in } from frontend/syntax/lexer
+import { jsx_member_separator } from frontend/syntax/jsx
+import { character_in, compiler_source_slice } from frontend/syntax/lexer
 import { PackageJson, package_json_member, package_json_parse, package_json_quote } from project/package_json
 import { json_string } from project/json_kinds
 import { typescript_index_parse } from project/typescript_index
@@ -109,6 +110,35 @@ def typescript_identifier(name: String): Boolean
 	return true
 end
 
+def typescript_field(name: String): Boolean
+	if name == "end"
+		return false
+	end
+	mut start := 0
+	mut i := 0
+	while i < name.size()
+		if name[i] == "-"
+			if !typescript_identifier(compiler_source_slice(name, start, i))
+				return false
+			end
+			start = i + 1
+		end
+		i += 1
+	end
+	return typescript_identifier(compiler_source_slice(name, start, i))
+end
+
+def typescript_optional(doc: PackageJson, id: Integer, text: String): String
+	if typescript_text(doc, id, "nullable") == "true"
+		return text
+	end
+	kind := typescript_text(doc, id, "kind")
+	if kind == "function" || kind == "union"
+		return "(" + text + ")?"
+	end
+	return text + "?"
+end
+
 def typescript_items(doc: PackageJson, id: Integer, key: String): Array<Integer>
 	child := package_json_member(doc, id, key)
 	if child < 0
@@ -139,7 +169,14 @@ def typescript_lookup(expansion: TypeScriptExpansion, name: String): Integer
 end
 
 def typescript_definition(doc: PackageJson, module_id: Integer, name: String): Integer
-	item := package_json_member(doc, package_json_member(doc, module_id, "exports"), name)
+	exports := package_json_member(doc, module_id, "exports")
+	dot := jsx_member_separator(name)
+	if dot > 0
+		root := package_json_member(doc, exports, compiler_source_slice(name, 0, dot))
+		member := compiler_source_slice(name, dot + 1, name.size())
+		return package_json_member(doc, package_json_member(doc, root, "members"), member)
+	end
+	item := package_json_member(doc, exports, name)
 	if item >= 0
 		return item
 	end
@@ -176,7 +213,11 @@ def typescript_annotation(mut expansion: TypeScriptExpansion, id: Integer, param
 					text += ", "
 				end
 			end
-			text += value
+			if kind == "union" && typescript_text(doc, arg, "kind") == "function"
+				text += "(" + value + ")"
+			else
+				text += value
+			end
 		end
 	end
 	if kind == "function" && last != ""
@@ -201,9 +242,11 @@ def typescript_annotation(mut expansion: TypeScriptExpansion, id: Integer, param
 		end
 		if !generic
 			if name == "ReactNode"
-				expansion.seen["$react"] = 1
+				expansion.seen["$ReactNode"] = 1
 			elsif typescript_lookup(expansion, name) >= 0
 				typescript_queue(expansion, name)
+			elsif name == "MouseEvent" || name == "FormEvent" || name == "ChangeEvent" || name == "KeyboardEvent" || name == "SyntheticEvent" || name == "File"
+				expansion.seen["$" + name] = 1
 			else
 				return ""
 			end
@@ -249,8 +292,14 @@ end
 def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): String
 	doc := expansion.doc
 	id := typescript_lookup(expansion, name)
-	if id < 0 || !typescript_identifier(name)
+	if id < 0
 		return ""
+	end
+	if !typescript_identifier(name)
+		dot := jsx_member_separator(name)
+		if dot <= 0 || !typescript_identifier(compiler_source_slice(name, 0, dot)) || !typescript_identifier(compiler_source_slice(name, dot + 1, name.size()))
+			return ""
+		end
 	end
 	kind := typescript_text(doc, id, "kind")
 	parameters := typescript_items(doc, id, "typeParameters")
@@ -281,17 +330,11 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 			key := typescript_text(doc, field, "name")
 			slot := package_json_member(doc, field, "type")
 			mut value := typescript_annotation(expansion, slot, parameters)
-			if !typescript_identifier(key) || key == "end" || value == ""
+			if !typescript_field(key) || value == ""
 				return ""
 			end
 			if typescript_text(doc, field, "optional") == "true"
-				if typescript_text(doc, slot, "nullable") != "true"
-					shape := typescript_text(doc, slot, "kind")
-					if shape == "function" || shape == "union"
-						value = "(" + value + ")"
-					end
-					value += "?"
-				end
+				value = typescript_optional(doc, slot, value)
 				defaults += "\t" + key + ": " + value + " = nil\n"
 			else
 				fields += "\t" + key + ": " + value + "\n"
@@ -313,7 +356,7 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 	if required_text != ""
 		required = declaration_index(required_text, 0, args.size() + 1)
 	end
-	if required < 0 || (required != args.size() && kind != "function") || typescript_text(doc, id, "variadic") == "true" || package_json_member(doc, id, "resultBridge") >= 0
+	if required < 0 || (required != args.size() && kind != "function" && kind != "component") || typescript_text(doc, id, "variadic") == "true" || package_json_member(doc, id, "resultBridge") >= 0
 		return ""
 	end
 	mut signature := ""
@@ -325,12 +368,17 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 		if i > 0
 			signature += ", "
 		end
-		signature += "_arg" + integer_string(i) + ": " + value
+		# An omitted non-null argument needs storage for the default,
+		# but its public input type must still reject an explicit nil.
+		mut prefix := "_arg"
+		if i >= required && typescript_text(doc, arg, "nullable") != "true"
+			prefix = "_opt"
+		end
+		signature += prefix + integer_string(i) + ": "
 		if i >= required
-			if typescript_text(doc, arg, "nullable") != "true"
-				return ""
-			end
-			signature += " = nil"
+			signature += typescript_optional(doc, arg, value) + " = nil"
+		else
+			signature += value
 		end
 	end
 	if kind == "class"
@@ -362,8 +410,20 @@ def typescript_source(doc: PackageJson, id: Integer, names: Array<String>): Stri
 		source += decl
 		index += 1
 	end
-	if expansion.seen.key?("$react")
-		source = "import { ReactNode } from trb/platform/typescript/react\n" + source
+	mut react := ""
+	["ReactNode", "MouseEvent", "FormEvent", "ChangeEvent", "KeyboardEvent", "SyntheticEvent"].each do |name|
+		if expansion.seen.key?("$" + name)
+			if react != ""
+				react += ", "
+			end
+			react += name
+		end
+	end
+	if react != ""
+		source = "import { " + react + " } from trb/platform/typescript/react\n" + source
+	end
+	if expansion.seen.key?("$File")
+		source = "import { File } from trb/platform/typescript/browser\n" + source
 	end
 	if expansion.seen.key?("$result")
 		source = "import trb/std/result\n" + source
