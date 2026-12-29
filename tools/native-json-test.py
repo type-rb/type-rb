@@ -109,6 +109,67 @@ with tempfile.TemporaryDirectory(prefix='native-json-') as temporary:
     run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
     assert run([forced_program]).stdout == expected
 
+    # Adding scalar children must not require more traversal stack pops.
+    # Count removals in the emitted program without invoking the serializer,
+    # which has independent traversal stacks of its own.
+    main.write_text('''import trb/std/json
+import trb/std/process
+import trb/std/result
+def main()
+args := Process.argv()
+case JSON.parse(args[0])
+when Result::Ok(value)
+case value
+when JSON::Value::Array(items)
+puts(items.size())
+when JSON::Value::Object(members)
+puts(members.size())
+else
+puts("scalar")
+end
+when Result::Err(error)
+puts(error.kind == JSON::ErrorKind::Syntax)
+puts(error.message)
+puts(error.line)
+puts(error.column)
+end
+end
+''')
+    emitted = run([binary, '--internal-driver', 'emit-qbe', main]).stdout
+
+    def trace(pattern):
+        probe = ' call $write(w 2, l $call_marker, l 1)\n'
+        instrumented, matches = re.subn(pattern, lambda match: match[0] + probe, emitted, flags=re.M)
+        assert matches, pattern
+        ssa.write_text(instrumented + '\ndata $call_marker = { b 46 }\n')
+        run([binary.with_name('qbe'), '-o', assembly, ssa])
+        run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
+
+    trace(r'^function l \$trbn_array_remove\([^\n]*\) \{\n@start\n')
+
+    def removals(document, expected_size):
+        result = run([forced_program, document])
+        assert result.stdout == f'{expected_size}\n' and not result.stderr.strip('.'), result
+        return len(result.stderr)
+
+    # The parser keeps the active container in locals. Empty roots also
+    # finish immediately during value assembly, so neither pass needs a pop.
+    assert removals('[]', 0) == removals('{}', 0) == 0
+    for small, wide in (([0], [None, True, -3, 1.25, '日'] * 16),
+                        ({'a': 0}, {str(i): i for i in range(80)})):
+        counts = [removals(json.dumps(doc), len(doc)) for doc in (small, wide)]
+        assert counts[0] == counts[1], counts
+    removals('[' * 10000 + '0' + ']' * 10000, 1)
+    too_deep = run([forced_program, '[' * 10001 + '0' + ']' * 10001])
+    assert too_deep.stdout == 'true\nexceeded max depth\n1\n10001\n', too_deep
+
+    # A single digit is already the magnitude. Trace both the inline
+    # multiply for small operands and the checked helper, excluding runtime
+    # address arithmetic. Parsing a sign must not introduce a multiply.
+    trace(r'^\s*%\w+ =l (?:mul |call \$trbn_integer_mul\()%mir_value[^\n]+\n')
+    digits = run([forced_program, '[0,-0,1,-1,9,-9]'])
+    assert digits.stdout == '6\n' and digits.stderr == '', digits
+
     project = root / 'project'
     (project / 'src').mkdir(parents=True)
     config = project / 'trbconfig.jsonc'
@@ -458,12 +519,19 @@ def main()
                                      '{"held":"β😀","n":' + number + '}'))
         for number in (str(portable_limit), str(-portable_limit), str(portable_limit + 1),
                        str(-portable_limit - 1), '9' * 80, '9' * 400, '-0', '00', '-01',
+                       '9007199254740992.25e-2', '-90071992547409921E-3',
+                       '9007199254740992.', '90071992547409921e+', '9' * 400 + 'e-399',
                        '1e-400', '9007199254740990.5', '9007199254740991.5'):
             cursor_documents.extend((number, 'true ' + number, '[' + number + ',]',
                                      '{"n":' + number + ',"n":3}',
                                      '{"n":3,"n":' + number + '}'))
         cursor_documents.extend([' \t\r\n', '[ \r\n 0 , \t -2E+3 \n ]', '{} []',
                                  '{ \t "a" \r\n : \t [false, ]}', '[0, - ]'])
+        # Resume the parent after empty and nonempty children. A closing
+        # delimiter after a comma must still fail at that delimiter.
+        cursor_documents.extend(['[{},[1,[]],2]', '{"a":[{}],"b":{},"a":[1]}',
+                                 '[[],[1],\n ]', '{"a":[],\n }', '[{} 1]', '{"a":[1] "b":2}',
+                                 '{"a":1e999,"a":[]}', '[1e999,{},\n ]'])
         # Syntax and escape errors use different quote rules at these boundaries.
         for point in (8, 9, 13, 14, 31, 32, 33, 39, 92, 96, 126, 127, 128, 160, 161, 0xfffd):
             character = chr(point)

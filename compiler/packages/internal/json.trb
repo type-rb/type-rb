@@ -401,19 +401,25 @@ def _digit(character: Integer): Boolean
 	return character >= 48 && character <= 57
 end
 
-# Scan one digit run without a call or parser-field store for each byte.
-def _digits(mut parser: JsonParser)
+# Consume a required digit run and return the byte that stopped the scan.
+def _digits(mut parser: JsonParser): Integer
 	bytes := parser.bytes
 	finish := bytes.size()
 	mut position := parser.position
+	mut suffix := -1
 	while position < finish
 		character := bytes.at(position)
 		if character < 48 || character > 57
+			suffix = character
 			break
 		end
 		position += 1
 	end
+	if position == parser.position
+		_bad(parser, "in numeric literal")
+	end
 	parser.position = position
+	return suffix
 end
 
 def _number(mut parser: JsonParser, first: Integer): JsonNode
@@ -428,14 +434,17 @@ def _number(mut parser: JsonParser, first: Integer): JsonNode
 			return JsonNode::Null
 		end
 	end
-	mut integer := 0
+	# The caller (or the sign check above) already validated the first digit.
+	mut integer := first_digit - 48
 	mut portable_integer := true
+	mut suffix := -1
 	if first_digit == 48
 		parser.position += 1
+		suffix = _byte(parser)
 	else
 		bytes := parser.bytes
 		finish := bytes.size()
-		mut position := parser.position
+		mut position := parser.position + 1
 		# 2^53 - 1 is 9007199254740991. Check its decimal prefix before
 		# multiplying so arbitrary-length numeric tokens cannot overflow.
 		largest_prefix := 900719925474099
@@ -443,30 +452,31 @@ def _number(mut parser: JsonParser, first: Integer): JsonNode
 		while position < finish
 			character := bytes.at(position)
 			if character < 48 || character > 57
+				suffix = character
 				break
 			end
 			digit := character - 48
-			if portable_integer
-				if integer > largest_prefix || (integer == largest_prefix && digit > largest_final_digit)
-					portable_integer = false
-				else
-					integer = integer * 10 + digit
-				end
+			if integer > largest_prefix || (integer == largest_prefix && digit > largest_final_digit)
+				portable_integer = false
+				break
 			end
+			integer = integer * 10 + digit
 			position += 1
 		end
 		parser.position = position
+		if !portable_integer
+			# The remaining digits still belong to this token. A fraction or
+			# exponent can follow even when the integer prefix is too large.
+			suffix = _digits(parser)
+		end
 	end
-	mut suffix := _byte(parser)
 	if suffix == 46
 		portable_integer = false
 		parser.position += 1
-		if !_digit(_byte(parser))
-			_bad(parser, "in numeric literal")
+		suffix = _digits(parser)
+		if parser.failure != nil
 			return JsonNode::Null
 		end
-		_digits(parser)
-		suffix = _byte(parser)
 	end
 	mut bounded_exponent := true
 	if suffix == 101 || suffix == 69
@@ -476,12 +486,11 @@ def _number(mut parser: JsonParser, first: Integer): JsonNode
 		if sign == 43 || sign == 45
 			parser.position += 1
 		end
-		if !_digit(_byte(parser))
-			_bad(parser, "in numeric literal")
-			return JsonNode::Null
-		end
 		exponent_start := parser.position
 		_digits(parser)
+		if parser.failure != nil
+			return JsonNode::Null
+		end
 		bounded_exponent = parser.position - exponent_start <= 2
 	end
 	if portable_integer
@@ -566,23 +575,19 @@ end
 
 def _node(mut parser: JsonParser, first: Integer): Integer
 	root := _atom(parser, 0, first)
-	if root < 0 || _closing_byte(parser.nodes[root]) < 0
+	if root < 0 || (first != 91 && first != 123)
 		return root
 	end
-	mut frames := [root]
-	mut phases := [0]
-	while !frames.empty?() && parser.failure == nil
-		top := frames.size() - 1
-		node := parser.nodes[frames[top]]
-		closing := _closing_byte(node)
-		character := _next_token_byte(parser)
-		if phases[top] == 0 && character == closing
-			parser.position += 1
-			frames.pop()
-			phases.pop()
-			next
-		end
-		if phases[top] != 2
+	# Only suspended parents need a stack entry. They always resume at
+	# a separator or closing delimiter once the nested value is complete.
+	mut parents: Array<JsonNode> := []
+	mut node := parser.nodes[root]
+	mut closing := _closing_byte(node)
+	mut opening := true
+	while parser.failure == nil
+		mut character := _next_token_byte(parser)
+		# A closing delimiter is legal just after opening, never after a comma.
+		if !opening || character != closing
 			mut key := ""
 			mut value_byte := character
 			if closing == 125
@@ -598,7 +603,7 @@ def _node(mut parser: JsonParser, first: Integer): Integer
 				parser.position += 1
 				value_byte = _next_token_byte(parser)
 			end
-			child := _atom(parser, frames.size(), value_byte)
+			child := _atom(parser, parents.size() + 1, value_byte)
 			if child < 0
 				return -1
 			end
@@ -608,25 +613,30 @@ def _node(mut parser: JsonParser, first: Integer): Integer
 			when JsonNode::Array(items_index)
 				parser.arrays[items_index].push(child)
 			else
-				# Only containers enter frames; fail closed if that invariant breaks.
+				# Only containers enter the stack; fail closed if that invariant breaks.
 				_syntax(parser, "unexpected scalar in container stack", -1)
 				return -1
 			end
-			phases[top] = 2
-			if _closing_byte(parser.nodes[child]) >= 0
-				frames.push(child)
-				phases.push(0)
+			if value_byte == 91 || value_byte == 123
+				parents.push(node)
+				node = parser.nodes[child]
+				closing = _closing_byte(node)
+				opening = true
+				next
 			end
-			next
+			character = _next_token_byte(parser)
 		end
-		if character == closing
+		while character == closing
 			parser.position += 1
-			frames.pop()
-			phases.pop()
-		elsif character == 44
-			parser.position += 1
-			phases[top] = 1
-		else
+			if parents.empty?()
+				return root
+			end
+			node = parents[parents.size() - 1]
+			parents.pop()
+			closing = _closing_byte(node)
+			character = _next_token_byte(parser)
+		end
+		if character != 44
 			if closing == 125
 				_bad(parser, "after object key:value pair")
 			else
@@ -634,6 +644,8 @@ def _node(mut parser: JsonParser, first: Integer): Integer
 			end
 			return -1
 		end
+		parser.position += 1
+		opening = false
 	end
 	return root
 end
@@ -755,8 +767,8 @@ def _decoding_path(parser: JsonParser, identity: Integer): String
 	return _path(parents, parts, positions, identity)
 end
 
-# Assemble each reachable child directly into its parent. The traversal stacks
-# hold only open containers, with one ordered key list per open object.
+# Only open containers need a stack entry. Each completed child advances
+# its parent's output size by one. Object keys are already unique here.
 def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, PublicJSON::Error>
 	root := parser.nodes[identity]
 	if _closing_byte(root) < 0
@@ -767,47 +779,35 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(_simple_value(root))
 		end
 	end
-	mut pending := [identity]
-	mut positions := [0]
+	mut pending: Array<JsonNode> := []
 	mut arrays: Array<Array<PublicJSON::Value>> := []
 	mut objects: Array<Hash<String, PublicJSON::Value>> := []
 	mut object_keys: Array<Array<String>> := []
+	mut current := identity
 	mut completed := PublicJSON::Value::Null
-	while !pending.empty?()
-		top := pending.size() - 1
-		current := pending[top]
-		index := positions[top]
+	while current >= 0
 		node := parser.nodes[current]
 		case node
 		when JsonNode::Array(items_index)
 			children := parser.arrays[items_index]
-			if index == 0
+			if !children.empty?()
+				pending.push(node)
 				arrays.push([])
-			end
-			if index < children.size()
-				positions[top] = index + 1
-				pending.push(children[index])
-				positions.push(0)
+				current = children[0]
 				next
 			end
-			completed = PublicJSON::Value::Array(arrays[arrays.size() - 1])
-			arrays.pop()
+			completed = PublicJSON::Value::Array([])
 		when JsonNode::Object(members_index)
 			children := parser.objects[members_index]
-			if index == 0
+			if children.size() > 0
+				keys := children.keys().sort()
+				pending.push(node)
 				objects.push({})
-				object_keys.push(children.keys().sort())
-			end
-			keys := object_keys[object_keys.size() - 1]
-			if index < keys.size()
-				positions[top] = index + 1
-				pending.push(children.fetch(keys[index]))
-				positions.push(0)
+				object_keys.push(keys)
+				current = children.fetch(keys[0])
 				next
 			end
-			completed = PublicJSON::Value::Object(objects[objects.size() - 1])
-			objects.pop()
-			object_keys.pop()
+			completed = PublicJSON::Value::Object({})
 		when JsonNode::Number(start, finish, finite)
 			case _number_value(parser, start, finish, finite)
 			when Result::Ok(value)
@@ -818,17 +818,36 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 		else
 			completed = _simple_value(node)
 		end
-		pending.pop()
-		positions.pop()
-		if !pending.empty?()
-			parent := pending.size() - 1
-			case parser.nodes[pending[parent]]
-			when JsonNode::Object(_members)
+		# Finish any ancestors whose last child just completed. Stop at
+		# the first sibling to preserve depth-first numeric error order.
+		current = -1
+		while !pending.empty?()
+			case pending[pending.size() - 1]
+			when JsonNode::Array(items_index)
+				mut items := arrays[arrays.size() - 1]
+				items.push(completed)
+				children := parser.arrays[items_index]
+				if items.size() < children.size()
+					current = children[items.size()]
+					break
+				end
+				completed = PublicJSON::Value::Array(items)
+				arrays.pop()
+			when JsonNode::Object(members_index)
+				mut members := objects[objects.size() - 1]
 				keys := object_keys[object_keys.size() - 1]
-				objects[objects.size() - 1][keys[positions[parent] - 1]] = completed
+				members[keys[members.size()]] = completed
+				if members.size() < keys.size()
+					current = parser.objects[members_index].fetch(keys[members.size()])
+					break
+				end
+				completed = PublicJSON::Value::Object(members)
+				objects.pop()
+				object_keys.pop()
 			else
-				arrays[arrays.size() - 1].push(completed)
+				nil
 			end
+			pending.pop()
 		end
 	end
 	return Result<PublicJSON::Value, PublicJSON::Error>::Ok(completed)
