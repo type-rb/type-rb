@@ -95,6 +95,54 @@ end
     failed = run([root / 'bounds', '日'], success=False)
     assert not failed.stdout and failed.stderr == b'panic: index is out of bounds\n  at main.trb:4\n  index: 1\n', failed
 
+    # The same access must recheck the current receiver on every iteration.
+    # Invalid high bytes may have equal byte and character counts. They still
+    # decode to replacement characters. Keep all indexed results across GC.
+    indexing = r'''import trb/std/process
+def main()
+args := Process.argv()
+mut text := args[0]
+mut saved: Array<String> := []
+mut i := 0
+while i < args.size()
+saved.push(text[0])
+saved.push(text[-1])
+i += 1
+if i < args.size()
+text = args[i] + ""
+end
+end
+saved.push("\x00x"[0])
+saved.each do |value|
+puts(value)
+end
+end
+'''
+    compile_source(indexing, 'a\nz\n日\n😀\n�\n�\nx\nx\n\0\n'.encode(),
+                   arguments=(b'az', '日😀'.encode(), b'\xff\x80', b'x'), force_gc=True)
+
+    # Count fallback calls on real generated code. Both signs of a valid
+    # ASCII index should reach the static byte slot without a runtime call.
+    emitted = run([binary, '--internal-driver', 'emit-qbe', source]).stdout
+    entry = b'function l $trbn_string_index(l %string, l %requested, l %site) {\n@start\n'
+    assert emitted.count(entry) == 1
+    probe = b' call $write(w 2, l $index_marker, l 1)\n'
+    marked = emitted.replace(entry, entry + probe) + b'\ndata $index_marker = { b 46 }\n'
+    (root / 'index.ssa').write_bytes(marked)
+    run([qbe, '-o', root / 'index.s', root / 'index.ssa'])
+    run(['/usr/bin/cc', root / 'index.s', '-lm', '-o', root / 'index'])
+    fast = run([root / 'index', 'ab', 'c'])
+    assert fast.stdout == b'a\nb\nc\nc\n\0\n' and not fast.stderr, fast
+
+    source.write_text('import trb/std/process\ndef main()\nargs := Process.argv()\n'
+                      'puts(args[0][args[1].to_i()])\nend\n')
+    run([binary, 'build', '--compile', '--outfile', root / 'bounds', source])
+    for text, index in [('', 0), ('', -1), ('ab', -3), ('ab', 2), ('日😀', -3),
+                        ('x', -9007199254740991), ('x', 9007199254740991)]:
+        failed = run([root / 'bounds', text, str(index)], success=False)
+        error = f'panic: index is out of bounds\n  at main.trb:4\n  index: {index}\n'
+        assert not failed.stdout and failed.stderr == error.encode(), failed
+
     # Escaped byte fragments form a scalar only when joined. Retain earlier
     # results while later joins allocate, including an embedded NUL.
     compile_source(r'''def join(left: String, right: String): String
