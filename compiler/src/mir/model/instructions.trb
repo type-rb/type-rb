@@ -319,3 +319,7 @@ end
 def mir_op_deadline_checkpoint(): Integer
 	return 77
 end
+
+def mir_op_jsx(): Integer
+	return 78
+end

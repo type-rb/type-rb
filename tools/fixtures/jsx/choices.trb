@@ -1,0 +1,69 @@
+import { MouseEvent, ReactNode, ReactState, use_state } from trb/platform/typescript/react
+
+record Swatch
+	name: String
+end
+
+record CaptionProps
+	entry: Swatch
+end
+
+def Caption(props: CaptionProps): ReactNode
+	return <span id="selected">{props.entry.name}</span>
+end
+
+enum Size
+	Small
+	Large
+end
+
+alias Tone = "info" | "warn"
+
+record ChoiceProps
+	entry: Swatch
+	items: Array<Swatch>
+	choose: (Swatch) -> Void
+	note: (String?) -> Void
+	clicks: ReactState<Integer>
+	size: Size
+	tone: Tone
+end
+
+def Choice(props: ChoiceProps): ReactNode
+	click := fn(_event: MouseEvent)
+		props.choose(props.entry)
+		props.note(nil)
+		props.clicks.set(props.clicks.value + 1)
+	end
+	return <button id="choose" onClick={click}>
+		{props.items[0].name}
+		{props.size == Size::Small ? "S" : "L"}
+		{props.tone == "info" ? "+" : "-"}
+		{props.clicks.value}
+	</button>
+end
+
+record Palette
+	color: String
+end
+
+def Board(): ReactNode
+	item := Swatch.new(name: "green")
+	chosen := use_state(Swatch.new(name: "gray"))
+	count := use_state(0)
+	note := use_state("start")
+	choose := fn(next_item: Swatch)
+		chosen.set(next_item)
+	end
+	update := fn(message: String?)
+		if message == nil
+			note.set("done")
+		end
+	end
+	return <section>
+		<div id="q\"z" title="a\nb" style={Palette.new(color: "red")}>{note.value}</div>
+		<div id="palette" title="a&amp;b" style={{ "color" => "blue" }} />
+		<Choice entry={item} items={[item]} choose={choose} note={update} clicks={count} size={Size::Small} tone="info" />
+		{Caption(CaptionProps.new(entry: chosen.value))}
+	</section>
+end

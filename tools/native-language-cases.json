@@ -3329,9 +3329,9 @@
       ],
       "cases": [],
       "pending": [
-        "Typed JSX and official web-package boundaries"
+        "External component adapters, declaration indexing and complete language.jsx qualification"
       ],
-      "note": "Requires the source backend and web package contracts; remains in the complete toolchain goal."
+      "note": "TypeScript project checks, TSX bundles and React DOM interactions run in tools/native-jsx-test.py outside the ordinary executable and REPL matrix."
     },
     {
       "id": "activation",

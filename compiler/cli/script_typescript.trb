@@ -1,0 +1,114 @@
+import { compiler_read_source } from compiler
+import { native_cli_directory_stat } from host
+import { cli_error } from main
+import { cli_package_save } from packages
+import { package_checksum } from project/package_checksum
+import { ScriptArtifact, script_finish_output, script_lock_output, script_output_parent, script_stage_changes } from script_publish
+import { path_directory, path_join, string_ends_with, string_starts_with, string_without_suffix } from support/path
+
+def script_is_tsx(text: String): Boolean
+	return string_starts_with(text, "// TypeRB React bundle\n")
+end
+
+# Keep ownership outside the published tree. Partial builds must preserve the
+# receipts for unselected modules. A missing receipt cannot authorize removal.
+def script_typescript_changes(root: String, output: String, artifacts: Array<ScriptArtifact>, application: Boolean): String
+	ledger := path_join(root, ".trb/typescript-" + package_checksum(output) + ".txt")
+	if !script_output_parent(root, path_directory(ledger))
+		return "cannot create TypeScript metadata directory"
+	end
+	mut kind := [0]
+	status := native_cli_directory_stat(ledger, 0, kind)
+	mut known: Hash<String, String> := {}
+	if status == 0 && kind[0] == 0
+		lines := compiler_read_source(ledger).split("\n")
+		if lines.size() == 0 || lines[0] != "TypeRB outputs v1"
+			return "invalid TypeScript output metadata"
+		end
+		lines.each.with_index do |line, i|
+			if i > 0 && line != ""
+				entry := line.split(" ")
+				if entry.size() != 2
+					return "invalid TypeScript output metadata"
+				end
+				known[entry[0]] = entry[1]
+			end
+		end
+	elsif status != 2
+		return "cannot inspect TypeScript output metadata"
+	end
+	mut requested: Hash<String, String> := {}
+	mut paths: Array<String> := []
+	artifacts.each do |artifact|
+		if artifact.path != "package.json"
+			if requested.key?(artifact.path)
+				return "conflicting TypeScript output " + artifact.path
+			end
+			requested[artifact.path] = artifact.text
+			paths.push(artifact.path)
+			if string_ends_with(artifact.path, ".tsx")
+				paths.push(string_without_suffix(artifact.path, "x"))
+			else
+				paths.push(artifact.path + "x")
+			end
+		end
+	end
+	bundle := "trb/entry/application/bundle.tsx"
+	if application && !requested.key?(bundle) && known.key?(package_checksum(bundle))
+		paths.push(bundle)
+	end
+	mut removals: Array<ScriptArtifact> := []
+	mut records := ["TypeRB outputs v1"]
+	mut replaced: Hash<String, Boolean> := {}
+	paths.each do |relative|
+		path := path_join(output, relative)
+		key := package_checksum(relative)
+		if !script_output_parent(output, path_directory(path))
+			return "cannot create source output directory for " + path
+		end
+		existing := native_cli_directory_stat(path, 0, kind)
+		if existing == 0 && kind[0] == 0
+			prior := compiler_read_source(path)
+			if !requested.key?(relative)
+				if !known.key?(key) || known[key] != package_checksum(prior)
+					return "cannot remove unrecognized or modified TypeScript output " + path + ". Move or remove this file before rebuilding."
+				end
+				removals.push(ScriptArtifact.new(path: relative, text: prior))
+			elsif !known.key?(key)
+				# Rebuilding an existing path does not require a receipt.
+				# On an extension switch protect an occupied destination.
+				mut alternate := path + "x"
+				if string_ends_with(relative, ".tsx")
+					alternate = string_without_suffix(path, "x")
+				end
+				if native_cli_directory_stat(alternate, 0, kind) == 0
+					return "cannot replace occupied TypeScript destination " + path + ". Move or remove this file before rebuilding."
+				end
+			end
+		elsif existing != 2
+			return "cannot inspect TypeScript output " + path
+		end
+		if requested.key?(relative)
+			records.push(key + " " + package_checksum(requested[relative]))
+		end
+		replaced[key] = true
+	end
+	known.keys().each do |key|
+		if !replaced.key?(key)
+			records.push(key + " " + known[key])
+		end
+	end
+	error := script_stage_changes(output, artifacts, removals)
+	if error != ""
+		return error
+	end
+	return cli_package_save(ledger, records.join("\n") + "\n")
+end
+
+def script_publish_typescript(root: String, output: String, artifacts: Array<ScriptArtifact>, application: Boolean): Integer
+	lock := script_lock_output(output)
+	if lock < 0
+		return cli_error("cannot lock source output directory " + output)
+	end
+	return script_finish_output(output, lock, script_typescript_changes(root, output, artifacts, application))
+end

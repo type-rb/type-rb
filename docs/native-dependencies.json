@@ -717,6 +717,49 @@
       ],
       "referenceBehavior": "Preserve fixed shortest decimal output, nearest-even ties, signed zero and nonfinite spelling, retained String roots and existing diagnostic behavior.",
       "decision": "selected"
+    },
+    {
+      "id": "react",
+      "name": "React and React DOM",
+      "status": "current",
+      "scope": "Generated TypeScript applications",
+      "role": "Render JSX, manage component state, deliver events and mount browser roots.",
+      "configuration": "The pinned React provider declares react, react-dom, @types/react and @types/react-dom at latest. Managed npm or Bun projects request these packages only when imported. The declaration packages are development dependencies. The application owns the resolved versions, host bundling and distribution. No React library is linked into the compiler or Native executable.",
+      "evidence": [
+        "TYPE_RB_REVISION",
+        "tools/official-sources.py",
+        "compiler/cli/npm_packages.trb",
+        "compiler/cli/script_react.trb",
+        "docs/native-cli.md"
+      ],
+      "next": "Recheck the manifest on each reference update. Qualify supported browser toolchains separately from compiler release hosts.",
+      "requiredBy": [
+        "language.jsx"
+      ],
+      "referenceBehavior": "Compare project import requirements, event types and React rendering with the pinned TypeScript platform provider.",
+      "decision": "selected"
+    },
+    {
+      "id": "react-validation",
+      "name": "React DOM validation environment",
+      "status": "current",
+      "scope": "Compiler tests only",
+      "role": "Check generated TSX under strict TypeScript and dispatch DOM events in a simulated browser.",
+      "configuration": "TypeScript 7.0.2, jsdom 31.3.0, React and React DOM 19.3.1, @types/react 19.3.4 and @types/react-dom 19.3.0. The fixture lockfile pins the npm dependency graph and integrity values. Linux arm64 CI uses Node and Bun. No test package ships in the compiler or application.",
+      "evidence": [
+        ".typescript-version",
+        ".node-version",
+        ".bun-version",
+        "tools/fixtures/jsx/package-lock.json",
+        "tools/native-jsx-test.py",
+        ".github/workflows/native-cli.yml"
+      ],
+      "next": "Rerun the strict checker and interactive fixture when changing these versions. Keep actual browser and full host qualification separate.",
+      "requiredBy": [
+        "language.jsx"
+      ],
+      "referenceBehavior": "Check positive and negative TypeRB sources with the reference. Exercise Native output through a browser-like DOM and real React components.",
+      "decision": "selected"
     }
   ]
 }

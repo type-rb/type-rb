@@ -32,10 +32,46 @@ with tempfile.TemporaryDirectory(prefix='native-hash-range-') as temporary:
     body = body.replace('"hel" + "lo"', '"こんに" + "ちは"')
     body = body.replace('"left"', '"あいうえ"').replace('"right"', '"A\\x00CDE"')
     body += ranges.with_suffix('.trb').read_text().replace('def main()', 'def range_exercise()')
+    # Cross both of the first two Array growth boundaries. Keep tombstones
+    # among live keys, including an entry with a zero value. The projections
+    # must stay paired, independently mutable and rooted across collection.
+    body += """
+def project(count: Integer)
+    mut table: Hash<String, Integer> := {}
+    mut i := 0
+    while i < count + 2
+        table["k" + i.to_s()] = i - 1
+        i += 1
+    end
+    table.delete("k0")
+    table.delete("k" + (count + 1).to_s())
+    mut keys := table.keys()
+    mut values := table.values()
+    mut matched := 0
+    keys.each do |key|
+        if table[key] == values[matched]
+            matched += 1
+        end
+    end
+    keys.push("extra")
+    values.push(42)
+    puts(matched)
+    puts(table.size())
+    puts(keys[count])
+    puts(values[count])
+end
+"""
     source = root / 'main.trb'
-    source.write_text(body + '\ndef main()\n(0...20).each do |_index|\nhash_exercise()\nrange_exercise()\nend\nend\n')
+    sizes = (0, 1, 4, 5, 16, 17)
+    projections = ''.join(f'project({size})\n' for size in sizes)
+    source.write_text(body + '\ndef main()\n' + projections
+                      + '(0...20).each do |_index|\nhash_exercise()\nrange_exercise()\nend\nend\n')
     emitted = run([binary, '--internal-driver', 'emit-qbe', source])
     assert emitted.stderr == '', emitted
+    entries = emitted.stdout.split('function l $trbn_hash_entries(', 1)[1].split('\n}', 1)[0]
+    assert 'call $trbn_array_new_reserved(' in entries, entries
+    assert 'call $trbn_array_push_paced(' not in entries, entries
+    assert 'call $trbn_hash_value_address(' not in entries, entries
     forced, hooks = collect_in_authored_code(emitted.stdout)
     assert hooks >= 15, hooks
     il, assembly, program = [root / name for name in ('program.ssa', 'program.s', 'program')]
@@ -43,7 +79,9 @@ with tempfile.TemporaryDirectory(prefix='native-hash-range-') as temporary:
     run([binary.with_name('qbe'), '-o', assembly, il])
     run(['/usr/bin/cc', assembly, '-lm', '-o', program])
     result = run([program], stats=True)
-    assert result.stdout == (fixture.with_suffix('.out').read_text() + ranges.with_suffix('.out').read_text()) * 20, result
+    expected = ''.join(f'{size}\n{size}\nextra\n42\n' for size in sizes)
+    expected += (fixture.with_suffix('.out').read_text() + ranges.with_suffix('.out').read_text()) * 20
+    assert result.stdout == expected, result
     statistics = {}
     for line in result.stderr.splitlines():
         prefix, key, value = line.split(',')

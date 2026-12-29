@@ -1,3 +1,4 @@
+import { mir_op_jsx } from mir/model/instructions
 import { mir_function_control, mir_terminator_branch, mir_terminator_jump, mir_terminator_return, mir_terminator_trap } from mir/model/control
 import { mir_control_block_slot, mir_control_enabled_slot, mir_control_instruction_start_slot, mir_control_loop_depth_slot, mir_control_next_block_slot, mir_control_parameter_count_slot, mir_control_parameter_start_slot, mir_control_source_line_slot, mir_control_terminated_slot, mir_state_enabled_slot, mir_state_failure_block_slot, mir_state_function_slot, mir_state_return_value_slot } from state/local_slots
 import { loop_transfer_break } from state/control_kinds
@@ -292,7 +293,7 @@ def mir_control_commit_signature(mut state: CompilerState, signature: MirSignatu
 	locals.mir_instructions.each do |instruction|
 		if instruction.kind == mir_op_scalar_literal() || instruction.kind == mir_op_string_literal() || instruction.kind == mir_op_singleton_literal()
 			native_module.instructions.push(mir_instruction_with_payload(instruction, instruction.payload + literal_base))
-		elsif instruction.kind == mir_op_record_new() || instruction.kind == mir_op_enum_new() || instruction.kind == mir_op_callable_new()
+		elsif instruction.kind == mir_op_jsx() || instruction.kind == mir_op_record_new() || instruction.kind == mir_op_enum_new() || instruction.kind == mir_op_callable_new()
 			native_module.instructions.push(MirInstruction.new(kind: instruction.kind, result: instruction.result, first: instruction.first + local_arguments, second: instruction.second, payload: instruction.payload, failure: instruction.failure, source_id: instruction.source_id, line: instruction.line))
 		elsif instruction.kind == mir_op_indirect_call()
 			native_module.instructions.push(mir_instruction_with_payload(instruction, instruction.payload + local_arguments))

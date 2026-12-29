@@ -1,0 +1,95 @@
+import { CheckedValue, checked_mir_value, checked_value, mir_checked_value, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
+import { checked_category_value } from frontend/types/value_categories
+import { mir_control_active, mir_control_prepare } from mir/build/control
+import { MirFlow, mir_flow_type, mir_value_available } from mir/analysis/flow
+import { mir_op_jsx } from mir/model/instructions
+import { MirBlock, MirInstruction, MirJsxPart, MirModule, mir_table_span_valid } from mir/model/module
+import { mir_record_id } from mir/model/types
+import { CheckedLocals } from state/local_state
+import { CompilerState } from state/state
+import { token_jsx_begin, token_jsx_close, token_jsx_empty, token_jsx_open } from state/token_kinds
+import { load_integer } from support/storage
+
+record JsxTemplate
+	parts: Array<MirJsxPart>
+	values: Array<Integer>
+end
+
+def jsx_static(mut template: JsxTemplate, kind: Integer, text: String)
+	template.parts.push(MirJsxPart.new(kind: kind, text: text, component: -1, type_id: -1))
+end
+
+def jsx_operand(mut locals: CheckedLocals, mut template: JsxTemplate, kind: Integer, text: String, component: Integer, value: CheckedValue)
+	id := checked_mir_value(value)
+	if id < 0 || !mir_control_active(locals)
+		scalar_mir_disable(locals)
+		return
+	end
+	template.parts.push(MirJsxPart.new(kind: kind, text: text, component: component, type_id: locals.mir_value_rows[id].type_id))
+	template.values.push(id)
+end
+
+def mir_checked_jsx(mut state: CompilerState, mut locals: CheckedLocals, template: JsxTemplate, record_index: Integer, node: String, origin: Integer): CheckedValue
+	mir_control_prepare(state, locals)
+	if !mir_control_active(locals)
+		return checked_value(node, checked_category_value(), 9007199254740991, 1)
+	end
+	start := locals.mir_arguments.size()
+	template.values.each do |value|
+		locals.mir_arguments.push(value)
+	end
+	index := state.scalar_mir.jsx.size()
+	state.scalar_mir.jsx.push(template.parts)
+	result := scalar_mir_value(state, locals, state.scalar_mir.records[record_index].type_id, origin)
+	scalar_mir_instruction(state, locals, mir_op_jsx(), result, start, template.values.size(), index, -1, load_integer(state.source_tokens.token_lines, origin))
+	return mir_checked_value(node, result, 9007199254740991, 1)
+end
+
+def mir_jsx_error(flow: MirFlow, m: MirModule, block: MirBlock, index: Integer, op: MirInstruction): String
+	node := mir_record_id(m, mir_flow_type(flow, op.result))
+	if node < 0 || m.react_source[0] < 0 || m.records[node].source_id != m.react_source[0] || m.records[node].name != "ReactNode"
+		return "MIR JSX result differs from its provider"
+	end
+	if op.failure != -1 || op.payload < 0 || op.payload >= m.jsx.size() || !mir_table_span_valid(op.first, op.second, m.arguments.size())
+		return "MIR JSX arguments differ"
+	end
+	mut count := 0
+	mut depth := 0
+	mut tags: Array<String> := []
+	parts := m.jsx[op.payload]
+	parts.each.with_index do |part, i|
+		if part.kind == token_jsx_open()
+			if depth == tags.size()
+				tags.push(part.text)
+			else
+				tags[depth] = part.text
+			end
+			depth += 1
+		elsif part.kind == token_jsx_empty() || part.kind == token_jsx_close()
+			if depth == 0 || (part.kind == token_jsx_close() && tags[depth - 1] != part.text)
+				return "MIR JSX tag mismatch"
+			end
+			depth -= 1
+		end
+		if part.component >= 0 && (part.kind != token_jsx_open() || part.component >= m.signatures.size())
+			return "MIR JSX component differs"
+		end
+		if part.component >= 0 || part.kind == token_jsx_begin()
+			if count >= op.second
+				return "MIR JSX missing operand"
+			end
+			value := m.arguments[op.first + count]
+			if !mir_value_available(flow, block, index, value) || mir_flow_type(flow, value) != part.type_id
+				return "MIR JSX operand type differs"
+			end
+			count += 1
+		end
+		if depth == 0 && i + 1 != parts.size()
+			return "MIR JSX requires one root"
+		end
+	end
+	if count != op.second || depth > 0 || parts.size() == 0
+		return "MIR JSX incomplete template"
+	end
+	return ""
+end

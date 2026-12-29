@@ -1,3 +1,4 @@
+import { script_react_type } from script_react
 import { mir_callable_id } from mir/lowering/callables
 import { mir_newtype_id } from mir/model/newtypes
 import { mir_object_id } from mir/model/objects
@@ -32,6 +33,12 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>): String
 	id := mir_test_value_id(m, name)
 	if id <= 0
 		return ""
+	end
+	if m.react_source[0] >= 0
+		react := script_react_type(m, id, layouts)
+		if react != ""
+			return react
+		end
 	end
 	if mir_newtype_id(m, id) >= 0
 		return script_type(m, mir_storage_type_name(m, id), layouts)

@@ -1,0 +1,24 @@
+import { ChangeEvent, FormEvent, KeyboardEvent, ReactNode, use_state } from trb/platform/typescript/react
+
+def Editor(): ReactNode
+	text := use_state("")
+	key := use_state("")
+	change := fn(event: ChangeEvent)
+		text.set(event.currentTarget.value)
+	end
+	press := fn(event: KeyboardEvent)
+		key.set(event.key + event.code)
+	end
+	submit := fn(event: FormEvent)
+		event.preventDefault()
+		event.stopPropagation()
+		if event.defaultPrevented
+			key.set(event.currentTarget.id)
+		end
+	end
+	return <form id="editor" onSubmit={submit}>
+		<input id="input" onChange={change} onKeyDown={press} />
+		<output id="text">{text.value}</output>
+		<output id="key">{key.value}</output>
+	</form>
+end
