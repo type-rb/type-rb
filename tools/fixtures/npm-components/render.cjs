@@ -13,7 +13,10 @@ async function run() {
   await check("ready");
   assert.equal(get("i").textContent, "absent");
   assert.equal(get("b").textContent, "emptysky");
-  assert.equal(get("#pick").textContent, "warm");
+  assert.equal(get("#pick").textContent, "bright");
+  assert.equal(get("aside").textContent, "neutral");
+  assert.equal(get("strong").textContent, "sky:blue");
+  assert.equal(get("code").textContent, "bca");
   assert.equal(get("#pick").getAttribute("aria-label"), "orbit");
   for (const [selector, event, result] of [
     ["#pick", "click", "pick0"], ["#send", "submit", "send"],

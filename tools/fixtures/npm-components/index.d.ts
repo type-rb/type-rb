@@ -5,7 +5,7 @@ export function original(file: Pick<File, "name" | "type" | "size" | "lastModifi
 export type RibbonProps = {children?: React.ReactNode; "aria-label"?: string};
 export type MarkProps = {
   "aria-label"?: string;
-  tone?: "warm" | "cool";
+  tone?: "warm" | "cool" | "bright" | "neutral";
   onPick?: (event: React.MouseEvent<HTMLElement>) => void;
   onSend?: (event: React.FormEvent<HTMLFormElement>) => void;
   onClear?: () => void;
@@ -17,3 +17,5 @@ export const Ribbon: ((props?: RibbonProps) => React.ReactNode) & {
 export function Auto(props: {"aria-label"?: string; special?: symbol}): React.ReactNode;
 export function actions(): Array<(() => string) | null>;
 export function invoke(values: Array<(() => string) | null>): string;
+export function legend(left: string, right: string): React.ReactNode;
+export function rotate(input: Uint8Array): Uint8Array;

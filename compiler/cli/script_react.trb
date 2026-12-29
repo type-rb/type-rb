@@ -134,8 +134,13 @@ def script_react_field(m: MirModule, id: Integer, value: String, host: Boolean, 
 	if union >= 0
 		mut choices: Array<String> := []
 		alternatives := m.unions[union].alternatives
+		payload := value + "[1]"
+		mut direct := true
 		alternatives.each.with_index do |alternative, i|
-			mut choice := script_react_value(m, alternative, value + "[1]", host, stack)
+			mut choice := script_react_value(m, alternative, payload, host, stack)
+			if choice != payload
+				direct = false
+			end
 			if choice == ""
 				return ""
 			end
@@ -143,6 +148,11 @@ def script_react_field(m: MirModule, id: Integer, value: String, host: Boolean, 
 				choice = value + "[0] === " + integer_string(alternative) + " ? " + choice
 			end
 			choices.push(choice)
+		end
+		# Literal unions all project the same slot. Comparing their tags
+		# after TypeScript has narrowed the tuple can be a type error.
+		if direct
+			return payload
 		end
 		return "(" + choices.join(" : ") + ")"
 	end

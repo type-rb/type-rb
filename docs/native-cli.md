@@ -1185,9 +1185,12 @@ Use `import { render } from "sample-text"` in a configured TypeScript project.
 The compiler expands imported names and their referenced types on demand.
 The supported declarations include functions with explicit type arguments,
 opaque class constructors, React components, records with optional fields
-and aliases for unions discriminated by literal fields. TypeScript
-`number` maps to `Float`. A trailing optional parameter with a nullable
-indexed type may be omitted. For `label(text?: string)`, calling `label()`
+and aliases for unions discriminated by literal fields. A function returning
+`ReactNode` is called with its positional arguments. A declaration marked
+as a component creates a React element. Adapter parameters and results of
+type `Bytes` use JavaScript `Uint8Array` values. TypeScript `number` maps to
+`Float`. A trailing optional parameter may be omitted even if its indexed
+type is non-nullable. For `label(text?: string)`, calling `label()`
 passes zero arguments and `label(nil)` passes one `undefined` argument.
 An explicit `nil` passes `null` when the type also accepts `null`.
 Rerun install after editing a catalog. Even a frozen installation can refresh

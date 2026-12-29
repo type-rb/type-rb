@@ -275,7 +275,7 @@ def typescript_annotation(mut expansion: TypeScriptExpansion, id: Integer, param
 			i += 1
 		end
 		text = package_json_quote(literal.nodes[0].text)
-	elsif args.size() == 0 && ((kind == "string" && name == "String") || (kind == "int" && name == "Integer") || (kind == "bool" && name == "Boolean") || (kind == "void" && name == "Void") || (kind == "float" && name == "Float"))
+	elsif args.size() == 0 && ((kind == "bytes" && name == "Bytes") || (kind == "string" && name == "String") || (kind == "int" && name == "Integer") || (kind == "bool" && name == "Boolean") || (kind == "void" && name == "Void") || (kind == "float" && name == "Float"))
 		text = name
 	else
 		return ""

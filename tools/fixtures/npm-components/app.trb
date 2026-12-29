@@ -1,6 +1,6 @@
 import { File } from trb/platform/typescript/browser
 import { FormEvent, MouseEvent, ReactNode, use_state } from trb/platform/typescript/react
-import { Ribbon as Banner, Options, caption, original, Auto, actions, invoke } from "demo-board"
+import { Ribbon as Banner, Options, caption, original, Auto, actions, invoke, legend, rotate } from "demo-board"
 
 def App(): ReactNode
 	status := use_state("ready")
@@ -20,9 +20,13 @@ def App(): ReactNode
 	clear := fn()
 		status.set("clear")
 	end
+	shade: "warm" | "cool" | "bright" | "neutral" := "neutral"
 	return <section>
-		<Banner><Banner.Mark aria-label="orbit" tone="warm" onPick={click} onSend={submit} onFile={select} onClear={clear} /></Banner>
+		<Banner><Banner.Mark aria-label="orbit" tone="bright" onPick={click} onSend={submit} onFile={select} onClear={clear} /></Banner>
+		<Banner.Mark tone={shade} />
 		<Banner />
+		{legend("sky", "blue")}
+		<code>{rotate("abc".to_bytes()).to_s()}</code>
 		<Auto aria-label="day" />
 		<small>{invoke(actions())}</small>
 		<output>{status.value}</output>

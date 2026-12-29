@@ -1,5 +1,6 @@
 """Use protocol v2 declarations to render a compound component."""
 import argparse
+import re
 import runpy
 import shutil
 import subprocess
@@ -25,9 +26,10 @@ def declarations():
         return dict(kind="component", type=named("ReactNode"), parameters=[named(name)], required=required)
 
     string = dict(kind="string", name="String")
+    binary = dict(kind="bytes", name="Bytes")
     label = {"aria-label": string}
     tones = dict(kind="union", name="Union",
-                 arguments=[dict(kind="string_literal", name=f'"{tone}"') for tone in ("warm", "cool")])
+                 arguments=[dict(kind="string_literal", name=f'"{tone}"') for tone in ("warm", "cool", "bright", "neutral")])
     fields = dict(label, tone=tones, onPick=callback("MouseEvent"), onSend=callback("FormEvent"),
                   onFile=callback("File"), onClear=dict(kind="function", name="Function",
                                                         arguments=[dict(kind="void", name="Void")]))
@@ -36,6 +38,8 @@ def declarations():
     return dict(Ribbon=dict(component("RibbonProps", 0), members=dict(Mark=component("MarkProps"))),
                 RibbonProps=props("RibbonProps", dict(label, children=named("ReactNode"))), MarkProps=props("MarkProps", fields),
                 Options=dict(kind="record", type=named("Options"), fields=[dict(name="text", type=string)]),
+                legend=dict(kind="function", type=named("ReactNode"), parameters=[string, string], required=2),
+                rotate=dict(kind="function", type=binary, parameters=[binary], required=1),
                 caption=dict(kind="function", type=string, parameters=[named("Options")], required=0),
                 actions=dict(kind="function", type=actions),
                 invoke=dict(kind="function", type=string, parameters=[actions], required=1),
@@ -67,6 +71,10 @@ def screen(root, compiler, native):
     source = app / "src/app.trb"
     if native:
         completion(app, compiler, source)
+        bundle = (app / "build/trb/entry/application/bundle.tsx").read_text()
+        # Both the variable and literal have a single scalar representation.
+        tones = re.findall(r'\["tone"\]: (\(v[0-9]+ === null [^,]+)', bundle)
+        assert len(tones) == 2 and all("[0][0] ===" not in value for value in tones), tones
     for name, expression in [
         ("Ribbon", '<Ribbon.Mark tone="cold" />'),
         ("Ribbon", '<Ribbon.Mark onPick="bad" />'),
