@@ -401,19 +401,25 @@ def _digit(character: Integer): Boolean
 	return character >= 48 && character <= 57
 end
 
-# Scan one digit run without a call or parser-field store for each byte.
-def _digits(mut parser: JsonParser)
+# Consume a required digit run and return the byte that stopped the scan.
+def _digits(mut parser: JsonParser): Integer
 	bytes := parser.bytes
 	finish := bytes.size()
 	mut position := parser.position
+	mut suffix := -1
 	while position < finish
 		character := bytes.at(position)
 		if character < 48 || character > 57
+			suffix = character
 			break
 		end
 		position += 1
 	end
+	if position == parser.position
+		_bad(parser, "in numeric literal")
+	end
 	parser.position = position
+	return suffix
 end
 
 def _number(mut parser: JsonParser, first: Integer): JsonNode
@@ -428,14 +434,17 @@ def _number(mut parser: JsonParser, first: Integer): JsonNode
 			return JsonNode::Null
 		end
 	end
-	mut integer := 0
+	# The caller (or the sign check above) already validated the first digit.
+	mut integer := first_digit - 48
 	mut portable_integer := true
+	mut suffix := -1
 	if first_digit == 48
 		parser.position += 1
+		suffix = _byte(parser)
 	else
 		bytes := parser.bytes
 		finish := bytes.size()
-		mut position := parser.position
+		mut position := parser.position + 1
 		# 2^53 - 1 is 9007199254740991. Check its decimal prefix before
 		# multiplying so arbitrary-length numeric tokens cannot overflow.
 		largest_prefix := 900719925474099
@@ -443,30 +452,31 @@ def _number(mut parser: JsonParser, first: Integer): JsonNode
 		while position < finish
 			character := bytes.at(position)
 			if character < 48 || character > 57
+				suffix = character
 				break
 			end
 			digit := character - 48
-			if portable_integer
-				if integer > largest_prefix || (integer == largest_prefix && digit > largest_final_digit)
-					portable_integer = false
-				else
-					integer = integer * 10 + digit
-				end
+			if integer > largest_prefix || (integer == largest_prefix && digit > largest_final_digit)
+				portable_integer = false
+				break
 			end
+			integer = integer * 10 + digit
 			position += 1
 		end
 		parser.position = position
+		if !portable_integer
+			# The remaining digits still belong to this token. A fraction or
+			# exponent can follow even when the integer prefix is too large.
+			suffix = _digits(parser)
+		end
 	end
-	mut suffix := _byte(parser)
 	if suffix == 46
 		portable_integer = false
 		parser.position += 1
-		if !_digit(_byte(parser))
-			_bad(parser, "in numeric literal")
+		suffix = _digits(parser)
+		if parser.failure != nil
 			return JsonNode::Null
 		end
-		_digits(parser)
-		suffix = _byte(parser)
 	end
 	mut bounded_exponent := true
 	if suffix == 101 || suffix == 69
@@ -476,12 +486,11 @@ def _number(mut parser: JsonParser, first: Integer): JsonNode
 		if sign == 43 || sign == 45
 			parser.position += 1
 		end
-		if !_digit(_byte(parser))
-			_bad(parser, "in numeric literal")
-			return JsonNode::Null
-		end
 		exponent_start := parser.position
 		_digits(parser)
+		if parser.failure != nil
+			return JsonNode::Null
+		end
 		bounded_exponent = parser.position - exponent_start <= 2
 	end
 	if portable_integer

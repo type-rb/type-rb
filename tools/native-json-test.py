@@ -136,12 +136,16 @@ end
 end
 ''')
     emitted = run([binary, '--internal-driver', 'emit-qbe', main]).stdout
-    remove = re.search(r'^function l \$trbn_array_remove\([^\n]*\) \{\n@start\n', emitted, re.M)
-    assert remove
-    probe = ' %observed =l call $write(w 2, l $pop_marker, l 1)\n'
-    ssa.write_text(emitted[:remove.end()] + probe + emitted[remove.end():] + '\ndata $pop_marker = { b 46 }\n')
-    run([binary.with_name('qbe'), '-o', assembly, ssa])
-    run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
+
+    def trace(pattern):
+        probe = ' call $write(w 2, l $call_marker, l 1)\n'
+        instrumented, matches = re.subn(pattern, lambda match: match[0] + probe, emitted, flags=re.M)
+        assert matches, pattern
+        ssa.write_text(instrumented + '\ndata $call_marker = { b 46 }\n')
+        run([binary.with_name('qbe'), '-o', assembly, ssa])
+        run(['/usr/bin/cc', assembly, '-lm', '-o', forced_program])
+
+    trace(r'^function l \$trbn_array_remove\([^\n]*\) \{\n@start\n')
 
     def removals(document, expected_size):
         result = run([forced_program, document])
@@ -158,6 +162,13 @@ end
     removals('[' * 10000 + '0' + ']' * 10000, 1)
     too_deep = run([forced_program, '[' * 10001 + '0' + ']' * 10001])
     assert too_deep.stdout == 'true\nexceeded max depth\n1\n10001\n', too_deep
+
+    # A single digit is already the magnitude. Trace both the inline
+    # multiply for small operands and the checked helper, excluding runtime
+    # address arithmetic. Parsing a sign must not introduce a multiply.
+    trace(r'^\s*%\w+ =l (?:mul |call \$trbn_integer_mul\()%mir_value[^\n]+\n')
+    digits = run([forced_program, '[0,-0,1,-1,9,-9]'])
+    assert digits.stdout == '6\n' and digits.stderr == '', digits
 
     project = root / 'project'
     (project / 'src').mkdir(parents=True)
@@ -508,6 +519,8 @@ def main()
                                      '{"held":"β😀","n":' + number + '}'))
         for number in (str(portable_limit), str(-portable_limit), str(portable_limit + 1),
                        str(-portable_limit - 1), '9' * 80, '9' * 400, '-0', '00', '-01',
+                       '9007199254740992.25e-2', '-90071992547409921E-3',
+                       '9007199254740992.', '90071992547409921e+', '9' * 400 + 'e-399',
                        '1e-400', '9007199254740990.5', '9007199254740991.5'):
             cursor_documents.extend((number, 'true ' + number, '[' + number + ',]',
                                      '{"n":' + number + ',"n":3}',
