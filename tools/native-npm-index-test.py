@@ -34,6 +34,16 @@ def fixture(root):
     toolchain = Path(shutil.which("tsc")).resolve().parents[1]
     assert json.loads((toolchain / "package.json").read_text())["version"] == VERSION
     (modules / "typescript").symlink_to(toolchain, target_is_directory=True)
+    for subpath, directory in (("project", app / "src/lib"), ("local", root / "local"),
+                               ("package", adapter / "src/lib")):
+        directory.mkdir(parents=True)
+        (directory / "only_test.trb").write_text(f'import {{ label }} from "demo-kit/{subpath}"\n')
+    for directory in ("build", "node_modules", ".trb", ".git"):
+        excluded = app / "src" / directory
+        excluded.mkdir()
+        (excluded / "only_test.trb").write_text('import { ghost } from "demo-kit/excluded"\n')
+    (app / "src/invalid.trb").write_text('import { label } from "demo-kit/before"\nBAD := "unfinished')
+    (app / "src/escape.trb").write_text('BAD := "bad\\q"\nimport { label } from "demo-kit/after"\n')
     save(package / "package.json", {"name": "demo-kit", "version": "1.0.0", "type": "module",
                                    "exports": {".": "./index.d.ts", "./text": "./text.d.ts"}})
     (package / "index.d.ts").write_text('''
@@ -103,7 +113,8 @@ def offline(root, compiler, reference):
     old = None
     for manager in ("npm", "bun"):
         save(app / "trbconfig.jsonc", {"name": "client", "mode": "typescript", "sourceDir": "src",
-             "outDir": "build", "packageManagement": "external", "typescript": {"packageManager": manager},
+             "outDir": "src/build", "localPackages": {"demo/local": "../local"},
+             "packageManagement": "external", "typescript": {"packageManager": manager},
              "packages": {"example/kit": {"path": "../adapter"}}})
         data = compare(app, compiler, reference)
         assert data.endswith(b"\n") and (old is None or old == data)
@@ -112,7 +123,8 @@ def offline(root, compiler, reference):
         assert result["formatVersion"] == 7 and result["typescriptVersion"] == VERSION
         assert result["declarationAdapterChecksums"] == {
             "example/kit#typescript": "sha256:" + hashlib.sha256(catalog.read_bytes()).hexdigest()}
-        assert sorted(result["modules"]) == ["demo-kit", "demo-kit/text"]
+        assert sorted(result["modules"]) == [
+            "demo-kit", "demo-kit/after", "demo-kit/before", "demo-kit/local", "demo-kit/package", "demo-kit/project", "demo-kit/text"]
         assert "label" in result["modules"]["demo-kit/text"]["exports"]
         main = result["modules"]["demo-kit"]
         diagnostics = {result["diagnostics"][i - 1]["name"] for i in main["unsupported"]}
