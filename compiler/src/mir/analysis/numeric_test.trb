@@ -302,6 +302,17 @@ describe("MIR constant remainders") do
 		end
 	end
 
+	test("tests the divisor first and goes directly to the reciprocal guard on a miss") do
+		state := numeric_mir_check(constant_remainder_source("113"))
+		functions := control_test_output(emit_qbe(state)).split("function l $trbnf0(")
+		expect(functions.size()).to_equal(2)
+		body := functions[1].split("\n}\n")[0]
+		guards := body.split(" =w cultl ")
+		expect(guards.size()).to_equal(3)
+		expect(guards[1].include?(", 113\n")).to_be_true()
+		expect(guards[2].include?(", 2147483648\n")).to_be_true()
+	end
+
 	test("selects general non-power divisors with explicit exact reciprocal facts") do
 		multipliers := [2863311531, 2454267027, 2432547850, 4294901761, 2147483650, 2147483649]
 		shifts := [33, 34, 38, 48, 62, 63]

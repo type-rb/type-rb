@@ -1,3 +1,4 @@
+import { token_jsx_begin, token_jsx_close, token_jsx_empty, token_jsx_end, token_jsx_open } from state/token_kinds
 import { control_syntax_case, control_syntax_guarded_transfer, control_syntax_if, control_syntax_ternary, loop_transfer_none } from state/control_kinds
 import { transform_concurrent_map, transform_reduce, transform_select } from frontend/types/transform_kinds
 import { binary_add_assign } from frontend/types/operators
@@ -132,6 +133,39 @@ def parse_iteration_statement(mut state: CompilerState, mut position: Array<Inte
 	return finish_statement(state, position)
 end
 
+def parse_jsx_syntax(mut state: CompilerState, mut position: Array<Integer>): Boolean
+	advance(position)
+	while !has_diagnostic(state)
+		kind := load_integer(state.source_tokens.token_kinds, position[0])
+		if kind == token_jsx_close() || kind == token_jsx_empty()
+			advance(position)
+			return true
+		elsif kind == token_jsx_open()
+			if !parse_jsx_syntax(state, position)
+				return false
+			end
+		elsif kind == token_jsx_begin()
+			advance(position)
+			skip_newlines(state, position)
+			if !parse_expression_syntax(state, position, 1)
+				return false
+			end
+			skip_newlines(state, position)
+			if load_integer(state.source_tokens.token_kinds, position[0]) != token_jsx_end()
+				diagnostic(state, "TRBN4002", load_integer(state.source_tokens.token_lines, position[0]), "expected one JSX expression in braces")
+				return false
+			end
+			advance(position)
+		elsif terminal_token(state, position[0])
+			diagnostic(state, "TRBN4002", load_integer(state.source_tokens.token_lines, position[0]), "unterminated JSX element")
+			return false
+		else
+			advance(position)
+		end
+	end
+	return false
+end
+
 def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>): Boolean
 	if !expand_quoted_token(state, position[0], true)
 		return false
@@ -215,6 +249,10 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 	end
 	kind := load_integer(state.source_tokens.token_kinds, position[0])
 	if hash_literal || control || lambda || symbol
+	elsif kind == token_jsx_open()
+		if !parse_jsx_syntax(state, position)
+			return false
+		end
 	elsif kind == token_kind_identifier() || kind == token_kind_attribute()
 		application_end := nominal_application_end(state, position[0])
 		if application_end >= 0

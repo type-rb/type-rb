@@ -1,3 +1,5 @@
+import { JsxPart, jsx_element } from frontend/syntax/jsx
+import { token_jsx_attribute, token_jsx_begin, token_jsx_close, token_jsx_empty, token_jsx_open, token_jsx_string, token_jsx_text } from state/token_kinds
 import { FormatToken, format_lex } from format/tokens
 import { character_in } from frontend/syntax/lexer
 
@@ -212,7 +214,7 @@ def format_boundary(previous: FormatToken, current: FormatToken): Boolean
 	return combined.tokens[0].kind != previous.kind || combined.tokens[0].text != previous.text || combined.tokens[1].kind != current.kind || combined.tokens[1].text != current.text
 end
 
-def format_line(tokens: Array<FormatToken>): String
+def format_line(tokens: Array<FormatToken>, prefix: String, indentation: String, flat: Boolean): String
 	mut output := ""
 	mut generic_depth := 0
 	mut inheritance := false
@@ -282,7 +284,14 @@ def format_line(tokens: Array<FormatToken>): String
 			end
 			generic_depth -= closers
 		end
-		output += c
+		if current.kind == 6
+			mut parts: Array<JsxPart> := []
+			jsx_element(c, 0, parts)
+			mut cursor := [0]
+			output += format_jsx(parts, cursor, prefix, indentation, flat)
+		else
+			output += c
+		end
 		index += 1
 	end
 	return output.rstrip()
@@ -364,7 +373,7 @@ def format_statement(tokens: Array<FormatToken>, mut levels: Array<Integer>, ind
 	if levels[1] < 0
 		levels[1] = 0
 	end
-	return output + format_line(tokens) + "\n"
+	return output + format_line(tokens, output, indentation, false) + "\n"
 end
 
 def format_print(tokens: Array<FormatToken>, indentation: String): String
@@ -403,4 +412,85 @@ def format_print(tokens: Array<FormatToken>, indentation: String): String
 		index += 1
 	end
 	return output.rstrip() + "\n"
+end
+
+def format_jsx_expression(text: String): String
+	tokens := format_lex(text)
+	if tokens.error != "" || tokens.tokens.size() == 0
+		return "{" + text + "}"
+	end
+	tokens.tokens.each do |item|
+		if item.kind == 4 || item.kind == 5
+			return "{" + text + "}"
+		end
+	end
+	return "{" + format_line(tokens.tokens, "", "", true) + "}"
+end
+
+# A line break adjacent to visible text may change the rendered whitespace.
+# Propagate the flat layout through the entire subtree in that case.
+def format_jsx(parts: Array<JsxPart>, mut cursor: Array<Integer>, prefix: String, indentation: String, flat: Boolean): String
+	name := parts[cursor[0]].text
+	mut result := "<" + name
+	cursor[0] += 1
+	while parts[cursor[0]].kind == token_jsx_attribute()
+		result += " " + parts[cursor[0]].text
+		cursor[0] += 1
+		value := parts[cursor[0]]
+		if value.kind == token_jsx_string()
+			result += "=" + value.text
+			cursor[0] += 1
+		elsif value.kind == token_jsx_begin()
+			result += "=" + format_jsx_expression(value.text)
+			cursor[0] += 1
+		end
+	end
+	if parts[cursor[0]].kind == token_jsx_empty()
+		cursor[0] += 1
+		return result + " />"
+	end
+	cursor[0] += 1
+	mut i := cursor[0]
+	mut depth := 0
+	mut children := 0
+	mut inline := flat
+	while i < parts.size()
+		kind := parts[i].kind
+		if kind == token_jsx_close() && depth == 0
+			break
+		end
+		if depth == 0
+			children += 1
+			if kind == token_jsx_text()
+				inline = true
+			end
+		end
+		if kind == token_jsx_open()
+			depth += 1
+		elsif kind == token_jsx_close() || kind == token_jsx_empty()
+			depth -= 1
+		end
+		i += 1
+	end
+	mut body: Array<String> := []
+	mut multiline := children > 1
+	while parts[cursor[0]].kind != token_jsx_close()
+		part := parts[cursor[0]]
+		if part.kind == token_jsx_open()
+			child := format_jsx(parts, cursor, prefix + indentation, indentation, inline)
+			body.push(child)
+			if child.include?("\n")
+				multiline = true
+			end
+		else
+			body.push(part.kind == token_jsx_begin() ? format_jsx_expression(part.text) : part.text)
+			cursor[0] += 1
+		end
+	end
+	cursor[0] += 1
+	if multiline && !inline
+		separator := "\n" + prefix + indentation
+		return result + ">" + separator + body.join(separator) + "\n" + prefix + "</" + name + ">"
+	end
+	return result + ">" + body.join("") + "</" + name + ">"
 end

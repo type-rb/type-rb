@@ -1,3 +1,4 @@
+import { script_is_tsx, script_publish_typescript } from script_typescript
 import { cli_declaration_catalogs } from declaration_adapters
 import { check, compiler_collect_project_sources, compiler_read_source, load_configured_package_sources, load_project_packages, project_select_entry } from compiler
 import { cli_diagnostic } from diagnostics
@@ -5,7 +6,7 @@ import { resolve, resolve_without_entry } from frontend/checking/program/resolut
 import { native_cli_cwd, native_cli_write } from host
 import { CliOptions, cli_absolute, cli_error } from main
 import { mir_signature_ordinary } from mir/model/call_kinds
-import { cli_npm_manifest, cli_npm_sync } from npm_packages
+import { cli_npm_manifest, cli_npm_sync, cli_react_dependencies } from npm_packages
 import { parse_project_config } from project/config
 import { script_check_library_declarations, script_export_name, script_export_signature, script_public_name } from script_exports
 import { ScriptArtifact, script_publish } from script_publish
@@ -114,6 +115,9 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	end
 	mut npm_text := ""
 	if !ruby
+		if state.module_graph.react_source[0] >= 0
+			cli_react_dependencies(packages.native_dependencies)
+		end
 		manifest := cli_npm_manifest(config, packages.native_dependencies)
 		if manifest.error != ""
 			return cli_error(manifest.error)
@@ -162,7 +166,8 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
 		end
-		artifacts.push(ScriptArtifact.new(path: path, text: text))
+		target := !ruby && script_is_tsx(text) ? path + "x" : path
+		artifacts.push(ScriptArtifact.new(path: target, text: text))
 	end
 	if options.stdout[0] != 0
 		if native_cli_write(artifacts[0].text, 1) < 0
@@ -176,10 +181,26 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
 		end
-		artifacts.push(ScriptArtifact.new(path: entry, text: text))
+		if !ruby && script_is_tsx(text)
+			# The extensionless driver import must resolve to exactly one
+			# bundle, including when a partial build omits that source file.
+			bootstrap := "trb/entry/application/bundle"
+			script_source_modules(state, authored, "").each do |id|
+				if load_string(state.module_graph.module_names, id) == bootstrap
+					return cli_error("source output conflicts with the application bundle: " + bootstrap)
+				end
+			end
+			artifacts.push(ScriptArtifact.new(path: bootstrap + ".tsx", text: text))
+			artifacts.push(ScriptArtifact.new(path: entry, text: "import \"./bundle\";\n"))
+		else
+			artifacts.push(ScriptArtifact.new(path: entry, text: text))
+		end
 	end
 	if npm_text != ""
 		artifacts.push(ScriptArtifact.new(path: "package.json", text: npm_text))
+	end
+	if !ruby
+		return script_publish_typescript(root, output, artifacts, application)
 	end
 	return script_publish(output, artifacts)
 end

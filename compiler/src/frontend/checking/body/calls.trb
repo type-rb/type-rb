@@ -230,6 +230,9 @@ def check_record_new(mut state: CompilerState, mut position: Array<Integer>, mut
 	line := load_integer(state.source_tokens.token_lines, origin)
 	advance(position)
 	skip_newlines(state, position)
+	if record_index >= 0 && state.module_graph.react_source[0] >= 0 && load_integer(state.declarations.record_modules, record_index) == state.module_graph.react_source[0]
+		return type_diagnostic(state, line, "ReactNode values require JSX")
+	end
 	start := load_integer(state.declarations.record_field_starts, record_index)
 	mut bindings := record_argument_bindings(state, record_index)
 	saved_mir := locals.mir_state[mir_state_enabled_slot()]

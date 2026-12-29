@@ -1,3 +1,4 @@
+import { JsxPart, jsx_element, jsx_start } from frontend/syntax/jsx
 import { character_in, compiler_source_slice, interpolation_quote_end } from frontend/syntax/lexer
 import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
 
@@ -27,6 +28,13 @@ def format_prefix(source: String, position: Integer, word: String): Boolean
 	return position + word.size() <= source.size() && compiler_source_slice(source, position, position + word.size()) == word
 end
 
+def format_jsx_start(tokens: Array<FormatToken>, source: String, start: Integer): Boolean
+	if tokens.size() == 0 || tokens[tokens.size() - 1].kind == 5
+		return jsx_start(source, start, "")
+	end
+	return jsx_start(source, start, tokens[tokens.size() - 1].text)
+end
+
 def format_lex(source: String): FormatTokens
 	mut tokens: Array<FormatToken> := []
 	mut interpolation := [false]
@@ -53,6 +61,13 @@ def format_lex(source: String): FormatTokens
 				return FormatTokens.new(tokens: tokens, error: "unterminated quoted literal")
 			end
 			index = finish + 1
+		elsif character == "<" && format_jsx_start(tokens, source, start)
+			mut parts: Array<JsxPart> := []
+			index = jsx_element(source, start, parts)
+			if index < 0
+				return FormatTokens.new(tokens: tokens, error: "invalid JSX expression")
+			end
+			kind = 6
 		elsif format_identifier(character)
 			kind = 1
 			while index < source.size() && format_identifier_part(source[index])
