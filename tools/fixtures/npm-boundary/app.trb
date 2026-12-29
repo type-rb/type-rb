@@ -1,3 +1,4 @@
+import { check_keys } from keys
 import { HttpClient } from trb/platform/typescript/browser
 import { MouseEvent, ReactNode, use_state } from trb/platform/typescript/react
 import trb/std/result
@@ -52,5 +53,6 @@ def App(): ReactNode
 		<em>{isReset(onReset())}</em>
 		<i>{status.value}</i>
 		<code>{edits()}</code>
+		<strong>{check_keys()}</strong>
 	</section>
 end

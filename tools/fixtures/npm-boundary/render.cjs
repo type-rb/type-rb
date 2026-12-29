@@ -25,6 +25,7 @@ async function run() {
   await expectText("#badge", "Comet/2.5/sm/true");
   await expectText("b", "opaque");
   await expectText("em", "same");
+  await expectText("strong", "4/entry/11000");
   await expectText("code", "Comet/Comet,Moon/Star,Moon/east,south");
   for (let n = 1; n <= 2; n++) {
     document.querySelector("#tick").click();

@@ -400,16 +400,20 @@ def package_convert(state: CompilerState, plan: PackageCodec, target: String, mu
 	return ""
 end
 
+def package_function_name(state: CompilerState, sig: MirSignature): String
+	state.type_resolution.generic_function_instances.each do |instance|
+		if instance.function == sig.id
+			return state.type_resolution.generic_functions[instance.definition].name
+		end
+	end
+	return sig.name
+end
+
 def package_function(state: CompilerState, sig: MirSignature, specifier: String, mut imports: Array<String>, mut codecs: PackageCodecs): String
 	m := state.scalar_mir
 	number := integer_string(sig.id)
 	host := "$host" + number
-	mut name := sig.name
-	state.type_resolution.generic_function_instances.each do |instance|
-		if instance.function == sig.id
-			name = state.type_resolution.generic_functions[instance.definition].name
-		end
-	end
+	mut name := package_function_name(state, sig)
 	mut constructor := false
 	if sig.parameter_types.size() > 0
 		owner := mir_object_id(m, mir_test_value_id(m, sig.parameter_types[0]))

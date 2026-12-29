@@ -42,3 +42,21 @@ exports.Formats = p => h("output", null, Object.hasOwn(p,"missing") + "/" + expo
 const reset = () => {};
 exports.onReset = () => reset;
 exports.isReset = callback => callback === reset ? "same" : "copy";
+exports.echoKey = value => value;
+exports.cacheKeys = filters => {
+  const cache = new QueryClient();
+  const keys = filters.map(filter => ["books", filter]);
+  const [first, equal, closed, page, wide] = keys;
+  const key = first[1];
+  if (key.shelf !== "open" || key.cursor !== null || key.labels.zone !== "n" ||
+      closed[1].shelf !== "closed" || page[1].cursor !== "2" || wide[1].labels.size !== "l")
+    throw new Error("invalid public filter");
+  for (const item of [first, closed, page, wide])
+    cache.setQueryData(item, "entry");
+  const hits = cache.getQueryCache().getAll().length;
+  const match = cache.getQueryData(equal);
+  void cache.invalidateQueries({queryKey:equal, exact:true, refetchType:"none"});
+  const flags = keys.map(item => Number(cache.getQueryState(item).isInvalidated));
+  cache.clear();
+  return [hits, match, flags.join("")].join("/");
+};

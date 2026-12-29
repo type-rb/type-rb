@@ -40,7 +40,10 @@ def declarations():
     card = named("Card")
     cards = array(card)
     callback = dict(kind="function", name="Function", arguments=[dict(kind="void", name="Void")])
-    return dict(Card=record("Card", name=string, tags=strings),
+    t = named("T")
+    return dict(cacheKeys=dict(function(string, array(t)), typeParameters=["T"]),
+                echoKey=dict(function(t, t), typeParameters=["T"]),
+                Card=record("Card", name=string, tags=strings),
                 Page=record("Page", data=cards), GridProps=record("GridProps", cards=cards),
                 Grid=function(named("ReactNode"), named("GridProps"), kind="component"),
                 useCards=function(named("Page")), useSelection=function(string, strings, card, callback),
@@ -96,6 +99,7 @@ def build(app, compiler, native):
 
 def screen(root, compiler, native):
     app = project(root, "native" if native else "reference")
+    shutil.copy(BOARD / "keys.trb", app / "src")
     build(app, compiler, native)
     result = json.loads(run(app, "node", "render.cjs"))
     print(app.name, result)
@@ -202,6 +206,36 @@ end
         result = subprocess.run([compiler, "check"], cwd=app, capture_output=True, text=True, timeout=30)
         assert result.returncode == 1 and "app.trb:2:" in result.stderr, result
         assert f"unsupported TypeScript declaration {name} from demo-board" in result.stderr, result
+
+    # These declarations pass the checker, but their concrete arguments or
+    # return values cannot safely cross the JavaScript boundary.
+    for definitions, call in [
+        ("class Local\nend", "cacheKeys<Local>([Local.new()])"),
+        ("enum Shape\n    Point(x: Integer)\nend", "cacheKeys<Shape>([Shape::Point(2)])"),
+        ("", 'cacheKeys<Hash<Integer, String>>([{1 => "one"}])'),
+        ("record Left\n    value: String\nend\nrecord Right\n    value: Integer\nend",
+         'echoKey<Left | Right>(Left.new(value: "one"))'),
+    ]:
+        name = call.split("<")[0]
+        prefix = ('import { ReactNode } from trb/platform/typescript/react\n'
+                  f'import {{ {name} }} from "demo-board"\n{definitions}\ndef App(): ReactNode\n')
+        source.write_text(prefix + f'    _item := {call}\n    return <p />\nend\n')
+        run(app, compiler, "check")
+        result = subprocess.run([compiler, "build"], cwd=app, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 1 and f"app.trb:{len(prefix.splitlines()) + 1}:" in result.stderr, result
+        assert f"unsupported TypeScript boundary for {name}" in result.stderr, result
+
+    # Reject unknown bridge metadata even if the callback shape itself is valid.
+    source.write_text('\nimport { capture } from "demo-board"\n')
+    path = app / ".trb/native-types.json"
+    index = json.loads(path.read_bytes())
+    capture = index["modules"]["demo-board"]["exports"]["capture"]
+    callback = index["types"][capture["parameters"][0] - 1]
+    callback["resultBridge"] = dict(kind="unknown", error=capture["type"])
+    save(path, index)
+    result = subprocess.run([compiler, "check"], cwd=app, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1 and "app.trb:2:" in result.stderr, result
+    assert "unsupported TypeScript declaration capture" in result.stderr, result
 
 
 def main():

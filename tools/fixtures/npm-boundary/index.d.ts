@@ -20,3 +20,5 @@ export declare function Choice(props: { make: () => string }): ReactNode;
 export declare function Formats(props: { missing: string | undefined; blank: string | null; both: string | null | undefined }): ReactNode;
 export declare function onReset(): () => void;
 export declare function isReset(fn: () => void): string;
+export declare function cacheKeys<T>(filters: T[]): string;
+export declare function echoKey<T>(item: T): T;
