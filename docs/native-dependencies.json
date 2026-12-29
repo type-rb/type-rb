@@ -740,25 +740,55 @@
       "decision": "selected"
     },
     {
+      "id": "typescript-indexer",
+      "name": "TypeScript declaration indexer",
+      "status": "current",
+      "scope": "CLI distribution and TypeScript project installation",
+      "role": "Read npm declarations during install and overlay package-owned declarations. Checking, building and editor requests use the saved version 7 index.",
+      "configuration": "The CLI embeds the MIT-licensed indexer from type-rb/type-rb-go at TYPE_RB_REVISION. It runs as a separate Node.js process for npm or a Bun process for Bun on the installation host. Projects with npm dependencies need TypeScript 7.0.2 locally, including externally managed projects. The script loads typescript/unstable/async. The CLI does not link or distribute TypeScript, Node.js or Bun. Validation pins Node.js 26.14.0 and Bun 1.4.5.",
+      "evidence": [
+        "TYPE_RB_REVISION",
+        ".typescript-version",
+        ".node-version",
+        ".bun-version",
+        "vendor/type-rb/official/LICENSE",
+        "vendor/type-rb/official/provenance.json",
+        "vendor/type-rb/official/internal/nativepackage/indexer.mjs",
+        "compiler/cli/npm_indexer_source.trb",
+        "compiler/cli/npm_index.trb",
+        "tools/official-sources.py",
+        "tools/native-npm-index-test.py"
+      ],
+      "next": "Recheck script bytes, TypeScript API compatibility, index equality and release notices on pin changes.",
+      "requiredBy": [
+        "native.qualification"
+      ],
+      "referenceBehavior": "Use the pinned script unchanged. Compare index bytes from the same dependencies and declarations and check stale or interrupted installations.",
+      "decision": "selected"
+    },
+    {
       "id": "react-validation",
       "name": "React DOM validation environment",
       "status": "current",
       "scope": "Compiler tests only",
       "role": "Check generated TSX under strict TypeScript and dispatch DOM events in a simulated browser.",
-      "configuration": "TypeScript 7.0.2, jsdom 31.3.0, React and React DOM 19.3.1, @types/react 19.3.4 and @types/react-dom 19.3.0. The fixture lockfile pins the npm dependency graph and integrity values. Linux arm64 CI uses Node and Bun. No test package ships in the compiler or application.",
+      "configuration": "TypeScript 7.0.2, jsdom 31.3.0, React and React DOM 19.3.1, @types/react 19.3.4 and @types/react-dom 19.3.0. The synthetic cache and component tests use @tanstack/react-query and @tanstack/query-core 5.101.4 (MIT). The fixture lockfile pins the npm dependency graph and integrity values. Linux arm64 CI uses Node and Bun. No test package ships in the compiler or application.",
       "evidence": [
         ".typescript-version",
         ".node-version",
         ".bun-version",
         "tools/fixtures/jsx/package-lock.json",
         "tools/native-jsx-test.py",
+        "tools/native-npm-boundary-test.py",
+        "tools/fixtures/npm-boundary/index.cjs",
+        "tools/native-npm-index-test.py",
         ".github/workflows/native-cli.yml"
       ],
       "next": "Rerun the strict checker and interactive fixture when changing these versions. Keep actual browser and full host qualification separate.",
       "requiredBy": [
         "language.jsx"
       ],
-      "referenceBehavior": "Check positive and negative TypeRB sources with the reference. Exercise Native output through a browser-like DOM and real React components.",
+      "referenceBehavior": "Check positive and negative TypeRB sources with the reference. Exercise Native output through a browser-like DOM and real React components. Compare structured key matching, invalidation, callback identity and render counts with the pinned compiler.",
       "decision": "selected"
     }
   ]

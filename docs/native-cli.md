@@ -1188,13 +1188,22 @@ The compiler converts record slots to named object fields, unwraps
 nullable values and converts string-keyed hashes to objects at the npm
 boundary. Returned objects are converted back to typed fields. Arrays
 of plain strings, numbers and booleans share their storage across this
-boundary, so package mutations are visible to the caller. For records,
-hashes and arrays that need conversion, the generated bundle reuses
+boundary, so package mutations are visible to the caller. Package changes
+to a converted record or to the slots of an array of records do not update
+the TypeRB value. A shared scalar array inside a record still uses the
+same storage.
+
+For records, hashes and arrays that need conversion, the bundle reuses
 the previous conversion of the same source object when the converted
 fields or elements are unchanged. An unchanged record passed back to npm
 retains extra properties on the original object. Callback wrappers are
 reused for the same function and conversion contract. The pinned indexer
 rejects callback signatures that require conversion of `undefined` values.
+
+Conversion reads every declared field of an incoming record. With TanStack
+Query this can subscribe a component to changes in `data` even if its
+TypeRB code reads only `status`. Refetching changed data can therefore
+trigger an extra render without changing the displayed status.
 
 Overload selection, converting arbitrary Promise callbacks back to TypeRB,
 and general-purpose class methods are outside this support. Importing
