@@ -91,11 +91,15 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 	splits := state.scalar_mir.string_splits[mir_function_index(state.scalar_mir, function_index)]
 	array_read_guards := state.scalar_mir.array_read_guards[mir_function_index(state.scalar_mir, function_index)]
 	mut operands: Array<String> := []
+	# Keep the verified literal payload beside the QBE operand, including
+	# representation-preserving widening. Block parameters stay dynamic.
+	mut string_literals: Array<Integer> := []
 	mut types: Array<String> := []
 	mut value_types: Array<Integer> := []
 	values.each do |value|
 		while operands.size() <= value.id
 			operands.push("")
+			string_literals.push(-1)
 			types.push("")
 			value_types.push(0)
 		end
@@ -263,10 +267,14 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 				value = emit_mir_object_instruction(state, value_types, instruction, operands, context, output)
 			elsif instruction.kind == mir_op_newtype_construct() || instruction.kind == mir_op_newtype_project() || instruction.kind == mir_op_literal_widen()
 				value = emitted_value(operands[instruction.first], types[instruction.result])
+				if instruction.kind == mir_op_literal_widen()
+					string_literals[instruction.result] = string_literals[instruction.first]
+				end
 			elsif instruction.kind == mir_op_singleton_literal()
 				mut operand := state.scalar_mir.literal_texts[instruction.payload]
 				if types[instruction.result] == "String"
 					operand = symbols[instruction.payload]
+					string_literals[instruction.result] = instruction.payload
 				end
 				value = emitted_value(operand, types[instruction.result])
 			elsif instruction.kind >= mir_op_union_inject() && instruction.kind <= mir_op_union_extract()
@@ -312,7 +320,10 @@ def emit_control_mir(state: CompilerState, function_index: Integer, result_type:
 			elsif(instruction.kind >= mir_op_array_new() && instruction.kind <= mir_op_array_push()) || instruction.kind == mir_op_array_copy() || instruction.kind == mir_op_array_mutate()
 				value = emit_mir_array_instruction(state, value_types, instruction, index, array_loops, array_check_reuse, array_read_guards, operands, context, output)
 			elsif(instruction.kind >= mir_op_string_literal() && instruction.kind <= mir_op_puts()) || instruction.kind == mir_op_string_query() || instruction.kind == mir_op_string_sequence() || instruction.kind == mir_op_string_slice() || instruction.kind == mir_op_array_join() || instruction.kind == mir_op_string_trim() || (instruction.kind >= mir_op_string_split() && instruction.kind <= mir_op_string_case())
-				value = emit_mir_string_instruction(state, value_types, instruction, operands, symbols, mir_managed_contains(decimals, index), context, output)
+				if instruction.kind == mir_op_string_literal()
+					string_literals[instruction.result] = instruction.payload
+				end
+				value = emit_mir_string_instruction(state, value_types, instruction, operands, string_literals, symbols, mir_managed_contains(decimals, index), context, output)
 			elsif instruction.kind == mir_op_direct_call() && mir_managed_contains(decimals, index)
 				call := state.scalar_mir.calls[instruction.payload]
 				mut arguments := ""

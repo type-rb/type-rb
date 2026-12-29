@@ -48,9 +48,46 @@ def emit_mir_puts(mode: Integer, type_id: Integer, operand: String, mut output: 
 	return emitted_value("", "Void")
 end
 
+# Use an immediate for the empty string or one byte. Even the empty
+# runtime string has a readable terminator at offset 24. Check the byte
+# length independently so that NUL and longer prefixes stay distinct.
+def emit_literal_equality(state: CompilerState, operand: String, payload: Integer, inverted: Boolean, result: String, mut context: QbeEmitContext, mut output: QbeOutput): Boolean
+	if payload < 0
+		return false
+	end
+	data := state.scalar_mir.literal_data[payload]
+	# Nonempty bootstrap literals can have unavailable bytes.
+	if data.points != 0 && data.bytes.size() != 1
+		return false
+	end
+	length_slot := emit_temporary(context)
+	length := emit_temporary(context)
+	qbe_output_line(output, "\t" + length_slot + " =l add " + operand + ", 8")
+	qbe_output_line(output, "\t" + length + " =l loadl " + length_slot)
+	mut difference := length
+	if data.bytes.size() == 1
+		address := emit_temporary(context)
+		first := emit_temporary(context)
+		length_diff := emit_temporary(context)
+		byte_diff := emit_temporary(context)
+		difference = emit_temporary(context)
+		qbe_output_line(output, "\t" + address + " =l add " + operand + ", 24")
+		qbe_output_line(output, "\t" + first + " =l loadub " + address)
+		qbe_output_line(output, "\t" + length_diff + " =l xor " + length + ", 1")
+		qbe_output_line(output, "\t" + byte_diff + " =l xor " + first + ", " + integer_string(data.bytes[0]))
+		qbe_output_line(output, "\t" + difference + " =l or " + length_diff + ", " + byte_diff)
+	end
+	mut comparison := "ceql"
+	if inverted
+		comparison = "cnel"
+	end
+	qbe_output_line(output, "\t" + result + " =l " + comparison + " " + difference + ", 0")
+	return true
+end
+
 # Runtime calls implement the verified operation, with no source inspection or
 # root/effect inference here. The control adapter publishes the MIR root plan.
-def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, symbols: Array<String>, stack_decimal: Boolean, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
+def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, string_literals: Array<Integer>, symbols: Array<String>, stack_decimal: Boolean, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
 	kind := instruction.kind
 	result_type := mir_storage_type_name(state.scalar_mir, mir_operand_type(value_types, instruction.result))
 	if kind == mir_op_string_literal()
@@ -133,6 +170,16 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 			runtime = "$trbn_string_equal"
 			if instruction.payload == mir_string_compare_before()
 				runtime = "$trbn_string_before"
+			else
+				mut payload := string_literals[instruction.second]
+				mut operand := first
+				if payload < 0
+					payload = string_literals[instruction.first]
+					operand = operands[instruction.second]
+				end
+				if emit_literal_equality(state, operand, payload, instruction.payload == mir_string_compare_not_equal(), result, context, output)
+					return emitted_value(result, result_type)
+				end
 			end
 		elsif kind == mir_op_string_index()
 			runtime = "$trbn_string_index"
