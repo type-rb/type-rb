@@ -1523,8 +1523,9 @@ Like the reference prelude, `puts` takes one value and writes its text followed
 by a newline. Both compiled programs and the REPL accept String, Integer,
 Float and Boolean values and arrays of these types, including nested arrays.
 An absent value prints as `nil` both on its own and in an array, such as
-`[1, nil]`. The typed array writer does not yet cover union elements, `Any`,
-unspecialized type parameters or nominal newtypes.
+`[1, nil]`. Native currently rejects `Array<Integer | String>`, `Array<Any>`,
+arrays with an unresolved element type `T` (`Array<T>`), and newtype values
+passed to `puts` or `IO.puts`.
 For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
 with escapes only for double quotes, backslashes and ASCII control characters
 (including DEL). Other Unicode characters are written unchanged. Compiled

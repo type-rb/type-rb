@@ -3,14 +3,14 @@
 TypeRB Native currently follows exact reference revisions during development. The
 current source and semantic oracle is
 [type-rb/type-rb-go](https://github.com/type-rb/type-rb-go) at
-`a1565ffd3fbde6be4791ab78b44442e2e6b0161d` (`0.5.0-alpha.6`), recorded in
+`20a2c6d365ab989d8dffd00e8d69587acee58e54` (`0.5.0-alpha.6`), recorded in
 `TYPE_RB_REVISION`. Earlier references came from the history that this
 repository held before the Go implementation moved to `type-rb-go`. This declares one exact reference identity during Native
 development, without claiming a supported version range.
 
 The machine-readable
 [`compatibility/current.json`](../compatibility/current.json) records this
-exact mapping beside the independent Native `0.1.0-dev` implementation
+exact mapping beside the independent Native `0.5.0-alpha.6` implementation
 identity. Its strict schema and CI validation keep TypeRB, bootstrap, MIR,
 runtime ABI, backend, target, and evidence identities separate. The current
 target list contains the internal Darwin arm64 and Linux arm64 seed

@@ -1046,13 +1046,14 @@
         "nullable-initializer-branch",
         "compound-stable-field",
         "nullable-output-io",
-        "compound-field-invalidated"
+        "compound-field-invalidated",
+        "nullable-type-parameter-array"
       ],
       "pending": [
-        "Class/callback and general pattern narrowing; remaining collection/union optional conversions; unguarded nullable indexing (issue #1120)",
+        "Class/callback and general pattern narrowing; remaining collection/union optional conversions",
         "Nullable standard-library methods beyond the currently implemented Native APIs"
       ],
-      "note": "Native uses explicit typed none/present/test/extraction MIR with traced payload storage and checked extraction. Direct lexical/stable record-field guards, returning guards, short-circuit RHS and safe navigation are covered; chained predicates do not export extra narrowing facts. Retained REPL assignments use checked exit facts; partial failure and interruption clear earlier narrowing. Conditional/failure probes expose known bugs in the fixed reference revision, and statement-control result display remains different. Optional scalar output uses verified branches and payload extraction and matches current reference output separately for ordinary execution and the REPL. Fresh mutable empty collections infer nullable declarations from exact typed contexts before ordinary checking. Call/return/alias/assignment/nested/generic/closure cases cover guards, lexical inference regions, blocked escapes, managed aliases and retained REPL types. Nullable Hash Go-lowering failures in the pinned reference and the separate unguarded-index boundary remain explicit (type-rb-native#1120)."
+      "note": "Native uses explicit typed none/present/test/extraction MIR with traced payload storage and checked extraction. Direct and compound guards narrow stable bindings and readonly fields on proven paths. Cases cover short-circuit operands, returning guards, safe navigation and invalidation after replacement. Retained REPL cases expose differences when a call invalidates a guard on a mutable top-level collection. Assignments use checked exit facts; partial failure and interruption clear earlier narrowing. Conditional/failure probes expose known bugs in the fixed reference revision, and statement-control result display remains different. Optional scalar output uses verified branches and payload extraction and matches current reference output separately for ordinary execution and the REPL. Fresh mutable empty collections infer nullable declarations from exact typed contexts before ordinary checking. Call/return/alias/assignment/nested/generic/closure cases cover guards, lexical inference regions, blocked escapes, managed aliases and retained REPL types. Both compilers reject unguarded nullable indexing. Some guarded nullable Hash cases still fail during Go generation (type-rb-native#1120)."
     },
     {
       "id": "enums",
@@ -1502,7 +1503,8 @@
         "newtype-method-invalid-distinct-nominal",
         "newtype-method-invalid-module-generic",
         "newtype-method-invalid-named-positional",
-        "newtype-method-explicit-forwarding"
+        "newtype-method-explicit-forwarding",
+        "newtype-value-without-call"
       ],
       "pending": [
         "Class/interface representation dependencies",
@@ -1714,7 +1716,8 @@
         "newtype-method-invalid-distinct-nominal",
         "newtype-method-invalid-module-generic",
         "newtype-method-invalid-named-positional",
-        "newtype-method-explicit-forwarding"
+        "newtype-method-explicit-forwarding",
+        "nullable-type-parameter-array"
       ],
       "pending": [
         "Remaining method-specific generic combinations and deferred generic class methods; enum ordinary/REPL contract decision (#1160)",
@@ -1947,7 +1950,11 @@
         "type-alias-target-reject-generic",
         "type-alias-target-reject-payload",
         "type-alias-target-reject-unguarded",
-        "type-alias-target-reject-nonexhaustive"
+        "type-alias-target-reject-nonexhaustive",
+        "puts-union-array-string",
+        "puts-union-float-string-arrays",
+        "puts-union-float-string",
+        "puts-union-float-array"
       ],
       "pending": [
         "Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference"
@@ -2419,10 +2426,20 @@
         "closure-collection-sibling-closure-writes",
         "closure-collection-invalid-later-closure-write",
         "closure-collection-shadowed-closure-binding",
-        "closure-collection-closure-typed-alias"
+        "closure-collection-closure-typed-alias",
+        "puts-union-array-string",
+        "puts-union-float-string-arrays",
+        "puts-union-float-array",
+        "local-empty-array-in-array",
+        "global-empty-array-in-array",
+        "local-empty-hash-in-array",
+        "global-empty-hash-in-array",
+        "local-empty-array-in-hash",
+        "global-empty-array-in-hash",
+        "nullable-type-parameter-array"
       ],
       "pending": [
-        "Remaining receiver and inference combinations; unguarded nullable indexing (issue #1120)",
+        "Remaining receiver and inference combinations",
         "Wider invalid element/mutation combinations"
       ],
       "note": "Array edges/copies/slicing, mutable insertion/removal, scalar/payloadless equality queries, uniqueness, shallow concatenation and String joining share typed MIR and REPL behavior. Cases cover retained receivers, argument effects, nullable calls, managed aliases, Unicode/NUL, NaN and signed zero. Remaining methods and diagnostic differences stay explicit. Stable non-destructive sort/sort_descending support non-nullable Integer/Float/String elements, with NaNs last in both directions, signed-zero stability and byte-preserving Unicode order. Rare Float shortest-decimal ties, nominal literal-type labels and inline callable-array reading remain explicit REPL differences. sort_by/sort_by_descending retain visited values and evaluate one portable Integer/Float/String key per element. Safe block navigation remains an explicit reference defect (type-rb/type-rb#774). Fresh mutable empty Arrays accept concrete and nullable call, return, assignment, alias and nested literal contexts. Nullable constraints govern the original declaration and survive generic/closure checking and retained REPL submissions; untyped escapes and conflicting later writes remain invalid. Literal closures contribute push/unshift writes and exact contexts in the binding's first constraining statement, including nested and sibling closures. Empty replacement literals leave pending REPL bindings unresolved until a later constraint."
@@ -2503,12 +2520,18 @@
         "closure-collection-invalid-mixed-hash-key",
         "closure-collection-hash-lambda-update",
         "closure-collection-hash-empty-replacement",
-        "closure-collection-hash-sibling-closure-writes"
+        "closure-collection-hash-sibling-closure-writes",
+        "local-empty-hash-in-array",
+        "global-empty-hash-in-array",
+        "local-empty-array-in-hash",
+        "global-empty-array-in-hash",
+        "local-empty-hash-in-hash",
+        "global-empty-hash-in-hash"
       ],
       "pending": [
-        "Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering and unguarded indexing (issue #1120)"
+        "Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120)"
       ],
-      "note": "Colon keys support quoted and computed String keys, Integer keys and parenthesized identifier labels, retaining authored key/value evaluation order. Boolean and nil keys remain rejected. Homogeneous Integer/String literal-union keys use payload equality while snapshots preserve the exact key type. Growth, deletion, copies, nullable refinement and managed lifetimes are covered; mixed and nullable keys remain rejected. Fresh mutable empty Hashes accept concrete and nullable call, return, assignment and nested literal contexts, preserving key types and managed value aliases. The pinned reference accepts nullable Hash contexts in checking/REPL but fails Go builds; those path-specific failures and the unguarded-index boundary remain recorded (type-rb-native#1120). Literal closure index writes and update calls infer homogeneous keys and common/union value types in the first owning statement. Shared captures, later-write rejection and pending empty replacements are exercised across ordinary execution and retained REPL submissions."
+      "note": "Colon keys support quoted and computed String keys, Integer keys and parenthesized identifier labels, retaining authored key/value evaluation order. Boolean and nil keys remain rejected. Homogeneous Integer/String literal-union keys use payload equality while snapshots preserve the exact key type. Growth, deletion, copies, nullable refinement and managed lifetimes are covered; mixed and nullable keys remain rejected. Fresh mutable empty Hashes accept concrete and nullable call, return, assignment and nested literal contexts, preserving key types and managed value aliases. The pinned reference accepts some nullable Hash contexts during checking but fails to build them in Go (type-rb-native#1120). Both compilers reject unguarded nullable indexing. Literal closure index writes and update calls infer homogeneous keys and common/union value types in the first owning statement. Shared captures, later-write rejection and pending empty replacements are exercised across ordinary execution and retained REPL submissions."
     },
     {
       "id": "iteration",
@@ -49387,18 +49410,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:55: error[TRB3000]: if expression branches have incompatible types Integer and String\n<case>/main.trb:3:21: error[TRB3000]: sort_by block result must have portable natural order, got Invalid\n"
+          "stderr": "<case>/main.trb:3:21: error[TRB3000]: sort_by block result must have portable natural order, got Invalid\n<case>/main.trb:3:55: error[TRB3000]: if expression branches have incompatible types Integer and String\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:55: error[TRB3000]: if expression branches have incompatible types Integer and String\n<case>/main.trb:3:21: error[TRB3000]: sort_by block result must have portable natural order, got Invalid\n"
+          "stderr": "<case>/main.trb:3:21: error[TRB3000]: sort_by block result must have portable natural order, got Invalid\n<case>/main.trb:3:55: error[TRB3000]: if expression branches have incompatible types Integer and String\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:55: error[TRB3000]: if expression branches have incompatible types Integer and String\n(trb):1:21: error[TRB3000]: sort_by block result must have portable natural order, got Invalid\n"
+          "stderr": "(trb):1:21: error[TRB3000]: sort_by block result must have portable natural order, got Invalid\n(trb):1:55: error[TRB3000]: if expression branches have incompatible types Integer and String\n"
         }
       },
       "native": {
@@ -65721,7 +65744,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "<nil>\n",
+          "stdout": "nil\n",
           "stderr": ""
         },
         "repl": {
@@ -65772,7 +65795,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "7\n<nil>\n",
+          "stdout": "7\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65823,7 +65846,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "1.5\n<nil>\n",
+          "stdout": "1.5\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65874,7 +65897,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "false\n<nil>\n",
+          "stdout": "false\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65925,7 +65948,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "日\u0000本\n<nil>\n",
+          "stdout": "日\u0000本\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -65976,7 +65999,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "<nil>\ntrue\n",
+          "stdout": "nil\ntrue\n",
           "stderr": ""
         },
         "repl": {
@@ -66944,7 +66967,7 @@
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:9:14: undefined: State\ntrb: go build: exit status 1\n"
+          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:13:48: undefined: State\ntrb: go build: exit status 1\n"
         },
         "execute": null,
         "repl": {
@@ -68559,20 +68582,24 @@
       },
       "reference": {
         "check": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:7:1: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
         },
         "build": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:7:1: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
         },
-        "execute": null,
+        "execute": {
+          "code": 0,
+          "stdout": "0\n",
+          "stderr": ""
+        },
         "repl": {
           "code": 0,
-          "stdout": "",
-          "stderr": "(trb):5:1: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n(trb):1:6: error[TRB3000]: values is not declared\n"
+          "stdout": "[] : Array<Integer>\n0\n",
+          "stderr": ""
         }
       }
     },
@@ -79001,7 +79028,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "1\nword\ntrue\n<nil>\n&[1 2]\n",
+          "stdout": "1\nword\ntrue\nnil\n[1, 2]\n",
           "stderr": ""
         },
         "repl": {
@@ -82338,7 +82365,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "label\n&[kept array]\ntrue\n",
+          "stdout": "label\n[\"kept\", \"array\"]\ntrue\n",
           "stderr": ""
         },
         "repl": {
@@ -82440,7 +82467,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "&[kept array]\ntrue\n",
+          "stdout": "[\"kept\", \"array\"]\ntrue\n",
           "stderr": ""
         },
         "repl": {
@@ -82491,7 +82518,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "first\nnone\n&[last]\n",
+          "stdout": "first\nnone\n[\"last\"]\n",
           "stderr": ""
         },
         "repl": {
@@ -82542,7 +82569,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "1\n&[live value tail]\n",
+          "stdout": "1\n[\"live value\", \"tail\"]\n",
           "stderr": ""
         },
         "repl": {
@@ -83130,7 +83157,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "4\n<nil>\nkept\n",
+          "stdout": "4\nnil\nkept\n",
           "stderr": ""
         },
         "repl": {
@@ -83788,7 +83815,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "<nil>\nargument\nAB\n",
+          "stdout": "nil\nargument\nAB\n",
           "stderr": ""
         },
         "repl": {
@@ -85497,8 +85524,8 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[] : Array<Any> [mut]\n0\nheld\nnil : Nil [mut]\n-1\n",
-          "stderr": ""
+          "stdout": "[] : Array<Any> [mut]\n0\nnil : Nil [mut]\n-1\n",
+          "stderr": "(trb):11:6: error[TRB3000]: nullable type Array<String>? cannot be indexed without narrowing\n"
         }
       },
       "native": {
@@ -85830,8 +85857,8 @@
         "execute": null,
         "repl": {
           "code": 0,
-          "stdout": "[] : Array<Any> [mut]\n1\nheld\n{} : Hash [mut]\n1\ntable\n",
-          "stderr": ""
+          "stdout": "[] : Array<Any> [mut]\n{} : Hash [mut]\n",
+          "stderr": "(trb):17:6: error[TRB3000]: nullable type Array<String>? cannot be indexed without narrowing\n(trb):18:6: error[TRB3000]: nullable type Hash<String, String>? cannot be indexed without narrowing\n"
         }
       },
       "native": {
@@ -86541,20 +86568,20 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 0,
-          "stdout": "checked 1 file(s) for mode go\n",
-          "stderr": ""
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:11:1: error[TRB3000]: nullable type Hash<String, String>? cannot be indexed without narrowing\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:14:19: cannot use values (variable of type map[string]string) as *map[string]string value in argument to Size\ntrb: go build: exit status 1\n"
+          "stderr": "<case>/main.trb:11:1: error[TRB3000]: nullable type Hash<String, String>? cannot be indexed without narrowing\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
-          "stdout": "{} : Hash [mut]\n0\n\"held\" : String\n",
-          "stderr": ""
+          "stdout": "{} : Hash [mut]\n0\n",
+          "stderr": "(trb):9:1: error[TRB3000]: nullable type Hash<String, String>? cannot be indexed without narrowing\n"
         }
       },
       "native": {
@@ -87493,8 +87520,8 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[] : Array<Any> [mut]\n1\nheld\n",
-          "stderr": ""
+          "stdout": "[] : Array<Any> [mut]\n",
+          "stderr": "(trb):11:6: error[TRB3000]: nullable type Array<String>? cannot be indexed without narrowing\n"
         }
       },
       "native": {
@@ -95513,12 +95540,12 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "0\n-0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
+          "stdout": "0\n0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
           "stderr": ""
         },
         "repl": {
           "code": 0,
-          "stdout": "0\n-0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
+          "stdout": "0\n0\n2\n1.25\n0.000001\n1e-7\n100000000000000000000\n1e+21\n1.2345678901234567\n",
           "stderr": ""
         }
       },
@@ -98647,7 +98674,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "true\n0\n1\n<nil>\nfalse\n0\n",
+          "stdout": "true\n0\n1\nnil\nfalse\n0\n",
           "stderr": ""
         },
         "repl": {
@@ -100179,7 +100206,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "9\n<nil>\npresent\n<nil>\n",
+          "stdout": "9\nnil\npresent\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -100434,7 +100461,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "[97 98]\n&[120 121]\n<nil>\n",
+          "stdout": "[97 98]\n[120 121]\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -100485,7 +100512,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "8\ndynamic\n[97 98]\n<nil>\n",
+          "stdout": "8\ndynamic\n[97 98]\nnil\n",
           "stderr": ""
         },
         "repl": {
@@ -104286,18 +104313,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:6: error[TRB3000]: value is not a generic declaration\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
+          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype member requires an explicit call to value()\n<case>/main.trb:8:6: error[TRB3000]: value is not a generic declaration\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:6: error[TRB3000]: value is not a generic declaration\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
+          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype member requires an explicit call to value()\n<case>/main.trb:8:6: error[TRB3000]: value is not a generic declaration\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: value is not a generic declaration\n(trb):7:6: error[TRB3000]: generic   is not callable\n(trb):6:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
+          "stderr": "(trb):7:6: error[TRB3000]: newtype member requires an explicit call to value()\n(trb):7:6: error[TRB3000]: value is not a generic declaration\n(trb):7:6: error[TRB3000]: generic   is not callable\n(trb):6:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
         }
       },
       "native": {
@@ -141640,20 +141667,24 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:6:12: error[TRB3000]: type String? has no member size\n"
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
         },
         "build": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:6:12: error[TRB3000]: type String? has no member size\n"
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
         },
-        "execute": null,
+        "execute": {
+          "code": 0,
+          "stdout": "3\n0\n",
+          "stderr": ""
+        },
         "repl": {
           "code": 0,
-          "stdout": "",
-          "stderr": "(trb):6:12: error[TRB3000]: type String? has no member size\n(trb):4:8: error[TRB3000]: function size is not declared or imported\n(trb):4:8: error[TRB3000]: function size is not declared or imported\n"
+          "stdout": "3\n0\n",
+          "stderr": ""
         }
       },
       "native": {
@@ -141687,20 +141718,24 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:5:5: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:14:5: error[TRB3000]: case expression branches have incompatible types Array<Any> and Array<Integer>\n"
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
         },
         "build": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:5:5: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:14:5: error[TRB3000]: case expression branches have incompatible types Array<Any> and Array<Integer>\n"
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
         },
-        "execute": null,
+        "execute": {
+          "code": 0,
+          "stdout": "true\n2\n0\n1\n",
+          "stderr": ""
+        },
         "repl": {
           "code": 0,
-          "stdout": "",
-          "stderr": "(trb):5:5: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n(trb):6:5: error[TRB3000]: case expression branches have incompatible types Array<Any> and Array<Integer>\n(trb):1:8: error[TRB3000]: function pick is not declared or imported\n(trb):1:8: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:8: error[TRB3000]: function pick is not declared or imported\n(trb):1:8: error[TRB3000]: function values is not declared or imported\n(trb):1:8: error[TRB3000]: function values is not declared or imported\n"
+          "stdout": "true\n2\n0\n1\n",
+          "stderr": ""
         }
       },
       "native": {
@@ -141745,7 +141780,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "<nil>\n<nil>\n3\n3\n",
+          "stdout": "nil\nnil\n3\n3\n",
           "stderr": ""
         },
         "repl": {
@@ -141796,12 +141831,12 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":-0}\n",
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
           "stderr": ""
         },
         "repl": {
           "code": 0,
-          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":-0}\n",
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
           "stderr": ""
         }
       },
@@ -141836,20 +141871,24 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:2:19: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:5:20: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
         },
         "build": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:2:19: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:5:20: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n"
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
         },
-        "execute": null,
+        "execute": {
+          "code": 0,
+          "stdout": "true\n0\n",
+          "stderr": ""
+        },
         "repl": {
           "code": 0,
-          "stdout": "",
-          "stderr": "(trb):2:19: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n(trb):2:20: error[TRB3000]: if expression branches have incompatible types Array<Any> and Array<Integer>\n(trb):1:6: error[TRB3000]: function pick is not declared or imported\n(trb):1:6: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:6: error[TRB3000]: function items is not declared or imported\n"
+          "stdout": "true\n0\n",
+          "stderr": ""
         }
       },
       "native": {
@@ -141969,20 +142008,24 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:3:6: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:5:10: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:6:3: error[TRB3000]: operator != does not support Any and Integer\n"
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
         },
         "build": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:3:6: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:5:10: error[TRB3000]: unsupported expression syntax in portable TypeRB\n<case>/main.trb:6:3: error[TRB3000]: operator != does not support Any and Integer\n"
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
         },
-        "execute": null,
+        "execute": {
+          "code": 0,
+          "stdout": "true\n",
+          "stderr": ""
+        },
         "repl": {
           "code": 0,
-          "stdout": "2 : Integer\n",
-          "stderr": "(trb):1:6: error[TRB3000]: unsupported expression syntax in portable TypeRB\n(trb):2:10: error[TRB3000]: unsupported expression syntax in portable TypeRB\n(trb):2:3: error[TRB3000]: n is not declared\n(trb):2:6: error[TRB3000]: ready is not declared\n"
+          "stdout": "3 : Integer\ntrue : Boolean\ntrue\n",
+          "stderr": ""
         }
       },
       "native": {
@@ -142016,24 +142059,20 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 0,
-          "stdout": "checked 1 file(s) for mode go\n",
-          "stderr": ""
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1:5: error[TRB1000]: expected ( after method name\n"
         },
         "build": {
-          "code": 0,
-          "stdout": "executable -> <case>/reference-program\n",
-          "stderr": ""
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1:5: error[TRB1000]: expected ( after method name\n"
         },
-        "execute": {
-          "code": 0,
-          "stdout": "7\n",
-          "stderr": ""
-        },
+        "execute": null,
         "repl": {
           "code": 0,
-          "stdout": "7\n",
-          "stderr": ""
+          "stdout": "",
+          "stderr": "(trb):1:5: error[TRB1000]: expected ( after method name\n(trb):1:6: error[TRB3000]: function number is not declared or imported\n"
         }
       },
       "native": {
@@ -142157,24 +142196,20 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 0,
-          "stdout": "checked 1 file(s) for mode go\n",
-          "stderr": ""
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1:5: error[TRB1000]: expected ( after method name\n"
         },
         "build": {
-          "code": 0,
-          "stdout": "executable -> <case>/reference-program\n",
-          "stderr": ""
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:1:5: error[TRB1000]: expected ( after method name\n"
         },
-        "execute": {
-          "code": 0,
-          "stdout": "1\n",
-          "stderr": ""
-        },
+        "execute": null,
         "repl": {
           "code": 0,
-          "stdout": "1\n",
-          "stderr": ""
+          "stdout": "",
+          "stderr": "(trb):1:5: error[TRB1000]: expected ( after method name\n(trb):1:1: error[TRB3000]: function report is not declared or imported\n"
         }
       },
       "native": {
@@ -142204,20 +142239,24 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:2:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:5:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n<case>/main.trb:11:5: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:19:5: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
         },
         "build": {
-          "code": 1,
-          "stdout": "",
-          "stderr": "<case>/main.trb:2:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n<case>/main.trb:5:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n<case>/main.trb:11:5: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n<case>/main.trb:19:5: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n"
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
         },
-        "execute": null,
+        "execute": {
+          "code": 0,
+          "stdout": "true\n0\ntrue\n0\n",
+          "stderr": ""
+        },
         "repl": {
           "code": 0,
-          "stdout": "",
-          "stderr": "(trb):2:23: error[TRB3000]: if expression branches have incompatible types Nil and Integer\n(trb):2:23: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n(trb):5:5: error[TRB3000]: if expression branches have incompatible types Integer and Nil\n(trb):5:5: error[TRB3000]: if expression branches have incompatible types Array<Integer> and Array<Any>\n(trb):1:6: error[TRB3000]: function choose is not declared or imported\n(trb):1:6: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:6: error[TRB3000]: function values is not declared or imported\n(trb):1:6: error[TRB3000]: function pick is not declared or imported\n(trb):1:6: error[TRB3000]: operator == does not support Any and Nil\n(trb):1:6: error[TRB3000]: function other is not declared or imported\n"
+          "stdout": "true\n0\ntrue\n0\n",
+          "stderr": ""
         }
       },
       "native": {
@@ -142498,6 +142537,712 @@
           "code": 0,
           "stdout": "",
           "stderr": "(trb):1: error[TRBN4004]: control expression branches have incompatible types\n(trb):1: error[TRBN4003]: unresolved local item\n"
+        }
+      }
+    },
+    {
+      "id": "puts-union-array-string",
+      "title": "Print the array or string selected by a union",
+      "declarations": "def display(value: Array<Integer> | String)\nputs(value)\nend\n",
+      "body": "display([3])\ndisplay(\"done\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[3]\ndone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[3]\ndone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[3]\ndone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[3]\ndone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "puts-union-float-string-arrays",
+      "title": "Print whole Floats and quoted strings in alternative arrays",
+      "declarations": "import trb/std/io\ndef display(value: Array<Float> | Array<String>)\nIO.puts(value)\nend\n",
+      "body": "display([8.0, 0.5])\ndisplay([\"a\"])",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[8.0, 0.5]\n[\"a\"]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[8, 0.5]\n[\"a\"]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[8.0, 0.5]\n[\"a\"]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[8, 0.5]\n[\"a\"]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "puts-union-float-string",
+      "title": "Keep the decimal point on a whole Float in a scalar union",
+      "declarations": "def display(value: Float | String)\nputs(value)\nend\n",
+      "body": "display(8.0)\ndisplay(\"done\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "8.0\ndone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "8.0\ndone\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "8.0\ndone\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "8.0\ndone\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "puts-union-float-array",
+      "title": "Distinguish a whole Float from an integer array in a union",
+      "declarations": "def display(value: Array<Integer> | Float)\nputs(value)\nend\n",
+      "body": "display(8.0)\ndisplay([8])",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "8.0\n[8]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "8.0\n[8]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "8.0\n[8]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "8.0\n[8]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "local-empty-array-in-array",
+      "title": "Infer empty and populated arrays inside an array in a local binding",
+      "declarations": "def count(): Integer\nvalues := [[\"a\"], []]\nreturn values.size()\nend\n",
+      "body": "puts(count())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "global-empty-array-in-array",
+      "title": "Infer empty and populated arrays inside an array at module scope",
+      "declarations": "Values := [[], [\"a\"]]\n",
+      "body": "puts(Values.size())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[[], [\"a\"]] : Array<Array<Any> | Array<String>>\n2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[[], [\"a\"]] : Array<Array<Any> | Array<String>>\n2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "local-empty-hash-in-array",
+      "title": "Infer empty and populated hashes inside an array in a local binding",
+      "declarations": "def count(): Integer\nvalues := [{\"a\" => 1}, {}]\nreturn values.size()\nend\n",
+      "body": "puts(count())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "global-empty-hash-in-array",
+      "title": "Infer empty and populated hashes inside an array at module scope",
+      "declarations": "Values := [{}, {\"a\" => 1}]\n",
+      "body": "puts(Values.size())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[{}, {\"a\": 1}] : Array<Hash | Hash<String, Integer>>\n2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[{}, {\"a\": 1}] : Array<Hash | Hash<String, Integer>>\n2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "local-empty-array-in-hash",
+      "title": "Infer empty and populated arrays inside a hash in a local binding",
+      "declarations": "def count(): Integer\nvalues := {\"a\" => [], \"b\" => [1]}\nreturn values.size()\nend\n",
+      "body": "puts(count())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "global-empty-array-in-hash",
+      "title": "Infer empty and populated arrays inside a hash at module scope",
+      "declarations": "Values := {\"a\" => [1], \"b\" => []}\n",
+      "body": "puts(Values.size())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"a\": [1], \"b\": []} : Hash<String, Array<Any> | Array<Integer>>\n2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"a\": [1], \"b\": []} : Hash<String, Array<Any> | Array<Integer>>\n2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "local-empty-hash-in-hash",
+      "title": "Infer empty and populated hashes inside a hash in a local binding",
+      "declarations": "def count(): Integer\nvalues := {\"a\" => {\"x\" => 1}, \"b\" => {}}\nreturn values.size()\nend\n",
+      "body": "puts(count())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "global-empty-hash-in-hash",
+      "title": "Infer empty and populated hashes inside a hash at module scope",
+      "declarations": "Values := {\"a\" => {}, \"b\" => {\"x\" => 1}}\n",
+      "body": "puts(Values.size())",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"a\": {}, \"b\": {\"x\": 1}} : Hash<String, Hash | Hash<String, Integer>>\n2\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "{\"a\": {}, \"b\": {\"x\": 1}} : Hash<String, Hash | Hash<String, Integer>>\n2\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-type-parameter-array",
+      "title": "Pass an array and nil to a nullable type parameter",
+      "declarations": "def display<T>(value: T?)\nif value != nil\nputs(value)\nelse\nputs(\"absent\")\nend\nend\n",
+      "body": "display<Array<String>>([\"a\"])\ndisplay<Array<String>>(nil)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"a\"]\nabsent\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"a\"]\nabsent\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"a\"]\nabsent\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"a\"]\nabsent\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "newtype-value-without-call",
+      "title": "Reject a newtype value accessor without parentheses",
+      "declarations": "newtype Price = Float\n",
+      "body": "puts(Price.new(2.0).value)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:6: error[TRB3000]: newtype member requires an explicit call to value()\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4:6: error[TRB3000]: newtype member requires an explicit call to value()\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2:6: error[TRB3000]: newtype member requires an explicit call to value()\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: newtype member requires an explicit call\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:4: error[TRBN4004]: newtype member requires an explicit call\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error[TRBN4004]: newtype member requires an explicit call\n"
         }
       }
     }

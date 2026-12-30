@@ -66,13 +66,18 @@ observations above retain their original reference identities.
 
 ## Go companion reference
 
-The current shared reference is TypeRB `0.5.0-alpha.6` at
+The first shared reference from the Go companion repository was TypeRB `0.5.0-alpha.6` at
 [`a1565ffd3fbde6be4791ab78b44442e2e6b0161d`](https://github.com/type-rb/type-rb-go/commit/a1565ffd3fbde6be4791ab78b44442e2e6b0161d)
 in `type-rb/type-rb-go`, the maintained Go implementation. It continues the
 history of the previous reference. The abstract syntax and bundled official
 packages are unchanged except for the Go module path.
 
-All 2,796 shared language cases that existed before this update match it without
+All 2,796 shared language cases that existed before this update matched it without
 changing an expected result, and the compiler source remains inside bootstrap
 snapshot v4. The implementing PR records hosted validation. The transport
+observations above retain their original reference identities.
+
+The current shared reference is TypeRB `0.5.0-alpha.6` at
+[`20a2c6d365ab989d8dffd00e8d69587acee58e54`](https://github.com/type-rb/type-rb-go/commit/20a2c6d365ab989d8dffd00e8d69587acee58e54).
+The reference AST and bundled official sources are unchanged. The transport
 observations above retain their original reference identities.

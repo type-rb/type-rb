@@ -6,7 +6,7 @@
   "typeRB": {
     "supportMode": "exact",
     "version": "0.5.0-alpha.6",
-    "revision": "a1565ffd3fbde6be4791ab78b44442e2e6b0161d"
+    "revision": "20a2c6d365ab989d8dffd00e8d69587acee58e54"
   },
   "compilerProtocol": {
     "stability": "experimental-unstable",

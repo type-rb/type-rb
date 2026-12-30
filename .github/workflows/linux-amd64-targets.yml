@@ -18,7 +18,7 @@ permissions:
 
 env:
   NATIVE_MIR_COST_MODE: ${{ inputs.cost_mode || 'strict' }}
-  TYPE_RB_REVISION: a1565ffd3fbde6be4791ab78b44442e2e6b0161d
+  TYPE_RB_REVISION: 20a2c6d365ab989d8dffd00e8d69587acee58e54
   TYPE_RB_VERSION: 0.5.0-alpha.6
   QBE_VERSION: "1.3"
   QBE_ARCHIVE_SHA256: d587905d620dc5e1d2bfa7c2cc642b9b837aa89a3188c6e37b53d756cf66e320

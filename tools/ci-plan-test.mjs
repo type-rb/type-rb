@@ -190,7 +190,7 @@ test('complete compiler units run for code and CLI and fail closed', () => {
   const units = action('compiler-units');
   assert(workflow.includes("compiler_units: ${{ needs.plan.outputs.compiler_units == 'true' }}"));
   assert(macWorkflow.includes('runs-on: macos-15'), 'QBE execution tests assemble arm64_apple code');
-  assert(units.includes('ref: a1565ffd3fbde6be4791ab78b44442e2e6b0161d'));
+  assert(units.includes('ref: 20a2c6d365ab989d8dffd00e8d69587acee58e54'));
   assert(units.includes('test "$(cat TYPE_RB_REVISION)" = "$(git -C .type-rb rev-parse HEAD)"'));
   assert(units.includes('python3 tools/qbe_toolchain.py "$RUNNER_TEMP/qbe-1.3"'));
   const backend = JSON.parse(readFileSync(new URL('./qbe/backend.json', import.meta.url), 'utf8'));
