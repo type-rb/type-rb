@@ -6,7 +6,7 @@ import { declaration_export, declaration_fields, declaration_items } from declar
 import { cli_absolute, cli_error } from main
 import { native_cli_cwd, native_cli_directory_stat } from host
 import { json_number, json_object } from project/json_kinds
-import { package_checksum } from project/package_checksum
+import { cli_checksum } from cli_checksum
 import { PackageJson, package_json_fail, package_json_member, package_json_parse, package_json_quote, package_sorted_indices } from project/package_json
 import { PackageManifest, package_dependency_blank, package_manifest_parse } from project/package_manifest
 import { ProjectPackages, package_path_safe, package_path_segments } from project/packages
@@ -119,7 +119,7 @@ def cli_load_catalogs(packages: ProjectPackages, mut adapters: Array<String>, mu
 			return "declaration adapter " + manifest.name + ": " + failure
 		end
 		adapters.push(text)
-		checksums[manifest.name + "#typescript"] = package_checksum(text)
+		checksums[manifest.name + "#typescript"] = cli_checksum(text)
 	end
 	return ""
 end
