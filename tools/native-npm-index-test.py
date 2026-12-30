@@ -455,6 +455,9 @@ await assert.rejects(options.queryFn(), e => Boolean(e.__trb_message));
         subprocess.run(["bun", "build", entry, "--target=node", "--format=cjs", "--packages=external",
                         "--outfile=view.cjs"], cwd=app, check=True, timeout=30)
         data = subprocess.check_output(["node", "render.cjs"], cwd=app, env=env, timeout=30)
+        # Keep this run's consumer and bundle out of the next build's inputs.
+        (app / "options.ts").unlink()
+        (app / "view.cjs").unlink()
         observations.append(json.loads(data))
         print("Reference" if tool == reference else "Native", observations[-1])
         (app / "build").rename(root / f"build-{len(observations)}")
