@@ -3,8 +3,7 @@ import { emit_float_parse_powers } from backend/qbe/runtime/float_powers
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 
 # Parse status is 0 for success, 1 for syntax, and 2 for portable range.
-# Accumulate only while the magnitude fits. After overflow, validate the remaining
-# bytes without arithmetic: an invalid suffix still takes priority over range.
+# Check every byte before reporting range so a malformed suffix wins.
 # The output slot is written only on success; every read respects String length.
 def emit_integer_parse_runtime(mut output: QbeOutput)
 	qbe_output_line(output, "\ndata $trbn_invalid_integer_error = { b \"panic: invalid Integer\", b 10 }\n\nfunction l $trbn_parse_integer(l %string, l %output) {\n@start\n %length_address =l add %string, 8\n %length =l loadl %length_address")
@@ -14,16 +13,22 @@ end
 # Use the same checked decimal loop for complete Strings and bounded byte spans.
 def emit_integer_parse_digits(mut output: QbeOutput, data_setup: String)
 	qbe_output_line(output, "\n %empty =w ceql %length, 0\n jnz %empty, @invalid, @first")
-	qbe_output_line(output, "\n@first\n" + data_setup + " %first =w loadub %data\n %plus =w ceqw %first, 43\n %minus =w ceqw %first, 45\n %signed =w or %plus, %minus\n %begin =l extuw %signed\n %sign_only =w ceql %begin, %length\n jnz %sign_only, @invalid, @parse")
-	qbe_output_line(output, "\n@parse\n %index =l phi @first %begin, @next %next_index\n %accumulator =l phi @first 0, @next %next_accumulator\n %done =w ceql %index, %length\n jnz %done, @sign, @digit")
-	qbe_output_line(output, "\n@digit\n %address =l add %data, %index\n %character =w loadub %address\n %digit_word =w sub %character, 48\n %valid =w cultw %digit_word, 10\n jnz %valid, @accumulate, @invalid")
-	# The entering magnitude is at most 2^53-1, so multiplying by ten
-	# and adding one digit fits int64. One comparison detects portable overflow.
-	qbe_output_line(output, "\n@accumulate\n %digit =l extuw %digit_word\n %scaled =l mul %accumulator, 10\n %next_accumulator =l add %scaled, %digit\n %overflow =w csgtl %next_accumulator, 9007199254740991\n jnz %overflow, @overflow, @next\n@next\n %next_index =l add %index, 1\n jmp @parse")
-	qbe_output_line(output, "\n@overflow\n %remainder_begin =l add %index, 1\n jmp @validate_remainder")
-	qbe_output_line(output, "\n@validate_remainder\n %remainder_index =l phi @overflow %remainder_begin, @remainder_next %remainder_advance\n %remainder_done =w ceql %remainder_index, %length\n jnz %remainder_done, @range, @remainder_digit")
-	qbe_output_line(output, "\n@remainder_digit\n %remainder_address =l add %data, %remainder_index\n %remainder_character =w loadub %remainder_address\n %remainder_digit =w sub %remainder_character, 48\n %remainder_valid =w cultw %remainder_digit, 10\n jnz %remainder_valid, @remainder_next, @invalid")
-	qbe_output_line(output, "\n@remainder_next\n %remainder_advance =l add %remainder_index, 1\n jmp @validate_remainder")
+	qbe_output_line(output, "\n@first\n" + data_setup + " %first =w loadub %data\n %single =w ceql %length, 1\n jnz %single, @single, @prefix")
+	qbe_output_line(output, "\n@single\n %only =w sub %first, 48\n %decimal =w cultw %only, 10\n jnz %decimal, @one, @invalid")
+	qbe_output_line(output, "\n@one\n %number =l extuw %only\n storel %number, %output\n ret 0")
+	# At least two bytes remain including any sign, so there is a digit
+	# position to check even when the first byte is '+' or '-'.
+	qbe_output_line(output, "\n@prefix\n %plus =w ceqw %first, 43\n %minus =w ceqw %first, 45\n %signed =w or %plus, %minus\n %begin =l extuw %signed\n %cut =l sub %length, 16\n %long =w csltl %begin, %cut\n jnz %long, @leading, @digit")
+	# Only the last 16 digits can contribute to a portable magnitude.
+	# OR the earlier digits together. A nonzero prefix seeds the final
+	# loop with 1..15, giving at least 10^16 (out of range) and less
+	# than 16 * 10^16 (safe in int64). Leading zeros seed it with zero.
+	qbe_output_line(output, "\n@leading\n %pos =l phi @prefix %begin, @leading_next %following\n %head =l phi @prefix 0, @leading_next %combined\n %lead_address =l add %data, %pos\n %lead_byte =w loadub %lead_address\n %lead_word =w sub %lead_byte, 48\n %lead_valid =w cultw %lead_word, 10\n jnz %lead_valid, @leading_next, @invalid")
+	qbe_output_line(output, "\n@leading_next\n %lead =l extuw %lead_word\n %combined =l or %head, %lead\n %following =l add %pos, 1\n %more =w csltl %following, %cut\n jnz %more, @leading, @digit")
+	qbe_output_line(output, "\n@digit\n %index =l phi @prefix %begin, @leading_next %cut, @accumulate %next_index\n %current =l phi @prefix 0, @leading_next %combined, @accumulate %accumulator\n %address =l add %data, %index\n %character =w loadub %address\n %digit_word =w sub %character, 48\n %valid =w cultw %digit_word, 10\n jnz %valid, @accumulate, @invalid")
+	qbe_output_line(output, "\n@accumulate\n %digit =l extuw %digit_word\n %scaled =l mul %current, 10\n %accumulator =l add %scaled, %digit\n %next_index =l add %index, 1\n %done =w ceql %next_index, %length\n jnz %done, @check, @digit")
+	# All bytes are valid digits. One range check covers every length.
+	qbe_output_line(output, "\n@check\n %overflow =w csgtl %accumulator, 9007199254740991\n jnz %overflow, @range, @sign")
 	qbe_output_line(output, "\n@sign\n jnz %minus, @negative, @positive\n@negative\n %negative_result =l sub 0, %accumulator\n storel %negative_result, %output\n ret 0\n@positive\n storel %accumulator, %output\n ret 0\n@invalid\n ret 1\n@range\n ret 2\n}\n")
 end
 
