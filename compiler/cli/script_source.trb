@@ -88,13 +88,13 @@ def script_array_text(m: MirModule, id: Integer, operand: String, ruby: Boolean,
 	mut item := "String(" + payload + ")"
 	if mir_element_type(m, element) > 0
 		item = script_array_text(m, element, payload, ruby, functions)
+	elsif element == mir_type_float()
+		script_string_helper(functions.string_helpers, script_decimal(ruby))
+		item = "decimal(" + payload + ")"
 	elsif ruby
 		item = payload + ".inspect"
 	elsif element == mir_type_string()
 		item = "JSON.stringify(" + payload + ")"
-	elsif element == mir_type_float()
-		script_string_helper(functions.string_helpers, script_decimal(false))
-		item = "decimal(" + payload + ")"
 	end
 	if ruby
 		if optional > 0

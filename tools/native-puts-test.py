@@ -99,7 +99,7 @@ puts(empty)
 """
     source.write_text('import trb/std/io\ndef main()\n' + arrays + 'end\n')
     expected = '[1, -2]\n["a", "b\\n\\"c", "日本語"]\n[true, false]\n[[1.5, 2.0], [0.0]]\n[]\n'
-    repl_expected = expected.split('[[', 1)[0] + '[[1.5, 2], [0]]\n'
+    repl_expected = expected.removesuffix("[]\n")
     for tool in [binary] + ([reference] if reference else []):
         result = run(tool, 'run', source)
         assert result.stdout == expected and not result.stderr, result

@@ -1562,8 +1562,8 @@ For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
 with escapes only for double quotes, backslashes and ASCII control characters
 (including DEL). Other Unicode characters are written unchanged. Compiled
 programs assemble the full line before writing it through the same output
-routine as scalar values. The REPL uses its value inspection format for array elements,
-so a whole Float such as `2.0` appears as `2` in a REPL array. Arguments are
+routine as scalar values. In the REPL and compiled programs, `puts` prints
+Float elements using the same decimal notation as individual Floats. Arguments are
 evaluated once. This builtin output conversion does not invoke user-defined
 `to_s` methods or make ordinary String parameters accept other types.
 

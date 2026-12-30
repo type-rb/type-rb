@@ -2436,7 +2436,8 @@
         "global-empty-hash-in-array",
         "local-empty-array-in-hash",
         "global-empty-array-in-hash",
-        "nullable-type-parameter-array"
+        "nullable-type-parameter-array",
+        "output-float-array-portable"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -141600,7 +141601,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2]\n",
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
           "stderr": ""
         }
       },
@@ -141622,7 +141623,58 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2]\n",
+          "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "output-float-array-portable",
+      "title": "Portable decimal Float text in arrays",
+      "declarations": "def display()\n\tvalues: Array<Float> := [-0.0, 100000000000000000000.0, 0.00001]\n\tputs(values)\n\tputs([values])\n\tputs(100000000000000000000.0)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[0.0, 100000000000000000000.0, 0.00001]\n[[0.0, 100000000000000000000.0, 0.00001]]\n100000000000000000000.0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[0.0, 100000000000000000000.0, 0.00001]\n[[0.0, 100000000000000000000.0, 0.00001]]\n100000000000000000000.0\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[0.0, 100000000000000000000.0, 0.00001]\n[[0.0, 100000000000000000000.0, 0.00001]]\n100000000000000000000.0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[0.0, 100000000000000000000.0, 0.00001]\n[[0.0, 100000000000000000000.0, 0.00001]]\n100000000000000000000.0\n",
           "stderr": ""
         }
       }
@@ -142771,7 +142823,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[8, 0.5]\n[\"a\"]\n",
+          "stdout": "[8.0, 0.5]\n[\"a\"]\n",
           "stderr": ""
         }
       },
@@ -142793,7 +142845,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[8, 0.5]\n[\"a\"]\n",
+          "stdout": "[8.0, 0.5]\n[\"a\"]\n",
           "stderr": ""
         }
       }

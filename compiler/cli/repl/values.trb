@@ -328,23 +328,32 @@ def repl_float_inspect(value: Float): String
 end
 
 def repl_render(state: CompilerState, store: ReplStore, id: Integer, depth: Integer): String
+	return repl_render_value(state, store, id, depth, false)
+end
+
+# Only puts uses portable Float text for array elements. Keep expression
+# inspection independent from program output.
+def repl_render_value(state: CompilerState, store: ReplStore, id: Integer, depth: Integer, output: Boolean): String
 	if repl_absent(store, id)
 		return "nil"
 	end
 	if nullable_element(repl_type(store, id)) != "" || union_parts(repl_type(store, id)).size() > 0
-		return repl_render(state, store, store.children[id][0], depth)
+		return repl_render_value(state, store, store.children[id][0], depth, output)
 	end
 	value := repl_get(store, id)
 	if find_newtype_type(state, value.type_name) >= 0
-		return repl_render(state, store, value.children[0], depth)
+		return repl_render_value(state, store, value.children[0], depth, output)
 	end
 	if string_starts_with(value.type_name, "Interface#")
-		return repl_render(state, store, value.children[0], depth)
+		return repl_render_value(state, store, value.children[0], depth, output)
 	end
 	if value.type_name == "Integer"
 		return integer_string(value.integer)
 	end
 	if value.type_name == "Float"
+		if output
+			return repl_scalar_string(value)
+		end
 		return repl_float_inspect(value.floating)
 	end
 	if value.type_name == "Boolean"
@@ -483,7 +492,7 @@ def repl_render(state: CompilerState, store: ReplStore, id: Integer, depth: Inte
 			start := load_integer(state.declarations.record_field_starts, record_index)
 			result += load_string(state.declarations.field_names, start + index) + ": "
 		end
-		result += repl_render(state, store, value.children[index], depth + 1)
+		result += repl_render_value(state, store, value.children[index], depth + 1, output)
 		index += 1
 	end
 	return result + closing
