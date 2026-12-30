@@ -1,9 +1,10 @@
+import { ProjectFiles } from project_files
 import { compiler_read_source } from compiler
 import { native_cli_directory_stat } from host
 import { cli_error } from main
 import { cli_package_save } from packages
 import { cli_checksum } from cli_checksum
-import { ScriptArtifact, script_finish_output, script_lock_output, script_output_parent, script_stage_changes } from script_publish
+import { ScriptArtifact, script_finish_output, script_lock_error, script_lock_project_output, script_output_parent, script_output_stat, script_stage_changes } from script_publish
 import { path_directory, path_join, string_ends_with, string_starts_with, string_without_suffix } from support/path
 
 def script_is_tsx(text: String): Boolean
@@ -12,7 +13,8 @@ end
 
 # Keep ownership outside the published tree. Partial builds must preserve the
 # receipts for unselected modules. A missing receipt cannot authorize removal.
-def script_typescript_changes(root: String, output: String, artifacts: Array<ScriptArtifact>, application: Boolean): String
+def script_typescript_changes(files: ProjectFiles, output: String, artifacts: Array<ScriptArtifact>, application: Boolean): String
+	root := files.root
 	ledger := path_join(root, ".trb/typescript-" + cli_checksum(output) + ".txt")
 	if !script_output_parent(root, path_directory(ledger))
 		return "cannot create TypeScript metadata directory"
@@ -63,10 +65,7 @@ def script_typescript_changes(root: String, output: String, artifacts: Array<Scr
 	paths.each do |relative|
 		path := path_join(output, relative)
 		key := cli_checksum(relative)
-		if !script_output_parent(output, path_directory(path))
-			return "cannot create source output directory for " + path
-		end
-		existing := native_cli_directory_stat(path, 0, kind)
+		existing := script_output_stat(output, path, kind)
 		if existing == 0 && kind[0] == 0
 			prior := compiler_read_source(path)
 			if !requested.key?(relative)
@@ -85,6 +84,8 @@ def script_typescript_changes(root: String, output: String, artifacts: Array<Scr
 					return "cannot replace occupied TypeScript destination " + path + ". Move or remove this file before rebuilding."
 				end
 			end
+		elsif existing < 0
+			return "cannot inspect source output directory for " + path
 		elsif existing != 2
 			return "cannot inspect TypeScript output " + path
 		end
@@ -98,17 +99,17 @@ def script_typescript_changes(root: String, output: String, artifacts: Array<Scr
 			records.push(key + " " + known[key])
 		end
 	end
-	error := script_stage_changes(output, artifacts, removals)
+	error := script_stage_changes(output, artifacts, removals, [files])
 	if error != ""
 		return error
 	end
 	return cli_package_save(ledger, records.join("\n") + "\n")
 end
 
-def script_publish_typescript(root: String, output: String, artifacts: Array<ScriptArtifact>, application: Boolean): Integer
-	lock := script_lock_output(output)
+def script_publish_typescript(files: ProjectFiles, output: String, artifacts: Array<ScriptArtifact>, application: Boolean): Integer
+	lock := script_lock_project_output(files, output)
 	if lock < 0
-		return cli_error("cannot lock source output directory " + output)
+		return cli_error(script_lock_error(output))
 	end
-	return script_finish_output(output, lock, script_typescript_changes(root, output, artifacts, application))
+	return script_finish_output(output, lock, script_typescript_changes(files, output, artifacts, application))
 end

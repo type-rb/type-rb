@@ -289,6 +289,29 @@ library module without writing the output tree, use
 also supports `trb build --stdout`. An application with a `main()` needs
 the generated entry and uses a tree build.
 
+For Go, Ruby and TypeScript source trees, `copyFiles` defaults to `true`.
+A build copies regular files from the **project root**, keeping relative
+paths, bytes and permission bits. For example, `index.html` goes to
+`dist/index.html` and `src/style.css` goes to `dist/src/style.css` with
+`outDir: "dist"`. Selecting one source still copies the whole file set.
+This includes tests, configuration files and dotfiles such as `.env`.
+Review the output before publishing it. For generated source only, set
+`"copyFiles": false` in the project or use `trb build --copy=false`.
+Use `--copy=true` to enable copying for a single build. `--stdout` does
+not copy files and `--compile` does not accept `--copy`.
+
+Native rejects symlinks in the project-relative path to `outDir`.
+A full build can replace a copied file with a directory or the reverse
+when all displaced files match their recorded contents and permissions.
+
+The walk skips the output tree, symlinks, TypeRB sources, Git metadata,
+`.trb`, `node_modules`, and directories starting with `trb-run-` or
+`trb-test-`. Generated paths take priority. A copied file replaces a
+regular file at its destination. Unlike the reference CLI, Native does
+not clear the entire output directory. A full build removes stale copies
+only when their contents and permissions still match the receipt in
+`.trb`. A selected build leaves stale copies alone.
+
 Generated TypeScript uses plain objects with named fields for records.
 Newtypes use the underlying value and nullable values use `null` for absence.
 An enum without payloads uses its raw value or variant name. Other enums use
@@ -313,8 +336,8 @@ uses Ruby `nil` or TypeScript `null` for absence. Present values, including
 Ruby retains callable suffixes such as `available?`. TypeScript
 encodes that name as `$trb$question$617661696c61626c653f` and uses
 `$trb$bang$` for the corresponding bang suffix. Library-only builds report
-unsupported public declarations with their source locations. Project assets,
-additional library signatures, generated package manifests and package runtime
+unsupported public declarations with their source locations. Additional
+library signatures, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
 executable. In Go mode, an in-process test can dispatch a request to a
 file-based route, decode a percent-encoded path parameter, bind typed path
