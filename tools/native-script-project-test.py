@@ -142,6 +142,66 @@ end
 
 
 
+def forwarding(project, entry):
+    main = project / "src/main.trb"
+    sizes = []
+    for count in (20, 40, 80):
+        lines = ["def score(seed: Integer): Integer"]
+        lines.extend(f" part{i} := seed + {i}" for i in range(count))
+        lines.append(" mut total := 0")
+        for i in range(count):
+            lines.extend([f" if part{i} > {i}", f"  total += part{i}", " end"])
+        lines.extend([" return total", "end", "def main()", " puts(score(3))",
+                      " puts(score(0))", "end", ""])
+        main.write_text("\n".join(lines))
+        run([native, "build"], project)
+        sizes.append(entry.stat().st_size)
+        assert run(["node", entry], project).stdout == f"{count * (count + 5) // 2}\n0\n"
+    # Doubling locals and branches used to quadruple the declarations and
+    # parallel copies. Allow for wider IDs without timing the host.
+    assert all(2 * large < 5 * small for small, large in zip(sizes, sizes[1:])), sizes
+    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+
+    main.write_text("""def rotate(turns: Integer, first: Integer, second: Integer): Integer
+ mut left := first
+ mut right := second
+ mut step := 0
+ mut history: Array<Integer> := []
+ while step < turns
+  old := left
+  left = right
+  right = old
+  if left > right
+   history.push(left)
+  else
+   history.push(right)
+  end
+  step += 1
+ end
+ if turns > 0
+  saved := history[0]
+  get := fn(): Integer
+   return saved + first
+  end
+  puts(get())
+ end
+ puts(history.size())
+ return left * 10 + right
+end
+def main()
+ puts(rotate(0, 2, 3))
+ puts(rotate(1, 2, 3))
+ puts(rotate(4, 2, 3))
+end
+""")
+    run([native, "build"], project)
+    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+    expected = "0\n23\n5\n1\n32\n5\n4\n23\n"
+    assert run(["node", entry], project).stdout == expected
+    if reference:
+        assert run([reference, "run"], project).stdout == expected
+
+
 def browser_values(project, runtime):
     src = project / "src"
     (src / "leaf.trb").write_text("record Leaf\n id: Integer\nend\n")
@@ -460,6 +520,8 @@ end
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
         if runtime in ("ruby", "node"):
             browser_values(project, runtime)
+        if runtime == "node":
+            forwarding(project, entry)
         # Exercise the same inputs and expected output as the Native language corpus.
         for case in corpus_cases:
             main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
