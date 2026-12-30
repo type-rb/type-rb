@@ -6,7 +6,7 @@ import { mir_state_function_slot, nullable_state_head_slot } from state/local_sl
 import { checking_discovery, checking_lowering } from state/checking_phases
 import { ResolutionLocals, resolution_local_bind, resolution_locals_new } from state/resolution_locals
 import { CheckedLambda, LambdaCapture, LambdaSyntax, callable_parts } from frontend/types/callable_types
-import { nullable_fact, nullable_lookup } from frontend/checking/nominal/nullable_flow
+import { nullable_captured_fields, nullable_fact, nullable_inherit, nullable_lookup } from frontend/checking/nominal/nullable_flow
 import { CompilerState, diagnostic, has_diagnostic, local_add } from state/state
 import { CheckedLocals, local_bind, local_find, local_identity, local_require_use, local_slot, locals_new } from state/local_state
 import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
@@ -20,7 +20,7 @@ import { resolve_body_names } from frontend/resolution/body_resolution
 import { check_block_value } from frontend/checking/body/statements
 
 # Clone visible declarations as an inherited prefix, without their SSA values,
-# mutable/field proofs, Result obligations, loops or reusable slot identities.
+# mutable proofs, Result obligations, loops or reusable slot identities.
 def captured_body_locals(mut state: CompilerState, parent: CheckedLocals): CheckedLocals
 	mut locals := locals_new(state.source_tokens.token_count[0] + 1)
 	if parent.concurrent_function[0] > 0
@@ -55,6 +55,7 @@ def captured_body_locals(mut state: CompilerState, parent: CheckedLocals): Check
 				store_integer(locals.collection_scopes, inherited, load_integer(parent.collection_scopes, slot))
 			end
 			if mutable == 0
+				nullable_inherit(locals, inherited, nullable_captured_fields(parent, slot), parent.nullable_path_keys)
 				flow := nullable_lookup(parent, slot, -1, declared)
 				if flow != declared
 					locals.nullable_state[nullable_state_head_slot()] = nullable_fact(locals, inherited, -1, flow, locals.nullable_state[nullable_state_head_slot()])
@@ -159,7 +160,7 @@ def lambda_captures(mut state: CompilerState, mut parent: CheckedLocals, locals:
 			if load_integer(parent.mutable, slot) == 0
 				flow = nullable_lookup(parent, slot, -1, declared)
 			end
-			captures.push(LambdaCapture.new(identity: identity, child_identity: index, name: load_string(parent.names, slot), type_name: declared, flow_type: flow, mutable: load_integer(parent.mutable, slot)))
+			captures.push(LambdaCapture.new(identity: identity, child_identity: index, name: load_string(parent.names, slot), type_name: declared, flow_type: flow, mutable: load_integer(parent.mutable, slot), fields: nullable_captured_fields(parent, slot), paths: parent.nullable_path_keys))
 			lambda_use_binding(parent, slot)
 			store_integer(parent.binding_use_counts, slot, sparse_integer_at(parent.binding_use_counts, slot) + 1)
 		end

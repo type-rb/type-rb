@@ -19,3 +19,8 @@ export function actions(): Array<(() => string) | null>;
 export function invoke(values: Array<(() => string) | null>): string;
 export function legend(left: string, right: string): React.ReactNode;
 export function rotate(input: Uint8Array): Uint8Array;
+export interface Reader { join(parts: string[]): string }
+export class Log {
+  constructor(prefix: string);
+  append(options: Options): Reader;
+}

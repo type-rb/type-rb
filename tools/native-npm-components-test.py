@@ -35,7 +35,15 @@ def declarations():
                                                         arguments=[dict(kind="void", name="Void")]))
     actions = dict(kind="array", name="Array", arguments=[
         dict(kind="function", name="Function", arguments=[string], nullable=True)])
-    return dict(Ribbon=dict(component("RibbonProps", 0), members=dict(Mark=component("MarkProps"))),
+    def method(result, *args):
+        return dict(kind="function", type=result, parameters=list(args), required=len(args))
+
+    items = dict(kind="array", name="Array", arguments=[string])
+    return dict(Log=dict(kind="class", type=named("Log"), parameters=[string], required=1,
+                         instanceMembers=dict(append=method(named("Reader"), named("Options")))),
+                Reader=dict(kind="interface", type=named("Reader"),
+                            instanceMembers=dict(join=method(string, items))),
+                Ribbon=dict(component("RibbonProps", 0), members=dict(Mark=component("MarkProps"))),
                 RibbonProps=props("RibbonProps", dict(label, children=named("ReactNode"))), MarkProps=props("MarkProps", fields),
                 Options=dict(kind="record", type=named("Options"), fields=[dict(name="text", type=string)]),
                 legend=dict(kind="function", type=named("ReactNode"), parameters=[string, string], required=2),
@@ -81,6 +89,7 @@ def screen(root, compiler, native):
         ("Ribbon", '<Ribbon.Missing />'),
         ("Auto", '<Auto special="bad" />'),
         ("caption", "<p>{caption(nil)}</p>"),
+        ("Reader", '<p>{Reader.new().join(["a"])}</p>'),
     ]:
         source.write_text(f'import {{ ReactNode }} from trb/platform/typescript/react\n'
                           f'import {{ {name} }} from "demo-board"\n'

@@ -348,6 +348,12 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 		end
 		return "alias " + header + " = " + target + "\n"
 	end
+	return typescript_callable(expansion, id, header, parameters)
+end
+
+def typescript_callable(mut expansion: TypeScriptExpansion, id: Integer, header: String, parameters: Array<Integer>): String
+	doc := expansion.doc
+	kind := typescript_text(doc, id, "kind")
 	args := typescript_items(doc, id, "parameters")
 	# v7 omits a zero required count. Omitted trailing slots use a
 	# generated default, distinct in MIR from an explicitly passed nil.
@@ -356,7 +362,7 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 	if required_text != ""
 		required = declaration_index(required_text, 0, args.size() + 1)
 	end
-	if required < 0 || (required != args.size() && kind != "function" && kind != "component") || typescript_text(doc, id, "variadic") == "true" || package_json_member(doc, id, "resultBridge") >= 0
+	if required < 0 || (required != args.size() && kind != "function" && kind != "component" && kind != "class") || typescript_text(doc, id, "variadic") == "true" || package_json_member(doc, id, "resultBridge") >= 0
 		return ""
 	end
 	mut signature := ""
@@ -381,8 +387,28 @@ def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): St
 			signature += value
 		end
 	end
-	if kind == "class"
-		return "class " + header + "\n\tdef initialize(" + signature + ")\n\tend\nend\n"
+	if kind == "class" || kind == "interface"
+		# External interfaces describe an opaque host receiver. They have no
+		# TypeRB implementation or constructor and need no dynamic witness.
+		mut source := "class " + header + "\n"
+		if kind == "class"
+			source += "def initialize(" + signature + ")\nend\n"
+		end
+		members := package_json_member(doc, id, "instanceMembers")
+		if members >= 0
+			doc.nodes[members].keys.each do |key|
+				member := package_json_member(doc, members, key)
+				if !typescript_identifier(key) || key == "initialize" || typescript_text(doc, member, "kind") != "function" || typescript_items(doc, member, "typeParameters").size() > 0
+					return ""
+				end
+				method := typescript_callable(expansion, member, key, parameters)
+				if method == ""
+					return ""
+				end
+				source += method
+			end
+		end
+		return source + "end\n"
 	end
 	if kind != "function" && kind != "component"
 		return ""

@@ -361,7 +361,11 @@ def package_convert(state: CompilerState, plan: PackageCodec, target: String, mu
 		if outward
 			return "return $reuse(" + key + ", v, {" + items.join(", ") + "}, [" + names.join(", ") + "]);"
 		end
-		return "const x = $object(v); return $reuse<" + target + ">(" + key + ", x, [" + items.join(", ") + "]);"
+		converted := "$reuse<" + target + ">(" + key + ", x, [" + items.join(", ") + "])"
+		if row.name == "File" && sparse_integer_at(state.standard_modules, row.source_id) == official_source_kind("trb/platform/typescript/browser")
+			return "const x = $object(v); const file = " + converted + "; $browserFiles.set(file, v as globalThis.File); return file;"
+		end
+		return "const x = $object(v); return " + converted + ";"
 	end
 	owner := mir_object_id(m, id)
 	if owner >= 0
@@ -432,11 +436,21 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 	mut host := "$host" + number
 	mut name := package_function_name(state, sig)
 	mut constructor := false
+	mut member := ""
 	if sig.parameter_types.size() > 0
 		owner := mir_object_id(m, mir_test_value_id(m, sig.parameter_types[0]))
-		if owner >= 0 && m.objects[owner].initializer == sig.id
-			constructor = true
-			name = state.nominal.objects[state.nominal.object_instances[owner].definition].name
+		if owner >= 0
+			constructor = m.objects[owner].initializer == sig.id
+			if !constructor
+				m.object_methods.each do |method|
+					if method.owner == owner && method.function == sig.id
+						member = method.name
+					end
+				end
+			end
+			if constructor || member != ""
+				name = state.nominal.objects[state.nominal.object_instances[owner].definition].name
+			end
 		end
 	end
 	if codecs.packages.size() != 1
@@ -444,10 +458,13 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 	end
 	doc := codecs.packages[0].doc
 	module_id := package_json_member(doc, package_json_member(doc, 0, "modules"), specifier)
-	definition := typescript_definition(doc, module_id, name)
+	mut definition := typescript_definition(doc, module_id, name)
+	if member != ""
+		definition = package_json_member(doc, package_json_member(doc, definition, "instanceMembers"), member)
+	end
 	component := typescript_text(doc, definition, "kind") == "component"
 	host_types := typescript_items(doc, definition, "parameters")
-	offset := constructor ? 1 : 0
+	offset := (constructor || member != "") ? 1 : 0
 	if definition < 0 || host_types.size() + offset != sig.parameter_types.size()
 		return ""
 	end
@@ -473,13 +490,21 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 			args.push(value)
 		end
 	end
-	path := name.split(".")
-	imports.push("import { " + path[0] + " as " + host + " } from " + package_json_quote(specifier) + ";")
-	if path.size() == 2
-		host += "." + path[1]
-	end
 	values := args.join(", ")
-	mut call := "Reflect.apply(" + host + ", undefined, [" + values + "])"
+	mut prefix := ""
+	mut call := ""
+	if member == ""
+		path := name.split(".")
+		imports.push("import { " + path[0] + " as " + host + " } from " + package_json_quote(specifier) + ";")
+		if path.size() == 2
+			host += "." + path[1]
+		end
+		call = "Reflect.apply(" + host + ", undefined, [" + values + "])"
+	else
+		# Resolve the method on the original instance, including its prototype.
+		prefix = "const method = $object(p0.native)[" + package_json_quote(member) + "]; if (typeof method !== 'function') throw new TypeError('expected npm method'); "
+		call = "Reflect.apply(method, p0.native, [" + values + "])"
+	end
 	mut wrapper := ""
 	mut result := "void"
 	if constructor
@@ -527,7 +552,7 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 	while codecs.queue.size() > 0
 		codecs.queue.pop()
 	end
-	functions.push("function function" + number + "(" + parameters.join(", ") + "): " + result + " { " + call + "; }")
+	functions.push("function function" + number + "(" + parameters.join(", ") + "): " + result + " { " + prefix + call + "; }")
 	functions.push(wrapper)
 	return functions.join("\n")
 end

@@ -9,7 +9,7 @@ import { checked_resource_use } from frontend/checking/body/resources
 import { scoped_resource_name } from frontend/types/resource_types
 import { checked_category_enum, checked_category_function, checked_category_io, checked_category_math, checked_category_newtype, checked_category_object, checked_category_record, checked_category_value } from frontend/types/value_categories
 import { provisional_collection_nil_test } from frontend/checking/collections/context_analysis
-import { json_provider_encode, json_provider_kind } from frontend/providers/json_declarations
+import { json_encoding_provider, json_provider_kind } from frontend/providers/json_declarations
 import { check_inferred_json_encoding } from frontend/checking/builtins/json_codecs
 import { mir_state_enabled_slot, nullable_state_head_slot } from state/local_slots
 import { checking_single_pass } from state/checking_phases
@@ -34,7 +34,7 @@ import { advance, expect, expect_identifier, skip_newlines, token_is } from fron
 import { mir_enum_construct, mir_enum_operation } from mir/lowering/enums
 import { enum_argument_bindings, enum_type, find_enum_type, find_enum_variant } from frontend/types/enum_types
 import { checked_enum_presentation, checked_submission_result } from frontend/checking/program/submission
-import { nullable_apply, nullable_binding_facts, nullable_finish, nullable_logical_condition, nullable_lookup, nullable_nil_condition, nullable_read } from frontend/checking/nominal/nullable_flow
+import { nullable_apply, nullable_finish, nullable_logical_condition, nullable_logical_facts, nullable_lookup, nullable_nil_condition, nullable_read } from frontend/checking/nominal/nullable_flow
 import { nullable_element } from frontend/types/nullable_types
 import { argument_binding_slot } from frontend/resolution/argument_binding
 import { mir_checked_range_new } from mir/lowering/ranges
@@ -167,7 +167,7 @@ def check_primary(
 		if value.type_name != "Boolean"
 			return operator_diagnostic(state, "!", value.type_name, "", origin)
 		end
-		return checked_condition_value(scalar_mir_unary(state, locals, "!", value, "Boolean", origin), nullable_binding_facts(locals, value.falsity), nullable_binding_facts(locals, value.truth))
+		return checked_condition_value(scalar_mir_unary(state, locals, "!", value, "Boolean", origin), nullable_logical_facts(locals, value.falsity), nullable_logical_facts(locals, value.truth))
 	end
 	if token_is(state, position[0], "-")
 		advance(position)
@@ -326,7 +326,7 @@ def check_primary(
 			if token_is(state, position[0], "(") && ((test_kind >= 1 && test_kind <= 3) || (test_kind >= 10 && test_kind <= 16))
 				return check_inferred_test_expectation(state, position, locals, generic_function, origin)
 			end
-			if token_is(state, position[0], "(") && json_provider_kind(state, generic_function) == json_provider_encode()
+			if token_is(state, position[0], "(") && json_encoding_provider(json_provider_kind(state, generic_function))
 				return check_inferred_json_encoding(state, position, locals, generic_function)
 			end
 			return type_diagnostic(state, line, "function " + name + " requires an explicit fn wrapper to be used as a value")

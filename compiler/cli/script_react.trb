@@ -418,7 +418,7 @@ def script_component_wrapper(m: MirModule, sig: MirSignature, mut layouts: Array
 	return "function " + script_component_name(m, sig.id) + "(" + parameters + "): React.ReactNode {\nreturn function" + integer_string(sig.id) + "(" + argument + ");\n}"
 end
 
-def script_jsx(m: MirModule, op: MirInstruction): String
+def script_jsx(m: MirModule, op: MirInstruction, strings: Hash<Integer, String>): String
 	mut result := ""
 	mut tags: Array<String> := []
 	mut index := 0
@@ -463,7 +463,12 @@ def script_jsx(m: MirModule, op: MirInstruction): String
 			if attribute && !property
 				result += "="
 			end
-			value := source_operand(m.arguments[op.first + index])
+			operand := m.arguments[op.first + index]
+			mut value := source_operand(operand)
+			# Keep contextual literal types without re-evaluating computed props.
+			if intrinsic && attribute && strings.key?(operand)
+				value = package_json_quote(strings[operand])
+			end
 			expression := script_react_value(m, part.type_id, value, attribute && intrinsic, [])
 			if expression == ""
 				return ""

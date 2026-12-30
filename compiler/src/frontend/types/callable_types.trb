@@ -29,6 +29,11 @@ record LambdaSyntax
 	finish: Integer
 end
 
+record CaptureField
+	field: Integer
+	type_name: String
+end
+
 # A capture names a declaration in the immediate lexical parent, never its
 # reusable lookup slot. Mutable bindings will require shared storage lowering.
 record LambdaCapture
@@ -38,6 +43,8 @@ record LambdaCapture
 	type_name: String
 	flow_type: String
 	mutable: Integer
+	fields: Array<CaptureField>
+	paths: Array<String>
 end
 
 record CheckedLambda

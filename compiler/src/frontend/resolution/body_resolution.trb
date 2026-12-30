@@ -12,7 +12,7 @@ import { find_newtype_in_module } from frontend/types/newtype_types
 import { enum_method_declaration_name, enum_method_function } from frontend/resolution/enum_methods
 import { integer_string } from support/literals
 import { next_generic_depth } from frontend/types/generic_bindings
-import { json_provider_encode, json_provider_kind } from frontend/providers/json_declarations
+import { json_encoding_provider, json_provider_kind } from frontend/providers/json_declarations
 import { namespace_parent } from frontend/types/namespace_model
 import { resolve_lambda_headers } from frontend/resolution/lambda_resolution
 import { lambda_contains_origin } from frontend/syntax/lambda_syntax
@@ -131,7 +131,7 @@ end
 
 def inferred_provider_call(mut state: CompilerState, module_index: Integer, text: String): Boolean
 	definition := find_visible_generic_function(state, module_index, text)
-	if json_provider_kind(state, definition) == json_provider_encode() || test_provider_kind(state, definition) != 0 || react_state_function(state, definition)
+	if json_encoding_provider(json_provider_kind(state, definition)) || test_provider_kind(state, definition) != 0 || react_state_function(state, definition)
 		return true
 	end
 	return false

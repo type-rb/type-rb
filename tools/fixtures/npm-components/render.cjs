@@ -11,6 +11,10 @@ async function check(text) {
 async function run() {
   await require("./view.cjs").__trb_start?.();
   await check("ready");
+  assert.equal(get("samp").textContent, "abcd");
+  assert.equal(get("button[title]").type, "button");
+  assert.equal(get("button[title]").title, "go!");
+  assert.equal(get("input").getAttribute("inputmode"), "numeric");
   assert.equal(get("i").textContent, "absent");
   assert.equal(get("b").textContent, "emptysky");
   assert.equal(get("#pick").textContent, "bright");
@@ -29,8 +33,12 @@ async function run() {
   assert.equal(get("small").textContent, "echo");
   get("#clear").click();
   await check("clear");
+  get("#denied").click();
+  await check("read denied");
+  get("#binary").click();
+  await check("text denied");
   get("#file").click();
-  await check("sky.txt3same");
+  await check("sky.txt3sameabcabc");
   assert.equal(globalThis.mounts, 1);
   console.log(get("section").outerHTML);
 }

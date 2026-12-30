@@ -1,3 +1,5 @@
+import { find_function_in_module, find_import_binding } from frontend/resolution/declaration_lookup
+import { official_source_kind } from project/official_catalog
 import { react_property } from frontend/providers/react
 import { math_adapter } from mir/model/math_contract
 import { mir_adapter_none } from mir/model/call_kinds
@@ -35,7 +37,7 @@ import { checked_reference_name, namespace_member_access } from frontend/resolut
 import { callable_parts } from frontend/types/callable_types
 import { advance, expect, expect_identifier, parse_type, skip_newlines, token_is } from frontend/syntax/syntax_tokens
 import { find_enum_type } from frontend/types/enum_types
-import { nullable_apply, nullable_finish, nullable_member, nullable_nil_condition, nullable_read } from frontend/checking/nominal/nullable_flow
+import { nullable_apply, nullable_finish, nullable_member, nullable_nil_condition, nullable_path, nullable_read } from frontend/checking/nominal/nullable_flow
 import { nullable_element, nullable_type } from frontend/types/nullable_types
 import { mir_value_complete, mir_value_exit, mir_value_join } from mir/build/value_control
 import { mir_checked_record_field } from mir/lowering/records
@@ -49,7 +51,7 @@ import { binary_operator_id, parse_argument_label, syntax_iteration_suffix } fro
 import { array_element_type, find_field, find_record_type, resolve_type_name, type_display } from frontend/resolution/type_resolution
 import { CompilerState, find_module, has_diagnostic } from state/state
 import { CheckedLocals } from state/local_state
-import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
+import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression } from frontend/checking/body/expressions
 import { checked_hash_index } from frontend/checking/body/collections
 import { check_call, check_callable_call, check_method_call, check_record_new } from frontend/checking/body/calls
@@ -125,6 +127,12 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 	end
 	owner := find_record_type(state, value.type_name)
 	if owner >= 0
+		if (member == "read" || member == "read_text") && token_is(state, position[0], "(") && load_string(state.declarations.record_names, owner) == "File"
+			source := load_integer(state.declarations.record_modules, owner)
+			if sparse_integer_at(state.standard_modules, source) == official_source_kind("trb/platform/typescript/browser")
+				return browser_receiver_call(state, position, locals, source, "_browser_" + member, value)
+			end
+		end
 		field := find_field(state, owner, member)
 		if field >= 0 && callable_parts(load_string(state.declarations.field_types, field)).size() > 0
 			return mir_checked_record_field(state, locals, value, field, load_string(state.declarations.field_types, field), position[0] - 1)
@@ -189,6 +197,13 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 					"unknown field " + member + " on " + type_display(state, value.type_name),
 				)
 			else
+				# An inferred receiver still uses its declared type. Only mark
+				# the binding for this record in the importing module.
+				name := load_string(state.declarations.record_names, record_index)
+				binding := find_import_binding(state, state.module_graph.active_module[0], name)
+				if binding >= 0 && load_integer(state.module_graph.import_targets, binding) == load_integer(state.declarations.record_modules, record_index) && load_string(state.module_graph.import_declarations, binding) == name
+					store_integer(state.module_graph.import_used, binding, 1)
+				end
 				record_receiver := value
 				value = mir_checked_record_field(state, locals, record_receiver, field_index, load_string(state.declarations.field_types, field_index), position[0] - 1)
 				if record_receiver.nullable_binding != -1
@@ -460,6 +475,20 @@ def check_newtype_member(mut state: CompilerState, mut position: Array<Integer>,
 	return check_call(state, position, locals, checked_category_function(), "", function, checked_mir_value(receiver), !class_method)
 end
 
+# Browser operations on concrete platform types are not methods on
+# arbitrary Response<T> values or structurally similar user records.
+def browser_receiver_call(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, source: Integer, name: String, value: CheckedValue): CheckedValue
+	origin := position[0] - 1
+	target := find_function_in_module(state, source, name)
+	if target < 0 || load_string(state.declarations.parameter_types, load_integer(state.declarations.function_parameter_starts, target)) != value.type_name
+		return type_diagnostic(state, load_integer(state.source_tokens.token_lines, origin), "invalid browser method receiver")
+	end
+	advance(position)
+	skip_newlines(state, position)
+	expect(state, position, ")")
+	return mir_checked_call(state, locals, target, [checked_mir_value(value)], load_string(state.declarations.function_result_types, target), origin)
+end
+
 # Capture receiver and authored argument once before the live bounds/key query.
 def check_object_member(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, receiver: CheckedValue, member: String): CheckedValue
 	origin := position[0]
@@ -467,6 +496,9 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 	owner := find_object_type(state, receiver.type_name)
 	instance := state.nominal.object_instances[owner]
 	definition := state.nominal.objects[instance.definition]
+	if definition.name == "Response" && (member == "text" || member == "bytes" || member == "no_body") && token_is(state, position[0], "(") && receiver.category != checked_category_object() && sparse_integer_at(state.standard_modules, definition.source_id) == official_source_kind("trb/platform/typescript/browser")
+		return browser_receiver_call(state, position, locals, definition.source_id, "_browser_response_" + member, receiver)
+	end
 	if definition.interface_type && receiver.category == checked_category_object()
 		return type_diagnostic(state, line, "interface cannot be constructed or used as a class receiver")
 	end
@@ -496,7 +528,12 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 			target := object_method_function(state, receiver.type_name, member, false, [], origin - 1)
 			if target >= 0
 				result := load_string(state.declarations.function_result_types, target)
-				return mir_checked_call(state, locals, target, [checked_mir_value(receiver)], result, origin - 1)
+				value := mir_checked_call(state, locals, target, [checked_mir_value(receiver)], result, origin - 1)
+				if definition.name == "ReactState" && member == "value" && receiver.nullable_binding != -1
+					path := nullable_path(locals, receiver.nullable_field, "$state")
+					return nullable_read(state, locals, value, receiver.nullable_binding, path, origin - 1)
+				end
+				return value
 			end
 		end
 	end
@@ -580,6 +617,9 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 			return type_diagnostic(state, line, "constructor type arguments belong to the class")
 		end
 		initializer := object_method_function(state, receiver.type_name, "initialize", false, [], origin)
+		if initializer < 0 && sparse_string_at(state.module_graph.typescript_modules, definition.source_id) != ""
+			return type_diagnostic(state, line, "a TypeScript interface cannot be constructed")
+		end
 		if initializer >= 0
 			if load_string(state.declarations.function_result_types, initializer) != "Void"
 				return type_diagnostic(state, line, "class initializer must return Void")
