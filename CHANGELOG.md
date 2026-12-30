@@ -2,6 +2,20 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.7 - 2026-12-30
+
+- Build React applications with JSX, typed npm declarations and browser
+  requests. TypeScript modules share state and import public functions by
+  name. Projects with npm dependencies need TypeScript 7.0.2 at install time.
+- Run MySQL Jobs in generated Go applications. The queue and ORM can select
+  their databases independently. Native executables still use SQLite.
+- Build and save ORM drafts, insert and upsert batches, filter by related
+  records, and destroy rows with dependent actions. SQLite association reads
+  respect the referenced column's collation.
+- Serve Web requests from multiple processes and locate Native panics in
+  source files. String indexing, JSON parsing, Hash operations and TypeScript
+  generation do less repeated work.
+
 ## 0.5.0-alpha.6 - 2026-12-27
 
 - Schema-locked SQLite models support `belongs_to` and `has_one`, preloads,
