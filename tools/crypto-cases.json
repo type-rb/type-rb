@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reference_revision": "af5c2f3495b64829647458189850dce68c93f1c9",
+  "reference_revision": "9a3e0681a5b620442c763d464f7f7d7f63e57d97",
   "scope": "Portable Digest, HMAC and SecureCompare values; the same corpus runs as an executable and in the retained REPL.",
   "known_answers": [
     "RFC 4231 cases 1, 2, 3 and 6 for HMAC-SHA-256/512",
