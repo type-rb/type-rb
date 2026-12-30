@@ -158,6 +158,10 @@ def format_class_parameters(tokens: Array<FormatToken>, open: Integer): Boolean
 	return true
 end
 
+def format_conditional_question(tokens: Array<FormatToken>, index: Integer): Boolean
+	return index + 1 < tokens.size() && !format_one_of(tokens[index + 1].text, [",", ")", "]", "}", "=", ":=", "|", ">", ">>"])
+end
+
 # Pair only ternary punctuation at the same delimiter depth. Nullable suffixes
 # and the colon in a symbol literal do not participate in that pairing.
 def format_ternary(tokens: Array<FormatToken>): Array<Boolean>
@@ -180,7 +184,7 @@ def format_ternary(tokens: Array<FormatToken>): Array<Boolean>
 				depth -= 1
 			end
 		elsif word == "?"
-			if index + 1 < tokens.size() && !format_one_of(tokens[index + 1].text, [",", ")", "]", "}", "=", ":=", "|", ">", ">>"])
+			if format_conditional_question(tokens, index)
 				questions.push(index)
 				depths.push(depth)
 			end
@@ -205,6 +209,10 @@ def format_ternary(tokens: Array<FormatToken>): Array<Boolean>
 end
 
 def format_boundary(previous: FormatToken, current: FormatToken): Boolean
+	# In isolation, a type argument such as <T looks like the start of JSX.
+	if previous.text == "<" && current.kind == 1
+		return false
+	end
 	if previous.finish == current.start
 		return false
 	end
@@ -342,6 +350,38 @@ def format_opens(tokens: Array<FormatToken>, initial_depth: Integer): Boolean
 	return false
 end
 
+# Walk back at the same delimiter depth, skipping function type parameters.
+# Neither whitespace nor capitalization distinguishes a type from a comparison.
+def format_type_closer(tokens: Array<FormatToken>, last: Integer): Boolean
+	mut depth := 0
+	mut nested := 0
+	mut index := last
+	while index > 0 && tokens[index].kind != 5
+		word := tokens[index].text
+		if format_one_of(word, [")", "]", "}"])
+			nested += 1
+		elsif format_one_of(word, ["(", "[", "{"])
+			if nested == 0
+				return false
+			end
+			nested -= 1
+		elsif nested == 0
+			if word == ">" || word == ">>"
+				depth += word.size()
+			elsif word == "<"
+				depth -= 1
+				if depth == 0
+					return tokens[index - 1].kind == 1
+				end
+			elsif format_one_of(word, ["=", ":=", "&&", "||", ";"]) || (word == "?" && format_conditional_question(tokens, index))
+				return false
+			end
+		end
+		index -= 1
+	end
+	return false
+end
+
 def format_continues_expression(tokens: Array<FormatToken>): Boolean
 	mut last := tokens.size() - 1
 	while last >= 0 && (tokens[last].kind == 4 || tokens[last].kind == 5)
@@ -352,28 +392,24 @@ def format_continues_expression(tokens: Array<FormatToken>): Boolean
 	end
 	operator := tokens[last].text
 	if operator == "|" || operator == "||"
-		# A block parameter list ends at its closing pipe.
-		mut index := last - 1
-		while index >= 0 && tokens[index].kind != 5
-			if format_one_of(tokens[index].text, ["do", "catch", "{"]) && format_one_of(tokens[index + 1].text, ["|", "||"])
-				return false
+		# A completed inline block may precede a binary operator.
+		mut opening := last
+		if operator == "|"
+			while opening > 0 && (tokens[opening - 1].kind == 1 || tokens[opening - 1].text == ",")
+				opening -= 1
 			end
-			index -= 1
+			if opening == 0 || tokens[opening - 1].text != "|"
+				return true
+			end
+			opening -= 1
 		end
-		return true
+		return opening == 0 || !format_one_of(tokens[opening - 1].text, ["do", "catch", "{"])
 	end
 	if syntax_expression_precedence(operator) == 0
 		return false
 	end
 	if operator == ">"
-		# A generic closing angle is not a comparison.
-		mut index := last - 1
-		while index > 0 && tokens[index].kind != 5
-			if tokens[index].text == "<" && format_upper(tokens[index - 1].text) && format_matching(tokens, index) == last
-				return false
-			end
-			index -= 1
-		end
+		return !format_type_closer(tokens, last)
 	end
 	return true
 end

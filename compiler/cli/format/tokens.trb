@@ -1,6 +1,6 @@
 import { JsxPart, jsx_element, jsx_start } from frontend/syntax/jsx
 import { character_in, compiler_source_slice, interpolation_quote_end } from frontend/syntax/lexer
-import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
+import { unicode_identifier_part, unicode_identifier_start, unicode_identifier_upper } from support/unicode_identifiers
 
 # Formatting owns lossless spelling, not the compiler's decoded/fused tokens.
 # In particular comments and the contents of quoted literals remain opaque.
@@ -74,8 +74,11 @@ def format_lex(source: String): FormatTokens
 				index += 1
 			end
 			if index < source.size() && (source[index] == "?" || source[index] == "!")
-				if index + 1 == source.size() || source[index + 1] != "="
-					index += 1
+				# The compiler keeps '?' after a constant or type as a separate token.
+				if source[index] != "?" || (!character_in(character, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && !unicode_identifier_upper(character))
+					if index + 1 == source.size() || source[index + 1] != "="
+						index += 1
+					end
 				end
 			end
 		elsif character_in(character, "0123456789")

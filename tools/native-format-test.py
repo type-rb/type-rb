@@ -76,6 +76,38 @@ with tempfile.TemporaryDirectory(prefix='native format ') as directory:
     submission = run(binary, 'repl', source='total := 1 + # trailing\n# note\n\n2\nputs(total)\n:quit\n')
     assert submission.stdout == '3 : Integer\n3\n' and not submission.stderr, submission
 
+    # A constant before '<' can start a comparison, even after formatting
+    # removes spaces. The next line must still supply the right operand.
+    comparisons = ('LIMIT := 3\nc := 5\nLIMIT < 4 ? c >\n2 : false\n'
+                   'LIMIT < 4 && c >\n2\n[1].any? { |n| n == 1 } ||\nfalse\n'
+                   'MAX := 4\nLIMIT<MAX? c>\n2 : false\n')
+    for attempt in range(2):
+        result = run(binary, 'fmt', '-', source=comparisons)
+        assert result.returncode == 0 and not result.stderr, result
+        lines = result.stdout.splitlines()
+        assert all(lines[i].startswith('\t') for i in (3, 5, 7, 10)), result
+        submission = run(binary, 'repl', source=comparisons + ':quit\n')
+        expected = '3 : Integer\n5 : Integer\n' + 'true : Boolean\n' * 3 + '4 : Integer\ntrue : Boolean\n'
+        assert (submission.returncode, submission.stdout, submission.stderr) == (0, expected, ''), submission
+        if attempt == 1:
+            assert result.stdout == comparisons, result
+        comparisons = result.stdout
+
+    declarations = ('alias Names = Array<String>\nrecord Handler\n'
+                    '\tfield: Hash<String, Array<Integer?>>\n\tcallback: Array<(String) -> String>\n'
+                    '\tname: String\nend\ninterface Source<T>\n\tget(): Array<T>\nend\n'
+                    'class Box<T> implements Source < T>\n\tdef get(): Array<T>\n\t\treturn []\n\tend\nend\n'
+                    'def echo<T>(x: T): T\n\treturn x\nend\ndef main()\n\tputs(echo<Integer>(1))\nend\n')
+    for opening in ('<', ' <', '< ', ' < '):
+        source = declarations.replace(' < T>', '<T>').replace('<', opening)
+        for _ in range(2):
+            result = run(binary, 'fmt', '-', source=source)
+            assert (result.returncode, result.stdout, result.stderr) == (0, declarations, ''), result
+            source = result.stdout
+        alias = 'alias Names = Array<String>'.replace('<', opening)
+        submission = run(binary, 'repl', source=alias + '\nputs("done")\n:quit\n')
+        assert submission.stdout == 'done\n' and not submission.stderr, submission
+
     # Validation must precede writes. A rejected file remains byte-identical.
     for index, source in enumerate(['def main\nend\n', 's := "unterminated\n', 'if true\nputs(1)\n', 'puts(,)\n']):
         file = root / f'invalid-{index}.trb'
