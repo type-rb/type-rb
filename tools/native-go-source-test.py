@@ -113,6 +113,12 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     optional = root / "optional.trb"
     optional.write_text('def main()\n a: Array<String?> := ["x", nil]\n b: Array<Array<Integer>?> := [[1], nil]\n puts(a)\n puts(b)\nend\n')
     assert run([native, "run", "--mode", "go", optional], root).stdout == '["x", nil]\n[[1], nil]\n'
+    corpus = json.loads(Path(__file__).with_name("native-language-cases.json").read_text())
+    for name in ("nullable-any-union", "nullable-any-nominal"):
+        case = next(c for c in corpus["cases"] if c["id"] == name)
+        optional.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
+        result = run([native, "run", "--mode", "go", optional], root)
+        assert result.stdout == case["reference"]["execute"]["stdout"], (name, result)
     dynamic = root / "dynamic.trb"
     dynamic.write_text("""newtype Id = Integer
 def main()

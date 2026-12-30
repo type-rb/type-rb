@@ -18,6 +18,25 @@ def go_class_layout(native_module: MirModule, id: Integer): Boolean
 	return owner >= 0 && native_module.objects[owner].resource_kind == 0 && !native_module.objects[owner].interface_type
 end
 
+# An optional record has a distinct pointer type, including when the
+# other alternatives also use optional storage.
+def go_optional_record_union(m: MirModule, alternatives: Array<Integer>): Boolean
+	mut record_seen := false
+	mut optional_seen := false
+	alternatives.each do |part|
+		element := mir_nullable_element(m, part)
+		if element > 0
+			optional_seen = true
+		end
+		if mir_record_id(m, part) >= 0 || mir_record_id(m, element) >= 0
+			record_seen = true
+		elsif !mir_printable_element(m, part, 0)
+			return false
+		end
+	end
+	return record_seen && optional_seen
+end
+
 # Public signatures use Go's int and the actual names of exported records.
 # Containers and callbacks recursively use the same representation as method bodies.
 def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Integer>, public_api: Boolean, records: Hash<Integer, String>): String
@@ -90,9 +109,8 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 	# unions have distinct Go dynamic types for every alternative.
 	union := mir_union_id(native_module, id)
 	if union >= 0 && !public_api
-		# Internal output may carry printable alternatives through an interface.
-		# Only erase their tags when type assertions can still distinguish them.
-		if mir_printable_element(native_module, id, 0)
+		# Only erase tags when type assertions can still distinguish them.
+		if mir_printable_element(native_module, id, 0) || go_optional_record_union(native_module, native_module.unions[union].alternatives)
 			mut stored: Array<String> := []
 			native_module.unions[union].alternatives.each do |alternative|
 				part := mir_storage_type_name(native_module, alternative)

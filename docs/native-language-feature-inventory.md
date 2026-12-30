@@ -15,17 +15,17 @@ Each count describes registered probes, not language coverage percentages.
 | Conditions and value-producing branches | basic | 0 / 27 | Nullable/union common result types and broader expression nesting boundaries | IfStatement |
 | Loop control and transfers | basic | 0 / 10 | Additional nested transfer and diagnostic-origin differential probes | WhileStatement, BreakStatement, NextStatement |
 | Case statements and expressions | basic | 0 / 16 | none registered | CaseStatement |
-| Records and field bindings | basic | 0 / 41 | Nominal cycles and defaults involving remaining unsupported value types | RecordStatement, RecordFieldStatement |
+| Records and field bindings | basic | 0 / 42 | Nominal cycles and defaults involving remaining unsupported value types | RecordStatement, RecordFieldStatement |
 | Member access and projections | basic | 1 / 12 | Safe member access, chained field narrowing and receiver replacement | MemberExpression |
-| Nullable values and narrowing | basic | 13 / 117 | Class/callback and general pattern narrowing; remaining collection/union optional conversions; Nullable standard-library methods beyond the currently implemented Native APIs |  |
+| Nullable values and narrowing | basic | 13 / 119 | Class/callback and general pattern narrowing; remaining collection/union optional conversions; Nullable standard-library methods beyond the currently implemented Native APIs |  |
 | Enums and tagged values | basic | 4 / 181 | Method-specific type parameters, attribute output-mode effects and remaining pattern/control combinations; Reference REPL initializer replay (TypeRB #768) and shadowed standard error identity (#769); imported/nested REPL presentation parity | EnumStatement, EnumMemberStatement |
 | Transparent aliases | basic | 3 / 110 | Authored alias spelling in diagnostics, nominal import display and nullable union alternative ordering (#455); Transparent alias compatibility at conditional branch joins (proposal #1128) | TypeAliasStatement |
-| Nominal newtypes | basic | 1 / 123 | Class/interface representation dependencies; Method references and wider callable/generic combinations | NewtypeStatement |
+| Nominal newtypes | basic | 1 / 124 | Class/interface representation dependencies; Method references and wider callable/generic combinations | NewtypeStatement |
 | Generic declarations and applications | basic | 1 / 199 | Remaining method-specific generic combinations and deferred generic class methods; enum ordinary/REPL contract decision (#1160); Wider constraints and type applications; Generic output of concrete aggregate values; Nullable type-argument output differs from the reference Go representation (#691) | GenericExpression |
-| Union values, literal types and discriminated unions | basic | 10 / 224 | Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference |  |
+| Union values, literal types and discriminated unions | basic | 10 / 226 | Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference |  |
 | Function values and lexical capture | basic | 0 / 116 | Method references and remaining parameter-capability/narrowing combinations | LambdaExpression |
-| Arrays and checked indexes | basic | 13 / 350 | Remaining receiver and inference combinations; Wider invalid element/mutation combinations | ArrayLiteral, IndexExpression |
-| Hash values and operations | basic | 11 / 78 | Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120) | HashLiteral |
+| Arrays and checked indexes | basic | 13 / 351 | Remaining receiver and inference combinations; Wider invalid element/mutation combinations | ArrayLiteral, IndexExpression |
+| Hash values and operations | basic | 11 / 79 | Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120) | HashLiteral |
 | Structured and value-producing iteration | basic | 0 / 176 | Remaining receiver APIs that shorten or reorder an Array during traversal | IterationExpression, BlockExpression |
 | Range values and boundaries | basic | 0 / 19 | none registered | RangeExpression |
 | Result and typed propagation | basic | 0 / 81 | General union errors and compiler-declared structured package boundaries | TryExpression, CatchExpression |

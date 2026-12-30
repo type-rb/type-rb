@@ -27,6 +27,7 @@ corpus_cases = [by_id[name] for name in (
     "power-integer", "power-float", "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
     "puts-array-union-elements", "puts-array-any-elements", "puts-array-nullable-floats",
     "puts-newtype-values", "output-float-array-portable", "array-any-output", "nullable-any-presence",
+    "nullable-any-union", "nullable-any-nominal",
     "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
 

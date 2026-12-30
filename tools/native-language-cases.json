@@ -894,7 +894,8 @@
         "nominal-record-class-shadow",
         "nominal-record-invalid-method",
         "dynamic-generic-fields",
-        "http-package-retained-record-owners"
+        "http-package-retained-record-owners",
+        "nullable-any-nominal"
       ],
       "pending": [
         "Nominal cycles and defaults involving remaining unsupported value types"
@@ -1049,7 +1050,9 @@
         "compound-field-invalidated",
         "nullable-type-parameter-array",
         "output-nullable-to-any",
-        "nullable-any-presence"
+        "nullable-any-presence",
+        "nullable-any-union",
+        "nullable-any-nominal"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions",
@@ -1509,7 +1512,8 @@
         "newtype-value-without-call",
         "puts-newtype-values",
         "output-newtype-values",
-        "output-newtype-unions"
+        "output-newtype-unions",
+        "nullable-any-nominal"
       ],
       "pending": [
         "Class/interface representation dependencies",
@@ -1962,7 +1966,9 @@
         "puts-union-float-string",
         "puts-union-float-array",
         "puts-array-union-elements",
-        "output-newtype-unions"
+        "output-newtype-unions",
+        "nullable-any-union",
+        "nullable-any-nominal"
       ],
       "pending": [
         "Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference"
@@ -2457,7 +2463,8 @@
         "output-newtype-unions",
         "output-nullable-to-any",
         "literal-explicit-any-numbers",
-        "nullable-any-presence"
+        "nullable-any-presence",
+        "nullable-any-union"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -2550,7 +2557,8 @@
         "global-empty-hash-in-hash",
         "hash-literal-index-receiver",
         "literal-explicit-any-numbers",
-        "nullable-any-presence"
+        "nullable-any-presence",
+        "nullable-any-union"
       ],
       "pending": [
         "Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120)"
@@ -141698,6 +141706,108 @@
         "repl": {
           "code": 0,
           "stdout": "false\n0.25\ntrue\nfalse\n0.25\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-any-nominal",
+      "title": "Optional record and newtype alternatives preserve absence through Any",
+      "declarations": "def missing(value: Any): Boolean\n\toptional: Any? := value\n\treturn optional == nil\nend\nrecord Entry\n\tnumber: Integer\nend\nnewtype Id = Integer\ndef record_missing(value: Entry? | String): Boolean\n\treturn missing(value)\nend\ndef id_missing(value: Id? | String): Boolean\n\treturn missing(value)\nend\ndef either_missing(value: Entry? | Id?): Boolean\n\treturn missing(value)\nend\ndef display()\n\tputs(record_missing(nil))\n\tputs(record_missing(Entry.new(number: 7)))\n\tputs(record_missing(\"\"))\n\tputs(id_missing(nil))\n\tputs(id_missing(Id.new(0)))\n\tputs(id_missing(\"x\"))\n\tputs(either_missing(nil))\n\tputs(either_missing(Entry.new(number: 0)))\n\tputs(either_missing(Id.new(1)))\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\nfalse\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\nfalse\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\nfalse\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\nfalse\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\nfalse\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\nfalse\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-any-union",
+      "title": "Nullable union alternatives preserve absence and scalar patterns through Any",
+      "declarations": "def missing(value: Any): Boolean\n\toptional: Any? := value\n\treturn optional == nil\nend\ndef pack<T>(value: T): Any\n\treturn value\nend\nalias Choice = Integer | String?\nalias Nested = Boolean | Choice\ndef classify(value: Nested)\n\tputs(missing(value))\n\tcase value\n\twhen Integer(n)\n\t\tputs(n)\n\twhen Boolean(flag)\n\t\tputs(flag)\n\telse\n\t\tputs(\"other\")\n\tend\nend\ndef display()\n\tclassify(nil)\n\tclassify(7)\n\tclassify(false)\n\tclassify(\"ok\")\n\titem: Choice := nil\n\tputs(missing(pack<Choice>(item)))\n\tputs(missing(pack<Choice>(7)))\n\tlist: Array<Any> := [item, \"ok\"]\n\tputs(missing(list[0]))\n\tputs(missing(list[1]))\n\trow: Hash<String, Any> := {\"empty\" => item}\n\tputs(missing(row.fetch(\"empty\")))\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\nother\nfalse\n7\nfalse\nfalse\nfalse\nother\ntrue\nfalse\ntrue\nfalse\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\nother\nfalse\n7\nfalse\nfalse\nfalse\nother\ntrue\nfalse\ntrue\nfalse\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\nother\nfalse\n7\nfalse\nfalse\nfalse\nother\ntrue\nfalse\ntrue\nfalse\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\nother\nfalse\n7\nfalse\nfalse\nfalse\nother\ntrue\nfalse\ntrue\nfalse\ntrue\n",
           "stderr": ""
         }
       }
