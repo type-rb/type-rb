@@ -5,7 +5,7 @@ import { mir_signature_ordinary } from mir/model/call_kinds
 import { MirModule, MirSignature } from mir/model/module
 import { mir_element_type, mir_nullable_element, mir_storage_type_name } from mir/model/types
 import { mir_test_value_id } from mir/model/test_contract
-import { package_checksum } from project/package_checksum
+import { cli_checksum } from cli_checksum
 import { script_type } from script_runtime
 import { source_output_error } from source_operands
 import { CompilerState } from state/state
@@ -162,7 +162,7 @@ def script_export_name(state: CompilerState, sig: MirSignature, ruby: Boolean): 
 		state.scalar_mir.signatures.each do |other|
 			if other.kind == mir_signature_ordinary() && other.id != sig.id && other.name == name
 				module_name := load_string(state.module_graph.module_names, sig.source_id)
-				digest := package_checksum(module_name + "\x00" + name + "\x00" + name)
+				digest := cli_checksum(module_name + "\x00" + name + "\x00" + name)
 				return "__trb_function_" + compiler_source_slice(digest, 7, 23)
 			end
 		end

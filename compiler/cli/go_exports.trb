@@ -8,7 +8,7 @@ import { MirSignature } from mir/model/module
 import { mir_nullable_element, mir_storage_type_name } from mir/model/types
 import { script_public_name } from script_exports
 import { compiler_source_slice } from frontend/syntax/lexer
-import { package_checksum } from project/package_checksum
+import { cli_checksum } from cli_checksum
 import { source_output_error } from source_operands
 import { CompilerState } from state/state
 import { integer_string } from support/literals
@@ -31,7 +31,7 @@ def go_export_records(mut state: CompilerState, authored: Hash<String, Boolean>)
 	state.scalar_mir.records.each do |row|
 		if names.key?(row.type_id) && counts[names[row.type_id]] > 1
 			owner := load_string(state.module_graph.module_names, row.source_id)
-			digest := package_checksum(owner + "\x00record\x00" + row.name)
+			digest := cli_checksum(owner + "\x00record\x00" + row.name)
 			mut name := "TrbType" + compiler_source_slice(digest, 7, 23)
 			while counts.key?(name)
 				name += "X"

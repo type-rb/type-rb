@@ -56,7 +56,7 @@ end
 
 # Lock checksums use encoding/json's HTML escaping. Keep generated target files
 # and command output in their ordinary JSON spelling.
-def package_json_checksum(canonical: String): String
+def package_json_checksum_input(canonical: String): String
 	mut escaped := ""
 	mut i := 0
 	while i < canonical.size()
@@ -72,7 +72,11 @@ def package_json_checksum(canonical: String): String
 		end
 		i += 1
 	end
-	return package_checksum(escaped)
+	return escaped
+end
+
+def package_json_checksum(canonical: String): String
+	return package_checksum(package_json_checksum_input(canonical))
 end
 
 def package_checksum(value: String): String
