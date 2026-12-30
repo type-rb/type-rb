@@ -199,7 +199,7 @@ puts [{unit_quote}(40), {retail_quote}(38), report([10,28])].join(" ")
         if mode == "typescript" and symbol in ("Price", "value"):
             build(project)
             generated = dist / "unsupported.ts"
-            assert f" as {symbol} " in generated.read_text()
+            assert (f"export type {symbol} =" if symbol == "Price" else f" as {symbol} ") in generated.read_text()
             generated.unlink()
             invalid.unlink()
             # A successful tree build can renumber internal type IDs. Compare

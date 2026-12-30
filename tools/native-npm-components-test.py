@@ -81,7 +81,7 @@ def screen(root, compiler, native):
         completion(app, compiler, source)
         bundle = (app / "build/app.tsx").read_text()
         # Both the variable and literal have a single scalar representation.
-        tones = re.findall(r'\["tone"\]: (\(v[0-9]+ === null [^,]+)', bundle)
+        tones = re.findall(r'\["tone"\]: (v[0-9]+)', bundle)
         assert len(tones) == 2 and all("[0][0] ===" not in value for value in tones), tones
     for name, expression in [
         ("Ribbon", '<Ribbon.Mark tone="cold" />'),

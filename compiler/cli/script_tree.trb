@@ -1,3 +1,4 @@
+import { mir_global_index } from mir/lowering/globals
 import { mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
 import { MirModule } from mir/model/module
 import { mir_enum_id } from mir/model/types
@@ -8,11 +9,11 @@ import { ScriptArtifact } from script_publish
 import { package_json_quote } from project/package_json
 import { CompilerState } from state/state
 import { integer_string } from support/literals
-import { load_string } from support/storage
+import { load_string, sparse_integer_at } from support/storage
 import { string_starts_with } from support/path
 
-# Unit zero owns shared layouts, platform adapters and runtime state. Source
-# modules own their functions, including specializations and closure bodies.
+# Unit zero owns shared types, platform adapters and runtime state. Source
+# modules own class declarations, functions and closure bodies.
 record ScriptUnit
 	path: String
 	source: Integer
@@ -22,12 +23,15 @@ record ScriptUnit
 	calls: Hash<Integer, Boolean>
 	values: Hash<String, Boolean>
 	types: Hash<String, Boolean>
-	public_types: Array<String>
 	public_values: Array<String>
-	constants: Array<String>
+	constants: Hash<Integer, Boolean>
+	classes: Array<String>
+	inheritance: Array<String>
+	witnesses: Hash<Integer, Boolean>
 end
 
 record ScriptTree
+	names: Hash<Integer, String>
 	members: Hash<Integer, String>
 	publish: Hash<Integer, Boolean>
 	units: Array<ScriptUnit>
@@ -39,12 +43,12 @@ record ScriptTree
 end
 
 def script_tree(): ScriptTree
-	return ScriptTree.new(publish: {}, members: {}, units: [], owners: {}, components: {}, props: {}, helpers: [], artifacts: [])
+	return ScriptTree.new(names: {}, publish: {}, members: {}, units: [], owners: {}, components: {}, props: {}, helpers: [], artifacts: [])
 end
 
 def script_add_unit(mut tree: ScriptTree, path: String, source: Integer)
 	tree.owners[source] = tree.units.size()
-	tree.units.push(ScriptUnit.new(path: path, source: source, jsx: [false], lines: [], layouts: [], calls: {}, values: {}, types: {}, public_types: [], public_values: [], constants: []))
+	tree.units.push(ScriptUnit.new(path: path, source: source, jsx: [false], lines: [], layouts: [], calls: {}, values: {}, types: {}, public_values: [], constants: {}, classes: [], inheritance: [], witnesses: {}))
 end
 
 def script_tree_owner(tree: ScriptTree, source: Integer): Integer
@@ -78,11 +82,22 @@ def script_tree_roots(state: CompilerState, modules: Array<Integer>, selected: A
 			roots.push(row.initializer)
 		end
 	end
+	# Official modules publish the layouts and operations actually used.
+	# Do not turn every optional platform operation into an entry root.
+	m.source_names.each.with_index do |name, source|
+		if sparse_integer_at(state.standard_modules, source) == 0 || name == "trb/std/result/index"
+			next
+		end
+		if string_starts_with(name, "trb/std/") || name == "trb/http/index" || name == "trb/platform/typescript/browser/index"
+			tree.publish[tree.units.size()] = true
+			script_add_unit(tree, name, source)
+		end
+	end
 	return roots
 end
 
 def script_unit_file(unit: ScriptUnit): String
-	return unit.path + (unit.constants.size() > 0 ? "$body" : "") + (unit.jsx[0] ? ".tsx" : ".ts")
+	return unit.path + (unit.jsx[0] ? ".tsx" : ".ts")
 end
 
 def script_relative_import(path: String, target: String): String
@@ -109,14 +124,34 @@ def script_relative_import(path: String, target: String): String
 	return package_json_quote(prefix + suffix.join("/"))
 end
 
-def script_unit_symbols(mut unit: ScriptUnit, m: MirModule)
+def script_unit_symbols(mut unit: ScriptUnit, m: MirModule, tree: ScriptTree, mut imports: Hash<Integer, Array<String>>)
+	mut emitted: Hash<Integer, Boolean> := {}
 	unit.layouts.each do |id|
+		if emitted.key?(id)
+			next
+		end
+		emitted[id] = true
 		owner := mir_object_id(m, id)
 		enum_id := mir_enum_id(m, id)
 		if enum_id >= 0
-			unit.types["Enum" + integer_string(enum_id)] = true
+			unit.values["Enum" + integer_string(enum_id)] = true
 		elsif owner >= 0 && !m.objects[owner].interface_type
-			unit.values["Row" + integer_string(id)] = true
+			row := m.objects[owner]
+			target := script_tree_owner(tree, row.source_id)
+			name := "Row" + integer_string(id)
+			if target == 0
+				unit.values[name] = true
+			elsif target != script_tree_owner(tree, unit.source)
+				if !imports.key?(target)
+					imports[target] = []
+				end
+				mut names := imports[target]
+				if script_public_name(row.name)
+					names.push(row.name + " as " + name)
+				else
+					names.push(name)
+				end
+			end
 		else
 			unit.types["Row" + integer_string(id)] = true
 		end
@@ -145,9 +180,9 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 	tree.units.each.with_index do |unit, index|
 		mut imports: Hash<Integer, Array<String>> := {}
 		mut lines: Array<String> := []
+		mut local_unit := unit
+		script_unit_symbols(local_unit, m, tree, imports)
 		if index != 0
-			mut local_unit := unit
-			script_unit_symbols(local_unit, m)
 			if react
 				lines.push("import * as React from \"react\";")
 			end
@@ -161,9 +196,6 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 				unit.types.keys().each do |name|
 					type_exports[name] = true
 				end
-			end
-			if unit.public_types.size() > 0
-				lines.push("export type { " + unit.public_types.join(", ") + " } from " + path + ";")
 			end
 			if unit.public_values.size() > 0
 				lines.push("export { " + unit.public_values.join(", ") + " } from " + path + ";")
@@ -180,10 +212,16 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 			end
 			mut members := imports[owner]
 			number := integer_string(callee)
-			members.push("function" + number)
+			if tree.names.key?(callee)
+				members.push(tree.names[callee] + " as function" + number)
+			else
+				members.push("function" + number)
+			end
 			if script_component(m, sig) || (sig.kind == mir_signature_typescript() && tree.components.key?(callee))
 				component := script_component_name(m, callee)
-				if sig.kind == mir_signature_ordinary()
+				if tree.names.key?(callee)
+					members.push(tree.names[callee] + " as " + component)
+				elsif sig.kind == mir_signature_ordinary()
 					members.push("$component" + number + " as " + component)
 				else
 					members.push(component)
@@ -193,15 +231,24 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 				members.push("$props" + number)
 			end
 		end
+		unit.constants.keys().each do |id|
+			global := m.globals[mir_global_index(m, id)]
+			owner := script_tree_owner(tree, global.source_id)
+			if !imports.key?(owner)
+				imports[owner] = []
+			end
+			mut constants := imports[owner]
+			constants.push(global.name + " as $constant" + integer_string(id))
+		end
 		imports.keys().each do |owner|
 			members := imports[owner]
 			if members.size() > 0
 				mut exposed := exports[owner]
 				members.each do |name|
-					if name.include?(" as ")
+					if string_starts_with(name, "$component") && name.include?(" as ")
 						parts := name.split(" as ")
 						exposed[parts[1] + " as " + parts[0]] = true
-					else
+					elsif !name.include?(" as ") && !(owner > 0 && string_starts_with(name, "Row"))
 						exposed[name] = true
 					end
 				end
@@ -209,7 +256,7 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 				lines.push("import { " + members.join(", ") + " } from " + path + ";")
 			end
 		end
-		contents.push(lines.join("\n") + "\n" + unit.lines.join("\n") + "\n")
+		contents.push(lines.join("\n") + "\n" + unit.classes.join("\n") + "\n" + unit.inheritance.join("\n") + "\n" + unit.lines.join("\n") + "\n")
 	end
 	# Plan stable symbols across the project even for a partial publish.
 	# Include functions imported by the shared layouts (e.g. constructors)
@@ -240,15 +287,7 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 		end
 		body := script_unit_file(unit)
 		tree.artifacts.push(ScriptArtifact.new(path: body, text: text))
-		# Public constant reads cannot call a wrapper. Keep their eager entry
-		# out of the implementation graph so imports inside cycles only bind
-		# functions and never read a not-yet-initialized runtime slot.
-		if unit.constants.size() > 0
-			path := unit.path + (unit.jsx[0] ? ".tsx" : ".ts")
-			target := script_relative_import(path, body)
-			facade := "export * from " + target + ";\nimport { $constants } from " + target + ";\nexport const { " + unit.constants.join(", ") + " } = $constants();\n"
-			tree.artifacts.push(ScriptArtifact.new(path: path, text: facade))
-		end
+
 	end
 	if application
 		entry := "trb/entry/application/main.ts"

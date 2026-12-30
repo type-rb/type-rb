@@ -53,21 +53,6 @@ def script_typescript_changes(root: String, output: String, artifacts: Array<Scr
 			end
 		end
 	end
-	# A module that no longer exports constants no longer needs a separate
-	# implementation. Never infer ownership from the reserved suffix alone.
-	requested.keys().each do |path|
-		stem := string_without_suffix(string_without_suffix(path, "x"), ".ts")
-		if !string_ends_with(stem, "$body")
-			body := stem + "$body"
-			if !requested.key?(body + ".ts") && !requested.key?(body + ".tsx")
-				[".ts", ".tsx"].each do |extension|
-					if known.key?(cli_checksum(body + extension))
-						paths.push(body + extension)
-					end
-				end
-			end
-		end
-	end
 	bundle := "trb/entry/application/bundle.tsx"
 	if application && !requested.key?(bundle) && known.key?(cli_checksum(bundle))
 		paths.push(bundle)

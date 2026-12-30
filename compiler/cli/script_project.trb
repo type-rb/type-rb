@@ -160,7 +160,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	mut artifacts: Array<ScriptArtifact> := []
 	if !ruby && options.stdout[0] == 0
 		mut tree := script_tree()
-		all := script_source_modules(state, authored, "")
+		mut all := script_source_modules(state, authored, "")
 		mut visited: Array<Integer> := []
 		mut order: Array<Integer> := []
 		while visited.size() < state.module_graph.module_count[0]
@@ -172,6 +172,13 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		if application
 			entry := state.scalar_mir.program[0].main_function
 			order_global_module(state, state.scalar_mir.signatures[entry].source_id, visited, order)
+		end
+		# File-backed dependencies keep their resolved package path. Do
+		# not publish unrelated packages present in the install graph.
+		state.scalar_mir.source_is_file.each.with_index do |file, id|
+			if file && visited[id] != 0 && !authored.key?(load_string(state.module_graph.module_files, id))
+				all.push(id)
+			end
 		end
 		mut selected_modules: Array<Integer> := []
 		all.each do |id|
@@ -185,7 +192,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			end
 			if visited[id] != 0
 				selected_modules.push(id)
-				if !application && !script_check_library_declarations(state, id, true)
+				if !application && authored.key?(load_string(state.module_graph.module_files, id)) && !script_check_library_declarations(state, id, true)
 					native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 					return 1
 				end
@@ -195,7 +202,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		if !application
 			roots.each do |id|
 				sig := state.scalar_mir.signatures[id]
-				if sig.kind == mir_signature_ordinary() && visited[sig.source_id] != 0 && !script_export_signature(state, sig, true)
+				if sig.kind == mir_signature_ordinary() && authored.key?(load_string(state.module_graph.module_files, sig.source_id)) && visited[sig.source_id] != 0 && !script_export_signature(state, sig, true)
 					source_output_error(state, sig.source_id, sig.line, "unsupported public function signature for source library: " + sig.name)
 					native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 					return 1

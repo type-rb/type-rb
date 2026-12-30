@@ -436,6 +436,21 @@ def query_screen(root, app, compiler, reference):
         subprocess.run([tool, "check"], cwd=app, check=True, timeout=30)
         subprocess.run([tool, "build"], cwd=app, check=True, stdout=subprocess.DEVNULL, timeout=60)
         subprocess.run(["node_modules/.bin/tsc", "-p", "tsconfig.json"], cwd=app, check=True, timeout=60)
+        # Read the options directly from the public module, without a hook
+        # or another generated function adapting its callback.
+        (app / "options.ts").write_text("""
+import { QUERY_CLIENT, todo_options } from "./build/app.tsx";
+import { QueryClient } from "@tanstack/react-query";
+import assert from "node:assert/strict";
+assert.ok(QUERY_CLIENT instanceof QueryClient);
+const options = todo_options();
+const todo = {id: 1, title: "Sample", items: ["One"]};
+globalThis.fetch = async () => new Response(JSON.stringify(todo));
+assert.deepEqual(await options.queryFn(), todo);
+globalThis.fetch = async () => new Response("{}");
+await assert.rejects(options.queryFn(), e => Boolean(e.__trb_message));
+""")
+        subprocess.run(["bun", "options.ts"], cwd=app, check=True, timeout=30)
         entry = "build/main.tsx" if tool == reference else "build/trb/entry/application/main.ts"
         subprocess.run(["bun", "build", entry, "--target=node", "--format=cjs", "--packages=external",
                         "--outfile=view.cjs"], cwd=app, check=True, timeout=30)

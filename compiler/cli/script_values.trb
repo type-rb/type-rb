@@ -1,3 +1,5 @@
+import { package_json_quote } from project/package_json
+import { script_enum_expression, script_enum_literal, script_simple_enum, script_union_match } from script_shape
 import { binary_not_equal } from frontend/types/operators
 import { hash_action_update, hash_action_values, hash_action_delete, hash_action_copy, hash_action_keys, hash_action_fetch, hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
 import { mir_op_range_field, mir_op_range_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none, mir_op_union_inject, mir_op_union_test, mir_op_union_extract } from mir/model/instructions
@@ -9,18 +11,9 @@ import { source_operand, source_operands, source_output_error } from source_oper
 import { CompilerState } from state/state
 import { integer_string } from support/literals
 
-# TypeScript narrows a tuple initialized from a constant to one tag. A
-# comparison of two known variants is still a valid Boolean expression.
-def script_enum_tag(value: String, ruby: Boolean): String
-	if ruby
-		return value + "[0]"
-	end
-	return "(" + value + "[0] as number)"
-end
-
-# A present optional has one slot. An enum's first slot is its variant tag,
-# followed by only the fields of that variant, in declaration order.
-def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): String
+# Ruby uses slots for tagged values. TypeScript uses the public
+# representation for both locals and cross-module calls.
+def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, types: Hash<Integer, Integer>): String
 	kind := op.kind
 	a := source_operand(op.first)
 	b := source_operand(op.second)
@@ -45,24 +38,28 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 			expression = a + "[" + integer_string(op.payload) + "]"
 		end
 	elsif kind == mir_op_union_inject()
-		# Keep the MIR alternative even when both payloads have the same host representation.
 		mut payload := a
 		if mir_storage_type_name(m, op.payload) == "Nil"
 			payload = none
 		end
-		expression = "[" + integer_string(op.payload) + ", " + payload + "]"
+		expression = ruby ? "[" + integer_string(op.payload) + ", " + payload + "]" : payload
 	elsif kind == mir_op_union_test()
-		expression = script_enum_tag(a, ruby) + " == " + integer_string(op.payload)
+		expression = ruby ? a + "[0]" + " == " + integer_string(op.payload) : script_union_match(m, types[op.first], op.payload, a)
 	elsif kind == mir_op_union_extract()
 		tag := integer_string(op.payload)
 		if ruby
 			return "raise 'union payload is unavailable' if " + a + "[0] != " + tag + "\n" + dest + " = " + a + "[1]"
 		end
-		return "if (" + a + "[0] !== " + tag + ") throw new Error('union payload is unavailable');\n" + dest + " = " + a + "[1]"
+		mut layouts: Array<Integer> := []
+		target := script_type(m, mir_storage_type_name(m, op.payload), layouts, {})
+		if target == ""
+			return ""
+		end
+		return dest + " = " + a + " as unknown as " + target
 	elsif kind == mir_op_nullable_none()
 		expression = none
 	elsif kind == mir_op_nullable_inject()
-		expression = "[" + a + "]"
+		expression = ruby ? "[" + a + "]" : a
 	elsif kind == mir_op_nil_test()
 		expression = a + " == " + none
 		if op.payload == mir_nil_test_not_equal()
@@ -72,15 +69,24 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 		if ruby
 			return "raise 'nil payload is unavailable' if " + a + ".nil?\n" + dest + " = " + a + "[0]"
 		end
-		return "if (" + a + " === null) throw new Error('nil payload is unavailable');\n" + dest + " = " + a + "[0]"
+		return "if (" + a + " == null) throw new Error('nil payload is unavailable');\n" + dest + " = " + a
 	elsif kind == mir_op_enum_new()
+		if !ruby
+			return dest + " = " + script_enum_expression(m, op.payload, source_operands(m, op.first, op.second))
+		end
 		mut fields := [integer_string(op.payload)]
 		source_operands(m, op.first, op.second).each do |value|
 			fields.push(value)
 		end
 		expression = "[" + fields.join(", ") + "]"
 	elsif kind == mir_op_enum_test()
-		expression = script_enum_tag(a, ruby) + " == " + integer_string(op.payload)
+		if ruby
+			expression = a + "[0]" + " == " + integer_string(op.payload)
+		elsif script_simple_enum(m, m.enum_variants[op.payload].owner)
+			expression = "(" + a + " as unknown) === " + script_enum_literal(m, op.payload)
+		else
+			expression = "(" + a + ".kind as string) === " + package_json_quote(m.enum_variants[op.payload].name)
+		end
 	elsif kind == mir_op_enum_field()
 		tag := m.enum_fields[op.payload].owner
 		slot := "[" + integer_string(1 + op.payload - m.enum_variants[tag].field_start) + "]"
@@ -89,13 +95,18 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 		end
 		variant := "variant" + integer_string(op.result)
 		load := "const " + variant + " = " + a + " as Enum" + integer_string(m.enum_variants[tag].owner) + ";"
-		return load + "\nif (" + variant + "[0] !== " + integer_string(tag) + ") throw new Error('enum payload is unavailable');\n" + dest + " = " + variant + slot
+		return load + "\nif (" + variant + ".kind !== " + package_json_quote(m.enum_variants[tag].name) + ") throw new Error('enum payload is unavailable');\n" + dest + " = " + variant + "[" + package_json_quote(m.enum_fields[op.payload].name) + "]"
 	elsif kind == mir_op_enum_compare()
 		mut operator := " == "
 		if op.payload == binary_not_equal()
 			operator = " != "
 		end
-		expression = script_enum_tag(a, ruby) + operator + b + "[0]"
+		if ruby
+			expression = a + "[0]" + operator + b + "[0]"
+		else
+			# The verifier permits equality only for payload-free enums.
+			expression = "(" + a + " as unknown)" + (op.payload == binary_not_equal() ? " !== " : " === ") + b
+		end
 	elsif kind == mir_op_hash_new()
 		expression = "new Map()"
 		if ruby
@@ -157,7 +168,12 @@ def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Ar
 	mut tag := definition.variant_start
 	while tag < definition.variant_start + definition.variant_count
 		variant := m.enum_variants[tag]
-		mut slots := [integer_string(tag)]
+		if script_simple_enum(m, owner)
+			variants.push(script_enum_literal(m, tag))
+			tag += 1
+			next
+		end
+		mut slots := ["readonly kind: " + package_json_quote(variant.name)]
 		mut index := variant.field_start
 		while index < variant.field_start + variant.field_count
 			field := m.enum_fields[index]
@@ -166,10 +182,10 @@ def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Ar
 				source_output_error(state, field.source_id, field.line, "unsupported source enum field " + field.name)
 				return ""
 			end
-			slots.push(target)
+			slots.push("readonly " + package_json_quote(field.name) + ": " + target)
 			index += 1
 		end
-		variants.push("[" + slots.join(", ") + "]")
+		variants.push("{" + slots.join("; ") + "}")
 		tag += 1
 	end
 	return "type Enum" + integer_string(owner) + " = " + variants.join(" | ") + ";"

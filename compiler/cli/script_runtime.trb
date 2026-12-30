@@ -8,8 +8,7 @@ import { mir_test_value_id } from mir/model/test_contract
 import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_union_id, mir_storage_type_name } from mir/model/types
 import { integer_string } from support/literals
 
-# TypeScript declarations describe the same values consumed by the Ruby
-# backend. Record slots follow the verified layout in declaration order.
+# The same types describe local variables and exported signatures.
 def script_type(m: MirModule, name: String, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
 	if name == "Integer" || name == "Float"
 		return "number"
@@ -84,7 +83,7 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>, awaited
 	if optional > 0
 		payload := script_type(m, mir_storage_type_name(m, optional), layouts, awaited)
 		if payload != ""
-			return "[" + payload + "] | null"
+			return "(" + payload + ") | null"
 		end
 		return ""
 	end
@@ -96,7 +95,7 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>, awaited
 			if value == ""
 				return ""
 			end
-			parts.push("[" + integer_string(alternative) + ", " + value + "]")
+			parts.push("(" + value + ")")
 		end
 		return parts.join(" | ")
 	end

@@ -162,6 +162,31 @@ if __name__ == "__main__":
             "name": "browser-app", "mode": "typescript", "sourceDir": "src", "outDir": "dist",
             "packageManagement": "external", "typescript": {"runtime": "browser", "moduleType": "module"}}))
         (root / "driver.mjs").write_text(HOST)
+        compile_app(root, args.binary.resolve(), SOURCE.replace(
+            "import { HttpClient,", "import { File, HttpClient,") + """
+def upload(file: File): String
+ client := HttpClient.new("https://example.test")
+ case client.request("/upload", method: HttpMethod.post(), body: RequestBody::File(file))
+ when Result::Ok(response)
+  return response.text().body
+ when Result::Err(error)
+  return error.message
+ end
+end
+""")
+        for module in ("http", "platform/typescript/browser", "std/url", "std/result"):
+            assert (root / "dist/trb" / module / "index.ts").is_file(), module
+        (root / "upload.mjs").write_text("""
+import assert from 'node:assert/strict';
+import {upload} from './dist/main.ts';
+const file = new File(['hello'], 'example.txt');
+globalThis.fetch = async (_, {body}) => {
+  assert.equal(body, file);
+  return new Response(await body.text());
+};
+assert.equal(await upload(file), 'hello');
+""")
+        run(root, "bun", "upload.mjs")
         bodies(root, args.binary.resolve())
         exercise(root, args.binary.resolve(), SOURCE)
         indirect = SOURCE.replace("case load(client)", """read := fn(): Result<String, RequestError>

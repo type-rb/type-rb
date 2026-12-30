@@ -238,9 +238,10 @@ loads the generated modules through relative ES imports with explicit
 enable `rewriteRelativeImportExtensions`.
 It supports Integer arithmetic, Boolean control flow, String output, and
 arrays, String- or Integer-keyed hashes, records, plain classes, nullable
-values and enum payloads. Ruby and TypeScript keep union alternatives distinct
-in function arguments and local values. Union-typed globals and exported
-union signatures remain unsupported. Both outputs support Unicode whitespace
+values and enum payloads. TypeScript represents a union with the value
+itself. A pattern test must be able to distinguish alternatives at runtime.
+For example, a newtype and its underlying number can be passed through a
+function, but a pattern cannot tell them apart. Union globals are unsupported. Both outputs support Unicode whitespace
 trimming, literal replacement, prefix/suffix/substring tests, and code-point
 offsets from `String#index` and `rindex`. Integer ranges support iteration and
 inclusive or exclusive Unicode code-point slices. Both outputs also support strict
@@ -257,10 +258,10 @@ The generated entry initializes globals in dependency order. It skips
 modules outside the entry's imports. Each directly loaded Ruby bundle
 has its own state. TypeScript modules in a build share one runtime, class
 definitions and global slots. A host can call exports without starting the
-application. The first call initializes the required globals once. When a
-module exports constants, importing its public path initializes those
-constants. Its implementation lives in a sibling with a `$body` suffix.
-Internal imports use that sibling directly to avoid early reads in cycles.
+application. Importing a module initializes its constants once. Members
+of an import cycle share the compiler's initialization order. Other modules
+import public functions and constants from that same path by their public
+names. A test can substitute those exports without knowing compiler IDs.
 A global can hold an interface such as a queue adapter. Calls use the
 checked implementation and preserve named argument order. A callback
 created inside a loop retains the values captured on that iteration.
@@ -283,12 +284,21 @@ library module without writing the output tree, use
 also supports `trb build --stdout`. An application with a `main()` needs
 the generated entry and uses a tree build.
 
-TypeScript tree builds expose record fields by name, newtypes as their
-representation, and Result values as objects with `kind` and either
-`value` or `error`. Plain class instances share a constructor across
-modules. Generated functions call one another directly. Host calls use
-cached views of records, arrays and callbacks, so passing a record back
-across the same boundary preserves its identity.
+Generated TypeScript uses plain objects with named fields for records.
+Newtypes use the underlying value and nullable values use `null` for absence.
+An enum without payloads uses its raw value or variant name. Other enums use
+objects with a `kind` discriminator and named fields, including `value` or
+`error` for Result. Class instances share a constructor and keep their fields
+under `__trb_` names. npm instances and browser File values retain their
+original prototypes. An npm options record with a Result-to-Promise callback
+exposes that callback as a Promise-returning function when constructed.
+
+Calls between generated modules and calls from TypeScript use the same
+values. Passing records, arrays and maps preserves identity and mutations.
+A Hash is a `Map` even at a public TypeScript export. The reference backend
+uses plain objects. Map retains insertion order for numeric-looking strings
+and treats `__proto__` as an ordinary key. npm declarations that require
+string-keyed objects still receive objects at the npm boundary.
 
 Ruby and single-file library exports accept fixed positional parameters and use
 `Integer`, `String`, `Boolean`, arrays of those values, or a `Void`

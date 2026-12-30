@@ -89,6 +89,8 @@ def exercise(root, compiler, compare_reference):
     generated = json.loads((app / "dist/package.json").read_text())
     assert generated["dependencies"] == manifest["dependencies"]
     assert generated["devDependencies"] == manifest["devDependencies"]
+    for module in ("example/words", "example/numbers"):
+        assert (app / "dist" / module / "index.ts").is_file(), module
     entry = app / "dist/trb/entry/application/main.ts"
     assert subprocess.check_output(["node", entry], cwd=app, text=True) == "42\n"
 

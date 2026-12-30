@@ -399,6 +399,35 @@ def main()
  puts(next_ticket())
 end
 """)
+    (src / "rates.trb").write_text("""record Quote
+ amount: Integer
+end
+PRICE := 2
+def quote(): Quote
+ return Quote.new(amount: PRICE)
+end
+""")
+    (src / "checkout.trb").write_text("""import { PRICE, quote } from rates
+def total(): Integer
+ return PRICE + quote().amount
+end
+""")
+    if not reference:
+        (src / "table.trb").write_text("""mut table: Hash<String, Integer> := {"a" => 1}
+def put(key: String, value: Integer)
+ table[key] = value
+end
+def get_table(): Hash<String, Integer>
+ return table
+end
+def sum_table(input: Hash<String, Integer>): Integer
+ mut n := 0
+ input.values().each do |v|
+  n += v
+ end
+ return n
+end
+""")
     run(root, compiler, "build")
     (root / "Widget.stories.tsx").write_text('''import * as React from "react";
 import { Widget, type WidgetProps } from "./dist/nested/widget.tsx";
@@ -456,12 +485,43 @@ require('./test.cjs');
 window.close();
 ''')
     assert "shared state and identity 1 1" in output, output
+    # A module double supplies only the public exports. In particular, no
+    # generated private symbol or initialization helper can be required.
+    rates = root / "dist/rates.ts"
+    original = rates.read_text()
+    try:
+        rates.write_text("export const PRICE = 5; export function quote(){return {amount: 37};}\n")
+        (root / "double.ts").write_text(
+            'import { total } from "./dist/checkout.ts"; console.log(total());\n')
+        assert run(root, "bun", "double.ts").strip() == "42"
+    finally:
+        rates.write_text(original)
     if not reference:
         # A direct generated call must never enter a host wrapper.
         main = (root / "dist/main.ts").read_text()
-        assert 'from "./data$body.ts"' in main and 'from "./nested/widget.tsx"' in main
+        assert 'from "./data.ts"' in main and 'from "./nested/widget.tsx"' in main
         assert 'class Row' not in main and "function $host" not in main
-        assert "function $host" in (root / "dist/trb/runtime/$program.ts").read_text()
+        assert "function $host" not in (root / "dist/trb/runtime/$program.ts").read_text()
+        (root / "maps.ts").write_text("""import { put, get_table, sum_table } from "./dist/table.ts";
+import { Counter, read } from "./dist/data.ts";
+import assert from "node:assert/strict";
+assert.equal(read.name, "read");
+assert.equal(Counter.name, "Counter");
+assert.equal(new Counter(7).__trb_value, 7);
+put("b", 2);
+const table = get_table();
+put("c", 3);
+assert.equal(table, get_table());
+assert.deepEqual([...get_table()], [["a",1],["b",2],["c",3]]);
+const input = new Map([["x",1]]);
+assert.equal(sum_table(input), 1);
+input.set("y",5);
+assert.equal(sum_table(input), 6);
+put("__proto__", 4);
+put("2", 5);
+assert.deepEqual([...table.keys()], ["a","b","c","__proto__","2"]);
+""")
+        run(root, "bun", "maps.ts")
 
 
 

@@ -426,6 +426,98 @@ end
     (src / "branch.trb").unlink()
 
 
+def public_shapes(project):
+    """TypeScript callers can supply values directly, including falsy values."""
+    src = project / "src"
+    src.mkdir(parents=True)
+    config = {"name": "shapes", "sourceDir": "src", "outDir": "dist", "mode": "typescript",
+              "typescript": {"runtime": "node", "moduleType": "module", "packageManager": "npm"}}
+    (project / "trbconfig.jsonc").write_text(json.dumps(config))
+    source = src / "shapes.trb"
+    source.write_text("""newtype Id = Integer
+alias Maybe = String?
+class Base
+ def title(): String
+  return "base"
+ end
+end
+class Child < Base
+end
+enum Color
+ Red
+ Green
+end
+enum State
+ Ready = "READY"
+ Done = "DONE"
+end
+enum Mark
+ Dot
+ Box(width: Integer, label: String)
+end
+record Item
+ code: Id
+ note: String?
+ choice: String | Boolean
+end
+def pass(item: Item): Item
+ return item
+end
+def maybe(x: Maybe?): Maybe?
+ return x
+end
+def store(x: Id | Integer): Id | Integer
+ return x
+end
+def color(): Color
+ return Color::Red
+end
+def state(): State
+ return State::Done
+end
+def boxed(): Mark
+ return Mark::Box(2, "ok")
+end
+def width(mark: Mark): Integer
+ case mark
+ when Mark::Dot
+  return 0
+ when Mark::Box(w, _)
+  return w
+ end
+end
+""")
+    run([native, "build"], project)
+    (project / "consumer.ts").write_text("""import {Base, Child, Mark, State, color, state, store,
+  boxed, width, pass, maybe, type Item} from "./dist/shapes.ts";
+const child = new Child();
+if (!(child instanceof Base) || child.title() !== "base") throw Error("inheritance");
+const item: Item = {code:0, note:null, choice:false};
+if (pass(item) !== item || maybe(null) !== null || maybe("") !== "" || store(0) !== 0)
+  throw Error("representation");
+if (state() !== "DONE" || State.Ready !== "READY" || color() !== "Red")
+  throw Error("enum");
+const box = boxed();
+if (box.kind !== "Box" || box.width !== 2 || box.label !== "ok" ||
+    width({kind:"Dot"}) !== 0 || width(Mark.Box(3, "x")) !== 3)
+  throw Error("payload");
+""")
+    run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext",
+         "--module", "esnext", "consumer.ts"], project)
+    run(["node", "consumer.ts"], project)
+    source.write_text("""newtype Id = Integer
+def number(x: Id | Integer): Integer
+ case x
+ when Integer(i)
+  return i
+ else
+  return 0
+ end
+end
+""")
+    assert "cannot distinguish" in run([native, "build"], project, 1).stderr
+
+
 def module_cycle(project):
     """An import cycle can call across the cycle after initialization."""
     src = project / "src"
@@ -484,6 +576,7 @@ end
 
 with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
     root = Path(temporary).resolve()
+    public_shapes(root / "shapes")
     module_cycle(root / "cycle")
     checksum_compatibility(root / "checksums")
     for flags in (["--mode", "ruby"], ["--mode", "typescript", "--runtime=node"]):
