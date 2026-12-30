@@ -1557,7 +1557,10 @@ Float and Boolean values and arrays of these types, including nested arrays.
 An absent value prints as `nil` both on its own and in an array, such as
 `[1, nil]`. Both `puts` and `IO.puts` accept arrays with nullable, union or
 `Any` elements. Newtypes print like their underlying values, including
-inside arrays. Hashes and records have no portable array display format.
+inside arrays. An array stored in `Any` uses the same array formatting.
+Hashes and records have no portable array display format. If an `Any`
+element contains one, output fails with `Any value cannot be printed`
+before writing the line.
 For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
 with escapes only for double quotes, backslashes and ASCII control characters
 (including DEL). Other Unicode characters are written unchanged. Compiled

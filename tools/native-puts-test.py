@@ -92,6 +92,29 @@ end
     rejected = run(binary, 'check', source, success=False)
     assert 'puts does not yet support Array<Hash<String, Integer>>' in rejected.stderr, rejected
 
+    # A non-printable tagged element fails before publishing any part of the line.
+    for value in ['Point.new(x: 2)', '{"a" => 1}']:
+        body = f'item: Any := {value}\n    values: Array<Any> := [1, item]\n    puts([values])'
+        source.write_text('record Point\n    x: Integer\nend\ndef main()\n    ' + body + '\nend\n')
+        failed = run(binary, 'run', source, success=False)
+        assert (failed.returncode, failed.stdout, failed.stderr) == (2, '', 'panic: Any value cannot be printed\n'), failed
+        repl = source.read_text().replace('def main()', 'def display()') + 'display()\n:quit\n'
+        failed = run(binary, 'repl', text=repl)
+        assert not failed.stdout and 'Any value cannot be printed' in failed.stderr, failed
+
+    check_program('show([3])\n    show(["a", "b"])\n    show(8.0)\n    show(0.00001)\n    show(nil)',
+                  '[3]\n["a", "b"]\n8.0\n0.00001\nnil', 'def show(value: Any)\n    puts(value)\nend\n')
+    check_program('''values: Array<Integer>? := [2]
+    missing: Array<Integer>? := nil
+    score: Float? := 8.0
+    none: Float? := nil
+    show(values)
+    show(missing)
+    show(score)
+    show(none)
+    show("")
+    show([["a"], ["b"]])''',
+                  '[2]\nnil\n8.0\nnil\n\n[["a"], ["b"]]', 'def show(value: Any)\n    puts(value)\nend\n')
     for literal, size in [('[["a"], []]', '2'), ('[[], ["a"]]', '2'), ('[[1], [], [2]]', '3')]:
         check_program(f'values := {literal}\n    puts(values.size())', size)
     # An untyped [] contributes Array<Any>, not its sibling's type.

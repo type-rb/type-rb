@@ -120,9 +120,21 @@ def main()
     scores: Array<Float?> := [8.0, nil]
     values: Array<Any> := [items, scores, [Id.new(2)], items]
     puts(values)
+    puts(values[0])
+    puts(values[1])
+    number: Any := 8.0
+    puts(number)
+    nothing: Any := nil
+    puts(nothing)
 end
 """)
-    assert run([native, "run", "--mode", "go", dynamic], root).stdout == '[[1, "a"], [8.0, nil], [2], [1, "a"]]\n'
+    expected = '[[1, "a"], [8.0, nil], [2], [1, "a"]]\n[1, "a"]\n[8.0, nil]\n8.0\nnil\n'
+    assert run([native, "run", "--mode", "go", dynamic], root).stdout == expected
+    for value in ['Point.new(x: 2)', '{"a" => 1}']:
+        dynamic.write_text('record Point\n x: Integer\nend\ndef main()\n'
+                           f' item: Any := {value}\n values: Array<Any> := [1, item]\n puts(values)\nend\n')
+        failed = run([native, "run", "--mode", "go", dynamic], root, check=False)
+        assert failed.returncode and not failed.stdout and "Any value cannot be printed" in failed.stderr, failed
 
     # The two paths return on different lines in one TypeRB function. Go
     # keywords, generated operands and the fmt import can all be TypeRB names.

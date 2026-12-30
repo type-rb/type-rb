@@ -79065,7 +79065,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "1\nword\ntrue\nnil\n&[1 2]\n",
+          "stdout": "1\nword\ntrue\nnil\n[1, 2]\n",
           "stderr": ""
         },
         "repl": {
@@ -82402,7 +82402,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "label\n&[kept array]\ntrue\n",
+          "stdout": "label\n[\"kept\", \"array\"]\ntrue\n",
           "stderr": ""
         },
         "repl": {
@@ -82504,7 +82504,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "&[kept array]\ntrue\n",
+          "stdout": "[\"kept\", \"array\"]\ntrue\n",
           "stderr": ""
         },
         "repl": {
@@ -82555,7 +82555,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "first\nnone\n&[last]\n",
+          "stdout": "first\nnone\n[\"last\"]\n",
           "stderr": ""
         },
         "repl": {
@@ -82606,7 +82606,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "1\n&[live value tail]\n",
+          "stdout": "1\n[\"live value\", \"tail\"]\n",
           "stderr": ""
         },
         "repl": {

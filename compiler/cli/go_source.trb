@@ -71,13 +71,14 @@ def go_integer_conversion(op: MirInstruction, mut support: GoSourceSupport): Str
 	return dest + " = typeRBMustInteger(" + value + ")"
 end
 
-# Go erases union tags into interface values. Only arrays with dynamic
-# elements need reflection, including arrays hidden inside an Any.
+# Go erases union tags into interface values. Use the same formatter
+# for dynamic elements and for arrays hidden inside a single Any.
 def go_dynamic_array_output(mut support: GoSourceSupport)
 	go_float_display(support)
 	go_require(support.imports, "reflect")
 	go_require(support.helpers, [
 			"func typeRBArrayText(value any, path map[any]bool) string {",
+			"    if text, ok := value.(fmt.Stringer); ok && len(path) == 0 { return text.String() }",
 			"    v := reflect.ValueOf(value)",
 			"    for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {",
 			"        if v.IsNil() { return \"nil\" }",
@@ -91,14 +92,20 @@ def go_dynamic_array_output(mut support: GoSourceSupport)
 			"    }",
 			"    switch v.Kind() {",
 			"    case reflect.Invalid: return \"nil\"",
-			"    case reflect.String: return strconv.Quote(v.String())",
+			"    case reflect.String: if len(path) == 0 { return v.String() }; return strconv.Quote(v.String())",
 			"    case reflect.Float64: return typeRBFloatString(v.Float())",
+			"    case reflect.Bool, reflect.Int, reflect.Int64: return fmt.Sprint(v.Interface())",
+			"    case reflect.Map: if len(path) == 0 { return fmt.Sprint(v.Interface()) }",
 			"    case reflect.Slice:",
+			"        if v.Type().Elem().Kind() == reflect.Uint8 {",
+			"            if len(path) == 0 { return fmt.Sprint(v.Interface()) }",
+			"            panic(\"Any value cannot be printed\")",
+			"        }",
 			"        items := make([]string, v.Len())",
 			"        for i := range items { items[i] = typeRBArrayText(v.Index(i).Interface(), path) }",
 			"        return \"[\" + typeRBStrings.Join(items, \", \") + \"]\"",
 			"    }",
-			"    return fmt.Sprint(v.Interface())",
+			"    panic(\"Any value cannot be printed\")",
 			"}",
 		].join("\n"))
 end
@@ -189,7 +196,8 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			return go_print_array(native_module, instruction.payload - mir_puts_array_base(), first, support) + "; fmt.Println()"
 		end
 		if instruction.payload == mir_puts_any_mode()
-			return "if " + first + " == nil { fmt.Println(\"nil\") } else { fmt.Println(" + first + ") }"
+			go_dynamic_array_output(support)
+			return "fmt.Println(typeRBArrayText(" + first + ", map[any]bool{}))"
 		end
 		if floats.key?(instruction.first)
 			go_float_display(support)

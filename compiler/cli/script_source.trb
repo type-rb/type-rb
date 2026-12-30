@@ -15,7 +15,7 @@ import { mir_convert_string_float_status, mir_convert_parsed_float, mir_guard_co
 import { mir_op_bytes_concat, mir_op_file_scope, mir_op_guard, mir_op_jsx } from mir/model/instructions
 import { sqlite_kind } from mir/model/sqlite_contract
 import { mir_op_array_load, mir_op_array_new, mir_op_array_position, mir_op_array_push, mir_op_array_size, mir_op_array_store, mir_op_bytes_at, mir_op_bytes_size, mir_op_bytes_to_string, mir_op_bytes_valid_utf8, mir_op_callable_new, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_indirect_call, mir_op_integer_to_float, mir_op_literal_widen, mir_op_newtype_construct, mir_op_newtype_project, mir_op_object_convert, mir_op_object_field, mir_op_object_new, mir_op_object_store, mir_op_puts, mir_op_record_field, mir_op_record_new, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_case, mir_op_string_compare, mir_op_string_concat, mir_op_string_index, mir_op_string_literal, mir_op_string_size, mir_op_string_to_bytes, mir_op_value_copy } from mir/model/instructions
-import { mir_puts_array_base, mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
+import { mir_puts_any_mode, mir_puts_array_base, mir_string_case_upper, mir_convert_float_to_string, mir_convert_boolean_to_string, mir_convert_integer_to_string, mir_string_compare_before, mir_string_compare_equal, mir_string_compare_not_equal } from mir/model/operation_modes
 import { script_array_operation, script_lexical_compare } from script_collections
 import { script_decimal } from script_decimal
 import { script_system_call, script_entropy_pair } from script_system
@@ -38,6 +38,7 @@ import { MirFlowAliases, mir_flow_alias, mir_function_value_groups } from mir/an
 import { mir_forwarded_parameters, mir_forwarded_source } from mir/analysis/forwarding
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirSignature, MirValue, mir_block_index, mir_function_index } from mir/model/module
+import { mir_test_value_id } from mir/model/test_contract
 import { mir_type_float, mir_type_integer, mir_type_string } from mir/model/type_ids
 import { mir_representation_type } from mir/model/newtypes
 import { mir_tagged_output, mir_output_tags, mir_union_id, mir_element_type, mir_enum_id, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
@@ -105,7 +106,15 @@ def ruby_output_helper(m: MirModule): String
 		"def array_text(value, layout, path = {}.compare_by_identity)",
 		"  return 'nil' if value.nil?",
 		"  case layout[0]",
-		"  when 't' then array_text(value[1], OUTPUT_LAYOUTS.fetch(value[0]), path)",
+		"  when 't'",
+		"    if path.empty?",
+		"      return '[' + value[1].join(' ') + ']' if value[0] == " + integer_string(mir_test_value_id(m, "Bytes")),
+		"      return value[1].join if value[0] == " + integer_string(mir_test_value_id(m, "StringBuilder")),
+		"    end",
+		"    child = OUTPUT_LAYOUTS[value[0]]",
+		"    return value[1].inspect if !child && path.empty? && value[1].is_a?(Hash)",
+		"    raise 'Any value cannot be printed' unless child",
+		"    array_text(value[1], child, path)",
 		"  when '?' then array_text(value[0], layout[1..], path)",
 		"  when 'a'",
 		"    return '[...]' if path[value]",
@@ -114,7 +123,9 @@ def ruby_output_helper(m: MirModule): String
 		"    items = value.map { |v| array_text(v, child, path) }",
 		"    path.delete(value)",
 		"    '[' + items.join(', ') + ']'",
-		"  else value.is_a?(Float) ? decimal(value) : value.inspect",
+		"  else",
+		"    return value if path.empty? && value.is_a?(String)",
+		"    value.is_a?(Float) ? decimal(value) : value.inspect",
 		"  end",
 		"end",
 	].join("\n")
@@ -155,9 +166,11 @@ def script_dynamic_output(m: MirModule, id: Integer, operand: String, ruby: Bool
 			"    path.delete(value);",
 			"    return '[' + items.join(', ') + ']';",
 			"  }",
-			"  if (typeof value === 'string') return JSON.stringify(value);",
+			"  if (typeof value === 'string') return depth === 0 ? value : JSON.stringify(value);",
 			"  if (typeof value === 'number' && (!Number.isInteger(value) || floats.includes(depth))) return decimal(value);",
-			"  return String(value);",
+			"  if (typeof value === 'boolean' || typeof value === 'number') return String(value);",
+			"  if (depth === 0 && value instanceof Uint8Array) return '[' + value.join(' ') + ']';",
+			"  throw new Error('Any value cannot be printed');",
 			"}",
 		].join("\n"))
 	mut floats: Array<Integer> := []
@@ -348,8 +361,17 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			expression = "decimal(" + a + ")"
 		end
 	elsif kind == mir_op_puts()
-		if op.payload >= mir_puts_array_base()
-			text := script_array_text(m, op.payload - mir_puts_array_base(), a, ruby, functions)
+		if op.payload >= mir_puts_array_base() || op.payload == mir_puts_any_mode()
+			mut text := ""
+			if op.payload == mir_puts_any_mode()
+				text = script_dynamic_output(m, types[op.first], a, ruby, functions)
+				if !ruby
+					# Keep standalone Maps on their existing host display path.
+					text = a + " instanceof Map ? " + a + " : " + text
+				end
+			else
+				text = script_array_text(m, op.payload - mir_puts_array_base(), a, ruby, functions)
+			end
 			if ruby
 				return "$stdout.puts(" + text + ")"
 			end

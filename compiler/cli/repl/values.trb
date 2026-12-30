@@ -328,29 +328,37 @@ def repl_float_inspect(value: Float): String
 end
 
 def repl_render(state: CompilerState, store: ReplStore, id: Integer, depth: Integer): String
-	return repl_render_value(state, store, id, depth, false)
+	mut path: Array<Integer> := []
+	mut error := [""]
+	return repl_render_path(state, store, id, depth, false, path, error)
 end
 
 # Only puts uses portable Float text for array elements. Keep expression
 # inspection independent from program output.
-def repl_render_value(state: CompilerState, store: ReplStore, id: Integer, depth: Integer, output: Boolean): String
+def repl_print_value(state: CompilerState, mut store: ReplStore, id: Integer)
 	mut path: Array<Integer> := []
-	return repl_render_path(state, store, id, depth, output, path)
+	mut error := [""]
+	text := repl_render_path(state, store, id, 0, true, path, error)
+	if error[0] != ""
+		store.error[0] = error[0]
+	else
+		puts(text)
+	end
 end
 
-def repl_render_path(state: CompilerState, store: ReplStore, id: Integer, depth: Integer, output: Boolean, mut path: Array<Integer>): String
+def repl_render_path(state: CompilerState, store: ReplStore, id: Integer, depth: Integer, output: Boolean, mut path: Array<Integer>, mut error: Array<String>): String
 	if repl_absent(store, id)
 		return "nil"
 	end
 	if nullable_element(repl_type(store, id)) != "" || union_parts(repl_type(store, id)).size() > 0
-		return repl_render_path(state, store, store.children[id][0], depth, output, path)
+		return repl_render_path(state, store, store.children[id][0], depth, output, path, error)
 	end
 	value := repl_get(store, id)
 	if find_newtype_type(state, value.type_name) >= 0
-		return repl_render_path(state, store, value.children[0], depth, output, path)
+		return repl_render_path(state, store, value.children[0], depth, output, path, error)
 	end
 	if string_starts_with(value.type_name, "Interface#")
-		return repl_render_path(state, store, value.children[0], depth, output, path)
+		return repl_render_path(state, store, value.children[0], depth, output, path, error)
 	end
 	if value.type_name == "Integer"
 		return integer_string(value.integer)
@@ -366,6 +374,12 @@ def repl_render_path(state: CompilerState, store: ReplStore, id: Integer, depth:
 			return "true"
 		end
 		return "false"
+	end
+	if output && value.type_name != "String" && value.type_name != "Array" && !string_starts_with(value.type_name, "Array<")
+		if depth > 0 || (value.type_name != "Bytes" && value.type_name != "StringBuilder" && hash_key_type(value.type_name) == "" && value.type_name != "Hash")
+			error[0] = "Any value cannot be printed"
+			return ""
+		end
 	end
 	if value.type_name == "Bytes"
 		bytes := value.text.to_bytes()
@@ -495,7 +509,7 @@ def repl_render_path(state: CompilerState, store: ReplStore, id: Integer, depth:
 		closing = "]"
 	end
 	mut index := 0
-	while index < value.children.size()
+	while index < value.children.size() && error[0] == ""
 		if index > 0
 			result += ", "
 		end
@@ -504,7 +518,7 @@ def repl_render_path(state: CompilerState, store: ReplStore, id: Integer, depth:
 			start := load_integer(state.declarations.record_field_starts, record_index)
 			result += load_string(state.declarations.field_names, start + index) + ": "
 		end
-		result += repl_render_path(state, store, value.children[index], depth + 1, output, path)
+		result += repl_render_path(state, store, value.children[index], depth + 1, output, path, error)
 		index += 1
 	end
 	if closing == "]"

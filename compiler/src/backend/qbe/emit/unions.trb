@@ -52,7 +52,7 @@ def emit_union_descriptors(state: CompilerState, mut output: QbeOutput)
 		end
 	end
 	if state.scalar_mir.unions.size() > 0 || has_any
-		qbe_output_line(output, "data $trbn_union_error = { b \"panic: union payload is unavailable\", b 10 }")
+		qbe_output_line(output, "data $trbn_union_error = { b \"panic: union payload is unavailable\", b 10 }\ndata $trbn_any_error = { b \"panic: Any value cannot be printed\", b 10 }")
 	end
 	emit_any_output_runtime(state, output)
 end
@@ -78,9 +78,31 @@ def emit_any_output_runtime(state: CompilerState, mut output: QbeOutput)
 	if !used || any_type == 0
 		return
 	end
+	# Only standalone Hash, Bytes and StringBuilder values have a distinct
+	# host-style display. Other tags share the array element formatter.
+	mut legacy: Array<Integer> := []
+	state.scalar_mir.types.each.with_index do |row, i|
+		if row.kind == mir_type_kind_hash() || row.kind == mir_type_kind_bytes() || row.kind == mir_type_kind_string_builder()
+			legacy.push(i + mir_type_composite_start())
+		end
+	end
+	qbe_output_line(output, "function $trbn_puts_any(l %value) {\n@start")
+	if legacy.size() > 0
+		qbe_output_line(output, " %tagp =l add %value, 8\n %tag =l loadl %tagp")
+		legacy.each do |id|
+			suffix := integer_string(id)
+			qbe_output_line(output, " %match" + suffix + " =w ceql %tag, " + suffix + "\n jnz %match" + suffix + ", @special, @next" + suffix + "\n@next" + suffix)
+		end
+	end
+	qbe_output_line(output, " call $trbn_puts_tagged(l %value)\n ret")
+	if legacy.size() == 0
+		qbe_output_line(output, "}")
+		return
+	end
+	qbe_output_line(output, "@special\n %roots =l loadl $trbn_gc_temp_count\n call $trbn_gc_temp_push(l %value)\n call $trbn_any_write_type_" + integer_string(any_type) + "(l %value)\n call $write(w 1, l $trbn_any_newline, l 1)\n storel %roots, $trbn_gc_temp_count\n ret\n}")
 	output.runtime_flags[qbe_runtime_process_slot()] = 1
 	output.runtime_flags[qbe_runtime_float_string_slot()] = 1
-	qbe_output_line(output, "data $trbn_any_array_open = { b \"&[\" }\ndata $trbn_any_hash_open = { b \"map[\" }\ndata $trbn_any_close = { b \"]\" }\ndata $trbn_any_space = { b \" \" }\ndata $trbn_any_colon = { b \":\" }\ndata $trbn_any_dot = { b \".\" }\ndata $trbn_any_minus = { b \"-\" }\ndata $trbn_any_zero = { b \"0\" }\ndata $trbn_any_nil = { b \"nil\" }\ndata $trbn_any_true = { b \"true\" }\ndata $trbn_any_false = { b \"false\" }\ndata $trbn_any_positive_inf = { b \"+Inf\" }\ndata $trbn_any_negative_inf = { b \"-Inf\" }\ndata $trbn_any_exponent = { b \"e%+03d\", b 0 }\ndata $trbn_any_newline = { b 10 }\ndata $trbn_any_error = { b \"panic: Any value cannot be printed\", b 10 }")
+	qbe_output_line(output, "data $trbn_any_array_open = { b \"&[\" }\ndata $trbn_any_hash_open = { b \"map[\" }\ndata $trbn_any_close = { b \"]\" }\ndata $trbn_any_space = { b \" \" }\ndata $trbn_any_colon = { b \":\" }\ndata $trbn_any_dot = { b \".\" }\ndata $trbn_any_minus = { b \"-\" }\ndata $trbn_any_zero = { b \"0\" }\ndata $trbn_any_nil = { b \"nil\" }\ndata $trbn_any_true = { b \"true\" }\ndata $trbn_any_false = { b \"false\" }\ndata $trbn_any_positive_inf = { b \"+Inf\" }\ndata $trbn_any_negative_inf = { b \"-Inf\" }\ndata $trbn_any_exponent = { b \"e%+03d\", b 0 }\ndata $trbn_any_newline = { b 10 }")
 	qbe_output_line(output, "\nfunction $trbn_any_write_string(l %value) {\n@start\n %length_address =l add %value, 8\n %length =l loadl %length_address\n %data =l add %value, 24\n call $write(w 1, l %data, l %length)\n ret\n}\n")
 	qbe_output_line(output, "\nfunction $trbn_any_write_integer(l %value) {\n@start\n %string =l call $trbn_integer_to_string(l %value)\n call $trbn_any_write_string(l %string)\n ret\n}\n")
 	qbe_output_line(output, "data $trbn_any_bytes_open = { b \"[\" }")
@@ -90,10 +112,9 @@ def emit_any_output_runtime(state: CompilerState, mut output: QbeOutput)
 		emit_any_type_writer(state, type_id, output)
 		type_id += 1
 	end
-	qbe_output_line(output, "\nfunction $trbn_puts_any(l %value) {\n@start\n %roots =l loadl $trbn_gc_temp_count\n call $trbn_gc_temp_push(l %value)\n call $trbn_any_write_type_" + integer_string(any_type) + "(l %value)\n call $write(w 1, l $trbn_any_newline, l 1)\n storel %roots, $trbn_gc_temp_count\n ret\n}\n")
 end
 
-# The reference uses Go's general display for dynamically boxed Float values:
+# Keep the host-style presentation of Float values inside a printed Hash:
 # a whole number has no .0 and exponent notation begins outside [-4, 6).
 # Reuse the shortest-round-trip decimal converter, then select its presentation.
 def emit_any_float_writer(mut output: QbeOutput)
