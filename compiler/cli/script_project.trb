@@ -191,11 +191,11 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 				end
 			end
 		end
-		roots := script_tree_roots(state, selected_modules, tree)
+		roots := script_tree_roots(state, all, selected_modules, tree)
 		if !application
 			roots.each do |id|
 				sig := state.scalar_mir.signatures[id]
-				if sig.kind == mir_signature_ordinary() && !script_export_signature(state, sig, true)
+				if sig.kind == mir_signature_ordinary() && visited[sig.source_id] != 0 && !script_export_signature(state, sig, true)
 					source_output_error(state, sig.source_id, sig.line, "unsupported public function signature for source library: " + sig.name)
 					native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 					return 1

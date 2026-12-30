@@ -29,6 +29,7 @@ end
 
 record ScriptTree
 	members: Hash<Integer, String>
+	publish: Hash<Integer, Boolean>
 	units: Array<ScriptUnit>
 	owners: Hash<Integer, Integer>
 	components: Hash<Integer, Boolean>
@@ -38,7 +39,7 @@ record ScriptTree
 end
 
 def script_tree(): ScriptTree
-	return ScriptTree.new(members: {}, units: [], owners: {}, components: {}, props: {}, helpers: [], artifacts: [])
+	return ScriptTree.new(publish: {}, members: {}, units: [], owners: {}, components: {}, props: {}, helpers: [], artifacts: [])
 end
 
 def script_add_unit(mut tree: ScriptTree, path: String, source: Integer)
@@ -50,10 +51,14 @@ def script_tree_owner(tree: ScriptTree, source: Integer): Integer
 	return tree.owners.key?(source) ? tree.owners[source] : 0
 end
 
-def script_tree_roots(state: CompilerState, modules: Array<Integer>, mut tree: ScriptTree): Array<Integer>
+def script_tree_roots(state: CompilerState, modules: Array<Integer>, selected: Array<Integer>, mut tree: ScriptTree): Array<Integer>
 	script_add_unit(tree, "trb/runtime/$program", -1)
 	modules.each do |id|
 		script_add_unit(tree, load_string(state.module_graph.module_names, id), id)
+	end
+	tree.publish[0] = true
+	selected.each do |source|
+		tree.publish[tree.owners[source]] = true
 	end
 	m := state.scalar_mir
 	mut roots: Array<Integer> := []
@@ -149,10 +154,10 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 			tree.helpers.each do |name|
 				local_unit.values[name] = true
 			end
-			imports[0] = unit.values.keys()
+			imports[0] = unit.values.keys().sort()
 			path := script_relative_import(unit.path, script_unit_file(shared))
 			if unit.types.size() > 0
-				lines.push("import type { " + unit.types.keys().join(", ") + " } from " + path + ";")
+				lines.push("import type { " + unit.types.keys().sort().join(", ") + " } from " + path + ";")
 				unit.types.keys().each do |name|
 					type_exports[name] = true
 				end
@@ -206,13 +211,32 @@ def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, appli
 		end
 		contents.push(lines.join("\n") + "\n" + unit.lines.join("\n") + "\n")
 	end
+	# Plan stable symbols across the project even for a partial publish.
+	# Include functions imported by the shared layouts (e.g. constructors)
+	# and their transitive implementation dependencies.
+	mut pending := tree.publish.keys()
+	mut position := 0
+	while position < pending.size()
+		unit := tree.units[pending[position]]
+		unit.calls.keys().each do |callee|
+			owner := script_tree_owner(tree, m.signatures[callee].source_id)
+			if !tree.publish.key?(owner)
+				tree.publish[owner] = true
+				pending.push(owner)
+			end
+		end
+		position += 1
+	end
 	tree.units.each.with_index do |unit, index|
+		if !tree.publish.key?(index)
+			next
+		end
 		mut text := contents[index]
 		if exports[index].size() > 0
-			text += "export { " + exports[index].keys().join(", ") + " };\n"
+			text += "export { " + exports[index].keys().sort().join(", ") + " };\n"
 		end
 		if index == 0 && type_exports.size() > 0
-			text += "export type { " + type_exports.keys().join(", ") + " };\n"
+			text += "export type { " + type_exports.keys().sort().join(", ") + " };\n"
 		end
 		body := script_unit_file(unit)
 		tree.artifacts.push(ScriptArtifact.new(path: body, text: text))

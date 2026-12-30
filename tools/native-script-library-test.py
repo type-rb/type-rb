@@ -139,6 +139,12 @@ end
     another.write_text("def quote(count: Integer): Integer\n return count + 4\nend\n")
     build(project)
     unit_quote = ruby_collision("prices/unit", "quote")
+    if mode == "typescript":
+        # Rebuilding the leaf must not strip symbols needed by an existing
+        # consumer from either its exports or the shared runtime.
+        before = (dist / "totals.ts").read_bytes()
+        build(project, "src/prices")
+        assert (dist / "totals.ts").read_bytes() == before
     retail_quote = ruby_collision("retail", "quote")
     consume(project, mode, "use_tree", """import { quote as unit } from "./dist/prices/unit.ts";
 import { quote as retail } from "./dist/retail.ts";

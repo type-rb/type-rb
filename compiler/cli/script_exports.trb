@@ -94,7 +94,7 @@ def script_check_library_declarations(mut state: CompilerState, source: Integer,
 		end
 	end
 	state.global_bindings.globals.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
