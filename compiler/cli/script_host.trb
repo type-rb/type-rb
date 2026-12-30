@@ -80,13 +80,13 @@ def script_host_exports(state: CompilerState, mut tree: ScriptTree, seen: Hash<I
 	while source < state.module_graph.module_count[0]
 		if load_string(state.module_graph.module_names, source) == "trb/std/result/index"
 			tree.artifacts.push(ScriptArtifact.new(path: "trb/std/result/index.ts", text: [
-				"export type Result<T,E> = {readonly kind:'Ok'; readonly value:T} | {readonly kind:'Err'; readonly error:E};",
-				"export const Result = Object.freeze({",
-				"  Ok<T,E>(value:T):Result<T,E> { return {kind:'Ok', value}; },",
-				"  Err<T,E>(error:E):Result<T,E> { return {kind:'Err', error}; }",
-				"});",
-				"",
-			].join("\n")))
+						"export type Result<T,E> = {readonly kind:'Ok'; readonly value:T} | {readonly kind:'Err'; readonly error:E};",
+						"export const Result = Object.freeze({",
+						"  Ok<T,E>(value:T):Result<T,E> { return {kind:'Ok', value}; },",
+						"  Err<T,E>(error:E):Result<T,E> { return {kind:'Err', error}; }",
+						"});",
+						"",
+					].join("\n")))
 		end
 		source += 1
 	end
