@@ -82,11 +82,12 @@ import trb/std/result
 record Message
  title: String
  counts: Array<Integer>
+ groups: Array<Hash<String, Integer>>
 end
 
 def main()
  client := HttpClient.new("https://example.com")
- case json_body(Message.new(title: "晴れ", counts: [1, 2]))
+ case json_body(Message.new(title: "晴れ", counts: [1, 2], groups: [{"2" => 2, "10" => 10, "～" => 3, "😀" => 4}]))
  when Result::Ok(payload)
   case client.request("/save", method: HttpMethod.post(), body: payload)
   when Result::Ok(raw)
@@ -112,7 +113,7 @@ import assert from 'node:assert/strict';
 globalThis.fetch = async (url, {method, body, headers}) => {
   assert.equal(method, 'POST');
   assert.equal(headers.get('content-type'), 'application/json');
-  assert.deepEqual(JSON.parse(body), {title: '晴れ', counts: [1,2]});
+  assert.equal(body, '{"counts":[1,2],"groups":[{"10":10,"2":2,"😀":4,"～":3}],"title":"晴れ"}');
   return process.argv[2] === 'empty' ? new Response(null, {status:204})
     : new Response(new Uint8Array([65,255]));
 };

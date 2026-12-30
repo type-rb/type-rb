@@ -194,13 +194,10 @@ end
 
     # Cover every raw non-control octet, UTF-8 width boundary and invalid
     # prefix. JSON decoding replaces each invalid byte, unlike Bytes#to_s's
-    # maximal-subpart replacement. String escaping must also preserve HTML
-    # and JavaScript safety after a long, otherwise unescaped prefix.
+    # maximal-subpart replacement. Keep valid Unicode and HTML characters
+    # literal even beside escaped controls and long unescaped prefixes.
     def quoted(text):
-        encoded = json.dumps(text, ensure_ascii=False)
-        for character in ('<', '>', '&', '\u2028', '\u2029'):
-            encoded = encoded.replace(character, f'\\u{ord(character):04x}')
-        return encoded
+        return json.dumps(text, ensure_ascii=False)
 
     pairs = [(bytes([octet]), chr(octet) if octet < 128 else '\ufffd')
              for octet in range(32, 256) if octet not in (34, 92)]
@@ -286,6 +283,13 @@ end
         {f"key-{index}": "aβ😀\n<>&" for index in range(256)},
         {"left": [[], {}, [False, True]], "right": {"nested": [{}, [], None]}},
     ]
+    # Check ordering at every Unicode boundary, including after a shared prefix.
+    names = ["", "2", "10", "\r", '"', "\\", "\ud7ff", "\ue000", "～", "\uffff", "𐀀", "😀", "\U0010ffff"]
+    unordered = {prefix + name: i for prefix in ("", "prefix", "😀") for i, name in enumerate(names)}
+    ordered = dict(sorted(unordered.items(), key=lambda pair: pair[0].encode("utf-16-be")))
+    document = json.dumps(unordered, ensure_ascii=False)
+    statements.append(f'parse_and_display({json.dumps(document, ensure_ascii=False)})')
+    outputs.append(json.dumps(ordered, ensure_ascii=False, separators=(',', ':')))
     # Alternating containers and unrelated sibling keys expose a resumed parent
     # accidentally using a child's position or sorted-key list.
     def mixed_tree(depth, seed):
@@ -314,8 +318,6 @@ end
         document = json.dumps(value, ensure_ascii=False)
         statements.append(f'parse_and_display({json.dumps(document, ensure_ascii=False)})')
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-        for character in ('<', '>', '&', '\u2028', '\u2029'):
-            encoded = encoded.replace(character, f'\\u{ord(character):04x}')
         outputs.append(encoded)
     item = json.dumps('"aβ😀",', ensure_ascii=False)
     last = json.dumps('"aβ😀"]', ensure_ascii=False)
@@ -453,9 +455,9 @@ def main()
     run([binary, 'build', '--compile', main, '--outfile', program])
     actual = run([program]).stdout
     assert actual == '\n'.join(outputs) + '\n', {
-        'expectedLines': len(outputs), 'actualLines': len(actual.splitlines()),
+        'expectedLines': len(outputs), 'actualLines': len(actual.split("\n")[:-1]),
         'differences': [(index + 1, expected[:160], observed[:160])
-                        for index, (expected, observed) in enumerate(zip(outputs, actual.splitlines()))
+                        for index, (expected, observed) in enumerate(zip(outputs, actual.split("\n")[:-1]))
                         if expected != observed][:3],
     }
     emitted = run([binary, '--internal-driver', 'emit-qbe', main]).stdout
@@ -494,16 +496,13 @@ def main()
     float_main = root / 'float-output.trb'
     float_main.write_text(float_source)
     if args.reference:
-        # The pinned reference retains the sign of a negative zero.
-        reference_floats = [text if token != '-0' else '-0' for token, text in float_output_pairs]
-        assert run([args.reference.resolve(), 'run', float_main]).stdout == '\n'.join(reference_floats) + '\n'
+        assert run([args.reference.resolve(), 'run', float_main]).stdout == float_output
     retained_float_source = float_source.replace('def main()', 'def report_floating()')
     retained = run([binary, 'repl'], data=retained_float_source +
                    'report_floating()\nclass LaterNumbers\nend\nreport_floating()\n:quit\n')
     assert not retained.stderr and retained.stdout == float_output * 2, retained
     if args.reference:
-        reference_lines = outputs[:-len(float_output_pairs)] + reference_floats
-        assert run([args.reference.resolve(), 'run', main]).stdout == '\n'.join(reference_lines) + '\n'
+        assert run([args.reference.resolve(), 'run', main]).stdout == '\n'.join(outputs) + '\n'
 
     # Cursor synchronization must preserve metadata as well as the error text.
     # Long ordinary spans precede every kind of decoder exit, and number runs

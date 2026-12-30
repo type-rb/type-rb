@@ -1,8 +1,7 @@
 import { math_member } from mir/model/math_contract
 import { script_zone_env, script_zone_file, script_byte_width } from script_zone
 import { mir_adapter_time_zone_data, mir_adapter_time_zone_environment } from mir/model/call_kinds
-import { builder_utf8_width } from mir/model/string_builder_contract
-import { builder_kind } from mir/model/string_builder_contract
+import { builder_kind, builder_utf8_width } from mir/model/string_builder_contract
 import { script_builder } from script_collections
 import { mir_adapter_entropy, mir_adapter_runtime_fail, mir_adapter_time_clock, mir_signature_standard } from mir/model/call_kinds
 import { mir_op_direct_call, mir_op_string_to_bytes } from mir/model/instructions
@@ -142,7 +141,7 @@ def script_system_call(adapter: Integer, args: Array<String>, ruby: Boolean, mut
 		script_string_helper(helpers, script_byte_width(ruby))
 		return "byte_width" + call
 	elsif builder_kind(adapter) >= 0
-		return script_builder(builder_kind(adapter), args)
+		return script_builder(builder_kind(adapter), args, ruby, helpers)
 	elsif sqlite_kind(adapter) == 2
 		script_string_helper(helpers, script_sqlite_models(ruby))
 		return "sqlite_query" + call

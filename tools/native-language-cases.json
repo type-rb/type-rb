@@ -3590,7 +3590,8 @@
         "json-codec-web-explicit-nullable",
         "json-codec-web-explicit-mismatch",
         "json-wire-key-order",
-        "json-wire-nested-order"
+        "json-wire-nested-order",
+        "json-wire-nested-names"
       ],
       "pending": [
         "Generic record schemas remain incomplete; recursive schemas and closed inbound newtypes retain the reference rejection",
@@ -95030,12 +95031,12 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a\\u003c\\u003e\\u0026é😀\\u2028\\u2029\"\n",
+          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a<>&é😀  \"\n",
           "stderr": ""
         },
         "repl": {
           "code": 0,
-          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a\\u003c\\u003e\\u0026é😀\\u2028\\u2029\"\n",
+          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a<>&é😀  \"\n",
           "stderr": ""
         }
       },
@@ -95052,12 +95053,12 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a\\u003c\\u003e\\u0026é😀\\u2028\\u2029\"\n",
+          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a<>&é😀  \"\n",
           "stderr": ""
         },
         "repl": {
           "code": 0,
-          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a\\u003c\\u003e\\u0026é😀\\u2028\\u2029\"\n",
+          "stdout": "\"\\\"\\\\/\\b\\f\\n\\r\\t\"\n\"Aé日😀\"\n\"�\"\n\"�\"\n\"�A\"\n\"a<>&é😀  \"\n",
           "stderr": ""
         }
       }
@@ -141814,7 +141815,7 @@
     },
     {
       "id": "json-wire-key-order",
-      "title": "Renamed keys, UTF-8 ordering and normalized numbers",
+      "title": "Renamed keys, UTF-16 ordering and normalized numbers",
       "declarations": "import trb/std/json\nrecord Sample\n  z: Float\n  data: Hash<String, Float> @json(\"a\")\nend\ndef display()\n  data := {\"2\" => 8.0, \"10\" => 0.0000001, \"😀\" => 1.5, \"\" => 0.000001}\n  text := JSON.encode(Sample.new(z: -0.0, data: data)) catch |_error|\n    return\n  end\n  puts(text)\nend\n",
       "body": "  display()\n",
       "files": {},
@@ -141831,12 +141832,12 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"😀\":1.5,\"\":0.000001},\"z\":0}\n",
           "stderr": ""
         },
         "repl": {
           "code": 0,
-          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"😀\":1.5,\"\":0.000001},\"z\":0}\n",
           "stderr": ""
         }
       },
@@ -141853,12 +141854,63 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"😀\":1.5,\"\":0.000001},\"z\":0}\n",
           "stderr": ""
         },
         "repl": {
           "code": 0,
-          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"\":0.000001,\"😀\":1.5},\"z\":0}\n",
+          "stdout": "{\"a\":{\"10\":1e-7,\"2\":8,\"😀\":1.5,\"\":0.000001},\"z\":0}\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "json-wire-nested-names",
+      "title": "UTF-16 key order in renamed records and nested objects with numeric names",
+      "declarations": "import trb/std/json\nrecord Labels\n  last: String @json(\"～\")\n  first: String @json(\"😀\")\nend\ndef display()\n  text := \"<>&\\u2028\\u2029\\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\"\n  encoded := JSON.encode([Labels.new(last: text, first: \"a\")]) catch |_error|\n    return\n  end\n  puts(encoded)\n  obj := JSON::Value::Object({\"2\" => JSON::Value::Boolean(false), \"10\" => JSON::Value::Boolean(true), \"p～\" => JSON::Value::Null, \"p😀\" => JSON::Value::String(text), \"<>&\\u2028\\u2029\" => JSON::Value::Integer(1)})\n  raw := JSON.stringify(JSON::Value::Object({\"～\" => obj, \"😀\" => JSON::Value::Array([obj])})) catch |_error|\n    return\n  end\n  puts(raw)\n  numbers := JSON.encode([333333333.33333329, 1000000000000000000000000000000.0, 4.50, 0.002, 0.000000000000000000000000001]) catch |_error|\n    return\n  end\n  puts(numbers)\n  repaired := JSON.stringify(JSON::Value::String(\"\\xed\\xa0\\x80\\xe2\\x82\")) catch |_error|\n    return\n  end\n  puts(repaired)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[{\"😀\":\"a\",\"～\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\"}]\n{\"😀\":[{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}],\"～\":{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}}\n[333333333.3333333,1e+30,4.5,0.002,1e-27]\n\"�����\"\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[{\"😀\":\"a\",\"～\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\"}]\n{\"😀\":[{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}],\"～\":{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}}\n[333333333.3333333,1e+30,4.5,0.002,1e-27]\n\"�����\"\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[{\"😀\":\"a\",\"～\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\"}]\n{\"😀\":[{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}],\"～\":{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}}\n[333333333.3333333,1e+30,4.5,0.002,1e-27]\n\"�����\"\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[{\"😀\":\"a\",\"～\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\"}]\n{\"😀\":[{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}],\"～\":{\"10\":true,\"2\":false,\"<>&  \":1,\"p😀\":\"<>&  \\b\\f\\n\\r\\t\\u0000\\u001f\\\"\\\\\",\"p～\":null}}\n[333333333.3333333,1e+30,4.5,0.002,1e-27]\n\"�����\"\n",
           "stderr": ""
         }
       }

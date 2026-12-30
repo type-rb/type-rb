@@ -143,6 +143,46 @@ end
 
 
 
+def json_round_trip(project, runtime, entry):
+    main = project / "src/main.trb"
+    main.write_text(r'''import trb/std/json
+def report(input: String)
+ value := JSON.parse(input) catch |error|
+  puts(error.message)
+  return
+ end
+ output := JSON.stringify(value) catch |error|
+  puts(error.message)
+  return
+ end
+ puts(output)
+end
+def number(input: String)
+ value := input.try_to_f() catch |error|
+  puts(error.message)
+  return
+ end
+ puts(value.to_s())
+end
+def main()
+ report("[{\"2\":2,\"10\":10,\"～\":1,\"\\ud83d\\ude00\":\"a\\n晴れ<>&\"}]")
+ report("[\"\ufeffx\",\"\\u0000\",0.25]")
+ report("1e999")
+ number(".25")
+ number("1e999")
+ number("invalid")
+end
+''')
+    run([native, "build"], project)
+    if runtime == "node":
+        run(["tsc", "--strict", "--noEmit", "--target", "esnext", "--module", "esnext", entry], project)
+    result = run([runtime, entry], project)
+    expected = ('[{"10":10,"2":2,"😀":"a\\n晴れ<>&","～":1}]\n'
+                '["\ufeffx","\\u0000",0.25]\nJSON number is not finite\n'
+                '0.25\nFloat is outside the portable range\ninvalid Float\n')
+    assert result.stdout == expected, (runtime, result.stdout, expected)
+
+
 def checksum_compatibility(root):
     # Use the portable package algorithm on raw octets. Its String adapter
     # requires the compiler's own bootstrap context to read non-ASCII bytes.
@@ -570,6 +610,7 @@ end
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
         if runtime in ("ruby", "node"):
             browser_values(project, runtime)
+            json_round_trip(project, runtime, entry)
         if runtime == "node":
             forwarding(project, entry)
         # Exercise the same inputs and expected output as the Native language corpus.

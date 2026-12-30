@@ -971,15 +971,13 @@ end
 
 # Most strings need only the surrounding quotes. Validate and scan bytes
 # once before taking that path; malformed UTF-8 still uses the reference's
-# per-code-point replacement and HTML/JavaScript escaping below.
+# per-byte replacement below.
 def _needs_escape(bytes: Bytes): Boolean
-	# Ordinary ASCII has a one-character JSON spelling in the writer's table.
-	spellings := JSON_ASCII_FRAGMENTS
 	mut index := 0
 	while index < bytes.size()
 		octet := bytes.at(index)
 		if octet < 128
-			if spellings[octet].size() != 1
+			if octet < 32 || octet == 34 || octet == 92
 				return true
 			end
 			index += 1
@@ -987,9 +985,6 @@ def _needs_escape(bytes: Bytes): Boolean
 		end
 		width := BuilderStorage.utf8_width(bytes, index, bytes.size())
 		if width == 1
-			return true
-		end
-		if octet == 226 && width == 3 && bytes.at(index + 1) == 128 && (bytes.at(index + 2) == 168 || bytes.at(index + 2) == 169)
 			return true
 		end
 		index += width
@@ -1048,7 +1043,7 @@ JSON_ASCII_FRAGMENTS := [
 	"#",
 	"$",
 	"%",
-	"\\u0026",
+	"&",
 	"'",
 	"(",
 	")",
@@ -1071,9 +1066,9 @@ JSON_ASCII_FRAGMENTS := [
 	"9",
 	":",
 	";",
-	"\\u003c",
+	"<",
 	"=",
-	"\\u003e",
+	">",
 	"?",
 	# 0x40-0x4f
 	"@",
@@ -1147,34 +1142,35 @@ JSON_ASCII_FRAGMENTS := [
 
 # The caller has already classified the input; do not repeat that scan.
 def _escape_fragments(bytes: Bytes): String
-	octets := Octets.table()
 	mut fragments := ["\""]
+	mut start := 0
 	mut index := 0
 	while index < bytes.size()
 		octet := bytes.at(index)
 		if octet < 128
-			fragments.push(JSON_ASCII_FRAGMENTS[octet])
+			if octet < 32 || octet == 34 || octet == 92
+				if start < index
+					fragments.push(BuilderStorage.snapshot_bytes(bytes, start, index))
+				end
+				fragments.push(JSON_ASCII_FRAGMENTS[octet])
+				start = index + 1
+			end
 			index += 1
 			next
 		end
 		width := BuilderStorage.utf8_width(bytes, index, bytes.size())
 		if width == 1
-			# Preserve String#chars normalization before JSON quoting.
-			fragments.push("\ufffd")
-		elsif octet == 226 && width == 3 && bytes.at(index + 1) == 128 && bytes.at(index + 2) == 168
-			fragments.push("\\u2028")
-		elsif octet == 226 && width == 3 && bytes.at(index + 1) == 128 && bytes.at(index + 2) == 169
-			fragments.push("\\u2029")
-		else
-			# Valid UTF-8 can be joined from shared octets without allocating
-			# a character String and Bytes value for every code point.
-			mut offset := 0
-			while offset < width
-				fragments.push(octets[bytes.at(index + offset)])
-				offset += 1
+			if start < index
+				fragments.push(BuilderStorage.snapshot_bytes(bytes, start, index))
 			end
+			fragments.push("\ufffd")
+			start = index + 1
 		end
 		index += width
+	end
+	# Keep complete UTF-8 sequences together on Unicode string targets.
+	if start < index
+		fragments.push(BuilderStorage.snapshot_bytes(bytes, start, index))
 	end
 	fragments.push("\"")
 	return fragments.join("")
@@ -1295,12 +1291,64 @@ def _nonfinite_path(value: PublicJSON::Value): String
 	return ""
 end
 
+# UTF-16 puts supplementary characters before U+E000..U+FFFF. Prefix
+# those two groups with ordered markers, retaining the original character
+# to break ties. Each marker starts a whole UTF-8 sequence.
+def _wire_order_key(name: String): String
+	bytes := name.to_bytes()
+	mut result := StringBuilder.new()
+	mut start := 0
+	mut index := 0
+	while index < bytes.size()
+		octet := bytes.at(index)
+		if octet >= 238
+			BuilderStorage.append_bytes(result, bytes, start, index)
+			if octet >= 240
+				result.append("\ue000")
+			else
+				result.append("\ue001")
+			end
+			start = index
+		end
+		index += 1
+	end
+	BuilderStorage.append_bytes(result, bytes, start, bytes.size())
+	return result.to_s()
+end
+
+# Scan once for both ordering and quoting. Plain ASCII names can be
+# written directly from the ordinary fast String sort.
+record JsonKeys
+	names: Array<String>
+	plain: Boolean
+end
+
+def _wire_keys(names: Array<String>): JsonKeys
+	mut plain := true
+	names.each do |name|
+		bytes := name.to_bytes()
+		mut index := 0
+		while index < bytes.size()
+			octet := bytes.at(index)
+			if octet == 238 || octet == 239
+				ordered := names.sort_by { |key| _wire_order_key(key) }
+				return JsonKeys.new(names: ordered, plain: false)
+			end
+			if octet < 32 || octet == 34 || octet == 92 || octet >= 128
+				plain = false
+			end
+			index += 1
+		end
+	end
+	return JsonKeys.new(names: names.sort(), plain: plain)
+end
+
 # Keep only the active path and its next child positions. Each object owns one
 # sorted key list until it closes; siblings do not need pending value/token pairs.
 def _serialize_compound(value: PublicJSON::Value): Result<String, PublicJSON::Error>
 	mut values := [value]
 	mut positions := [0]
-	mut object_keys: Array<Array<String>> := []
+	mut object_keys: Array<JsonKeys> := []
 	mut builder := StringBuilder.new()
 	while !values.empty?()
 		top := values.size() - 1
@@ -1337,16 +1385,22 @@ def _serialize_compound(value: PublicJSON::Value): Result<String, PublicJSON::Er
 		when PublicJSON::Value::Object(members)
 			if index == 0
 				builder.append("{")
-				object_keys.push(members.keys().sort())
+				object_keys.push(_wire_keys(members.keys()))
 			end
 			keys := object_keys[object_keys.size() - 1]
-			if index < keys.size()
-				if index > 0
-					builder.append(",")
+			if index < keys.names.size()
+				key := keys.names[index]
+				if keys.plain
+					builder.append(index == 0 ? "\"" : ",\"")
+					builder.append(key)
+					builder.append("\":")
+				else
+					if index > 0
+						builder.append(",")
+					end
+					_append_quoted(builder, key)
+					builder.append(":")
 				end
-				key := keys[index]
-				_append_quoted(builder, key)
-				builder.append(":")
 				positions[top] = index + 1
 				values.push(members.fetch(key))
 				positions.push(0)
