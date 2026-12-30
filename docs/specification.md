@@ -476,8 +476,13 @@ end
   body; `value == nil` narrows the unmatched `elsif` and `else` paths. The
   operands may be written in either order.
 - Short-circuit Boolean evaluation carries the same fact into the right-hand
-  side: `value != nil and use(value)` and `value == nil or use(value)` may use
+  side. Both `value != nil && use(value)` and `value == nil || use(value)` can use
   `value` as non-nullable in `use(value)`.
+- In a true `&&` condition or a false `||` condition, both operands hold
+  the corresponding truth value. Their narrowing facts combine, including for
+  stable fields. Negation swaps the true and false paths. A path that may
+  skip an operand cannot assume its facts. Writes and calls on the right
+  invalidate earlier facts under the same rules as sequential statements.
 - A guard without `else` narrows the following statements when every matching
   branch returns. For example, after `if value == nil; return fallback; end`,
   `value` has its non-nullable type.
@@ -512,7 +517,7 @@ end
   stable, and class fields must be declared `readonly`. Reassigning the
   receiver invalidates every field fact derived from it. Imported record and
   class fields retain the same stability metadata.
-- Mutable class fields, indexes, calls, and chained member paths are not
+- Mutable class fields, indexes, calls, and paths through mutable fields are not
   assumed to produce the same value when evaluated again. Typed IR records
   each nullable unwrap explicitly so Go, Ruby, TypeScript, and the REPL use the
   same checked flow facts.
@@ -1091,6 +1096,8 @@ receivers, failure order and examples.
 
 ### 3.8 Program Entry
 
+- A function or method with no parameters must include the empty parameter
+  list `()`, including when it declares a result type.
 - A runnable project defines exactly one top-level `def main()`. The runnable
   declaration takes no parameters or type parameters and has no return
   annotation. A class, enum, interface, or module member named `main` is an
@@ -1194,6 +1201,10 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   TypeRB does not define a separate `nil?()` method. Equality for
   payload-bearing enums is reserved until one structural rule can be
   implemented identically by every backend.
+- A binary operator at the end of a line continues the expression until
+  the next operand, even outside parentheses. Trailing comments, comment
+  lines and blank lines do not end the continuation. An operator at the
+  beginning of a new line does not continue the preceding statement.
 - `&&` and `||` accept two non-nullable `Boolean` values and
   return `Boolean`. Compound assignments apply the corresponding binary rule
   before checking that the result remains assignable to the mutable target.
@@ -1235,6 +1246,12 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   every binary operator.
 - The condition is evaluated once. Exactly one branch is then evaluated, so
   side effects and failing operations in the unselected branch do not run.
+- An expected result type (for example a return, an annotated binding, or
+  a parameter) applies to the final value of each branch of a conditional,
+  `if`, or `case`. This gives `nil` a nullable context and `[]` its element
+  type. An explicit `Any` accepts branches of different types, as in
+  `item: Any := ready ? 1 : "pending"`. Without an expected type,
+  incompatible branches remain an error.
 - Its branch types use the same safe common-type rule as a value-producing
   `if`. The compiler does not choose `Any` or synthesize a union merely to
   combine incompatible alternatives.
@@ -1634,9 +1651,11 @@ renamed := Token::Renamed(7, after: "new", before: "old")
   transfer do not change the branch. Earlier statements execute within the
   branch scope first. The ordinary function and loop placement rules for each
   transfer still apply.
-- Branch result types must be equivalent or admit one safe common type. The
-  checker applies the same explicit Integer-to-Float widening used by ordinary
-  assignment. It does not choose `Any` or synthesize a new union merely to
+- When a result type is supplied, check the final expression of each
+  value-producing branch against that type. Otherwise the branch types must
+  be equivalent or admit one safe common type. The checker applies the same
+  explicit Integer-to-Float widening used by ordinary assignment. It does
+  not choose `Any` or synthesize a new union merely to
   combine incompatible branch results. Diverging branches are excluded from
   this common-type calculation.
 - The checker represents divergence with the internal bottom type `Never`.

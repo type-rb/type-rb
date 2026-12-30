@@ -810,6 +810,8 @@ end
         before = set(standalone.iterdir())
         argument = "quoted space; $literal"
         assert run([native, "run", *args, entry_file, "--", argument], standalone).stdout == "é 🌱\n42\n" + argument + "\n"
+        entry_file.write_text('def main()\n a: Array<String?> := ["x", nil]\n b: Array<Array<Integer>?> := [[1], nil]\n puts(a)\n puts(b)\nend\n')
+        assert run([native, "run", *args, entry_file], standalone).stdout == '["x", nil]\n[[1], nil]\n'
         assert set(standalone.iterdir()) == before
         print(runtime, "application, standalone and test runner passed", flush=True)
     print("browser source checked, process boundaries passed", flush=True)

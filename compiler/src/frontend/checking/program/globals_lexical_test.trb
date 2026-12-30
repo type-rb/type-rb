@@ -71,7 +71,7 @@ describe("Lexical global references") do
 						expect(control_test_output(emit_qbe(state))).to_equal(before)
 						case logical_run_qbe(qbe, before)
 						when Result::Ok(stdout)
-							expect(stdout).to_equal("7\n<nil>\n1.5\n<nil>\nfalse\n<nil>\nab\n<nil>\n<nil>\n2\n")
+							expect(stdout).to_equal("7\nnil\n1.5\nnil\nfalse\nnil\nab\nnil\nnil\n2\n")
 						when Result::Err(error)
 							puts(error)
 							expect(false).to_be_true()

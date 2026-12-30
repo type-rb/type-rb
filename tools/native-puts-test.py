@@ -73,6 +73,9 @@ end
     for element, literal in [('Integer', '[1, -2]'), ('Float', '[8.0, 0.5]'),
                              ('String', '["a", "b"]'), ('Boolean', '[true, false]')]:
         check_program(f'puts({literal})', literal)
+        nullable = literal[:-1] + ', nil]'
+        check_program(f'items: Array<{element}?> := {nullable}\n    puts(items)', nullable)
+        check_program(f'items: Array<Array<{element}>?> := [{literal}, nil]\n    puts(items)', f'[{literal}, nil]')
         check_program(f'puts([{literal}])', f'[{literal}]')
         for other in ('String', 'Array<String>' if element != 'String' else 'Array<Boolean>'):
             check_program(f'show({literal})', literal,

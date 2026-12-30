@@ -185,7 +185,7 @@ def check_control_value(mut state: CompilerState, mut position: Array<Integer>, 
 			if locals.mir_state[mir_state_function_slot()] >= 0 || locals.lambda_result.size() > 0
 				result_type = checked_return_type(state, locals)
 			end
-			value = check_block_value(state, position, locals, result_type, locals.lexical_loop[0], wants_value, "", saved_count)
+			value = check_block_value(state, position, locals, result_type, locals.lexical_loop[0], wants_value, expected, saved_count)
 		end
 		if reachable && value.concurrent_borrowed
 			concurrent_borrowed = true
