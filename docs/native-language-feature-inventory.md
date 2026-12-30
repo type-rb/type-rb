@@ -24,8 +24,8 @@ Each count describes registered probes, not language coverage percentages.
 | Generic declarations and applications | basic | 3 / 199 | Remaining method-specific generic combinations and deferred generic class methods; enum ordinary/REPL contract decision (#1160); Wider constraints and type applications; Generic output of concrete aggregate values; Nullable type-argument output differs from the reference Go representation (#691) | GenericExpression |
 | Union values, literal types and discriminated unions | basic | 10 / 222 | Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference |  |
 | Function values and lexical capture | basic | 1 / 116 | Method references and remaining parameter-capability/narrowing combinations | LambdaExpression |
-| Arrays and checked indexes | basic | 14 / 339 | Remaining receiver and inference combinations; Wider invalid element/mutation combinations | ArrayLiteral, IndexExpression |
-| Hash values and operations | basic | 11 / 75 | Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120) | HashLiteral |
+| Arrays and checked indexes | basic | 14 / 341 | Remaining receiver and inference combinations; Wider invalid element/mutation combinations | ArrayLiteral, IndexExpression |
+| Hash values and operations | basic | 11 / 76 | Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120) | HashLiteral |
 | Structured and value-producing iteration | basic | 0 / 176 | Remaining receiver APIs that shorten or reorder an Array during traversal | IterationExpression, BlockExpression |
 | Range values and boundaries | basic | 0 / 19 | none registered | RangeExpression |
 | Result and typed propagation | basic | 0 / 81 | General union errors and compiler-declared structured package boundaries | TryExpression, CatchExpression |

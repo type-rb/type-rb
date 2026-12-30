@@ -2439,7 +2439,9 @@
         "global-empty-array-in-hash",
         "nullable-type-parameter-array",
         "output-float-array-portable",
-        "generic-class-nullable-array"
+        "generic-class-nullable-array",
+        "array-literal-map-receiver",
+        "array-literal-whole-context"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -2529,7 +2531,8 @@
         "local-empty-array-in-hash",
         "global-empty-array-in-hash",
         "local-empty-hash-in-hash",
-        "global-empty-hash-in-hash"
+        "global-empty-hash-in-hash",
+        "hash-literal-index-receiver"
       ],
       "pending": [
         "Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120)"
@@ -141626,6 +141629,159 @@
         "repl": {
           "code": 0,
           "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "array-literal-whole-context",
+      "title": "Whole collection literals retain contextual element types",
+      "declarations": "def display()\n  rows: Array<Array<Float>> := [[1], []]\n  puts(rows)\n  empty: Hash<String, Array<Float>> := {\"x\" => []}\n  puts(empty[\"x\"].size())\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[[1.0], []]\n0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[[1.0], []]\n0\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[[1.0], []]\n0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[[1.0], []]\n0\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "hash-literal-index-receiver",
+      "title": "A Hash index result does not constrain the receiver keys",
+      "declarations": "def display()\n  values: Hash<String, Integer> := {1 => {\"x\" => 3}}[1]\n  puts(values[\"x\"])\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "3\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "array-literal-map-receiver",
+      "title": "Map receiver infers elements independently of the result",
+      "declarations": "def names(): Array<String>\n  return [1, 2].map { |x| x.to_s() }\nend\ndef lengths(values: Array<Integer>)\n  puts(values)\nend\ndef display()\n  labels: Array<String> := [1, 2].map do |x|\n    x.to_s()\n  end\n  puts(labels)\n  puts(names())\n  lengths([\"ab\"].map { |s| s.size() })\n  floats: Array<Float> := [1, 2].map do |x|\n    n: Integer := x\n    n.to_f()\n  end\n  puts(floats)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"1\", \"2\"]\n[\"1\", \"2\"]\n[2]\n[1.0, 2.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"1\", \"2\"]\n[\"1\", \"2\"]\n[2]\n[1.0, 2.0]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"1\", \"2\"]\n[\"1\", \"2\"]\n[2]\n[1.0, 2.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"1\", \"2\"]\n[\"1\", \"2\"]\n[2]\n[1.0, 2.0]\n",
           "stderr": ""
         }
       }
