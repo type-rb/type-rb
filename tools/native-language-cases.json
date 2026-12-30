@@ -1052,7 +1052,9 @@
         "output-nullable-to-any",
         "nullable-any-presence",
         "nullable-any-union",
-        "nullable-any-nominal"
+        "nullable-any-nominal",
+        "generic-nullable-any",
+        "output-nullable-union"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions",
@@ -1727,7 +1729,8 @@
         "newtype-method-invalid-named-positional",
         "newtype-method-explicit-forwarding",
         "nullable-type-parameter-array",
-        "generic-class-nullable-array"
+        "generic-class-nullable-array",
+        "generic-nullable-any"
       ],
       "pending": [
         "Remaining method-specific generic combinations and deferred generic class methods; enum ordinary/REPL contract decision (#1160)",
@@ -1968,7 +1971,8 @@
         "puts-array-union-elements",
         "output-newtype-unions",
         "nullable-any-union",
-        "nullable-any-nominal"
+        "nullable-any-nominal",
+        "output-nullable-union"
       ],
       "pending": [
         "Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference"
@@ -2464,7 +2468,9 @@
         "output-nullable-to-any",
         "literal-explicit-any-numbers",
         "nullable-any-presence",
-        "nullable-any-union"
+        "nullable-any-union",
+        "generic-nullable-any",
+        "output-nullable-union"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -141706,6 +141712,108 @@
         "repl": {
           "code": 0,
           "stdout": "false\n0.25\ntrue\nfalse\n0.25\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "generic-nullable-any",
+      "title": "Nullable type arguments preserve presence in Any",
+      "declarations": "class Holder<T>\n\t@item: T\n\n\tdef initialize(item: T)\n\t\t@item = item\n\tend\n\n\tdef boxed(): Any\n\t\treturn @item\n\tend\n\n\tdef wrap<U>(other: U): Any\n\t\treturn other\n\tend\nend\n\nclass Item\n\tdef name(): String\n\t\treturn \"item\"\n\tend\nend\n\ndef erase<T>(value: T): Any\n\treturn value\nend\n\ndef absent(value: Any?): Boolean\n\treturn value == nil\nend\n\ndef hold(value: Any): Any?\n\treturn value\nend\n\ndef store<T>(value: T)\n\tdirect: Any := value\n\tvalues: Array<Any> := [value]\n\tputs(absent(hold(direct)))\n\tputs(absent(hold(values[0])))\n\tputs(absent(value))\nend\n\ndef display()\n\treading: Integer? := nil\n\tputs(absent(hold(erase<Integer?>(reading))))\n\tputs(erase<Integer?>(reading))\n\tputs(erase<Integer?>(4))\n\tbox := Holder<Integer?>.new(reading)\n\tputs(absent(box.boxed()))\n\tputs(absent(box.wrap<String?>(nil)))\n\tputs(absent(box.wrap<Boolean?>(false)))\n\tputs(Holder<Integer?>.new(0).boxed())\n\tstore<Integer?>(reading)\n\tstore<Integer?>(0)\n\tmut items := [1]\n\tvalue := erase<Array<Integer>?>(items)\n\titems.push(2)\n\tputs(value)\n\tputs(absent(erase<Array<Integer>?>(nil)))\n\tputs(absent(erase<Item?>(nil)))\n\tputs(absent(erase<Item?>(Item.new())))\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\nnil\n4\ntrue\ntrue\nfalse\n0\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n[1, 2]\ntrue\ntrue\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\nnil\n4\ntrue\ntrue\nfalse\n0\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n[1, 2]\ntrue\ntrue\nfalse\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\nnil\n4\ntrue\ntrue\nfalse\n0\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n[1, 2]\ntrue\ntrue\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\nnil\n4\ntrue\ntrue\nfalse\n0\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n[1, 2]\ntrue\ntrue\nfalse\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "output-nullable-union",
+      "title": "Absent union alternatives print as nil",
+      "declarations": "import trb/std/io\n\ndef show(value: Integer | String?)\n\tputs(value)\n\tcase value\n\twhen Integer(number)\n\t\tputs(number)\n\telse\n\t\tIO.puts(value)\n\tend\n\tvalues: Array<Integer | String?> := [value]\n\tputs(values)\nend\n\ndef text(flag: Boolean): Integer | String?\n\tif flag\n\t\treturn \"s\"\n\tend\n\treturn nil\nend\n\ndef display()\n\tshow(text(false))\n\tshow(text(true))\n\tshow(3)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "nil\nnil\n[nil]\ns\ns\n[\"s\"]\n3\n3\n[3]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "nil\nnil\n[nil]\ns\ns\n[\"s\"]\n3\n3\n[3]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "nil\nnil\n[nil]\ns\ns\n[\"s\"]\n3\n3\n[3]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "nil\nnil\n[nil]\ns\ns\n[\"s\"]\n3\n3\n[3]\n",
           "stderr": ""
         }
       }
