@@ -300,6 +300,10 @@ Review the output before publishing it. For generated source only, set
 Use `--copy=true` to enable copying for a single build. `--stdout` does
 not copy files and `--compile` does not accept `--copy`.
 
+Native rejects symlinks in the project-relative path to `outDir`.
+A full build can replace a copied file with a directory or the reverse
+when all displaced files match their recorded contents and permissions.
+
 The walk skips the output tree, symlinks, TypeRB sources, Git metadata,
 `.trb`, `node_modules`, and directories starting with `trb-run-` or
 `trb-test-`. Generated paths take priority. A copied file replaces a

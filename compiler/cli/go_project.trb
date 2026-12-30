@@ -10,7 +10,7 @@ import { CliOptions, cli_absolute, cli_error } from main
 import { parse_project_config, project_go_version_supported } from project/config
 import { package_json_quote } from project/package_json
 import { script_project_entry } from script_project
-import { ScriptArtifact, script_finish_output, script_lock_project_output, script_output_parent, script_stage_changes } from script_publish
+import { ScriptArtifact, script_finish_output, script_lock_error, script_lock_project_output, script_output_parent, script_stage_changes } from script_publish
 import { load_integer, load_string } from support/storage
 import { CompilerState, has_diagnostic } from state/state
 import { path_directory, path_join, path_normalize, string_starts_with, string_ends_with } from support/path
@@ -256,7 +256,7 @@ def cli_go_project(config_path: String, options: CliOptions, check_only: Boolean
 	project_reserve(files, "trb/main.go")
 	lock := script_lock_project_output(files, output)
 	if lock < 0
-		return cli_error("cannot lock source output directory " + output)
+		return cli_error(script_lock_error(output))
 	end
 	error := go_project_publish(files, output, config.go_config.module_name, config.go_config.version, contents, entry[0])
 	return script_finish_output(output, lock, error)

@@ -4,7 +4,7 @@ import { native_cli_directory_stat } from host
 import { cli_error } from main
 import { cli_package_save } from packages
 import { cli_checksum } from cli_checksum
-import { ScriptArtifact, script_finish_output, script_lock_project_output, script_output_parent, script_stage_changes } from script_publish
+import { ScriptArtifact, script_finish_output, script_lock_error, script_lock_project_output, script_output_parent, script_stage_changes } from script_publish
 import { path_directory, path_join, string_ends_with, string_starts_with, string_without_suffix } from support/path
 
 def script_is_tsx(text: String): Boolean
@@ -110,7 +110,7 @@ end
 def script_publish_typescript(files: ProjectFiles, output: String, artifacts: Array<ScriptArtifact>, application: Boolean): Integer
 	lock := script_lock_project_output(files, output)
 	if lock < 0
-		return cli_error("cannot lock source output directory " + output)
+		return cli_error(script_lock_error(output))
 	end
 	return script_finish_output(output, lock, script_typescript_changes(files, output, artifacts, application))
 end

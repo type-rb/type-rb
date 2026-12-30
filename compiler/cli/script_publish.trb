@@ -1,6 +1,6 @@
 import { CopyReceipt, ProjectFiles, project_copy_matches, project_copy_receipt, project_save_receipt, project_stage_files } from project_files
 import { compiler_read_source } from compiler
-import { native_cli_backup_link, native_cli_chmod, native_cli_directory_mkdir, native_cli_directory_stat, native_cli_output_lock, native_cli_output_unlock, native_cli_remove, native_cli_rename, native_cli_save, native_cli_tempdir } from host
+import { native_cli_backup_link, native_cli_chmod, native_cli_directory_children, native_cli_directory_mkdir, native_cli_directory_stat, native_cli_output_lock, native_cli_output_unlock, native_cli_remove, native_cli_rename, native_cli_save, native_cli_tempdir } from host
 import { cli_create_directory, cli_error } from main
 import { cli_package_remove_tree } from packages
 import { integer_string } from support/literals
@@ -14,27 +14,36 @@ end
 # Use lstat below outDir. In particular a module path must never follow an
 # existing symlink into another directory.
 def script_output_parent(root: String, path: String): Boolean
+	mut created: Array<String> := []
+	return script_create_parent(root, path, created)
+end
+
+def script_create_parent(root: String, path: String, mut created: Array<String>): Boolean
 	if path == root
 		return true
 	end
 	mut kind := [0]
 	status := native_cli_directory_stat(path, 0, kind)
 	if status == 0
-		return kind[0] == 1 && script_output_parent(root, path_directory(path))
+		return kind[0] == 1 && script_create_parent(root, path_directory(path), created)
 	end
 	parent := path_directory(path)
-	if status != 2 || parent == path || !script_output_parent(root, parent)
+	if status != 2 || parent == path || !script_create_parent(root, parent, created)
 		return false
 	end
 	# Another publisher may create outDir before we have its lock.
-	return native_cli_directory_mkdir(path) == 0 || (native_cli_directory_stat(path, 0, kind) == 0 && kind[0] == 1)
+	if native_cli_directory_mkdir(path) == 0
+		created.push(path)
+		return true
+	end
+	return native_cli_directory_stat(path, 0, kind) == 0 && kind[0] == 1
 end
 
-def script_publish_locked(root: String, stage: String, artifacts: Array<ScriptArtifact>, generated: Integer, writes: Integer, generated_removals: Integer, mut preserve: Array<Boolean>): String
+def script_publish_locked(root: String, stage: String, artifacts: Array<ScriptArtifact>, generated: Integer, writes: Integer, generated_removals: Integer, mut created: Array<String>, mut preserve: Array<Boolean>): String
 	mut existing: Array<Boolean> := []
 	artifacts.each.with_index do |artifact, i|
 		path := path_join(root, artifact.path)
-		if !script_output_parent(root, path_directory(path))
+		if !script_create_parent(root, path_directory(path), created)
 			return "cannot create source output directory for " + path
 		end
 		mut kind := [0]
@@ -115,6 +124,108 @@ def script_lock_output(output: String): Integer
 	return native_cli_output_lock(output)
 end
 
+# A directory is replaceable only if every leaf is an unchanged obsolete
+# copy. Inspect even entries that the source walk intentionally skips.
+def script_owned_tree(path: String, relative: String, copies: Hash<String, String>): Boolean
+	mut kind := [0]
+	if native_cli_directory_stat(path, 0, kind) != 0
+		return false
+	end
+	if kind[0] == 0
+		return copies.key?(relative) && project_copy_matches(path, copies[relative])
+	end
+	mut names: Array<String> := []
+	mut kinds: Array<Integer> := []
+	mut failure := [path]
+	if kind[0] != 1 || native_cli_directory_children(path, path + "/", 9007199254740991, names, kinds, failure) != 0 || names.size() == 0
+		return false
+	end
+	names.each do |name|
+		if !script_owned_tree(path_join(path, name), path_join(relative, name), copies)
+			return false
+		end
+	end
+	return true
+end
+
+# Move conflicting paths as units so a later failure can restore the
+# original files and directory modes without reconstructing the tree.
+def script_move_copies(root: String, stage: String, mut changes: Array<ScriptArtifact>, stale: Array<ScriptArtifact>, generated_removals: Integer, mut moved: Array<String>): String
+	mut files: Hash<String, Boolean> := {}
+	mut parents: Hash<String, Boolean> := {}
+	if stale.size() > generated_removals
+		changes.each do |item|
+			files[item.path] = true
+			mut parent := path_directory(item.path)
+			while parent != "." && !parents.key?(parent)
+				parents[parent] = true
+				parent = path_directory(parent)
+			end
+		end
+	end
+	mut copies: Hash<String, String> := {}
+	mut roots: Hash<String, Boolean> := {}
+	stale.each.with_index do |item, i|
+		if i < generated_removals
+			changes.push(item)
+		else
+			copies[item.path] = item.text
+			mut conflict := item.path
+			if !parents.key?(conflict)
+				conflict = path_directory(conflict)
+				while conflict != "." && !files.key?(conflict)
+					conflict = path_directory(conflict)
+				end
+			end
+			if conflict == "."
+				changes.push(item)
+			else
+				roots[conflict] = true
+			end
+		end
+	end
+	roots.keys().each do |relative|
+		path := path_join(root, relative)
+		backup := path_join(stage, "tree-" + integer_string(moved.size()))
+		if !script_owned_tree(path, relative, copies) || native_cli_rename(path, backup) != 0
+			return "cannot replace copied output " + path
+		end
+		moved.push(relative)
+	end
+	return ""
+end
+
+def script_restore_copies(root: String, stage: String, created: Array<String>, moved: Array<String>): Boolean
+	mut ok := true
+	mut i := created.size()
+	while i > 0
+		i -= 1
+		if native_cli_remove(created[i], 1) != 0
+			ok = false
+		end
+	end
+	moved.each.with_index do |relative, index|
+		path := path_join(root, relative)
+		mut kind := [0]
+		if native_cli_directory_stat(path, 0, kind) != 2 || native_cli_rename(path_join(stage, "tree-" + integer_string(index)), path) != 0
+			ok = false
+		end
+	end
+	return ok
+end
+
+def script_lock_error(output: String): String
+	mut path := output
+	mut kind := [0]
+	while path_directory(path) != path
+		if native_cli_directory_stat(path, 0, kind) == 0 && kind[0] == 2
+			return "cannot use a symlink or special file in outDir: " + path
+		end
+		path = path_directory(path)
+	end
+	return "cannot lock source output directory " + output
+end
+
 def script_stage_changes(output: String, artifacts: Array<ScriptArtifact>, removals: Array<ScriptArtifact>, projects: Array<ProjectFiles> = []): String
 	stage := native_cli_tempdir(path_join(output, ".trb-source-"))
 	mut error := ""
@@ -134,10 +245,16 @@ def script_stage_changes(output: String, artifacts: Array<ScriptArtifact>, remov
 		end
 		if error == ""
 			writes := changes.size()
-			stale.each do |artifact|
-				changes.push(artifact)
+			mut moved: Array<String> := []
+			mut created: Array<String> := []
+			error = script_move_copies(output, stage, changes, stale, removals.size(), moved)
+			if error == ""
+				error = script_publish_locked(output, stage, changes, artifacts.size(), writes, removals.size(), created, preserve)
 			end
-			error = script_publish_locked(output, stage, changes, artifacts.size(), writes, removals.size(), preserve)
+			if error != "" && !script_restore_copies(output, stage, created, moved)
+				preserve[0] = true
+				error += " cannot restore all source outputs; backups retained in " + stage
+			end
 		end
 		if error == "" && receipts.size() > 0
 			error = project_save_receipt(receipts[0])
@@ -163,7 +280,7 @@ end
 def script_publish(output: String, artifacts: Array<ScriptArtifact>, files: ProjectFiles): Integer
 	lock := script_lock_project_output(files, output)
 	if lock < 0
-		return cli_error("cannot lock source output directory " + output)
+		return cli_error(script_lock_error(output))
 	end
 	return script_finish_output(output, lock, script_stage_changes(output, artifacts, [], [files]))
 end

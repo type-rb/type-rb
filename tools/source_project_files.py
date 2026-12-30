@@ -142,8 +142,72 @@ def protection(native, root):
     assert stat.S_IMODE((out / "permissions").stat().st_mode) == 0o700
     shutil.rmtree(out)
     out.symlink_to(target, target_is_directory=True)
-    build(native, root, "--config=./trbconfig.jsonc", fail=True)
+    message = build(native, root, "--config=./trbconfig.jsonc", fail=True).stderr
+    assert "symlink" in message and str(out) in message, message
     assert list(target.iterdir()) == [target / "raw"]
+
+
+def snapshot(root):
+    return {path.relative_to(root): (path.lstat().st_mode,
+            path.readlink() if path.is_symlink() else path.read_bytes() if path.is_file() else None)
+            for path in root.rglob("*")}
+
+
+def replacements(compiler, root, protect):
+    config = project(root, "typescript")
+    out = root / config["outDir"]
+    put(root / "a", b"one")
+    put(root / "b/sub/old", b"two")
+    put(root / "index.html", b"before")
+    build(compiler, root)
+    (root / "a").unlink()
+    put(root / "a/sub/new", b"three")
+    put(root / "a/other", b"four")
+    shutil.rmtree(root / "b")
+    put(root / "b", b"five")
+    put(root / "index.html", b"after")
+
+    if protect:
+        def unchanged():
+            prior = snapshot(out)
+            build(compiler, root, fail=True)
+            assert snapshot(out) == prior
+
+        put(out / "a", b"local")
+        unchanged()
+        put(out / "a", b"one")
+        put(out / "b/sub/old", b"local")
+        unchanged()
+        put(out / "b/sub/old", b"two")
+        old = out / "b/sub/old"
+        mode = stat.S_IMODE(old.stat().st_mode)
+        old.chmod(mode ^ stat.S_IXUSR)
+        unchanged()
+        old.chmod(mode)
+        put(out / "b/.git/extra", b"local")
+        unchanged()
+        shutil.rmtree(out / "b/.git")
+        (out / "b/link").symlink_to(root / "index.html")
+        unchanged()
+        (out / "b/link").unlink()
+        # Both shape changes are eligible, but a separate write fails.
+        put(root / "z", b"last")
+        (out / "z").symlink_to(root / "index.html")
+        unchanged()
+        (out / "z").unlink()
+
+    build(compiler, root)
+    assert (out / "a/sub/new").read_bytes() == b"three"
+    assert (out / "a/other").read_bytes() == b"four"
+    assert (out / "b").read_bytes() == b"five"
+    assert (out / "index.html").read_bytes() == b"after"
+    shutil.rmtree(root / "a")
+    put(root / "a", b"again")
+    (root / "b").unlink()
+    put(root / "b/again", b"restored")
+    build(compiler, root)
+    assert (out / "a").read_bytes() == b"again"
+    assert (out / "b/again").read_bytes() == b"restored"
 
 
 def probe_project_files(root, native, reference=None):
@@ -151,6 +215,9 @@ def probe_project_files(root, native, reference=None):
         compare(native, root / mode, mode)
         if reference:
             compare(reference, root / ("reference-" + mode), mode)
+    if reference:
+        replacements(reference, root / "reference-replace", False)
+    replacements(native, root / "replace", True)
     protection(native, root / "protected")
     no_output(native, root / "no output")
 
