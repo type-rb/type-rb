@@ -216,21 +216,14 @@ def mir_project_sources_result(native_module: MirModule, name: String): Boolean
 	return false
 end
 
-def mir_typescript_scalar(name: String): Boolean
-	if name == "String" || name == "Integer" || name == "Boolean"
-		return true
-	end
-	return false
-end
-
 def mir_intrinsic_signature_error(native_module: MirModule, signature: MirSignature): String
 	if signature.kind == mir_signature_typescript()
-		if signature.adapter != mir_adapter_none() || signature.name == "" || (signature.result_type != "Void" && !mir_typescript_scalar(signature.result_type))
+		if signature.adapter != mir_adapter_none() || signature.name == "" || (signature.result_type != "Void" && !mir_semantic_value_type(native_module, mir_test_value_id(native_module, signature.result_type)))
 			return "invalid TypeScript declaration signature"
 		end
 		mut index := 0
 		while index < signature.parameter_types.size()
-			if !mir_typescript_scalar(signature.parameter_types[index]) || signature.parameter_mutable[index] != 0
+			if !mir_semantic_value_type(native_module, mir_test_value_id(native_module, signature.parameter_types[index])) || signature.parameter_mutable[index] != 0
 				return "invalid TypeScript declaration parameter"
 			end
 			index += 1

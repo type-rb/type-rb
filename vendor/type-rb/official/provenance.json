@@ -11,6 +11,12 @@
       "sha256": "98d1008390986a9a5ecef4ed0fecf72f540fc70848c8104d2dee2d1a3fcd5fa2"
     },
     {
+      "path": "internal/nativepackage/indexer.mjs",
+      "source": "internal/nativepackage/indexer.mjs",
+      "bytes": 15293,
+      "sha256": "d4c24b5bac3b692b3b1646d7a83f563bf40cde409774448a4fcd45a72d61d7ac"
+    },
+    {
       "path": "packages/trb/auth/oidc/src/index.trb",
       "source": "internal/official/packages/trb/auth/oidc/src/index.trb",
       "bytes": 620,

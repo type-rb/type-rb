@@ -5,7 +5,7 @@ import { decode_escape } from frontend/syntax/string_escapes
 import { compiler_string_bytes } from support/compiler_bytes
 import { unicode_identifier_part, unicode_identifier_start, unicode_identifier_upper } from support/unicode_identifiers
 import { CompilerState, add_module, diagnostic, has_diagnostic } from state/state
-import { load_integer, load_string, store_integer, store_string } from support/storage
+import { load_integer, load_string, sparse_string_at, store_integer, store_string } from support/storage
 
 # The source body supports recovery; the compiler runtime adapts this declaration.
 def compiler_source_slice(source: String, start: Integer, finish: Integer): String
@@ -139,6 +139,18 @@ def push_token(mut state: CompilerState, kind: Integer, text: String, line: Inte
 	return
 end
 
+# Generated prop keys and compound exports retain their exact names.
+# Authored expressions still tokenize minus and dot separately.
+def typescript_separator(state: CompilerState, source: String, classes: Array<Integer>, position: Integer, length: Integer): Boolean
+	if position + 1 >= length || (source[position] != "-" && source[position] != ".")
+		return false
+	end
+	if sparse_string_at(state.module_graph.typescript_modules, state.module_graph.active_module[0]) == ""
+		return false
+	end
+	return identifier_start_at(source, classes, position + 1)
+end
+
 def scan_identifier(
 		mut state: CompilerState,
 		source: String,
@@ -154,6 +166,8 @@ def scan_identifier(
 			scanning = false
 		else
 			if identifier_part_at(source, classes, position[0])
+				position[0] += 1
+			elsif state.module_graph.typescript_modules.used[0] > 0 && typescript_separator(state, source, classes, position[0], source_length)
 				position[0] += 1
 			else
 				scanning = false

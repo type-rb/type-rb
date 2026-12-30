@@ -1,4 +1,4 @@
-import { json_provider_encode, json_provider_kind, json_provider_response } from frontend/providers/json_declarations
+import { json_encoding_provider, json_provider_kind, json_provider_response } from frontend/providers/json_declarations
 import { check_expression } from frontend/checking/body/expressions
 import { CheckedValue, checked_mir_value, checked_value } from frontend/checking/body/values
 import { type_diagnostic } from frontend/checking/body/types
@@ -21,7 +21,7 @@ def check_inferred_json_encoding(mut state: CompilerState, mut position: Array<I
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
 	kind := json_provider_kind(state, definition)
-	if kind != json_provider_encode() && kind != json_provider_response()
+	if !json_encoding_provider(kind) && kind != json_provider_response()
 		return type_diagnostic(state, line, "JSON encoding requires a canonical provider declaration")
 	end
 	advance(position)

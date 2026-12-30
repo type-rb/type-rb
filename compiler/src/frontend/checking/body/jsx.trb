@@ -19,7 +19,7 @@ import { JsxTemplate, jsx_operand, jsx_static, mir_checked_jsx } from mir/loweri
 import { CheckedLocals } from state/local_state
 import { CompilerState, diagnostic_at, has_diagnostic } from state/state
 import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_open, token_jsx_text } from state/token_kinds
-import { load_integer, load_string, store_integer } from support/storage
+import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer } from support/storage
 import { jsx_component_name } from frontend/syntax/jsx
 
 def check_react_state(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, definition: Integer): CheckedValue
@@ -116,7 +116,11 @@ def jsx_props(mut state: CompilerState, function: Integer, name: String, node: S
 		return -1
 	end
 	start := load_integer(state.declarations.function_parameter_starts, function)
-	props := find_record_type(state, load_string(state.declarations.parameter_types, start))
+	mut parameter := load_string(state.declarations.parameter_types, start)
+	if nullable_element(parameter) != "" && sparse_integer_at(state.parsed.parameter_defaults, start) > 0 && sparse_string_at(state.module_graph.typescript_modules, load_integer(state.declarations.function_modules, function)) != ""
+		parameter = nullable_element(parameter)
+	end
+	props := find_record_type(state, parameter)
 	if props < 0
 		diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " props must be a record")
 	end
@@ -140,9 +144,10 @@ def check_jsx_element(mut state: CompilerState, mut position: Array<Integer>, mu
 	name := load_string(state.source_tokens.token_texts, origin)
 	advance(position)
 	mut props := -1
+	mut function := -1
 	component := jsx_component_name(name)
 	if component
-		function := find_visible_function(state, state.module_graph.active_module[0], name)
+		function = find_visible_function(state, state.module_graph.active_module[0], name)
 		if function < 0
 			diagnostic_at(state, "TRBN4004", origin, "JSX component " + name + " is not declared or imported")
 			return
@@ -176,6 +181,12 @@ def check_jsx_element(mut state: CompilerState, mut position: Array<Integer>, mu
 				field = find_field(state, props, key)
 			end
 			if field < 0
+				state.module_graph.typescript_prop_errors.each do |issue|
+					if issue.name == key && issue.source_id == load_integer(state.declarations.function_modules, function) && issue.component == load_string(state.declarations.function_names, function)
+						diagnostic_at(state, "TRBN4004", at, "JSX prop " + key + " from native component " + name + " cannot be represented safely: " + issue.message)
+						return
+					end
+				end
 				diagnostic_at(state, "TRBN4004", at, "JSX component " + name + " has no prop " + key)
 				return
 			end

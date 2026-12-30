@@ -6,7 +6,7 @@ import { mir_op_array_join, mir_op_puts, mir_op_scalar_conversion, mir_op_string
 import { integer_string } from support/literals
 import { mir_operand_type, mir_storage_type_name } from mir/model/types
 import { MirInstruction, MirStringConcat, MirStringSplit } from mir/model/module
-import { QbeEmitContext, QbeValue, emit_temporary, emitted_value } from backend/qbe/context
+import { QbeEmitContext, QbeValue, emit_label, emit_temporary, emitted_value } from backend/qbe/context
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 import { CompilerState } from state/state
 
@@ -48,9 +48,114 @@ def emit_mir_puts(mode: Integer, type_id: Integer, operand: String, mut output: 
 	return emitted_value("", "Void")
 end
 
+# Use an immediate for the empty string or one byte. Even the empty
+# runtime string has a readable terminator at offset 24. Check the byte
+# length independently so that NUL and longer prefixes stay distinct.
+def emit_literal_equality(state: CompilerState, operand: String, payload: Integer, inverted: Boolean, result: String, mut context: QbeEmitContext, mut output: QbeOutput): Boolean
+	if payload < 0
+		return false
+	end
+	data := state.scalar_mir.literal_data[payload]
+	# Nonempty bootstrap literals can have unavailable bytes.
+	if data.points != 0 && data.bytes.size() != 1
+		return false
+	end
+	length_slot := emit_temporary(context)
+	length := emit_temporary(context)
+	qbe_output_line(output, "\t" + length_slot + " =l add " + operand + ", 8")
+	qbe_output_line(output, "\t" + length + " =l loadl " + length_slot)
+	mut difference := length
+	if data.bytes.size() == 1
+		address := emit_temporary(context)
+		first := emit_temporary(context)
+		length_diff := emit_temporary(context)
+		byte_diff := emit_temporary(context)
+		difference = emit_temporary(context)
+		qbe_output_line(output, "\t" + address + " =l add " + operand + ", 24")
+		qbe_output_line(output, "\t" + first + " =l loadub " + address)
+		qbe_output_line(output, "\t" + length_diff + " =l xor " + length + ", 1")
+		qbe_output_line(output, "\t" + byte_diff + " =l xor " + first + ", " + integer_string(data.bytes[0]))
+		qbe_output_line(output, "\t" + difference + " =l or " + length_diff + ", " + byte_diff)
+	end
+	mut comparison := "ceql"
+	if inverted
+		comparison = "cnel"
+	end
+	qbe_output_line(output, "\t" + result + " =l " + comparison + " " + difference + ", 0")
+	return true
+end
+
+# A byte offset is a character index when the two lengths agree. Malformed
+# bytes can also count as one character, so only ASCII may use a static slot.
+# Keep the original index and panic site for the checked runtime path.
+def emit_string_index(text: String, requested: String, site: String, result: String, mut context: QbeEmitContext, mut output: QbeOutput)
+	single := emit_label(context)
+	read := emit_label(context)
+	cached := emit_label(context)
+	fallback := emit_label(context)
+	done := emit_label(context)
+	bytes_slot := emit_temporary(context)
+	bytes := emit_temporary(context)
+	points_slot := emit_temporary(context)
+	points := emit_temporary(context)
+	direct := emit_temporary(context)
+	qbe_output_line(output, "\t" + bytes_slot + " =l add " + text + ", 8")
+	qbe_output_line(output, "\t" + bytes + " =l loadl " + bytes_slot)
+	qbe_output_line(output, "\t" + points_slot + " =l add " + text + ", 16")
+	qbe_output_line(output, "\t" + points + " =l loadl " + points_slot)
+	qbe_output_line(output, "\t" + direct + " =w ceql " + bytes + ", " + points)
+	qbe_output_line(output, "\tjnz " + direct + ", " + single + ", " + fallback)
+	# Add the length only for negative indices. One unsigned comparison
+	# rejects both a still-negative offset and an offset past the end.
+	sign := emit_temporary(context)
+	adjustment := emit_temporary(context)
+	index := emit_temporary(context)
+	valid := emit_temporary(context)
+	qbe_output_line(output, single)
+	qbe_output_line(output, "\t" + sign + " =l sar " + requested + ", 63")
+	qbe_output_line(output, "\t" + adjustment + " =l and " + sign + ", " + points)
+	qbe_output_line(output, "\t" + index + " =l add " + requested + ", " + adjustment)
+	qbe_output_line(output, "\t" + valid + " =l cultl " + index + ", " + points)
+	qbe_output_line(output, "\tjnz " + valid + ", " + read + ", " + fallback)
+	# Keep the offset dependent on the bounds check. Otherwise QBE can
+	# fold a constant index into a literal symbol, even through a join.
+	# Negative or large relocation addends can fail before the code runs.
+	mask := emit_temporary(context)
+	checked := emit_temporary(context)
+	data := emit_temporary(context)
+	address := emit_temporary(context)
+	character := emit_temporary(context)
+	ascii := emit_temporary(context)
+	qbe_output_line(output, read)
+	qbe_output_line(output, "\t" + mask + " =l neg " + valid)
+	qbe_output_line(output, "\t" + checked + " =l and " + index + ", " + mask)
+	qbe_output_line(output, "\t" + data + " =l add " + text + ", 24")
+	qbe_output_line(output, "\t" + address + " =l add " + data + ", " + checked)
+	qbe_output_line(output, "\t" + character + " =l loadub " + address)
+	qbe_output_line(output, "\t" + ascii + " =w cultl " + character + ", 128")
+	qbe_output_line(output, "\tjnz " + ascii + ", " + cached + ", " + fallback)
+	offset := emit_temporary(context)
+	length_slot := emit_temporary(context)
+	count_slot := emit_temporary(context)
+	payload := emit_temporary(context)
+	qbe_output_line(output, cached)
+	qbe_output_line(output, "\t" + offset + " =l shl " + character + ", 5")
+	qbe_output_line(output, "\t" + result + " =l add $string_byte_values, " + offset)
+	qbe_output_line(output, "\t" + length_slot + " =l add " + result + ", 8")
+	qbe_output_line(output, "\tstorel 1, " + length_slot)
+	qbe_output_line(output, "\t" + count_slot + " =l add " + result + ", 16")
+	qbe_output_line(output, "\tstorel 1, " + count_slot)
+	qbe_output_line(output, "\t" + payload + " =l add " + result + ", 24")
+	qbe_output_line(output, "\tstoreb " + character + ", " + payload)
+	qbe_output_line(output, "\tjmp " + done)
+	qbe_output_line(output, fallback)
+	qbe_output_line(output, "\t" + result + " =l call $trbn_string_index(l " + text + ", l " + requested + ", l " + site + ")")
+	qbe_output_line(output, done)
+end
+
 # Runtime calls implement the verified operation, with no source inspection or
 # root/effect inference here. The control adapter publishes the MIR root plan.
-def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, symbols: Array<String>, stack_decimal: Boolean, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
+def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer>, instruction: MirInstruction, operands: Array<String>, string_literals: Array<Integer>, symbols: Array<String>, stack_decimal: Boolean, mut context: QbeEmitContext, mut output: QbeOutput): QbeValue
 	kind := instruction.kind
 	result_type := mir_storage_type_name(state.scalar_mir, mir_operand_type(value_types, instruction.result))
 	if kind == mir_op_string_literal()
@@ -127,18 +232,27 @@ def emit_mir_string_instruction(state: CompilerState, value_types: Array<Integer
 		end
 		qbe_output_line(output, "\t" + result + " =" + storage + " call " + conversion + first + location + ")")
 	else
-		mut location := ""
 		mut runtime := "$trbn_string_concat"
 		if kind == mir_op_string_compare()
 			runtime = "$trbn_string_equal"
 			if instruction.payload == mir_string_compare_before()
 				runtime = "$trbn_string_before"
+			else
+				mut payload := string_literals[instruction.second]
+				mut operand := first
+				if payload < 0
+					payload = string_literals[instruction.first]
+					operand = operands[instruction.second]
+				end
+				if emit_literal_equality(state, operand, payload, instruction.payload == mir_string_compare_not_equal(), result, context, output)
+					return emitted_value(result, result_type)
+				end
 			end
 		elsif kind == mir_op_string_index()
-			runtime = "$trbn_string_index"
-			location = ", l " + panic_site(instruction)
+			emit_string_index(first, operands[instruction.second], panic_site(instruction), result, context, output)
+			return emitted_value(result, result_type)
 		end
-		qbe_output_line(output, "\t" + result + " =l call " + runtime + "(l " + first + ", l " + operands[instruction.second] + location + ")")
+		qbe_output_line(output, "\t" + result + " =l call " + runtime + "(l " + first + ", l " + operands[instruction.second] + ")")
 		if kind == mir_op_string_compare() && instruction.payload == mir_string_compare_not_equal()
 			inverted := emit_temporary(context)
 			qbe_output_line(output, "\t" + inverted + " =l ceql " + result + ", 0")

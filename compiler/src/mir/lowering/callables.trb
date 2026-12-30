@@ -2,7 +2,7 @@ import { resource_unknown_call } from frontend/checking/body/resource_calls
 import { checked_category_value } from frontend/types/value_categories
 import { mir_type_composite_start } from mir/model/type_ids
 import { mir_type_kind_callable } from mir/model/type_kinds
-import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
 import { mir_function_fixture } from mir/model/control
 import { mir_op_callable_new, mir_op_indirect_call } from mir/model/instructions
 import { callable_type } from frontend/types/callable_types
@@ -13,8 +13,9 @@ import { mir_control_active, mir_control_prepare } from mir/build/control
 import { MirFlow, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_semantic_type_id, mir_semantic_type_name } from mir/model/types
 import { CompilerState, diagnostic } from state/state
+import { token_jsx_open } from state/token_kinds
 import { CheckedLocals } from state/local_state
-import { load_integer, load_string, sparse_integer_at, store_integer } from support/storage
+import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer } from support/storage
 
 # The environment binds a prefix of an ordinary checked function's parameters.
 # The remaining parameters and result are the closure's public call signature.
@@ -36,6 +37,11 @@ def checked_function_value(mut state: CompilerState, mut locals: CheckedLocals, 
 	finish := start + load_integer(state.declarations.function_parameter_counts, function)
 	mut parameter := start
 	while parameter < finish
+		# JSX passes a complete props object through a generated wrapper.
+		# It does not expose the optional npm signature as a function value.
+		if load_integer(state.source_tokens.token_kinds, origin) == token_jsx_open() && sparse_string_at(state.module_graph.typescript_modules, load_integer(state.declarations.function_modules, function)) != ""
+			break
+		end
 		if load_integer(state.declarations.parameter_named_only, parameter) > 0 || sparse_integer_at(state.parsed.parameter_defaults, parameter) > 0
 			diagnostic(state, "TRBN4004", load_integer(state.source_tokens.token_lines, origin), "function " + load_string(state.source_tokens.token_texts, origin) + " requires an explicit fn wrapper to be used as a value")
 			return checked_value("Invalid", checked_category_value(), origin, 0)
@@ -117,15 +123,21 @@ def mir_callable_instruction_error(flow: MirFlow, native_module: MirModule, func
 			return "MIR function value declaration is missing"
 		end
 		signature := native_module.signatures[instruction.payload]
-		if signature.kind != mir_signature_ordinary()
-			return "MIR function value requires an ordinary declaration"
-		end
-		body := mir_function_index(native_module, signature.id)
-		if body < 0
-			return "MIR function value body is missing"
-		end
-		if native_module.functions[body].kind == mir_function_fixture()
-			return "MIR function value requires a checked body"
+		if signature.kind == mir_signature_typescript()
+			if instruction.second != 0
+				return "MIR TypeScript function value cannot capture locals"
+			end
+		else
+			if signature.kind != mir_signature_ordinary()
+				return "MIR function value requires an ordinary declaration"
+			end
+			body := mir_function_index(native_module, signature.id)
+			if body < 0
+				return "MIR function value body is missing"
+			end
+			if native_module.functions[body].kind == mir_function_fixture()
+				return "MIR function value requires a checked body"
+			end
 		end
 		if instruction.second < 0 || instruction.second > signature.parameter_types.size() || !mir_table_span_valid(instruction.first, instruction.second, native_module.arguments.size())
 			return "MIR closure capture span differs"

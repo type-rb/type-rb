@@ -36,7 +36,7 @@ describe("Bundled official source imports") do
 		expect(official_source_kind("trb/platform/go/cli")).to_equal(official_source_kind("trb/cli"))
 		expect(official_source_name(official_source_kind("trb/platform/go/cli"))).to_equal("trb/cli/index")
 		expect(official_source_supported(official_source_kind("trb/cli"))).to_be_false()
-		expect(official_source_supported(official_source_kind("trb/platform/typescript/browser"))).to_be_false()
+		expect(official_source_supported(official_source_kind("trb/platform/typescript/browser"))).to_be_true()
 		expect(official_source_kind("trb/not_a_package")).to_equal(0)
 		expect(official_source_kind("trb/internal/runtime")).to_equal(0)
 		expect(official_source_text(official_source_kind("trb/web")).include?("import trb/internal/runtime")).to_be_true()

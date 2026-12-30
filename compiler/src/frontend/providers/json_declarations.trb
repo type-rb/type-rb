@@ -24,12 +24,42 @@ def json_provider_response(): Integer
 	return 4
 end
 
+def json_provider_browser(): Integer
+	return 5
+end
+
+def json_provider_browser_encode(): Integer
+	return 6
+end
+
+def json_encoding_provider(kind: Integer): Boolean
+	if kind == json_provider_encode()
+		return true
+	end
+	return kind == json_provider_browser_encode()
+end
+
+# This method is defined only for Response<Body>. Its body is checked with
+# the concrete payload and schema, never with an unconstrained body type.
+def browser_json_method(state: CompilerState, definition: Integer): Boolean
+	row := state.type_resolution.generic_functions[definition]
+	if sparse_integer_at(state.standard_modules, row.source_id) == official_source_kind("trb/platform/typescript/browser")
+		return row.name == "Response::json"
+	end
+	return false
+end
+
 def json_provider_parameter(name: String, type_name: String, line: Integer): GenericParameter
 	return GenericParameter.new(name: name, type_name: type_name, line: line, mutable: 0, named_only: 0, default_start: -1, default_finish: -1)
 end
 
 # Registry-owned generic signatures supplement the unchanged portable sources.
 def declare_json_codecs(mut state: CompilerState, source: Integer)
+	if sparse_integer_at(state.standard_modules, source) == official_source_kind("trb/platform/typescript/browser")
+		state.type_resolution.generic_functions.push(GenericFunction.new(receiver_type: "", name: "_browser_decode", source_id: source, line: 1, type_parameters: ["T"], parameters: [json_provider_parameter("source", "Bytes", 1)], result_type: "Result<T,JSON::Error>", body_start: 0, body_finish: 0))
+		state.type_resolution.generic_functions.push(GenericFunction.new(receiver_type: "", name: "json_body", source_id: source, line: 1, type_parameters: ["T"], parameters: [json_provider_parameter("value", "T", 1)], result_type: "Result<RequestBody,RequestError>", body_start: 0, body_finish: 0))
+		return
+	end
 	if sparse_integer_at(state.standard_modules, source) == standard_source_json()
 		state.type_resolution.generic_functions.push(GenericFunction.new(receiver_type: "", name: "decode", source_id: source, line: 1, type_parameters: ["T"], parameters: [json_provider_parameter("source", "String", 1)], result_type: "Result<T,JSON::Error>", body_start: 0, body_finish: 0))
 		state.type_resolution.generic_functions.push(GenericFunction.new(receiver_type: "", name: "encode", source_id: source, line: 1, type_parameters: ["T"], parameters: [json_provider_parameter("value", "T", 1)], result_type: "Result<String,JSON::Error>", body_start: 0, body_finish: 0))
@@ -78,6 +108,12 @@ def json_provider_kind(state: CompilerState, definition: Integer): Integer
 		return 0
 	end
 	kind := sparse_integer_at(state.standard_modules, row.source_id)
+	if kind == official_source_kind("trb/platform/typescript/browser") && row.name == "_browser_decode" && row.parameters.size() == 1 && json_provider_parameter_matches(row.parameters[0], "source", "Bytes")
+		return json_provider_browser()
+	end
+	if kind == official_source_kind("trb/platform/typescript/browser") && row.name == "json_body" && row.parameters.size() == 1 && json_provider_parameter_matches(row.parameters[0], "value", "T")
+		return json_provider_browser_encode()
+	end
 	if kind == standard_source_json() && row.receiver_type == "" && row.parameters.size() == 1
 		if row.name == "decode" && row.result_type == "Result<T,JSON::Error>" && json_provider_parameter_matches(row.parameters[0], "source", "String")
 			return json_provider_decode()
@@ -115,7 +151,7 @@ end
 
 def json_provider_function(state: CompilerState, function: Integer): Integer
 	kind := sparse_integer_at(state.standard_modules, load_integer(state.declarations.function_modules, function))
-	if kind != standard_source_json() && kind != official_source_kind("trb/web")
+	if kind != standard_source_json() && kind != official_source_kind("trb/web") && kind != official_source_kind("trb/platform/typescript/browser")
 		return 0
 	end
 	state.type_resolution.generic_function_instances.each do |instance|

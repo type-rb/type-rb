@@ -1,5 +1,5 @@
 import { checked_category_value } from frontend/types/value_categories
-import { mir_signature_interface, mir_signature_ordinary } from mir/model/call_kinds
+import { mir_signature_interface, mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
 import { mir_op_object_convert } from mir/model/instructions
 import { CheckedValue, checked_mir_value, checked_view, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
 import { integer_string } from support/literals
@@ -105,6 +105,10 @@ def mir_object_dispatch_error(native_module: MirModule): String
 		if owner.interface_type
 			if method.class_member || signature.kind != mir_signature_interface() || signature.adapter != index || mir_function_index(native_module, signature.id) >= 0
 				return "MIR interface method signature ownership differs"
+			end
+		elsif signature.kind == mir_signature_typescript()
+			if method.class_member || (method.name == "initialize" && (owner.initializer != signature.id || signature.result_type != "Void")) || signature.source_id != owner.source_id || mir_function_index(native_module, signature.id) >= 0
+				return "MIR TypeScript method ownership differs"
 			end
 		elsif signature.kind != mir_signature_ordinary() || mir_function_index(native_module, signature.id) < 0
 			return "MIR object method body is missing"

@@ -1,5 +1,5 @@
 import { binary_not_equal } from frontend/types/operators
-import { hash_action_keys, hash_action_fetch, hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
+import { hash_action_update, hash_action_values, hash_action_delete, hash_action_copy, hash_action_keys, hash_action_fetch, hash_action_empty, hash_action_has_key, hash_action_size } from mir/model/hash_actions
 import { mir_op_range_field, mir_op_range_new, mir_op_enum_compare, mir_op_enum_field, mir_op_enum_new, mir_op_enum_test, mir_op_hash_get, mir_op_hash_method, mir_op_hash_new, mir_op_hash_set, mir_op_nil_test, mir_op_nullable_extract, mir_op_nullable_inject, mir_op_nullable_none, mir_op_union_inject, mir_op_union_test, mir_op_union_extract } from mir/model/instructions
 import { MirInstruction, MirModule } from mir/model/module
 import { mir_nil_test_not_equal } from mir/model/operation_modes
@@ -115,10 +115,25 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 	elsif kind == mir_op_hash_method()
 		if op.payload == hash_action_size()
 			expression = a + ".size"
-		elsif op.payload == hash_action_keys()
-			expression = "Array.from(" + a + ".keys())"
+		elsif op.payload == hash_action_keys() || op.payload == hash_action_values()
+			method := op.payload == hash_action_keys() ? ".keys" : ".values"
+			expression = "Array.from(" + a + method + "())"
 			if ruby
-				expression = a + ".keys"
+				expression = a + method
+			end
+		elsif op.payload == hash_action_update()
+			# A non-mutating merge is already a copy followed by this operation.
+			if ruby
+				return a + ".update(" + b + ")"
+			end
+			return "for (const [key, value] of " + b + ") " + a + ".set(key, value)"
+		elsif op.payload == hash_action_copy()
+			expression = ruby ? a + ".dup" : "new Map(" + a + ")"
+		elsif op.payload == hash_action_delete()
+			if ruby
+				expression = a + ".delete(" + b + ") { raise 'Hash key is missing' }"
+			else
+				return dest + " = hash_get(" + a + ", " + b + "); " + a + ".delete(" + b + ")"
 			end
 		elsif op.payload == hash_action_empty()
 			expression = a + ".size == 0"
@@ -135,7 +150,7 @@ def script_value_instruction(m: MirModule, op: MirInstruction, ruby: Boolean): S
 	return dest + " = " + expression
 end
 
-def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>): String
+def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
 	m := state.scalar_mir
 	definition := m.enums[owner]
 	mut variants: Array<String> := []
@@ -146,7 +161,7 @@ def script_enum_layout(mut state: CompilerState, owner: Integer, mut layouts: Ar
 		mut index := variant.field_start
 		while index < variant.field_start + variant.field_count
 			field := m.enum_fields[index]
-			target := script_type(m, mir_storage_type_name(m, field.type_id), layouts)
+			target := script_type(m, mir_storage_type_name(m, field.type_id), layouts, awaited)
 			if target == ""
 				source_output_error(state, field.source_id, field.line, "unsupported source enum field " + field.name)
 				return ""

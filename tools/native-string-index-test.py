@@ -32,7 +32,7 @@ source_slice = re.findall(r'^function l \$trbn_source_slice\([^\n]*\) \{.*?^\}',
 assert len(source_slice) == 1
 decoded += '\n' + source_slice[0]
 names = ['trbn_terminal', 'trbn_panic_detail', 'trbn_panic_number', 'trbn_panic_key',
-         'trbn_string_index', 'trbn_utf8_width', 'trbn_utf8_count', 'trbn_utf8_span',
+         'trbn_string_equal', 'trbn_string_index', 'trbn_utf8_width', 'trbn_utf8_count', 'trbn_utf8_span',
          'trbn_string_offset', 'trbn_string_from_codepoint', 'trbn_utf8_scalar', 'trbn_source_slice',
          'trbn_string_is_utf8', 'trbn_string_query', 'trbn_string_codepoint_query',
          'trbn_string_search_probe', 'trbn_string_find_bytes', 'trbn_string_bounds_fail', 'trbn_failure_notice',
@@ -45,6 +45,8 @@ for name in names:
     matches = re.findall(r'^function (?:l |w )?\$' + name + r'\([^\n]*\) \{.*?^\}', decoded, re.M | re.S)
     assert len(matches) == 1, name
     body = matches[0]
+    if name == 'trbn_string_equal':
+        body = body.replace('call $memcmp(', 'call $observe_compare(')
     if name == 'trbn_utf8_width':
         body = body.replace('@start\n', '@start\n call $observe_width()\n', 1)
     bodies.append('export ' + body)
@@ -82,6 +84,12 @@ extern int64_t trbn_utf8_scalar(const unsigned char *, int64_t);
 extern int64_t trbn_string_query(struct string *, struct string *, int64_t);
 extern int64_t trbn_string_find_bytes(struct string *, struct string *, int64_t);
 static unsigned allocations;
+extern int64_t trbn_string_equal(struct string *, struct string *);
+static unsigned comparisons;
+int observe_compare(const void *a, const void *b, size_t n) {
+    ++comparisons;
+    return memcmp(a, b, n);
+}
 static unsigned width_calls;
 void observe_width(void) { ++width_calls; }
 void *trbn_string_alloc(int64_t size) { ++allocations; return calloc(1, (size_t)size + 8); }
@@ -102,6 +110,34 @@ static struct guarded guard(const unsigned char *data, size_t size) {
     s->length = size; s->points = trbn_utf8_count(data, size);
     if (size) memcpy(s->bytes, data, size);
     return (struct guarded){region, page * 2, s};
+}
+/* Compare every possible mismatch position, including the overlap of
+   the first and last loads. Vary bytes outside the logical String. */
+static void check_equality(void) {
+    unsigned char bytes[40];
+    for (size_t i = 0; i < sizeof bytes; ++i) bytes[i] = (unsigned char)(i * 197);
+    for (size_t n = 0; n <= 33; ++n) {
+        size_t span = (n + 7) & ~(size_t)7;
+        struct guarded left = guard(bytes, span), right = guard(bytes, span);
+        struct string *a = left.value, *b = right.value;
+        a->length = b->length = (int64_t)n;
+        if (span > n) memset(b->bytes + n, 0xff, span - n);
+        comparisons = 0;
+        assert(trbn_string_equal(a, b) == 1);
+        for (size_t i = 0; i < n; ++i) {
+            b->bytes[i] ^= 0x80;
+            assert(trbn_string_equal(a, b) == 0);
+            b->bytes[i] ^= 0x80;
+        }
+        if (n <= 16) assert(comparisons == 0);
+        if (n) {
+            --b->length;
+            assert(trbn_string_equal(a, b) == 0);
+            assert(trbn_string_equal(b, a) == 0);
+        }
+        assert(munmap(left.region, left.size) == 0);
+        assert(munmap(right.region, right.size) == 0);
+    }
 }
 static void expect_query(struct string *value, const unsigned char *part, size_t size,
                          int64_t first, int64_t last, int64_t prefix, int64_t suffix, int64_t contains) {
@@ -457,6 +493,7 @@ int main(int argc, char **argv) {
             assert(munmap(span.region, span.size) == 0);
         }
     }
+    check_equality();
     check_offset_walk();
     assert(allocations == before_queries);
     puts("String indexing, Unicode lifetime, allocation-free queries and guarded bounds passed");

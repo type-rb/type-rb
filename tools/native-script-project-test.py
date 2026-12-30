@@ -23,7 +23,7 @@ corpus_cases = [by_id[name] for name in (
     "string-slice-success", "string-slice-range-values", "string-slice-transfer",
     *(f"string-transform-split-{name}" for name in (
         "empty", "missing", "edges", "overlap", "wide-pattern", "unicode", "combining", "literal", "space", "nul")),
-    "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
+    "power-integer", "power-float", "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
     "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
 
@@ -140,6 +140,181 @@ end
         result = run([compiler, "test", "src/notices_test.trb"], root)
         assert "1 test(s), 0 failure(s)" in result.stdout
 
+
+
+def browser_values(project, runtime):
+    src = project / "src"
+    (src / "leaf.trb").write_text("record Leaf\n id: Integer\nend\n")
+    (src / "branch.trb").write_text("""import leaf
+record Branch
+ ok: Boolean
+ tip: Leaf?
+end
+
+def sample(): Branch
+ return Branch.new(ok: true, tip: Leaf.new(id: 12))
+end
+""")
+    main = src / "main.trb"
+    main.write_text("""import leaf
+import { sample, Branch } from branch
+
+def inspect_tip(b: Branch): Integer
+ return 0 if !b.ok || b.tip == nil
+ read := fn(): Integer
+  return b.tip.id
+ end
+ return read()
+end
+
+def main()
+ b := sample()
+ if b.ok && b.tip != nil
+  puts(b.tip.id)
+ end
+ puts(inspect_tip(b))
+ puts(b.ok && b.tip != nil ? b.tip.id : 0)
+ if !b.ok
+  puts(0)
+ elsif !(!b.ok || b.tip == nil)
+  puts(b.tip.id)
+ end
+ f := "-2.75".to_f()
+ puts(f.to_i())
+ puts(f.round())
+ puts(f.floor())
+ puts(f.ceil())
+ text := "a🌱"
+ puts(text.reverse())
+ puts(text.chars()[1])
+ puts(text.codepoints()[1])
+ mut a := [2, 3]
+ other := a.reverse()
+ a.unshift(1)
+ puts(a.shift())
+ puts(other[0])
+ mut h := {"z" => 4, "a" => 7}
+ copy := h.dup()
+ h.delete("z")
+ puts(h.size())
+ puts(copy.values().size())
+ copy.each do |key, value|
+  puts(key + value.to_s())
+ end
+end
+""")
+    expected = "12\n" * 4 + "-2\n-3\n-3\n-2\n🌱a\n🌱\n127793\n1\n3\n1\n2\nz4\na7\n"
+    for compiler in [native] + ([reference] if reference else []):
+        output = run([compiler, "run"], project).stdout
+        assert output == expected, (runtime, compiler, output)
+    run([native, "build"], project)
+    if runtime != "ruby":
+        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+             "dist/trb/entry/application/main.ts"], project)
+    for body in (
+        "b = sample()\n  puts(b.tip.id)",
+        "read := fn(): Integer\n   return b.tip.id\n  end\n  puts(read())",
+    ):
+        main.write_text(f"""import {{ sample }} from branch
+def main()
+ mut b := sample()
+ if b.ok && b.tip != nil
+  {body}
+ end
+end
+""")
+        error = run([native, "check"], project, 1).stderr
+        assert "field access" in error, error
+    main.write_text("""import leaf
+import { sample } from branch
+def main()
+ b := sample()
+ puts(b.ok)
+end
+""")
+    assert "unused import Leaf" in run([native, "check"], project, 1).stderr
+    main.write_text("""import { sample } from branch
+def main()
+ b := sample()
+ if b.ok || b.tip != nil
+  puts(b.tip.id)
+ end
+end
+""")
+    assert "field access" in run([native, "check"], project, 1).stderr
+    main.write_text("""def main()
+ i := 3
+ x := 2.5
+ puts(x * 2.0)
+ puts(x * i)
+ puts(i * x)
+ mut y := x
+ y *= 2.0
+ puts(y)
+ puts(x ** 2.0)
+ puts(i ** 2)
+ puts(2.0 ** i)
+ puts(4.0 ** 0.5)
+ huge := "1.0e300".to_f()
+ puts(huge * huge)
+ puts((-1.0) ** 0.5)
+ puts((0.0 / 0.0) * x)
+ puts(1.0 / (-0.0 * x))
+ puts(1.0 / ((-0.0) ** i))
+ puts(x * 0.1 + 0.2)
+ puts((-1) ** 9007199254740991)
+ puts(2 ** 52)
+ puts(i.clamp(0, 2))
+ puts(i.clamp(4, 5))
+ a := [1, 2, 3]
+ mut part := a.slice(0..1)
+ part[0] = 9
+ puts(a[0])
+ puts(part.size())
+ puts(a.slice(1...3)[1])
+ puts(a.slice(3...3).size())
+ a.each_slice(2) do |chunk|
+  puts(chunk[0])
+  puts(chunk.size())
+ end
+ mut h := {"green" => 1}
+ merged := h.merge({"green" => 2, "blue" => 3})
+ puts(h["green"])
+ puts(merged["green"])
+ h.update(merged)
+ puts(h["blue"])
+ bytes := "a".to_bytes()
+ joined := bytes.concat("🌱".to_bytes())
+ puts(joined.to_s())
+ puts(bytes.size())
+end
+""")
+    expected = ("5.0\n7.5\n7.5\n5.0\n6.25\n9\n8.0\n2.0\nInfinity\nNaN\nNaN\n-Infinity\n-Infinity\n"
+                "0.45\n-1\n4503599627370496\n2\n4\n1\n2\n3\n0\n1\n2\n3\n1\n1\n2\n3\na🌱\n1\n")
+    for compiler in [native] + ([reference] if reference else []):
+        actual = run([compiler, "run"], project).stdout
+        assert actual == expected, (runtime, compiler, actual)
+    if runtime != "ruby":
+        run([native, "build"], project)
+        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+             "dist/trb/entry/application/main.ts"], project)
+    for statement, reason in [
+        ("i := 2\n puts(i ** -1)", "negative Integer exponent"),
+        ("puts(2 ** 53)", "Integer is outside the portable range"),
+        ("puts(9007199254740991 * 2)", "Integer is outside the portable range"),
+        ("puts(2.clamp(3, 1))", "clamp minimum exceeds maximum"),
+        ("n := 0\n [1].each_slice(n) { |chunk| puts(chunk.size()) }", "each_slice size must be greater than zero"),
+        ("puts([1, 2].slice(-1...1).size())", "Array slice range is out of bounds"),
+        ("puts([1, 2].slice(2...1).size())", "Array slice range is out of bounds"),
+        ("puts([1, 2].slice(0..2).size())", "Array slice range is out of bounds"),
+    ]:
+        main.write_text(f"def main()\n {statement}\nend\n")
+        run([native, "build"], project)
+        entry = project / "dist/trb/entry/application" / ("main.rb" if runtime == "ruby" else "main.ts")
+        result = subprocess.run([runtime, entry], cwd=project, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0 and reason in result.stderr, (runtime, statement, result)
+    (src / "leaf.trb").unlink()
+    (src / "branch.trb").unlink()
 
 
 with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
@@ -283,6 +458,8 @@ end
         if runtime != "browser":
             for compiler in [native] + ([reference] if reference else []):
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
+        if runtime in ("ruby", "node"):
+            browser_values(project, runtime)
         # Exercise the same inputs and expected output as the Native language corpus.
         for case in corpus_cases:
             main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")
@@ -313,6 +490,9 @@ end
                 ('"words".replace_all("", "!")', "String replacement pattern is empty"),
                 ('"words".split("").size()', "String split separator is empty"),
                 ('"1\\n".to_i()', "invalid Integer"),
+                ('"1_0".to_f()', "invalid Float"),
+                ('"1e500".to_f()', "Float is outside the portable range"),
+                ('9007199254740992.0.to_i()', "Integer is outside the portable range"),
                 ('"9007199254740992".to_i()', "Integer is outside the portable range"),
                 ('"ab".slice(-1...1)', "String slice range is out of bounds"),
                 ('"ab".slice(2...1)', "String slice range is out of bounds"),

@@ -9,7 +9,7 @@ import { checked_resource_use } from frontend/checking/body/resources
 import { scoped_resource_name } from frontend/types/resource_types
 import { checked_category_enum, checked_category_function, checked_category_io, checked_category_math, checked_category_newtype, checked_category_object, checked_category_record, checked_category_value } from frontend/types/value_categories
 import { provisional_collection_nil_test } from frontend/checking/collections/context_analysis
-import { json_provider_encode, json_provider_kind } from frontend/providers/json_declarations
+import { json_encoding_provider, json_provider_kind } from frontend/providers/json_declarations
 import { check_inferred_json_encoding } from frontend/checking/builtins/json_codecs
 import { mir_state_enabled_slot, nullable_state_head_slot } from state/local_slots
 import { checking_single_pass } from state/checking_phases
@@ -326,7 +326,7 @@ def check_primary(
 			if token_is(state, position[0], "(") && ((test_kind >= 1 && test_kind <= 3) || (test_kind >= 10 && test_kind <= 16))
 				return check_inferred_test_expectation(state, position, locals, generic_function, origin)
 			end
-			if token_is(state, position[0], "(") && json_provider_kind(state, generic_function) == json_provider_encode()
+			if token_is(state, position[0], "(") && json_encoding_provider(json_provider_kind(state, generic_function))
 				return check_inferred_json_encoding(state, position, locals, generic_function)
 			end
 			return type_diagnostic(state, line, "function " + name + " requires an explicit fn wrapper to be used as a value")

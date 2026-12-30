@@ -1,0 +1,234 @@
+import { mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call } from mir/model/instructions
+import { MirModule, MirSignature, MirValue } from mir/model/module
+import { mir_test_value_id } from mir/model/test_contract
+import { mir_enum_id, mir_nullable_element } from mir/model/types
+import { official_source_kind } from project/official_catalog
+import { source_operand } from source_operands
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { sparse_integer_at } from support/storage
+
+def script_browser_host(state: CompilerState, sig: MirSignature): Boolean
+	return sparse_integer_at(state.standard_modules, sig.source_id) == official_source_kind("trb/platform/typescript/browser")
+end
+
+# Nonnegative vertices are function IDs. A negative vertex represents the
+# possible implementations of a first-class callable by its MIR type.
+def script_call_edge(mut callers: Hash<Integer, Array<Integer>>, callee: Integer, caller: Integer)
+	if !callers.key?(callee)
+		callers[callee] = []
+	end
+	mut parents := callers[callee]
+	parents.push(caller)
+end
+
+# A request makes its caller asynchronous. Constructing a closure which
+# performs a request does not make the enclosing function asynchronous.
+def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>): Hash<Integer, Boolean>
+	m := state.scalar_mir
+	mut pending: Array<Integer> := []
+	mut found: Hash<Integer, Boolean> := {}
+	m.signatures.each do |sig|
+		if (sig.name == "_browser_fetch" || sig.name == "_browser_read" || sig.name == "_browser_read_text") && script_browser_host(state, sig)
+			pending.push(sig.id)
+			found[sig.id] = true
+		end
+	end
+	if pending.empty?()
+		return found
+	end
+	mut callers: Hash<Integer, Array<Integer>> := {}
+	m.object_witnesses.each do |witness|
+		mut slot := 0
+		m.object_methods.each do |method|
+			if method.owner == witness.contract
+				script_call_edge(callers, m.object_methods[witness.methods[slot]].function, method.function)
+				slot += 1
+			end
+		end
+	end
+	m.functions.each.with_index do |f, position|
+		mut types: Hash<Integer, Integer> := {}
+		groups[position].each { |v| types[v.id] = v.type_id }
+		mut b := f.block_start
+		while b < f.block_start + f.block_count
+			block := m.blocks[b]
+			mut i := block.instruction_start
+			while i < block.instruction_start + block.instruction_count
+				op := m.instructions[i]
+				if op.kind == mir_op_direct_call()
+					script_call_edge(callers, m.calls[op.payload].callee, f.id)
+				elsif op.kind == mir_op_callable_new()
+					script_call_edge(callers, op.payload, -types[op.result])
+				elsif op.kind == mir_op_indirect_call()
+					script_call_edge(callers, -types[op.first], f.id)
+				end
+				i += 1
+			end
+			b += 1
+		end
+	end
+	while !pending.empty?()
+		id := pending.pop()
+		if callers.key?(id)
+			callers[id].each do |parent|
+				if !found.key?(parent)
+					found[parent] = true
+					pending.push(parent)
+				end
+			end
+		end
+	end
+	return found
+end
+
+def script_variant_id(m: MirModule, owner: Integer, name: String): Integer
+	if owner >= 0
+		row := m.enums[owner]
+		mut i := row.variant_start
+		while i < row.variant_start + row.variant_count
+			if m.enum_variants[i].name == name
+				return i
+			end
+			i += 1
+		end
+	end
+	return -1
+end
+
+def script_browser_fetch(m: MirModule, sig: MirSignature, inputs: Array<Integer>): String
+	body := mir_nullable_element(m, mir_test_value_id(m, sig.parameter_types[5]))
+	owner := mir_enum_id(m, body)
+	mut tags: Hash<String, String> := {}
+	["Text", "Bytes", "File", "Form", "Json"].each do |name|
+		id := script_variant_id(m, owner, name)
+		if id < 0
+			return ""
+		end
+		tags[name] = integer_string(id)
+	end
+	mut args: Array<String> := []
+	inputs.each { |id| args.push(source_operand(id)) }
+	return [
+		"const [base, path, method, query, headers, payload, timeout] = [" + args.join(", ") + "] as const;",
+		"const encode = (pairs: [string,string][]) => pairs.map(([k,v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');",
+		"let url = base ? new URL(path, base.endsWith('/') ? base : base + '/').toString() : path;",
+		"if (query.length) url += (url.includes('?') ? '&' : '?') + encode(query);",
+		"const fields = new globalThis.Headers();",
+		"if (headers) for (const [k,v] of headers[0][0]) fields.append(k,v);",
+		"const content = (type: string) => { if (!fields.has('content-type')) fields.set('content-type', type); };",
+		"let body: BodyInit | undefined;",
+		"if (payload) { const part = payload[0]; switch (part[0]) {",
+		"case " + tags["Text"] + ": body = part[1]; content('text/plain; charset=utf-8'); break;",
+		"case " + tags["Bytes"] + ": body = new Uint8Array(part[1]); break;",
+		"case " + tags["Json"] + ": body = part[1]; content('application/json'); break;",
+		"case " + tags["Form"] + ": body = encode(part[1]); content('application/x-www-form-urlencoded;charset=UTF-8'); break;",
+		"case " + tags["File"] + ": { const file = $browserFiles.get(part[1]); if (!file) throw new Error('expected browser File'); body = file; if (file.type) content(file.type); break; }",
+		"} }",
+		"const controller = new AbortController(); let expired = false;",
+		"const timer = timeout && setTimeout(() => { expired = true; controller.abort(); }, timeout[0]);",
+		"try {",
+		"  const response = await globalThis.fetch(url, {method, headers: fields, body, signal: controller.signal});",
+		"  const pairs: [string,string][] = []; response.headers.forEach((v,k) => pairs.push([k,v]));",
+		"  return [response.status, pairs, response.url, new Uint8Array(await response.arrayBuffer()), '', ''];",
+		"} catch (e) {",
+		"  const cause = expired ? 'timeout' : e instanceof DOMException && e.name === 'AbortError' ? 'abort' : 'network';",
+		"  return [0, [], '', new Uint8Array(), cause, e instanceof Error ? e.message : String(e)];",
+		"} finally { if (timer !== null) clearTimeout(timer); }",
+	].join("\n")
+end
+
+# JSON.parse supplies the browser grammar. Rebuild the checked JSON::Value
+# tree so that the ordinary generated decoder still owns the schema.
+def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer): String
+	result := mir_enum_id(m, mir_test_value_id(m, sig.result_type))
+	ok := script_variant_id(m, result, "Ok")
+	err := script_variant_id(m, result, "Err")
+	if ok < 0 || err < 0
+		return ""
+	end
+	owner := mir_enum_id(m, m.enum_fields[m.enum_variants[ok].field_start].type_id)
+	mut tags: Hash<String, String> := {}
+	["Null", "Boolean", "Integer", "Float", "String", "Array", "Object"].each do |name|
+		id := script_variant_id(m, owner, name)
+		if id < 0
+			return ""
+		end
+		tags[name] = integer_string(id)
+	end
+	error_record := m.enum_fields[m.enum_variants[err].field_start].type_id
+	mut syntax := -1
+	m.records.each do |row|
+		if row.type_id == error_record
+			syntax = script_variant_id(m, mir_enum_id(m, m.fields[row.field_start].type_id), "Syntax")
+		end
+	end
+	if syntax < 0
+		return ""
+	end
+	return [
+		"type Value = Enum" + integer_string(owner) + ";",
+		"function convert(x: unknown, path: string): Value {",
+		"  if (x === null) return [" + tags["Null"] + "];",
+		"  if (typeof x === 'boolean') return [" + tags["Boolean"] + ", x];",
+		"  if (typeof x === 'string') return [" + tags["String"] + ", x];",
+		"  if (typeof x === 'number') {",
+		"    if (!Number.isFinite(x)) throw new Error((path || '/') + ': JSON number is not finite');",
+		"    if (!Number.isInteger(x)) return [" + tags["Float"] + ", x];",
+		"    if (!Number.isSafeInteger(x)) throw new Error((path || '/') + ': JSON integer is outside the portable range');",
+		"    return [" + tags["Integer"] + ", x];",
+		"  }",
+		"  if (Array.isArray(x)) return [" + tags["Array"] + ", x.map((v,i) => convert(v, path + '/' + i))];",
+		"  if (typeof x !== 'object') throw new Error('unsupported JSON value');",
+		"  const fields = new Map<string, Value>();",
+		"  for (const [k,v] of Object.entries(x)) fields.set(k, convert(v, path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
+		"  return [" + tags["Object"] + ", fields];",
+		"}",
+		"try { return [" + integer_string(ok) + ", convert(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(" + source_operand(input) + ")), '')]; }",
+		"catch (e) { return [" + integer_string(err) + ", [[" + integer_string(syntax) + "], e instanceof Error ? e.message : String(e), '', null, null]]; }",
+	].join("\n")
+end
+
+def script_browser_file(m: MirModule, sig: MirSignature, input: Integer): String
+	result := mir_enum_id(m, mir_test_value_id(m, sig.result_type))
+	ok := script_variant_id(m, result, "Ok")
+	err := script_variant_id(m, result, "Err")
+	if ok < 0 || err < 0
+		return ""
+	end
+	read := sig.name == "_browser_read" ? "new Uint8Array(await file.arrayBuffer())" : "await file.text()"
+	return "try { const file = $browserFiles.get(" + source_operand(input) + "); if (!file) throw new Error('file unavailable'); return [" + integer_string(ok) + ", " + read + "]; } catch (e) { return [" + integer_string(err) + ", [e instanceof Error ? e.message : String(e)]]; }"
+end
+
+def script_browser_stringify(m: MirModule, sig: MirSignature, input: Integer): String
+	result := mir_enum_id(m, mir_test_value_id(m, sig.result_type))
+	ok := script_variant_id(m, result, "Ok")
+	err := script_variant_id(m, result, "Err")
+	if ok < 0 || err < 0
+		return ""
+	end
+	owner := mir_enum_id(m, mir_test_value_id(m, sig.parameter_types[0]))
+	mut tags: Hash<String, String> := {}
+	["Null", "Boolean", "Integer", "Float", "String", "Array", "Object"].each do |name|
+		id := script_variant_id(m, owner, name)
+		if id < 0
+			return ""
+		end
+		tags[name] = integer_string(id)
+	end
+	return [
+		"function plain(v: Enum" + integer_string(owner) + "): unknown {",
+		"  switch (v[0]) {",
+		"    case " + tags["Null"] + ": return null;",
+		"    case " + tags["Integer"] + ": if (!Number.isSafeInteger(v[1])) throw new Error('JSON integer is outside the portable range'); return v[1];",
+		"    case " + tags["Float"] + ": if (!Number.isFinite(v[1])) throw new Error('JSON Float must be finite'); return v[1];",
+		"    case " + tags["Boolean"] + ": case " + tags["String"] + ": return v[1];",
+		"    case " + tags["Array"] + ": return v[1].map(plain);",
+		"    case " + tags["Object"] + ": return Object.fromEntries(Array.from(v[1], ([key, item]) => [key, plain(item)]));",
+		"  }",
+		"  throw new Error('JSON encoding produced no value');",
+		"}",
+		"try { return [" + integer_string(ok) + ", JSON.stringify(plain(" + source_operand(input) + "))]; }",
+		"catch (e) { return [" + integer_string(err) + ", e instanceof Error ? e.message : String(e)]; }",
+	].join("\n")
+end

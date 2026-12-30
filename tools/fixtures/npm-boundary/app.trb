@@ -1,0 +1,58 @@
+import { check_keys } from keys
+import { HttpClient } from trb/platform/typescript/browser
+import { MouseEvent, ReactNode, use_state } from trb/platform/typescript/react
+import trb/std/result
+import { Action, Badge, Card, Chips, Grid, useCards, useSelection, lookup, append, describe, observe, onReset, isReset } from "demo-board"
+
+LABELS := ["North", "West"]
+CARD := Card.new(name: "Comet", tags: LABELS)
+CHANGE := fn()
+	puts("selected")
+end
+CLIENT := HttpClient.new("https://example.test")
+
+def edits(): String
+	mut tags := ["east"]
+	append(tags)
+	mut cards := [CARD]
+	first := describe(cards)
+	cards.push(Card.new(name: "Moon", tags: tags))
+	second := describe(cards)
+	cards[0] = Card.new(name: "Star", tags: tags)
+	return first + "/" + second + "/" + describe(cards) + "/" + tags.join(",")
+end
+
+def App(): ReactNode
+	tick := use_state(0)
+	status := use_state("idle")
+	bump := fn(_event: MouseEvent)
+		tick.set(tick.value + 1)
+	end
+	load := fn()
+		case CLIENT.request("/status")
+		when Result::Ok(reply)
+			status.set(reply.status.to_s())
+		when Result::Err(error)
+			status.set(error.message)
+		end
+	end
+	close := fn()
+		status.set("closed")
+	end
+	query := useCards()
+	title := useSelection(LABELS, CARD, CHANGE)
+	detail := observe(lookup())
+	return <section>
+		<button id="tick" onClick={bump}>{tick.value}</button>
+		<Chips labels={LABELS} />
+		<Grid cards={query.data} />
+		<Badge width={2.5} size="sm">{title}</Badge>
+		<Action label="request" onClose={load} />
+		<Action label="close" onClose={close} />
+		<b>{detail}</b>
+		<em>{isReset(onReset())}</em>
+		<i>{status.value}</i>
+		<code>{edits()}</code>
+		<strong>{check_keys()}</strong>
+	</section>
+end

@@ -1,0 +1,478 @@
+import { jsx_member_separator } from frontend/syntax/jsx
+import { character_in, compiler_source_slice } from frontend/syntax/lexer
+import { PackageJson, package_json_member, package_json_parse, package_json_quote } from project/package_json
+import { json_string } from project/json_kinds
+import { typescript_index_parse } from project/typescript_index
+import { declaration_index, integer_string } from support/literals
+import { string_starts_with } from support/path
+import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
+
+# Keep only one complete index per editor workspace. The parsed pool is
+# immutable after decoding. File paths, checksums and requested names belong
+# to a single analysis and must not survive a change of configuration.
+record TypeScriptIndex
+	text: String
+	doc: PackageJson
+end
+
+record TypeScriptEntry
+	name: String
+	value: String
+end
+
+record TypeScriptImports
+	dependencies: Array<TypeScriptEntry>
+	adapters: Array<TypeScriptEntry>
+	path: Array<String>
+	error: Array<String>
+	cache: Array<TypeScriptIndex>
+	loaded: Array<Boolean>
+end
+
+def typescript_imports(cache: Array<TypeScriptIndex>): TypeScriptImports
+	return TypeScriptImports.new(dependencies: [], adapters: [], path: [""], error: [""], cache: cache, loaded: [false])
+end
+
+def typescript_dependency(imports: TypeScriptImports, path: String): Boolean
+	imports.dependencies.each do |dependency|
+		if path == dependency.name || string_starts_with(path, dependency.name + "/")
+			return true
+		end
+	end
+	return false
+end
+
+def typescript_matches(doc: PackageJson, name: String, expected: Array<TypeScriptEntry>): Boolean
+	id := package_json_member(doc, 0, name)
+	if id < 0
+		return expected.size() == 0
+	end
+	if doc.nodes[id].keys.size() != expected.size()
+		return false
+	end
+	expected.each do |entry|
+		value := package_json_member(doc, id, entry.name)
+		if value < 0 || doc.nodes[value].text != entry.value
+			return false
+		end
+	end
+	return true
+end
+
+def typescript_read(mut imports: TypeScriptImports, text: String, checksums: Array<TypeScriptEntry>): String
+	if imports.cache.size() == 0 || imports.cache[0].text != text
+		doc := typescript_index_parse(text)
+		if doc.error[0] != ""
+			return ".trb/native-types.json: " + doc.error[0] + ", run trb install"
+		end
+		entry := TypeScriptIndex.new(text: text, doc: doc)
+		if imports.cache.size() == 0
+			imports.cache.push(entry)
+		else
+			imports.cache[0] = entry
+		end
+	end
+	doc := imports.cache[0].doc
+	if !typescript_matches(doc, "dependencies", imports.dependencies)
+		return "native TypeScript package types are stale, run trb install"
+	end
+	if !typescript_matches(doc, "declarationAdapterChecksums", checksums)
+		return "native TypeScript package declaration adapters are stale, run trb install"
+	end
+	imports.loaded[0] = true
+	return ""
+end
+
+def typescript_text(doc: PackageJson, parent: Integer, key: String): String
+	id := package_json_member(doc, parent, key)
+	if id < 0
+		return ""
+	end
+	return doc.nodes[id].text
+end
+
+# The index is data, not source. Only identifier characters and a closed
+# vocabulary of scalar annotations can enter a generated declaration.
+def typescript_identifier(name: String): Boolean
+	if name == "" || name == "main"
+		return false
+	end
+	mut i := 0
+	while i < name.size()
+		ch := name[i]
+		if !character_in(ch, "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") && !unicode_identifier_start(ch)
+			if i == 0 || (!character_in(ch, "0123456789_") && !unicode_identifier_part(ch))
+				return false
+			end
+		end
+		i += 1
+	end
+	return true
+end
+
+def typescript_field(name: String): Boolean
+	if name == "end"
+		return false
+	end
+	mut start := 0
+	mut i := 0
+	while i < name.size()
+		if name[i] == "-"
+			if !typescript_identifier(compiler_source_slice(name, start, i))
+				return false
+			end
+			start = i + 1
+		end
+		i += 1
+	end
+	return typescript_identifier(compiler_source_slice(name, start, i))
+end
+
+def typescript_optional(doc: PackageJson, id: Integer, text: String): String
+	if typescript_text(doc, id, "nullable") == "true"
+		return text
+	end
+	kind := typescript_text(doc, id, "kind")
+	if kind == "function" || kind == "union"
+		return "(" + text + ")?"
+	end
+	return text + "?"
+end
+
+def typescript_items(doc: PackageJson, id: Integer, key: String): Array<Integer>
+	child := package_json_member(doc, id, key)
+	if child < 0
+		return []
+	end
+	return doc.nodes[child].children
+end
+
+# A module may have thousands of exports. Follow only named references
+# reachable from an import and never interpolate unchecked index text.
+record TypeScriptExpansion
+	doc: PackageJson
+	module_id: Integer
+	queue: Array<String>
+	seen: Hash<String, Integer>
+	budget: Array<Integer>
+end
+
+def typescript_queue(mut expansion: TypeScriptExpansion, name: String)
+	if !expansion.seen.key?(name)
+		expansion.seen[name] = 1
+		expansion.queue.push(name)
+	end
+end
+
+def typescript_lookup(expansion: TypeScriptExpansion, name: String): Integer
+	return typescript_definition(expansion.doc, expansion.module_id, name)
+end
+
+def typescript_definition(doc: PackageJson, module_id: Integer, name: String): Integer
+	exports := package_json_member(doc, module_id, "exports")
+	dot := jsx_member_separator(name)
+	if dot > 0
+		root := package_json_member(doc, exports, compiler_source_slice(name, 0, dot))
+		member := compiler_source_slice(name, dot + 1, name.size())
+		return package_json_member(doc, package_json_member(doc, root, "members"), member)
+	end
+	item := package_json_member(doc, exports, name)
+	if item >= 0
+		return item
+	end
+	return package_json_member(doc, package_json_member(doc, module_id, "records"), name)
+end
+
+def typescript_annotation(mut expansion: TypeScriptExpansion, id: Integer, parameters: Array<Integer>): String
+	doc := expansion.doc
+	if id < 0 || expansion.budget[0] <= 0
+		return ""
+	end
+	expansion.budget[0] -= 1
+	name := typescript_text(doc, id, "name")
+	kind := typescript_text(doc, id, "kind")
+	args := typescript_items(doc, id, "args")
+	bridge := package_json_member(doc, id, "resultBridge")
+	if bridge >= 0 && kind != "function"
+		return ""
+	end
+	mut text := ""
+	mut last := ""
+	args.each.with_index do |arg, i|
+		value := typescript_annotation(expansion, arg, parameters)
+		if value == ""
+			return ""
+		end
+		if kind == "function" && i == args.size() - 1
+			last = value
+		else
+			if i > 0
+				if kind == "union"
+					text += " | "
+				else
+					text += ", "
+				end
+			end
+			if kind == "union" && typescript_text(doc, arg, "kind") == "function"
+				text += "(" + value + ")"
+			else
+				text += value
+			end
+		end
+	end
+	if kind == "function" && last != ""
+		if bridge >= 0
+			if typescript_text(doc, bridge, "kind") != "result_to_promise_rejection"
+				return ""
+			end
+			failure := typescript_annotation(expansion, package_json_member(doc, bridge, "error"), parameters)
+			if failure == ""
+				return ""
+			end
+			expansion.seen["$result"] = 1
+			last = "Result<" + last + ", " + failure + ">"
+		end
+		text = "(" + text + ") -> " + last
+	elsif kind == "named" && typescript_identifier(name)
+		mut generic := false
+		parameters.each do |parameter|
+			if doc.nodes[parameter].text == name
+				generic = true
+			end
+		end
+		if !generic
+			if name == "ReactNode"
+				expansion.seen["$ReactNode"] = 1
+			elsif typescript_lookup(expansion, name) >= 0
+				typescript_queue(expansion, name)
+			elsif name == "MouseEvent" || name == "FormEvent" || name == "ChangeEvent" || name == "KeyboardEvent" || name == "SyntheticEvent" || name == "File"
+				expansion.seen["$" + name] = 1
+			else
+				return ""
+			end
+		end
+		if text == ""
+			text = name
+		else
+			text = name + "<" + text + ">"
+		end
+	elsif kind == "array" && args.size() == 1
+		text = "Array<" + text + ">"
+	elsif kind == "union"
+		if args.size() < 2
+			return ""
+		end
+	elsif kind == "string_literal" && args.size() == 0
+		literal := package_json_parse(name)
+		if literal.error[0] != "" || literal.nodes[0].kind != json_string()
+			return ""
+		end
+		mut i := 0
+		while i < literal.nodes[0].text.size()
+			if literal.nodes[0].text[i] == "#"
+				return ""
+			end
+			i += 1
+		end
+		text = package_json_quote(literal.nodes[0].text)
+	elsif args.size() == 0 && ((kind == "bytes" && name == "Bytes") || (kind == "string" && name == "String") || (kind == "int" && name == "Integer") || (kind == "bool" && name == "Boolean") || (kind == "void" && name == "Void") || (kind == "float" && name == "Float"))
+		text = name
+	else
+		return ""
+	end
+	if typescript_text(doc, id, "nullable") == "true"
+		if kind == "union" || kind == "function"
+			text = "(" + text + ")"
+		end
+		text += "?"
+	end
+	return text
+end
+
+def typescript_declaration(mut expansion: TypeScriptExpansion, name: String): String
+	doc := expansion.doc
+	id := typescript_lookup(expansion, name)
+	if id < 0
+		return ""
+	end
+	if !typescript_identifier(name)
+		dot := jsx_member_separator(name)
+		if dot <= 0 || !typescript_identifier(compiler_source_slice(name, 0, dot)) || !typescript_identifier(compiler_source_slice(name, dot + 1, name.size()))
+			return ""
+		end
+	end
+	kind := typescript_text(doc, id, "kind")
+	parameters := typescript_items(doc, id, "typeParameters")
+	mut header := name
+	parameters.each.with_index do |parameter, i|
+		if !typescript_identifier(doc.nodes[parameter].text)
+			return ""
+		end
+		if i == 0
+			header += "<"
+		else
+			header += ", "
+		end
+		header += doc.nodes[parameter].text
+	end
+	if parameters.size() > 0
+		header += ">"
+	end
+	if kind == "record"
+		if name == "String" || name == "Integer" || name == "Hash" || name == "Boolean" || name == "Float"
+			return ""
+		end
+		# Records are constructed with named fields. Keep the order within
+		# each group, but put defaults last as required by the parser.
+		mut fields := ""
+		mut defaults := ""
+		typescript_items(doc, id, "fields").each do |field|
+			key := typescript_text(doc, field, "name")
+			slot := package_json_member(doc, field, "type")
+			mut value := typescript_annotation(expansion, slot, parameters)
+			if !typescript_field(key) || value == ""
+				return ""
+			end
+			if typescript_text(doc, field, "optional") == "true"
+				value = typescript_optional(doc, slot, value)
+				defaults += "\t" + key + ": " + value + " = nil\n"
+			else
+				fields += "\t" + key + ": " + value + "\n"
+			end
+		end
+		return "record " + header + "\n" + fields + defaults + "end\n"
+	elsif kind == "type_alias"
+		target := typescript_annotation(expansion, package_json_member(doc, id, "aliasTarget"), parameters)
+		if target == ""
+			return ""
+		end
+		return "alias " + header + " = " + target + "\n"
+	end
+	return typescript_callable(expansion, id, header, parameters)
+end
+
+def typescript_callable(mut expansion: TypeScriptExpansion, id: Integer, header: String, parameters: Array<Integer>): String
+	doc := expansion.doc
+	kind := typescript_text(doc, id, "kind")
+	args := typescript_items(doc, id, "parameters")
+	# v7 omits a zero required count. Omitted trailing slots use a
+	# generated default, distinct in MIR from an explicitly passed nil.
+	required_text := typescript_text(doc, id, "required")
+	mut required := 0
+	if required_text != ""
+		required = declaration_index(required_text, 0, args.size() + 1)
+	end
+	if required < 0 || (required != args.size() && kind != "function" && kind != "component" && kind != "class") || typescript_text(doc, id, "variadic") == "true" || package_json_member(doc, id, "resultBridge") >= 0
+		return ""
+	end
+	mut signature := ""
+	args.each.with_index do |arg, i|
+		value := typescript_annotation(expansion, arg, parameters)
+		if value == ""
+			return ""
+		end
+		if i > 0
+			signature += ", "
+		end
+		# An omitted non-null argument needs storage for the default,
+		# but its public input type must still reject an explicit nil.
+		mut prefix := "_arg"
+		if i >= required && typescript_text(doc, arg, "nullable") != "true"
+			prefix = "_opt"
+		end
+		signature += prefix + integer_string(i) + ": "
+		if i >= required
+			signature += typescript_optional(doc, arg, value) + " = nil"
+		else
+			signature += value
+		end
+	end
+	if kind == "class" || kind == "interface"
+		# External interfaces describe an opaque host receiver. They have no
+		# TypeRB implementation or constructor and need no dynamic witness.
+		mut source := "class " + header + "\n"
+		if kind == "class"
+			source += "def initialize(" + signature + ")\nend\n"
+		end
+		members := package_json_member(doc, id, "instanceMembers")
+		if members >= 0
+			doc.nodes[members].keys.each do |key|
+				member := package_json_member(doc, members, key)
+				if !typescript_identifier(key) || key == "initialize" || typescript_text(doc, member, "kind") != "function" || typescript_items(doc, member, "typeParameters").size() > 0
+					return ""
+				end
+				method := typescript_callable(expansion, member, key, parameters)
+				if method == ""
+					return ""
+				end
+				source += method
+			end
+		end
+		return source + "end\n"
+	end
+	if kind != "function" && kind != "component"
+		return ""
+	end
+	result := typescript_annotation(expansion, package_json_member(doc, id, "type"), parameters)
+	if result == ""
+		return ""
+	end
+	return "def " + header + "(" + signature + "): " + result + "\nend\n"
+end
+
+def typescript_source(doc: PackageJson, id: Integer, names: Array<String>): String
+	mut expansion := TypeScriptExpansion.new(doc: doc, module_id: id, queue: [], seen: {}, budget: [65536])
+	names.each do |name|
+		typescript_queue(expansion, name)
+	end
+	mut source := ""
+	mut index := 0
+	while index < expansion.queue.size()
+		name := expansion.queue[index]
+		decl := typescript_declaration(expansion, name)
+		if decl == ""
+			return ""
+		end
+		source += decl
+		index += 1
+	end
+	mut react := ""
+	["ReactNode", "MouseEvent", "FormEvent", "ChangeEvent", "KeyboardEvent", "SyntheticEvent"].each do |name|
+		if expansion.seen.key?("$" + name)
+			if react != ""
+				react += ", "
+			end
+			react += name
+		end
+	end
+	if react != ""
+		source = "import { " + react + " } from trb/platform/typescript/react\n" + source
+	end
+	if expansion.seen.key?("$File")
+		source = "import { File } from trb/platform/typescript/browser\n" + source
+	end
+	if expansion.seen.key?("$result")
+		source = "import trb/std/result\n" + source
+	end
+	return source
+end
+
+def typescript_import_error(doc: PackageJson, specifier: String, name: String): String
+	id := package_json_member(doc, package_json_member(doc, 0, "modules"), specifier)
+	if id < 0
+		return "native package " + specifier + " is not indexed, run trb install"
+	end
+	item := package_json_member(doc, package_json_member(doc, id, "exports"), name)
+	if item >= 0
+		if typescript_source(doc, id, [name]) != ""
+			return ""
+		end
+		return "unsupported TypeScript declaration " + name + " from " + specifier
+	end
+	typescript_items(doc, id, "unsupported").each do |entry|
+		if typescript_text(doc, entry, "name") == name
+			return "unsupported TypeScript declaration " + name + " from " + specifier + ": " + typescript_text(doc, entry, "message")
+		end
+	end
+	return "native package " + specifier + " does not export " + name
+end

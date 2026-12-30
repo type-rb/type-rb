@@ -1,3 +1,4 @@
+import { JsxMember } from state/catalog_state
 import { character_in, compiler_source_slice, interpolation_quote_end, lex_source_at_line, push_token } from frontend/syntax/lexer
 import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_end, token_jsx_open, token_jsx_string, token_jsx_text, token_kind_end_of_module, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { CompilerState, diagnostic } from state/state
@@ -10,6 +11,18 @@ record JsxPart
 	kind: Integer
 	start: Integer
 	text: String
+end
+
+# Protocol v2 supports one member below a named export.
+def jsx_member_separator(name: String): Integer
+	mut index := 0
+	while index < name.size()
+		if name[index] == "."
+			return index
+		end
+		index += 1
+	end
+	return -1
 end
 
 def jsx_component_name(name: String): Boolean
@@ -216,6 +229,14 @@ def lex_jsx(mut state: CompilerState, source: String, mut position: Array<Intege
 		# and preserve literal types, just as for a braced expression.
 		mut kind := part.kind
 		mut spelling := part.text
+		if kind == token_jsx_open()
+			dot := jsx_member_separator(spelling)
+			if dot > 0
+				root := compiler_source_slice(spelling, 0, dot)
+				member := compiler_source_slice(spelling, dot + 1, spelling.size())
+				state.module_graph.jsx_members.push(JsxMember.new(source_id: state.module_graph.active_module[0], root: root, member: member))
+			end
+		end
 		mut opening := 1
 		if kind == token_jsx_string()
 			kind = token_jsx_begin()

@@ -1,0 +1,95 @@
+import trb/std/result
+import trb/std/json
+
+# The catalog generator adds these methods to the pinned nominal types.
+class Response<T>
+	def json<U>(): Result<Response<U>, RequestError>
+		case _browser_decode<U>(@body.bytes())
+		when Result::Ok(value)
+			return Result<Response<U>, RequestError>::Ok(_map_response<U>(self, value))
+		when Result::Err(error)
+			mut message := error.message
+			if error.kind == JSON::ErrorKind::Decode
+				path := error.path == "" ? "/" : error.path
+				message = path + ": " + message
+			end
+			return Result<Response<U>, RequestError>::Err(RequestError.new(RequestErrorKind::Contract, message, self))
+		end
+	end
+end
+
+class HttpClient
+	def request(path: String, *, method: HttpMethod = HttpMethod.get(), query: Array<URL::QueryParameter> = [], headers: Headers? = nil, body: RequestBody? = nil, timeout_milliseconds: Integer? = nil): Result<Response<Body>, RequestError>
+		reply := _browser_fetch(@base_url, path, method.to_s(), query, headers, body, timeout_milliseconds)
+		if reply.failure == ""
+			return Result<Response<Body>, RequestError>::Ok(_transport_response(reply.status, reply.headers, reply.url, reply.bytes))
+		end
+		kind := case reply.failure
+		when "timeout"
+			RequestErrorKind::Timeout
+		when "abort"
+			RequestErrorKind::Abort
+		else
+			RequestErrorKind::Network
+		end
+		return Result<Response<Body>, RequestError>::Err(RequestError.new(kind, reply.message))
+	end
+end
+
+def _browser_response_text(response: Response<Body>): Response<String>
+	return _map_response<String>(response, _browser_text(response.body.bytes()))
+end
+
+def _browser_response_bytes(response: Response<Body>): Response<Bytes>
+	return _map_response<Bytes>(response, response.body.bytes())
+end
+
+def _browser_response_no_body(response: Response<Body>): Result<Response<NoBody>, RequestError>
+	if response.body.bytes().size() != 0
+		return Result<Response<NoBody>, RequestError>::Err(RequestError.new(RequestErrorKind::Contract, "expected an empty response body", response))
+	end
+	return Result<Response<NoBody>, RequestError>::Ok(_map_response<NoBody>(response, NoBody.new()))
+end
+
+def _browser_json_body(value: JSON::Value): Result<RequestBody, RequestError>
+	case _browser_stringify(value)
+	when Result::Ok(text)
+		return Result<RequestBody, RequestError>::Ok(RequestBody::Json(text))
+	when Result::Err(message)
+		return Result<RequestBody, RequestError>::Err(RequestError.new(RequestErrorKind::Contract, message))
+	end
+end
+
+# The TypeScript emitter supplies the private browser primitives below.
+def _browser_stringify(value: JSON::Value): Result<String, String>
+	return Result<String, String>::Err("browser encoding unavailable")
+end
+
+def _browser_text(bytes: Bytes): String
+	return bytes.to_s()
+end
+
+def _browser_read(file: File): Result<Bytes, FileReadError>
+	return Result<Bytes, FileReadError>::Err(FileReadError.new(message: "file unavailable"))
+end
+
+def _browser_read_text(file: File): Result<String, FileReadError>
+	return Result<String, FileReadError>::Err(FileReadError.new(message: "file unavailable"))
+end
+
+record _BrowserReply
+	status: Integer
+	headers: Array<Header>
+	url: String
+	bytes: Bytes
+	failure: String
+	message: String
+end
+
+def _browser_fetch(base: String, path: String, method: String, query: Array<URL::QueryParameter>, headers: Headers?, body: RequestBody?, timeout: Integer?): _BrowserReply
+	return _BrowserReply.new(status: 0, headers: [], url: path, bytes: "".to_bytes(), failure: "network", message: "browser transport unavailable")
+end
+
+def _browser_parse(bytes: Bytes): Result<JSON::Value, JSON::Error>
+	return JSON.parse(bytes.to_s())
+end

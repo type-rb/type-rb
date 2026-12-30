@@ -14,6 +14,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOT = "internal/official/packages"
 BUNDLE = Path("vendor/type-rb/official")
+INDEXER_SOURCE = "internal/nativepackage/indexer.mjs"
+INDEXER_MODULE = Path("compiler/cli/npm_indexer_source.trb")
 CATALOG = Path("compiler/src/project/official_catalog.trb")
 URL_SOURCE = "internal/stdlib/url.go"
 URL_ADAPTER = Path("compiler/packages/internal/url.trb")
@@ -29,7 +31,7 @@ NATIVE_ADAPTERS.extend(["jobs_sql", "jobs_sqlite", "jobs_mysql"])
 NATIVE_ADAPTERS.append("jobs_worker")
 NATIVE_ADAPTERS.extend(["orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"])
 NATIVE_ADAPTERS.append("unicode_ranges")
-NATIVE_ADAPTERS.append("web_logger")
+NATIVE_ADAPTERS.extend(["web_logger", "browser"])
 NATIVE_ADAPTERS.append("random")
 # Embedded sources live in one generated module per family. The compiler checks
 # its own closure through the reference compiler, whose String indexing copies
@@ -39,7 +41,7 @@ NATIVE_FAMILIES = {
     "json": ["json"],
     "text": ["url", "unicode_ranges", "hex", "base64", "encoding_bytes", "secure_random", "random", "entropy", "process"],
     "time": ["time", "time_calendar", "time_parse", "time_zones", "time_host"],
-    "web": ["web_context", "web_dispatch", "web_timeout", "web_server", "web_logger", "network_host"],
+    "web": ["browser", "web_context", "web_dispatch", "web_timeout", "web_server", "web_logger", "network_host"],
     "oidc": ["oidc", "oidc_json", "oidc_host", "oidc_http"],
     "orm": ["sqlite", "orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"],
     "jobs": ["jobs_sql", "jobs_sqlite", "jobs_mysql", "jobs_worker"],
@@ -91,6 +93,7 @@ def reference_files(root, checkout):
     objects = {}
     required = {source: ("stdlib/" + name + ".go", name.upper() + " source")
                 for name, source in STDLIB_SOURCES.items()}
+    required[INDEXER_SOURCE] = (INDEXER_SOURCE, "TypeScript declaration indexer")
     required["LICENSE"] = ("LICENSE", "reference license")
     entries = git(checkout, "ls-tree", "-rz", "--full-tree", revision, "--", SOURCE_ROOT, *required)
     for entry in entries.split(b"\0"):
@@ -135,7 +138,8 @@ def reference_files(root, checkout):
         "sourceRoot": SOURCE_ROOT,
         "files": [
             {"path": name,
-             "source": ("LICENSE" if name == "LICENSE" else STDLIB_SOURCES[PurePosixPath(name).stem] if name.startswith("stdlib/")
+             "source": (name if name in ("LICENSE", INDEXER_SOURCE)
+                        else STDLIB_SOURCES[PurePosixPath(name).stem] if name.startswith("stdlib/")
                         else SOURCE_ROOT + "/" + name[len("packages/"):]),
              "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             for name, data in sorted(files.items())
@@ -272,7 +276,10 @@ def catalog_source(files):
                  manifest.get("typeProvider") == "trb.typescript.react" and not manifest.get("projectProvider") and
                  manifest.get("nativeDependencies") == {"typescript": dict.fromkeys(
                      ("@types/react", "@types/react-dom", "react", "react-dom"), "latest")})
-        supported = react or (manifest.get("kind", "portable") == "portable" and
+        browser = (name == "trb/platform/typescript/browser" and manifest.get("kind") == "platform" and
+                   manifest.get("targets") == ["typescript"] and manifest.get("semanticProvider") == "trb.typescript.browser" and
+                   not any(manifest.get(key) for key in ("typeProvider", "projectProvider", "nativeDependencies")))
+        supported = browser or react or (manifest.get("kind", "portable") == "portable" and
                      not manifest.get("targets") and
                      (portable_value_source or testing_source or jobs_source or sqlite_jobs_source or sqlite_orm_source or
                       not any(manifest.get(key) for key in ("semanticProvider", "typeProvider", "projectProvider"))))
@@ -304,15 +311,43 @@ def source_module(sources):
     return "\n".join(lines).encode("utf-8")
 
 
+def browser_source(upstream, supplement):
+    """Add methods only at the pinned top-level class boundaries."""
+    text = upstream.decode("utf-8")
+    marker = "import { Body, Header, Headers } from trb/http"
+    if text.count(marker) != 1:
+        raise ValidationError("unrecognized browser imports")
+    text = text.replace(marker, "import { Body, Header, Headers, HttpMethod } from trb/http")
+    prefix, marker, rest = supplement.partition("class Response<T>\n")
+    supplement = marker + rest
+    for name in ("Response<T>", "HttpClient"):
+        start = "class " + name + "\n"
+        if text.count(start) != 1 or supplement.count(start) != 1:
+            raise ValidationError("unrecognized browser class " + name)
+        _, rest = supplement.split(start)
+        methods, end, after = rest.partition("\nend\n")
+        owner = text.index(start)
+        boundary = text.find("\nend\n", owner)
+        if not end or boundary == -1:
+            raise ValidationError("unterminated browser class " + name)
+        text = text[:boundary] + "\n" + methods + text[boundary:]
+        supplement = after
+    return prefix + text + supplement
+
+
 def catalog_files(files, adapters):
     """Every generated catalog module by repository path."""
     owned = [name for names in NATIVE_FAMILIES.values() for name in names]
     if len(owned) != len(set(owned)) or set(owned) != set(adapters):
         raise ValidationError("every Native adapter needs exactly one catalog family")
-    result = {CATALOG: catalog_source(files),
+    result = {INDEXER_MODULE: source_module([("npm_indexer_source", files[INDEXER_SOURCE].decode("utf-8"))]),
+              CATALOG: catalog_source(files),
               CATALOG_MODULES / "standard.trb": source_module(
                   ("pinned_" + name + "_source", pinned_standard_source(files["stdlib/" + name + ".go"], name))
                   for name in STDLIB_SOURCES)}
+    browser = "packages/trb/platform/typescript/browser/src/index.trb"
+    if browser in files:
+        adapters = dict(adapters, browser=browser_source(files[browser], adapters["browser"]))
     for family, names in NATIVE_FAMILIES.items():
         result[CATALOG_MODULES / (family + ".trb")] = source_module(
             ("native_" + name + "_source", adapters[name]) for name in names)
