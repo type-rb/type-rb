@@ -26,6 +26,9 @@ import trb/std/io
 IO.puts("Hello, TypeRB!")
 ```
 
+Both `puts` and `IO.puts` print an absent value as `nil`, including inside
+arrays (for example, `[1, nil]`). JSON encoding uses `null`.
+
 ## Scalars and strings
 
 Portable built-in types expose import-free receiver methods. They do not also
@@ -1003,6 +1006,14 @@ reflect over target objects.
 `JSON.parse` accepts strict JSON. `JSONC.parse` additionally accepts line and
 block comments. Both reject trailing commas. Parse, stringify, encode, decode,
 and accessors return typed errors with JSON Pointer paths where applicable.
+
+`JSON.encode` and `JSON.stringify` order object keys by ascending UTF-8
+bytes of the actual JSON key, after field renaming. This applies recursively
+to records and hashes. Array order is preserved. Both signed zeros encode
+as `0`. Other finite Floats use the shortest round-tripping digits, with
+fixed notation for magnitudes in `[1e-6, 1e21)` and lowercase exponent
+notation otherwise (for example `1e-7` and `1e+21`). An integral Float such
+as `8.0` encodes as `8`.
 
 Go output currently uses the stable `encoding/json` API. The experimental
 `encoding/json/v2` package is not required by generated projects.

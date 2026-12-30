@@ -1195,9 +1195,6 @@ end
 
 def _floating(number: Float): String
 	if number == 0.0
-		if 1.0 / number < 0.0
-			return "-0"
-		end
 		return "0"
 	end
 	fixed := number.to_s()

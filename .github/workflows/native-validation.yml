@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: type-rb/type-rb-go
-          ref: a1565ffd3fbde6be4791ab78b44442e2e6b0161d
+          ref: 49d62b8d7678dd12f440df3c5b4c12ae6feb4f49
           path: .type-rb
 
       - name: Set up Go for the bootstrap compiler

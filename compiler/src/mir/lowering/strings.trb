@@ -61,6 +61,10 @@ end
 def mir_puts_array(type_name: String): Boolean
 	mut element := array_inner_name(type_name)
 	while element != ""
+		optional := nullable_element(element)
+		if optional != ""
+			element = optional
+		end
 		if element == "String" || element == "Integer" || element == "Float" || element == "Boolean"
 			return true
 		end
@@ -98,7 +102,7 @@ end
 
 def mir_puts_nil(mut state: CompilerState, mut locals: CheckedLocals, origin: Integer): CheckedValue
 	literal := locals.mir_literal_texts.size()
-	locals.mir_literal_texts.push("<nil>")
+	locals.mir_literal_texts.push("nil")
 	value := mir_checked_string_operation(state, locals, mir_op_string_literal(), -1, -1, literal, "String", origin)
 	return mir_checked_string_operation(state, locals, mir_op_puts(), checked_mir_value(value), -1, mir_puts_scalar_mode(), "Void", origin)
 end

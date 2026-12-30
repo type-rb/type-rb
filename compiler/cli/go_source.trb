@@ -33,9 +33,9 @@ import { mir_adapter_runtime_recover, mir_adapter_runtime_fail, mir_signature_in
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { mir_op_integer_to_float, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_literal_widen, mir_op_object_convert, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirLiteralData, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
-import { mir_puts_array_base, mir_convert_string_to_integer, mir_convert_string_integer_status, mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
+import { mir_puts_any_mode, mir_puts_array_base, mir_convert_string_to_integer, mir_convert_string_integer_status, mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
 import { mir_type_float, mir_type_string } from mir/model/type_ids
-import { mir_element_type, mir_storage_type_name } from mir/model/types
+import { mir_element_type, mir_nullable_element, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
 import { unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
@@ -71,7 +71,11 @@ def go_integer_conversion(op: MirInstruction, mut support: GoSourceSupport): Str
 end
 
 def go_print_array(m: MirModule, id: Integer, operand: String, mut support: GoSourceSupport): String
-	element := mir_element_type(m, id)
+	mut element := mir_element_type(m, id)
+	optional := mir_nullable_element(m, element)
+	if optional > 0
+		element = optional
+	end
 	mut item := "fmt.Print(item)"
 	if element == mir_type_string()
 		item = "fmt.Printf(\"%q\", item)"
@@ -80,6 +84,9 @@ def go_print_array(m: MirModule, id: Integer, operand: String, mut support: GoSo
 		item = "fmt.Print(typeRBFloatString(item))"
 	elsif mir_element_type(m, element) > 0
 		item = go_print_array(m, element, "item", support)
+	end
+	if optional > 0
+		item = "if item == nil { fmt.Print(\"nil\") } else { item := *item; " + item + " }"
 	end
 	return "fmt.Print(\"[\"); for index, item := range *" + operand + " { if index > 0 { fmt.Print(\", \") }; " + item + " }; fmt.Print(\"]\")"
 end
@@ -144,10 +151,13 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		if instruction.payload >= mir_puts_array_base()
 			return go_print_array(native_module, instruction.payload - mir_puts_array_base(), first, support) + "; fmt.Println()"
 		end
+		if instruction.payload == mir_puts_any_mode()
+			return "if " + first + " == nil { fmt.Println(\"nil\") } else { fmt.Println(" + first + ") }"
+		end
 		if floats.key?(instruction.first)
 			go_float_display(support)
 			if floats[instruction.first] == "*float64"
-				return "if " + first + " == nil { fmt.Println(nil) } else { fmt.Println(typeRBFloatString(*" + first + ")) }"
+				return "if " + first + " == nil { fmt.Println(\"nil\") } else { fmt.Println(typeRBFloatString(*" + first + ")) }"
 			end
 			return "fmt.Println(typeRBFloatString(" + first + "))"
 		end

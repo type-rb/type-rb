@@ -364,7 +364,7 @@ end
     # integer range. Cover both sides of notation thresholds and signed zero.
     float_output_pairs = [
         ('0', '0'),
-        ('-0', '-0'),
+        ('-0', '0'),
         ('0.5', '0.5'),
         ('0.125', '0.125'),
         ('1', '1'),
@@ -494,13 +494,16 @@ def main()
     float_main = root / 'float-output.trb'
     float_main.write_text(float_source)
     if args.reference:
-        assert run([args.reference.resolve(), 'run', float_main]).stdout == float_output
+        # The pinned reference retains the sign of a negative zero.
+        reference_floats = [text if token != '-0' else '-0' for token, text in float_output_pairs]
+        assert run([args.reference.resolve(), 'run', float_main]).stdout == '\n'.join(reference_floats) + '\n'
     retained_float_source = float_source.replace('def main()', 'def report_floating()')
     retained = run([binary, 'repl'], data=retained_float_source +
                    'report_floating()\nclass LaterNumbers\nend\nreport_floating()\n:quit\n')
     assert not retained.stderr and retained.stdout == float_output * 2, retained
     if args.reference:
-        assert run([args.reference.resolve(), 'run', main]).stdout == '\n'.join(outputs) + '\n'
+        reference_lines = outputs[:-len(float_output_pairs)] + reference_floats
+        assert run([args.reference.resolve(), 'run', main]).stdout == '\n'.join(reference_lines) + '\n'
 
     # Cursor synchronization must preserve metadata as well as the error text.
     # Long ordinary spans precede every kind of decoder exit, and number runs

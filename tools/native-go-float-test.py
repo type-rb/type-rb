@@ -54,7 +54,7 @@ def main()
  puts((-2.0) ** 3)
 end
 ''')
-    expected = "<nil>\n3.0\n0.0\n-Infinity\nNaN\n0.0000001\n0.5\n3.0\n-8.0\n"
+    expected = "nil\n3.0\n0.0\n-Infinity\nNaN\n0.0000001\n0.5\n3.0\n-8.0\n"
     streamed = root / "streamed.go"
     streamed.write_text(run(root, native, "build", "--stdout"))
     assert run(root, "go", "run", streamed) == expected
@@ -62,7 +62,8 @@ end
     run(root, native, "build", "--compile", "--debug", "--outfile", binary)
     assert run(root.parent, binary) == expected
     if reference:
-        assert run(root, reference, "run") == expected
+        # The pinned reference predates the portable nil spelling.
+        assert run(root, reference, "run") == "<nil>" + expected[3:]
     # Exercise the official JSON and Web package bodies together.
     main.write_text('''import trb/std/json
 import { Response, ResponseCookie } from trb/web
