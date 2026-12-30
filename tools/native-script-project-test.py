@@ -436,6 +436,21 @@ def public_shapes(project):
     source = src / "shapes.trb"
     source.write_text("""newtype Id = Integer
 alias Maybe = String?
+def greet(name: String, times: Integer = 2, label: String = name + times.to_s()): String
+ return label
+end
+class Scale
+ @base: Integer
+ def initialize(x: Integer = 4, y: Integer = x + 1)
+  @base = y
+ end
+ def add(n: Integer = @base): Integer
+  return @base + n
+ end
+ def self.offset(n: Integer = 3): Integer
+  return n + 1
+ end
+end
 class Base
  def title(): String
   return "base"
@@ -489,7 +504,11 @@ end
 """)
     run([native, "build"], project)
     (project / "consumer.ts").write_text("""import {Base, Child, Mark, State, color, state, store,
-  boxed, width, pass, maybe, type Item} from "./dist/shapes.ts";
+  boxed, width, pass, maybe, greet, Scale, type Item} from "./dist/shapes.ts";
+if (greet("a") !== "a2" || greet("b", 0) !== "b0" || greet("c", 2, "") !== "")
+  throw Error("function defaults");
+if (new Scale().add() !== 10 || new Scale(7).add(0) !== 8 || Scale.offset() !== 4)
+  throw Error("class defaults");
 const child = new Child();
 if (!(child instanceof Base) || child.title() !== "base") throw Error("inheritance");
 const item: Item = {code:0, note:null, choice:false};

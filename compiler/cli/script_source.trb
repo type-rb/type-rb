@@ -48,6 +48,7 @@ import { integer_string } from support/literals
 # An application bundle owns the closure of its entry. Function values add
 # the same dependency as direct calls, including cases passed to the runner.
 record ScriptFunctions
+	defaults: Hash<Integer, Array<Integer>>
 	native_constructors: Hash<Integer, Boolean>
 	codecs: PackageCodecs
 	owners: Hash<Integer, Integer>
@@ -567,6 +568,8 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	sig := m.signatures[f.id]
 	mut parameters: Array<String> := []
 	mut inputs: Array<Integer> := []
+	mut initializers: Array<String> := []
+	mut deferred := false
 	mut index := 0
 	sig.parameter_types.each do |name|
 		id := m.arguments[f.parameter_start + index]
@@ -579,6 +582,32 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		mut parameter := source_operand(id)
 		if !ruby
 			parameter += ": " + target_type
+			if functions.defaults.key?(f.id) && functions.defaults[f.id][index] >= 0
+				helper := functions.defaults[f.id][index]
+				script_schedule(functions, helper)
+				# Constructors omit the receiver. Method defaults can use
+				# it. The helper signature captures exactly the prefix.
+				mut args: Array<String> := []
+				mut slot := index - m.signatures[helper].parameter_types.size()
+				while slot < index
+					args.push(source_operand(inputs[slot]))
+					slot += 1
+				end
+				mut call := "function" + integer_string(helper) + "(" + args.join(", ") + ")"
+				if functions.awaited.key?(helper)
+					deferred = true
+					call = "await " + call
+				end
+				# After the first suspending default, evaluate all later
+				# defaults in the body too, preserving left-to-right order.
+				if deferred
+					value := source_operand(id)
+					parameter += " | undefined = undefined"
+					initializers.push("if (" + value + " === undefined) " + value + " = " + call + ";")
+				else
+					parameter += " = " + call
+				end
+			end
 		end
 		parameters.push(parameter)
 		index += 1
@@ -597,6 +626,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		end
 		lines[0] = "async function " + name + ": Promise<" + result + "> {"
 	end
+	initializers.each { |statement| lines.push(statement) }
 	if !ruby && script_browser_host(state, sig) && (sig.name == "_browser_fetch" || sig.name == "_browser_parse" || sig.name == "_browser_text" || sig.name == "_browser_read" || sig.name == "_browser_read_text" || sig.name == "_browser_stringify")
 		mut body := ""
 		if sig.name == "_browser_fetch"
@@ -791,7 +821,7 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 	end
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
-	effects := script_awaited(state, grouped)
+	effects := script_awaited(state, grouped, tree.defaults)
 	mut codecs := PackageCodecs.new(bridges: {}, queue: [], indices: {}, seen: {}, packages: packages, layouts: layouts, awaited: effects)
 	if !ruby
 		package_bridges(state, codecs)
@@ -799,12 +829,17 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 	mut native_constructors: Hash<Integer, Boolean> := {}
 	if !ruby
 		m.objects.each do |row|
+			if tree.defaults.key?(row.initializer) && effects.key?(row.initializer)
+				sig := m.signatures[row.initializer]
+				source_output_error(state, sig.source_id, sig.line, "a TypeScript constructor cannot suspend to evaluate defaults")
+				return ""
+			end
 			if row.initializer >= 0 && m.signatures[row.initializer].kind == mir_signature_typescript()
 				native_constructors[row.initializer] = true
 			end
 		end
 	end
-	mut functions := ScriptFunctions.new(native_constructors: native_constructors, codecs: codecs, owners: tree.owners, owner: [], awaited: effects, react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
+	mut functions := ScriptFunctions.new(defaults: tree.defaults, native_constructors: native_constructors, codecs: codecs, owners: tree.owners, owner: [], awaited: effects, react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
 	if library
 		roots.each do |root|
 			script_schedule(functions, root)

@@ -147,7 +147,7 @@ def script_export_signature(state: CompilerState, sig: MirSignature, split: Bool
 	start := load_integer(state.declarations.function_parameter_starts, sig.id)
 	mut index := 0
 	while index < sig.parameter_types.size()
-		if load_integer(state.declarations.parameter_named_only, start + index) != 0 || sparse_integer_at(state.parsed.parameter_defaults, start + index) > 0 || (!split && !script_export_type(state, sig.parameter_types[index]))
+		if load_integer(state.declarations.parameter_named_only, start + index) != 0 || (!split && sparse_integer_at(state.parsed.parameter_defaults, start + index) > 0) || (!split && !script_export_type(state, sig.parameter_types[index]))
 			return false
 		end
 		index += 1

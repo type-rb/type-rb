@@ -322,14 +322,13 @@ def package_convert(state: CompilerState, plan: PackageCodec, target: String, mu
 	end
 	element := mir_element_type(m, id)
 	if element > 0
+		# Plain scalar arrays already have the declared representation.
+		# Don't traverse them or allocate a per-element codec.
+		if package_match(m, element, "x") != "" && mir_element_type(m, element) <= 0
+			return outward ? "return v;" : "return v as " + target + ";"
+		end
 		inner := package_codec(codecs, element, outward, package_child(index, wire, 0))
 		guard := "if (!Array.isArray(v)) throw new TypeError('expected array'); "
-		if package_match(m, element, "x") != "" && mir_element_type(m, element) <= 0
-			if outward
-				return "return v;"
-			end
-			return guard + "for (const x of v) " + inner + "(x); return v as " + target + ";"
-		end
 		return guard + "return $reuse(" + key + ", v, v.map(" + inner + "));"
 	end
 	if mir_union_id(m, id) >= 0
@@ -406,16 +405,8 @@ def package_convert(state: CompilerState, plan: PackageCodec, target: String, mu
 	if target == "Uint8Array"
 		return "if (!(v instanceof Uint8Array)) throw new TypeError('expected bytes'); return v;"
 	end
-	test := package_match(m, id, "v")
-	if test != ""
-		if outward
-			return "return v;"
-		end
-		mut guard := test
-		if mir_storage_type_name(m, id) == "Integer"
-			guard += " && Number.isSafeInteger(v)"
-		end
-		return "if (!(" + guard + ")) throw new TypeError('invalid npm scalar'); return v as " + target + ";"
+	if package_match(m, id, "v") != ""
+		return outward ? "return v;" : "return v as " + target + ";"
 	end
 	return ""
 end

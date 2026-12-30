@@ -24,7 +24,7 @@ end
 
 # A request makes its caller asynchronous. Constructing a closure which
 # performs a request does not make the enclosing function asynchronous.
-def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>): Hash<Integer, Boolean>
+def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>, defaults: Hash<Integer, Array<Integer>>): Hash<Integer, Boolean>
 	m := state.scalar_mir
 	mut pending: Array<Integer> := []
 	mut found: Hash<Integer, Boolean> := {}
@@ -38,6 +38,13 @@ def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>): Hash<I
 		return found
 	end
 	mut callers: Hash<Integer, Array<Integer>> := {}
+	defaults.keys().each do |id|
+		defaults[id].each do |helper|
+			if helper >= 0
+				script_call_edge(callers, helper, id)
+			end
+		end
+	end
 	m.object_witnesses.each do |witness|
 		mut slot := 0
 		m.object_methods.each do |method|

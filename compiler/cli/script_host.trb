@@ -16,7 +16,7 @@ import { load_string } from support/storage
 
 # Modules export their actual functions and values. Only class methods
 # need a forwarding declaration, to supply the implicit receiver.
-def host_method(m: MirModule, sig: MirSignature, prefix: String, receiver: Boolean, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
+def host_method(m: MirModule, defaults: Hash<Integer, Array<Integer>>, sig: MirSignature, prefix: String, receiver: Boolean, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
 	mut args: Array<String> := []
 	mut params: Array<String> := []
 	sig.parameter_types.each.with_index do |parameter, index|
@@ -24,7 +24,8 @@ def host_method(m: MirModule, sig: MirSignature, prefix: String, receiver: Boole
 			args.push("this")
 		else
 			value := "p" + integer_string(index)
-			params.push(value + ": " + script_type(m, parameter, layouts, awaited))
+			optional := defaults.key?(sig.id) && defaults[sig.id][index] >= 0
+			params.push(value + (optional ? "?: " : ": ") + script_type(m, parameter, layouts, awaited))
 			args.push(value)
 		end
 	end
@@ -44,13 +45,13 @@ def host_class_members(state: CompilerState, mut tree: ScriptTree, owner: Intege
 	if row.initializer >= 0 && seen.key?(row.initializer)
 		id := row.initializer
 		owner_unit.calls[id] = true
-		members.push(host_method(m, m.signatures[id], "constructor", true, layouts, awaited))
+		members.push(host_method(m, tree.defaults, m.signatures[id], "constructor", true, layouts, awaited))
 	end
 	m.object_methods.each do |method|
 		if method.owner == owner && seen.key?(method.function) && script_public_name(method.name) && method.function != row.initializer
 			id := method.function
 			owner_unit.calls[id] = true
-			member := host_method(m, m.signatures[id], "[" + package_json_quote(method.name) + "]", !method.class_member, layouts, awaited)
+			member := host_method(m, tree.defaults, m.signatures[id], "[" + package_json_quote(method.name) + "]", !method.class_member, layouts, awaited)
 			members.push((method.class_member ? "static " : "") + member)
 		end
 	end

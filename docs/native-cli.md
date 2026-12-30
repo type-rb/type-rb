@@ -273,6 +273,11 @@ produces `<outDir>/prices/unit.rb` or `.ts`. Ruby callers can use
 callers can use `import { quote } from "./dist/prices/unit.ts"`.
 A host can load the authored main module and call `__trb_start()`
 explicitly. Running the application entry starts the program immediately.
+TypeScript callers can omit trailing positional arguments that have
+defaults on an exported function, constructor or method. Defaults evaluate
+in order on each call. An asynchronous default runs in the function body
+before later defaults. Constructors cannot suspend. Imported standard
+classes expose their public methods even when called only by the host.
 Use the public names from the source. Compiler-generated bindings shared
 between files are internal to a single build.
 
@@ -1241,11 +1246,11 @@ For example, the public TanStack Query adapter uses a generic options record
 with a `queryFn` callback. Its `result_to_promise_rejection` bridge resolves
 a successful TypeRB result to its public value and rejects a failure with
 the converted error. An options helper can return the original callback.
-The compiler converts record slots to named object fields, unwraps
-nullable values and converts string-keyed hashes to objects at the npm
-boundary. Returned objects are converted back to typed fields. Arrays
-of plain strings, numbers and booleans share their storage across this
-boundary, so package mutations are visible to the caller. Package changes
+The npm boundary converts string-keyed hashes to objects, maps absent
+nullable results to `null` and distinguishes union alternatives. It trusts
+the package declaration for plain scalar results and arrays of strings,
+numbers or booleans. It does not validate each element. These arrays share
+storage across the boundary, so package mutations are visible to the caller. Package changes
 to a converted record or to the slots of an array of records do not update
 the TypeRB value. A shared scalar array inside a record still uses the
 same storage.

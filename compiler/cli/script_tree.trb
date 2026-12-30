@@ -1,3 +1,4 @@
+import { default_function } from frontend/resolution/default_arguments
 import { mir_global_index } from mir/lowering/globals
 import { mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
 import { MirModule } from mir/model/module
@@ -9,7 +10,7 @@ import { ScriptArtifact } from script_publish
 import { package_json_quote } from project/package_json
 import { CompilerState } from state/state
 import { integer_string } from support/literals
-import { load_string, sparse_integer_at } from support/storage
+import { load_integer, load_string, sparse_integer_at } from support/storage
 import { string_starts_with } from support/path
 
 # Unit zero owns shared types, platform adapters and runtime state. Source
@@ -31,6 +32,7 @@ record ScriptUnit
 end
 
 record ScriptTree
+	defaults: Hash<Integer, Array<Integer>>
 	names: Hash<Integer, String>
 	members: Hash<Integer, String>
 	publish: Hash<Integer, Boolean>
@@ -43,7 +45,7 @@ record ScriptTree
 end
 
 def script_tree(): ScriptTree
-	return ScriptTree.new(names: {}, publish: {}, members: {}, units: [], owners: {}, components: {}, props: {}, helpers: [], artifacts: [])
+	return ScriptTree.new(defaults: {}, names: {}, publish: {}, members: {}, units: [], owners: {}, components: {}, props: {}, helpers: [], artifacts: [])
 end
 
 def script_add_unit(mut tree: ScriptTree, path: String, source: Integer)
@@ -71,6 +73,18 @@ def script_tree_roots(state: CompilerState, modules: Array<Integer>, selected: A
 			roots.push(sig.id)
 		end
 	end
+	# Only imported official modules get public classes. Keep their public
+	# methods callable even when TypeRB itself never calls a particular
+	# method. Free platform operations still require an actual call.
+	m.source_names.each.with_index do |name, source|
+		if sparse_integer_at(state.standard_modules, source) == 0 || name == "trb/std/result/index"
+			next
+		end
+		if string_starts_with(name, "trb/std/") || name == "trb/http/index" || name == "trb/platform/typescript/browser/index"
+			tree.publish[tree.units.size()] = true
+			script_add_unit(tree, name, source)
+		end
+	end
 	m.object_methods.each do |method|
 		row := m.objects[method.owner]
 		if tree.owners.key?(row.source_id) && !row.interface_type && script_public_name(row.name) && script_public_name(method.name)
@@ -82,15 +96,17 @@ def script_tree_roots(state: CompilerState, modules: Array<Integer>, selected: A
 			roots.push(row.initializer)
 		end
 	end
-	# Official modules publish the layouts and operations actually used.
-	# Do not turn every optional platform operation into an entry root.
-	m.source_names.each.with_index do |name, source|
-		if sparse_integer_at(state.standard_modules, source) == 0 || name == "trb/std/result/index"
-			next
-		end
-		if string_starts_with(name, "trb/std/") || name == "trb/http/index" || name == "trb/platform/typescript/browser/index"
-			tree.publish[tree.units.size()] = true
-			script_add_unit(tree, name, source)
+	# Generated calls already provide every argument. A host can omit a
+	# default even if no TypeRB call site ever needs its initializer.
+	roots.each do |id|
+		start := load_integer(state.declarations.function_parameter_starts, id)
+		mut slots: Array<Integer> := []
+		m.signatures[id].parameter_types.each.with_index do |_name, i|
+			helper := default_function(state, sparse_integer_at(state.parsed.parameter_defaults, start + i))
+			slots.push(helper)
+			if helper >= 0
+				tree.defaults[id] = slots
+			end
 		end
 	end
 	return roots
