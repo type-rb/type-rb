@@ -291,7 +291,7 @@ SUPPORT = {"portable": {str(path.relative_to(PORTABLE_ROOT)): path.read_text()
 GROUPS = (("values", VALUES, 0, 10), ("origins", ORIGINS, 9, 10),
           ("dynamic", DYNAMIC, 0, 5), ("scalars", SCALARS, 6, 8),
           ("traps", TRAPS, 2, 3), ("results", RESULTS, 2, 6),
-          ("portable", PORTABLE, 36, 37), ("predicates", PREDICATES, 4, 11),
+          ("portable", PORTABLE, 36, 37), ("predicates", PREDICATES, 5, 16),
           ("boundaries", BOUNDARIES, 7, 8))
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "fixtures/projects/native-test-values.json"
