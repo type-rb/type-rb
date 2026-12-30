@@ -343,11 +343,29 @@ def format_opens(tokens: Array<FormatToken>, initial_depth: Integer): Boolean
 end
 
 def format_continues_expression(tokens: Array<FormatToken>): Boolean
-	last := tokens.size() - 1
-	if last < 1 || tokens[last].kind != 0 || syntax_expression_precedence(tokens[last].text) == 0
+	mut last := tokens.size() - 1
+	while last >= 0 && (tokens[last].kind == 4 || tokens[last].kind == 5)
+		last -= 1
+	end
+	if last < 1 || tokens[last].kind != 0
 		return false
 	end
-	if tokens[last].text == ">"
+	operator := tokens[last].text
+	if operator == "|" || operator == "||"
+		# A block parameter list ends at its closing pipe.
+		mut index := last - 1
+		while index >= 0 && tokens[index].kind != 5
+			if format_one_of(tokens[index].text, ["do", "catch", "{"]) && format_one_of(tokens[index + 1].text, ["|", "||"])
+				return false
+			end
+			index -= 1
+		end
+		return true
+	end
+	if syntax_expression_precedence(operator) == 0
+		return false
+	end
+	if operator == ">"
 		# A generic closing angle is not a comparison.
 		mut index := last - 1
 		while index > 0 && tokens[index].kind != 5
@@ -392,9 +410,11 @@ def format_statement(tokens: Array<FormatToken>, mut levels: Array<Integer>, ind
 	if levels[1] < 0
 		levels[1] = 0
 	end
-	levels[2] = 0
-	if levels[1] == 0 && format_continues_expression(tokens)
-		levels[2] = 1
+	if tokens[0].kind != 4
+		levels[2] = 0
+		if levels[1] == 0 && format_continues_expression(tokens)
+			levels[2] = 1
+		end
 	end
 	return output + format_line(tokens, output, indentation, false) + "\n"
 end

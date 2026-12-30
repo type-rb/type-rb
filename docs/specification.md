@@ -1201,9 +1201,10 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   TypeRB does not define a separate `nil?()` method. Equality for
   payload-bearing enums is reserved until one structural rule can be
   implemented identically by every backend.
-- A binary operator at the end of a line continues the expression on
-  the next line, even outside parentheses. An operator at the beginning
-  of a new line does not continue the preceding statement.
+- A binary operator at the end of a line continues the expression until
+  the next operand, even outside parentheses. Trailing comments, comment
+  lines and blank lines do not end the continuation. An operator at the
+  beginning of a new line does not continue the preceding statement.
 - `&&` and `||` accept two non-nullable `Boolean` values and
   return `Boolean`. Compound assignments apply the corresponding binary rule
   before checking that the result remains assignable to the mutable target.
@@ -1248,7 +1249,9 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
 - An expected result type (for example a return, an annotated binding, or
   a parameter) applies to the final value of each branch of a conditional,
   `if`, or `case`. This gives `nil` a nullable context and `[]` its element
-  type. Without that context, incompatible branches remain an error.
+  type. An explicit `Any` accepts branches of different types, as in
+  `item: Any := ready ? 1 : "pending"`. Without an expected type,
+  incompatible branches remain an error.
 - Its branch types use the same safe common-type rule as a value-producing
   `if`. The compiler does not choose `Any` or synthesize a union merely to
   combine incompatible alternatives.

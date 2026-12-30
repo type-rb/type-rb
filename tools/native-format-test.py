@@ -65,6 +65,17 @@ with tempfile.TemporaryDirectory(prefix='native format ') as directory:
     submission = run(binary, 'repl', source='total := 1 +\n2\nputs(total)\n:quit\n')
     assert submission.stdout == '3 : Integer\n3\n' and not submission.stderr, submission
 
+    continued = ('alias Mixed = Integer |\n\tString\n'
+                 'def main()\n\ta := 1 + # trailing\n\t\t# note\n\t\t2\n'
+                 '\tb := a *\n\n\t\t3\n\tputs(b)\nend\n')
+    source = continued.replace('\t', '')
+    for _ in range(2):
+        formatted = run(binary, 'fmt', '-', source=source)
+        assert formatted.returncode == 0 and formatted.stdout == continued, formatted
+        source = formatted.stdout
+    submission = run(binary, 'repl', source='total := 1 + # trailing\n# note\n\n2\nputs(total)\n:quit\n')
+    assert submission.stdout == '3 : Integer\n3\n' and not submission.stderr, submission
+
     # Validation must precede writes. A rejected file remains byte-identical.
     for index, source in enumerate(['def main\nend\n', 's := "unterminated\n', 'if true\nputs(1)\n', 'puts(,)\n']):
         file = root / f'invalid-{index}.trb'

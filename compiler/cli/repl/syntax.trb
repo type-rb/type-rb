@@ -552,7 +552,7 @@ def repl_incomplete(text: String): Boolean
 		return true
 	end
 	trimmed := text.strip()
-	if trimmed.size() > 0 && character_in(trimmed[trimmed.size() - 1], "+-*/%=<>!&|.")
+	if trimmed.include?("#") || (trimmed.size() > 0 && character_in(trimmed[trimmed.size() - 1], "+-*/%=<>!&|."))
 		return format_continues_expression(format_lex(trimmed).tokens)
 	end
 	return false
