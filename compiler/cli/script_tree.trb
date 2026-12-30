@@ -1,0 +1,235 @@
+import { mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
+import { MirModule } from mir/model/module
+import { mir_enum_id } from mir/model/types
+import { mir_object_id } from mir/model/objects
+import { script_public_name } from script_exports
+import { script_component, script_component_name } from script_react
+import { ScriptArtifact } from script_publish
+import { package_json_quote } from project/package_json
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { load_string } from support/storage
+import { string_starts_with } from support/path
+
+# Unit zero owns shared layouts, platform adapters and runtime state. Source
+# modules own their functions, including specializations and closure bodies.
+record ScriptUnit
+	path: String
+	source: Integer
+	jsx: Array<Boolean>
+	lines: Array<String>
+	layouts: Array<Integer>
+	calls: Hash<Integer, Boolean>
+	values: Hash<String, Boolean>
+	types: Hash<String, Boolean>
+	public_types: Array<String>
+	public_values: Array<String>
+	constants: Array<String>
+end
+
+record ScriptTree
+	members: Hash<Integer, String>
+	units: Array<ScriptUnit>
+	owners: Hash<Integer, Integer>
+	components: Hash<Integer, Boolean>
+	props: Hash<Integer, Boolean>
+	helpers: Array<String>
+	artifacts: Array<ScriptArtifact>
+end
+
+def script_tree(): ScriptTree
+	return ScriptTree.new(members: {}, units: [], owners: {}, components: {}, props: {}, helpers: [], artifacts: [])
+end
+
+def script_add_unit(mut tree: ScriptTree, path: String, source: Integer)
+	tree.owners[source] = tree.units.size()
+	tree.units.push(ScriptUnit.new(path: path, source: source, jsx: [false], lines: [], layouts: [], calls: {}, values: {}, types: {}, public_types: [], public_values: [], constants: []))
+end
+
+def script_tree_owner(tree: ScriptTree, source: Integer): Integer
+	return tree.owners.key?(source) ? tree.owners[source] : 0
+end
+
+def script_tree_roots(state: CompilerState, modules: Array<Integer>, mut tree: ScriptTree): Array<Integer>
+	script_add_unit(tree, "trb/runtime/$program", -1)
+	modules.each do |id|
+		script_add_unit(tree, load_string(state.module_graph.module_names, id), id)
+	end
+	m := state.scalar_mir
+	mut roots: Array<Integer> := []
+	m.signatures.each do |sig|
+		if tree.owners.key?(sig.source_id) && sig.kind == mir_signature_ordinary() && (script_public_name(sig.name) || sig.id == m.program[0].main_function)
+			roots.push(sig.id)
+		end
+	end
+	m.object_methods.each do |method|
+		row := m.objects[method.owner]
+		if tree.owners.key?(row.source_id) && !row.interface_type && script_public_name(row.name) && script_public_name(method.name)
+			roots.push(method.function)
+		end
+	end
+	m.objects.each do |row|
+		if tree.owners.key?(row.source_id) && row.initializer >= 0 && script_public_name(row.name)
+			roots.push(row.initializer)
+		end
+	end
+	return roots
+end
+
+def script_unit_file(unit: ScriptUnit): String
+	return unit.path + (unit.constants.size() > 0 ? "$body" : "") + (unit.jsx[0] ? ".tsx" : ".ts")
+end
+
+def script_relative_import(path: String, target: String): String
+	parts := path.split("/")
+	other := target.split("/")
+	mut common := 0
+	while common + 1 < parts.size() && common + 1 < other.size() && parts[common] == other[common]
+		common += 1
+	end
+	mut prefix := ""
+	mut parent := common
+	while parent + 1 < parts.size()
+		prefix += "../"
+		parent += 1
+	end
+	if prefix == ""
+		prefix = "./"
+	end
+	mut suffix: Array<String> := []
+	while common < other.size()
+		suffix.push(other[common])
+		common += 1
+	end
+	return package_json_quote(prefix + suffix.join("/"))
+end
+
+def script_unit_symbols(mut unit: ScriptUnit, m: MirModule)
+	unit.layouts.each do |id|
+		owner := mir_object_id(m, id)
+		enum_id := mir_enum_id(m, id)
+		if enum_id >= 0
+			unit.types["Enum" + integer_string(enum_id)] = true
+		elsif owner >= 0 && !m.objects[owner].interface_type
+			unit.values["Row" + integer_string(id)] = true
+		else
+			unit.types["Row" + integer_string(id)] = true
+		end
+	end
+end
+
+# Only compiler-owned helper templates enter this list. User functions,
+# literals and JSX are routed by MIR identity, never by scanning their text.
+def script_helper_exports(mut tree: ScriptTree, helper: String)
+	helper.split("\n").each do |line|
+		if string_starts_with(line, "function ") || string_starts_with(line, "async function ")
+			name := line.split("(")[0].split("<")[0].split(" ")
+			tree.helpers.push(name[name.size() - 1])
+		end
+	end
+end
+
+def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, application: Boolean)
+	shared := tree.units[0]
+	mut exports: Array<Hash<String, Boolean>> := []
+	mut type_exports: Hash<String, Boolean> := {}
+	tree.units.each do |_unit|
+		exports.push({})
+	end
+	mut contents: Array<String> := []
+	tree.units.each.with_index do |unit, index|
+		mut imports: Hash<Integer, Array<String>> := {}
+		mut lines: Array<String> := []
+		if index != 0
+			mut local_unit := unit
+			script_unit_symbols(local_unit, m)
+			if react
+				lines.push("import * as React from \"react\";")
+			end
+			tree.helpers.each do |name|
+				local_unit.values[name] = true
+			end
+			imports[0] = unit.values.keys()
+			path := script_relative_import(unit.path, script_unit_file(shared))
+			if unit.types.size() > 0
+				lines.push("import type { " + unit.types.keys().join(", ") + " } from " + path + ";")
+				unit.types.keys().each do |name|
+					type_exports[name] = true
+				end
+			end
+			if unit.public_types.size() > 0
+				lines.push("export type { " + unit.public_types.join(", ") + " } from " + path + ";")
+			end
+			if unit.public_values.size() > 0
+				lines.push("export { " + unit.public_values.join(", ") + " } from " + path + ";")
+			end
+		end
+		unit.calls.keys().each do |callee|
+			sig := m.signatures[callee]
+			owner := script_tree_owner(tree, sig.source_id)
+			if owner == index
+				next
+			end
+			if !imports.key?(owner)
+				imports[owner] = []
+			end
+			mut members := imports[owner]
+			number := integer_string(callee)
+			members.push("function" + number)
+			if script_component(m, sig) || (sig.kind == mir_signature_typescript() && tree.components.key?(callee))
+				component := script_component_name(m, callee)
+				if sig.kind == mir_signature_ordinary()
+					members.push("$component" + number + " as " + component)
+				else
+					members.push(component)
+				end
+			end
+			if tree.props.key?(callee)
+				members.push("$props" + number)
+			end
+		end
+		imports.keys().each do |owner|
+			members := imports[owner]
+			if members.size() > 0
+				mut exposed := exports[owner]
+				members.each do |name|
+					if name.include?(" as ")
+						parts := name.split(" as ")
+						exposed[parts[1] + " as " + parts[0]] = true
+					else
+						exposed[name] = true
+					end
+				end
+				path := script_relative_import(unit.path, script_unit_file(tree.units[owner]))
+				lines.push("import { " + members.join(", ") + " } from " + path + ";")
+			end
+		end
+		contents.push(lines.join("\n") + "\n" + unit.lines.join("\n") + "\n")
+	end
+	tree.units.each.with_index do |unit, index|
+		mut text := contents[index]
+		if exports[index].size() > 0
+			text += "export { " + exports[index].keys().join(", ") + " };\n"
+		end
+		if index == 0 && type_exports.size() > 0
+			text += "export type { " + type_exports.keys().join(", ") + " };\n"
+		end
+		body := script_unit_file(unit)
+		tree.artifacts.push(ScriptArtifact.new(path: body, text: text))
+		# Public constant reads cannot call a wrapper. Keep their eager entry
+		# out of the implementation graph so imports inside cycles only bind
+		# functions and never read a not-yet-initialized runtime slot.
+		if unit.constants.size() > 0
+			path := unit.path + (unit.jsx[0] ? ".tsx" : ".ts")
+			target := script_relative_import(path, body)
+			facade := "export * from " + target + ";\nimport { $constants } from " + target + ";\nexport const { " + unit.constants.join(", ") + " } = $constants();\n"
+			tree.artifacts.push(ScriptArtifact.new(path: path, text: facade))
+		end
+	end
+	if application
+		entry := "trb/entry/application/main.ts"
+		owner := script_tree_owner(tree, m.signatures[m.program[0].main_function].source_id)
+		path := script_relative_import(entry, script_unit_file(tree.units[owner]))
+		tree.artifacts.push(ScriptArtifact.new(path: entry, text: "import { __trb_start } from " + path + ";\n__trb_start();\n"))
+	end
+end

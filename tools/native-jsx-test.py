@@ -138,7 +138,7 @@ def editor(root, compiler):
 
 
 def typecheck(path, files):
-    run(path, "tsc", "--strict", "--noEmit", "--jsx", "react-jsx", "--target", "esnext",
+    run(path, "tsc", "--strict", "--noEmit", "--allowImportingTsExtensions", "--jsx", "react-jsx", "--target", "esnext",
         "--module", "esnext", "--moduleResolution", "bundler", *files)
 
 
@@ -147,18 +147,19 @@ def render(root, compiler):
     run(root, compiler, "build")
     dist = root / "dist"
     app = dist / "trb/entry/application"
-    assert (app / "main.ts").read_text() == 'import "./bundle.js";\n'
-    assert (app / "bundle.tsx").is_file()
+    assert 'from "../../../main.tsx"' in (app / "main.ts").read_text()
+    assert not (app / "bundle.tsx").exists()
     # Panel reaches JSX through a call. Its own source has no element.
-    assert (dist / "panel.tsx").is_file() and not (dist / "panel.ts").exists()
+    assert (dist / "panel.ts").is_file() and not (dist / "panel.tsx").exists()
     assert (dist / "shared.ts").is_file() and (dist / "main.tsx").is_file()
     package = json.loads((dist / "package.json").read_text())
     assert package["dependencies"] == {"react": "latest", "react-dom": "latest"}, package
     assert package["devDependencies"] == {"@types/react": "latest", "@types/react-dom": "latest"}
-    text = (app / "bundle.tsx").read_text()
+    text = "\n".join(path.read_text() for path in dist.glob("*.tsx"))
     assert "<Card " in text and "className=" in text and "onSubmit=" in text
-    assert text.index("import * as React") < text.index("(() => {")
-    assert text.index("from \"react-dom/client\"") < text.index("(() => {")
+    runtime = (dist / "trb/runtime/$program.ts").read_text()
+    assert runtime.count('from "react-dom/client"') == 1
+    assert 'from "react-dom/client"' not in text
     entry = app / "main.ts"
     (root / "consumer.tsx").write_text('''import { Card, type CardProps } from "./dist/card";
 const props: CardProps = {label: "external"};
@@ -292,7 +293,14 @@ def entry_changes(root, compiler):
         assert not bundle.exists() and not bundle.with_suffix(".ts").exists()
     shadow.unlink()
     run(root, compiler, "build")
-    original = bundle.read_bytes()
+    # Simulate upgrading a previously owned JSX bundle to the module tree.
+    original = b"// previous TypeRB output"
+    bundle.write_bytes(original)
+    def checksum(data):
+        return "sha256:" + hashlib.sha256(data).hexdigest()
+    ledger = root / ".trb" / ("typescript-" + checksum(str(root / "dist").encode()) + ".txt")
+    with ledger.open("a") as handle:
+        handle.write(f"{checksum(b'trb/entry/application/bundle.tsx')} {checksum(original)}\n")
     bundle.write_text("// edited")
     file.write_text('def main()\n puts("done")\nend\n')
     message = run(root, compiler, "build", error=True)
@@ -327,6 +335,136 @@ def library(root, compiler):
         """'<aside class="card" data-hint="tooltip">librarycontent</aside>')""")
 
 
+def modules(root, compiler, reference=False):
+    """A story and a separate host test must share the same module instances."""
+    src = project(root)
+    (src / "data.trb").write_text("""import trb/std/result
+newtype Code = Integer
+record Product
+ code: Code
+ label: String
+end
+class Counter
+ @value: Integer
+ def initialize(n: Integer)
+  @value = n
+ end
+ def add(n: Integer): Integer
+  @value += n
+  return @value
+ end
+end
+mut sequence := 0
+def allocate(): Integer
+ sequence += 1
+ return sequence
+end
+FIRST := allocate()
+def read(product: Product): Result<Product, String>
+ return Result<Product, String>::Ok(product)
+end
+def count(counter: Counter): Integer
+ return counter.add(1)
+end
+def pass(items: Array<Product>): Array<Product>
+ return items
+end
+def first(items: Array<Product>): Product
+ return items[0]
+end
+""")
+    (src / "nested").mkdir()
+    (src / "nested/widget.trb").write_text("""import { ReactNode } from trb/platform/typescript/react
+import { Product, FIRST, allocate } from data
+record WidgetProps
+ product: Product
+ pick: (Product) -> ReactNode
+end
+def Widget(props: WidgetProps): ReactNode
+ return <div>{props.pick(props.product)}</div>
+end
+def ticket(): Integer
+ return FIRST * 10 + allocate()
+end
+""")
+    (src / "main.trb").write_text("""import { Product, allocate, first } from data
+import { ticket } from nested/widget
+def current(items: Array<Product>): Product
+ return first(items)
+end
+def next_ticket(): Integer
+ return ticket() * 10 + allocate()
+end
+def main()
+ puts(next_ticket())
+end
+""")
+    run(root, compiler, "build")
+    (root / "Widget.stories.tsx").write_text('''import * as React from "react";
+import { Widget, type WidgetProps } from "./dist/nested/widget.tsx";
+import type { Product, Code } from "./dist/data.ts";
+
+const code: Code = 7;
+export const product: Product = {code, label:"fig"};
+export default {component: Widget};
+export const Basic = {args: {product, pick: (p:Product) => <b>{p.label}</b>} satisfies WidgetProps};
+''')
+    (root / "test.tsx").write_text('''import * as React from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import story, { Basic, product } from "./Widget.stories.tsx";
+import { Counter, FIRST, read, count, pass, first, type Product } from "./dist/data.ts";
+import { next_ticket, current } from "./dist/main.ts";
+import { ticket } from "./dist/nested/widget.tsx";
+
+function check(condition:boolean) { if (!condition) throw Error("module assertion"); }
+const items = [product];
+check(FIRST === 1 && next_ticket() === 123 && ticket() === 14);
+check(pass(items) === items && current(items) === product);
+const next = {...product, label:"pear"};
+pass(items)[0] = next;
+check(first(items) === next && current(items) === next);
+const result = read(product);
+check(result.kind === "Ok" && result.value === product);
+const counter = new Counter(7);
+check(count(counter) === 8 && counter.add(2) === 10);
+let renders = 0, effects = 0;
+const Cell = React.memo(({entry}:{entry:Product}) => {
+  check(entry === product);
+  renders++;
+  React.useEffect(() => { effects++; }, [entry]);
+  return <b>{entry.label}</b>;
+});
+const pick = (p:Product) => <Cell entry={p} />;
+const root = createRoot(document.body);
+const Widget = story.component;
+for (let i = 0; i < 3; i++) {
+  flushSync(() => root.render(<Widget {...Basic.args} pick={pick} />));
+}
+check(document.body.textContent === "fig");
+check(renders === 1 && effects === 1);
+root.unmount();
+console.log("shared state and identity", renders, effects);
+''')
+    typecheck(root, [root / "test.tsx"])
+    run(root, "bun", "build", "test.tsx", "--target=node", "--format=cjs",
+        "--external", "react", "--external", "react-dom", "--outfile=test.cjs")
+    output = run(root, "node", "-e", '''
+const {window} = new (require('jsdom').JSDOM)('<!doctype html><body></body>');
+Object.assign(globalThis, {window, document:window.document});
+require('./test.cjs');
+window.close();
+''')
+    assert "shared state and identity 1 1" in output, output
+    if not reference:
+        # A direct generated call must never enter a host wrapper.
+        main = (root / "dist/main.ts").read_text()
+        assert 'from "./data$body.ts"' in main and 'from "./nested/widget.tsx"' in main
+        assert 'class Row' not in main and "function $host" not in main
+        assert "function $host" in (root / "dist/trb/runtime/$program.ts").read_text()
+
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("compiler", type=Path)
@@ -348,6 +486,7 @@ def main():
                 for name in ["package.json", "package-lock.json"]:
                     shutil.copy(fixture / name, root)
                 run(root, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+            modules(root / "modules", compiler)
             render(root / "app", compiler)
             library(root / "library", compiler)
             intrinsic_props(root / "intrinsic", compiler)

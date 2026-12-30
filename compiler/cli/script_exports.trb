@@ -37,9 +37,9 @@ def script_public_name(name: String): Boolean
 	return true
 end
 
-def script_check_library_declarations(mut state: CompilerState, source: Integer): Boolean
+def script_check_library_declarations(mut state: CompilerState, source: Integer, split: Boolean = false): Boolean
 	mut record_index := 0
-	while record_index < state.declarations.record_count[0]
+	while !split && record_index < state.declarations.record_count[0]
 		name := load_string(state.declarations.record_names, record_index)
 		if load_integer(state.declarations.record_modules, record_index) == source && script_public_name(name)
 			if script_props_record(state.scalar_mir, source, record_index)
@@ -52,19 +52,19 @@ def script_check_library_declarations(mut state: CompilerState, source: Integer)
 		record_index += 1
 	end
 	state.nominal.objects.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
 	end
 	state.nominal.enums.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
 	end
 	state.nominal.newtypes.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
@@ -138,17 +138,17 @@ def script_props_record(m: MirModule, source: Integer, record_id: Integer): Bool
 	return false
 end
 
-def script_export_signature(state: CompilerState, sig: MirSignature): Boolean
-	if script_component(state.scalar_mir, sig)
+def script_export_signature(state: CompilerState, sig: MirSignature, split: Boolean = false): Boolean
+	if !split && script_component(state.scalar_mir, sig)
 		return script_public_component(state.scalar_mir, sig)
 	end
-	if !script_export_type(state, sig.result_type)
+	if !split && !script_export_type(state, sig.result_type)
 		return false
 	end
 	start := load_integer(state.declarations.function_parameter_starts, sig.id)
 	mut index := 0
 	while index < sig.parameter_types.size()
-		if load_integer(state.declarations.parameter_named_only, start + index) != 0 || sparse_integer_at(state.parsed.parameter_defaults, start + index) > 0 || !script_export_type(state, sig.parameter_types[index])
+		if load_integer(state.declarations.parameter_named_only, start + index) != 0 || sparse_integer_at(state.parsed.parameter_defaults, start + index) > 0 || (!split && !script_export_type(state, sig.parameter_types[index]))
 			return false
 		end
 		index += 1
@@ -168,10 +168,13 @@ def script_export_name(state: CompilerState, sig: MirSignature, ruby: Boolean): 
 		end
 		return name
 	end
-	if string_ends_with(name, "!") || string_ends_with(name, "?")
+	reserved := "await break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public arguments eval".split(" ")
+	if string_ends_with(name, "!") || string_ends_with(name, "?") || reserved.include?(name)
 		mut result := "$trb$question$"
 		if string_ends_with(name, "!")
 			result = "$trb$bang$"
+		elsif reserved.include?(name)
+			result = "$trb$binding$"
 		end
 		digits := "0123456789abcdef"
 		compiler_string_bytes(name).each do |byte|

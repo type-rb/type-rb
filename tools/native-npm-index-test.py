@@ -354,7 +354,7 @@ end
     expected = ["[blue]", "2.75", "0:undefined:undefined", "1:null:undefined", "2:a:undefined", "2:a:b"]
     invoke("check")
     invoke("build")
-    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--strict", "--module", "nodenext",
+    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--allowImportingTsExtensions", "--strict", "--module", "nodenext",
                     "--target", "es2023", "build/trb/entry/application/main.ts"], cwd=app, check=True, timeout=60)
     assert invoke("run").stdout.splitlines() == expected
     invoke("test")

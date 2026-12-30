@@ -1,0 +1,434 @@
+import { compiler_source_slice } from frontend/syntax/lexer
+import { unicode_identifier_decode } from support/unicode_identifiers
+import { literal_type_base, literal_type_payload, literal_hex_value } from frontend/types/literal_types
+import { ScriptTree, ScriptUnit, script_tree_owner } from script_tree
+import { script_public_name, script_export_name } from script_exports
+import { script_active_globals } from script_globals
+import { script_react_type } from script_react
+import { script_type } from script_runtime
+import { mir_callable_id } from mir/lowering/callables
+import { mir_newtype_id } from mir/model/newtypes
+import { MirModule, MirSignature } from mir/model/module
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_test_value_id } from mir/model/test_contract
+import { mir_type_composite_start } from mir/model/type_ids
+import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_semantic_type_name, mir_nullable_element, mir_record_id, mir_union_id, mir_storage_type_name } from mir/model/types
+import { package_json_quote } from project/package_json
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { ScriptArtifact } from script_publish
+import { load_string } from support/storage
+import { script_host_runtime } from script_host_runtime
+
+# Public types and codecs are shared by all paths to a declaration. Register
+# before visiting children: fields and callbacks can refer to their owner.
+record HostTypes
+	queue: Array<Integer>
+	seen: Hash<Integer, Boolean>
+	lines: Array<String>
+end
+
+def host_type(mut types: HostTypes, id: Integer): String
+	if id <= 0
+		return "void"
+	end
+	if !types.seen.key?(id)
+		types.seen[id] = true
+		types.queue.push(id)
+	end
+	return "$T" + integer_string(id)
+end
+
+def host_signature(m: MirModule, sig: MirSignature, mut types: HostTypes, mut unit: ScriptUnit, prefix: String, receiver: Boolean, constructor: Boolean, ready: String, awaited: Hash<Integer, Boolean>): String
+	mut args: Array<String> := []
+	mut params: Array<String> := []
+	if receiver
+		args.push("this")
+	end
+	mut i := receiver ? 1 : 0
+	while i < sig.parameter_types.size()
+		id := mir_test_value_id(m, sig.parameter_types[i])
+		name := host_type(types, id)
+		unit.types[name] = true
+		value := "p" + integer_string(i)
+		params.push(value + ": " + name)
+		args.push("$host(" + integer_string(id) + ", " + value + ", false)")
+		i += 1
+	end
+	mut call := "function" + integer_string(sig.id) + "(" + args.join(", ") + ")"
+	head := prefix + "(" + params.join(", ") + ")"
+	if constructor
+		return head + " { " + ready + call + "; }"
+	end
+	result := mir_test_value_id(m, sig.result_type)
+	mut output := host_type(types, result)
+	if output != "void"
+		unit.types[output] = true
+	end
+	mut start := ""
+	if awaited.key?(sig.id)
+		output = "Promise<" + output + ">"
+		start = "async "
+		call = "await " + call
+	end
+	if sig.result_type != "Void"
+		call = "return $host(" + integer_string(result) + ", " + call + ", true)"
+	end
+	unit.values["$host"] = true
+	return start + head + ": " + output + " { " + ready + call + "; }"
+end
+
+def host_ready(state: CompilerState, mut unit: ScriptUnit, roots: Array<Integer>): String
+	if state.scalar_mir.globals.size() == 0
+		return ""
+	end
+	active := script_active_globals(state, roots)
+	mut calls: Array<String> := []
+	state.scalar_mir.global_initialization.each do |id|
+		if active.key?(id)
+			name := "$init" + integer_string(id)
+			unit.values[name] = true
+			calls.push(name + "();")
+		end
+	end
+	return calls.join(" ")
+end
+
+def host_class_members(state: CompilerState, mut tree: ScriptTree, owner: Integer, mut types: HostTypes, awaited: Hash<Integer, Boolean>): String
+	m := state.scalar_mir
+	row := m.objects[owner]
+	mut runtime := tree.units[0]
+	mut members: Array<String> := []
+	if row.initializer >= 0
+		id := row.initializer
+		runtime.calls[id] = true
+		ready := host_ready(state, runtime, [id])
+		members.push(host_signature(m, m.signatures[id], types, runtime, "constructor", true, true, ready, awaited))
+	end
+	row.fields.each.with_index do |field, index|
+		name := "__trb_" + compiler_source_slice(field.name, 1, field.name.size())
+		target := host_type(types, field.type_id)
+		id := integer_string(field.type_id)
+		slot := "this[" + integer_string(index) + "]"
+		members.push("get " + name + "(): " + target + " { return $host(" + id + ", " + slot + ", true); }")
+		if !field.readonly
+			members.push("set " + name + "(x: " + target + ") { " + slot + " = $host(" + id + ", x, false); }")
+		end
+	end
+	m.object_methods.each do |method|
+		if method.owner == owner && script_public_name(method.name) && method.function != row.initializer
+			id := method.function
+			runtime.calls[id] = true
+			sig := m.signatures[id]
+			ready := host_ready(state, runtime, [id])
+			member := host_signature(m, sig, types, runtime, "[" + package_json_quote(method.name) + "]", !method.class_member, false, ready, awaited)
+			members.push((method.class_member ? "static " : "") + member)
+		end
+	end
+	return members.join(" ")
+end
+
+def host_enum(m: MirModule, owner: Integer, mut types: HostTypes, id: Integer): String
+	row := m.enums[owner]
+	mut variants: Array<String> := []
+	mut entries: Array<String> := []
+	mut members: Array<String> := []
+	mut simple := true
+	mut i := row.variant_start
+	while i < row.variant_start + row.variant_count
+		if m.enum_variants[i].field_count > 0
+			simple = false
+		end
+		i += 1
+	end
+	i = row.variant_start
+	while i < row.variant_start + row.variant_count
+		variant := m.enum_variants[i]
+		name := package_json_quote(variant.name)
+		mut fields := ["readonly kind: " + name]
+		mut slots: Array<String> := []
+		mut params: Array<String> := []
+		mut values := ["kind: " + name]
+		mut j := variant.field_start
+		while j < variant.field_start + variant.field_count
+			field := m.enum_fields[j]
+			key := package_json_quote(field.name)
+			value := host_type(types, field.type_id)
+			fields.push("readonly " + key + ": " + value)
+			slots.push("[" + key + ", " + integer_string(field.type_id) + "]")
+			p := "p" + integer_string(j)
+			params.push(p + ": " + value)
+			values.push(key + ": " + p)
+			j += 1
+		end
+		mut literal := name
+		if simple
+			m.enum_scalars.each do |scalar|
+				if scalar.variant == i
+					literal = mir_storage_type_name(m, scalar.type_id) == "String" ? package_json_quote(scalar.text) : scalar.text
+				end
+			end
+			variants.push(literal)
+			members.push(name + ": " + literal)
+		else
+			variants.push("{ " + fields.join("; ") + " }")
+			members.push(name + ": (" + params.join(", ") + "): $T" + integer_string(id) + " => ({" + values.join(", ") + "})")
+		end
+		entries.push("[" + integer_string(i) + ", " + literal + ", [" + slots.join(", ") + "]]")
+		i += 1
+	end
+	number := integer_string(id)
+	types.lines.push("type $E" + number + " = $T" + number + ";")
+	types.lines.push("const $E" + number + " = Object.freeze({" + members.join(", ") + "});")
+	types.lines.push("$shapes.set(" + number + ", {kind:'enum', simple:" + (simple ? "true" : "false") + ", cases:[" + entries.join(", ") + "]});")
+	return variants.join(" | ")
+end
+
+# Literal payloads contain hexadecimal UTF-8 bytes. A JS escape
+# names a code point, not an individual byte of a multibyte character.
+def host_literal_text(bytes: Array<Integer>): String
+	digits := "0123456789abcdef"
+	mut text := "\""
+	mut index := 0
+	while index < bytes.size()
+		mut point := bytes[index]
+		index += 1
+		if point >= 128
+			mut encoded := [point]
+			while index < bytes.size() && bytes[index] >= 128 && bytes[index] < 192
+				encoded.push(bytes[index])
+				index += 1
+			end
+			point = unicode_identifier_decode(encoded)
+		end
+		mut hex := digits[point % 16]
+		while point >= 16
+			point = point / 16
+			hex = digits[point % 16] + hex
+		end
+		text += "\\u{" + hex + "}"
+	end
+	return text + "\""
+end
+
+def host_definition(m: MirModule, id: Integer, mut types: HostTypes, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
+	row := mir_record_id(m, id)
+	owner := mir_enum_id(m, id)
+	wrapper := mir_newtype_id(m, id)
+	number := integer_string(id)
+	start := "$shapes.set(" + number + ", {kind:"
+	if wrapper >= 0
+		raw := m.newtypes[wrapper].representation
+		types.lines.push(start + "'alias', value:" + integer_string(raw) + "});")
+		return host_type(types, raw)
+	end
+	if m.react_source[0] >= 0
+		react := script_react_type(m, id, layouts)
+		if react != ""
+			return react
+		end
+	end
+	if row >= 0
+		item := m.records[row]
+		mut fields: Array<String> := []
+		mut slots: Array<String> := []
+		mut i := item.field_start
+		while i < item.field_start + item.field_count
+			field := m.fields[i]
+			key := package_json_quote(field.name)
+			optional := mir_nullable_element(m, field.type_id) > 0
+			fields.push(key + (optional ? "?: " : ": ") + host_type(types, field.type_id))
+			slots.push("[" + key + ", " + integer_string(field.type_id) + "]")
+			i += 1
+		end
+		types.lines.push(start + "'record', fields:[" + slots.join(", ") + "]});")
+		return "{ " + fields.join("; ") + " }"
+	elsif owner >= 0
+		return host_enum(m, owner, types, id)
+	end
+	option := mir_nullable_element(m, id)
+	array := mir_element_type(m, id)
+	key := mir_hash_key_type(m, id)
+	union := mir_union_id(m, id)
+	callable := mir_callable_id(m, id)
+	if option > 0
+		types.lines.push(start + "'nullable', value:" + integer_string(option) + "});")
+		return host_type(types, option) + " | null"
+	elsif key > 0
+		value := mir_hash_value_type(m, id)
+		types.lines.push(start + "'map', key:" + integer_string(key) + ", value:" + integer_string(value) + "});")
+		return "Record<string, " + host_type(types, value) + ">"
+	elsif union >= 0
+		mut parts: Array<String> := []
+		mut ids: Array<String> := []
+		m.unions[union].alternatives.each do |alt|
+			parts.push(host_type(types, alt))
+			ids.push(integer_string(alt))
+		end
+		types.lines.push(start + "'union', ids:[" + ids.join(", ") + "]});")
+		return parts.join(" | ")
+	elsif callable >= 0
+		sig := m.callables[callable]
+		mut args: Array<String> := []
+		mut ids: Array<String> := []
+		sig.parameters.each.with_index do |param, index|
+			args.push("p" + integer_string(index) + ": " + host_type(types, param))
+			ids.push(integer_string(param))
+		end
+		types.lines.push(start + "'function', ids:[" + ids.join(", ") + "], value:" + integer_string(sig.result) + "});")
+		result := host_type(types, sig.result)
+		return "(" + args.join(", ") + ") => " + (awaited.key?(-id) ? "Promise<" + result + ">" : result)
+	elsif array > 0 && mir_storage_type_name(m, id) != "Bytes"
+		types.lines.push(start + "'array', value:" + integer_string(array) + "});")
+		return "Array<" + host_type(types, array) + ">"
+	end
+	semantic := mir_semantic_type_name(m, id)
+	if literal_type_base(semantic) != ""
+		mut literal := literal_type_payload(semantic)
+		if literal_type_base(semantic) == "String"
+			mut bytes: Array<Integer> := []
+			mut position := 0
+			while position + 1 < literal.size()
+				bytes.push(literal_hex_value(literal[position]) * 16 + literal_hex_value(literal[position + 1]))
+				position += 2
+			end
+			literal = host_literal_text(bytes)
+		end
+		types.lines.push(start + "'literal', text:" + literal + "});")
+		return literal
+	end
+	base := script_type(m, mir_storage_type_name(m, id), layouts, awaited)
+	if base == "number" || base == "boolean" || base == "string"
+		types.lines.push(start + "'primitive', name:'" + base + "'});")
+	end
+	return base
+end
+
+def host_named_type(mut tree: ScriptTree, mut types: HostTypes, source: Integer, name: String, id: Integer)
+	index := script_tree_owner(tree, source)
+	if index == 0 || !script_public_name(name)
+		return
+	end
+	mut unit := tree.units[index]
+	target := host_type(types, id)
+	unit.types[target] = true
+	unit.public_types.push(target + " as " + name)
+end
+
+def script_host_exports(state: CompilerState, mut tree: ScriptTree, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
+	m := state.scalar_mir
+	mut types := HostTypes.new(queue: [], seen: {}, lines: [script_host_runtime()])
+	mut source := 0
+	while source < state.module_graph.module_count[0]
+		if load_string(state.module_graph.module_names, source) == "trb/std/result/index"
+			tree.artifacts.push(ScriptArtifact.new(path: "trb/std/result/index.ts", text: [
+				"export type Result<T,E> = {readonly kind:'Ok'; readonly value:T} | {readonly kind:'Err'; readonly error:E};",
+				"export const Result = Object.freeze({",
+				"  Ok<T,E>(value:T):Result<T,E> { return {kind:'Ok', value}; },",
+				"  Err<T,E>(error:E):Result<T,E> { return {kind:'Err', error}; }",
+				"});",
+				"",
+			].join("\n")))
+		end
+		source += 1
+	end
+	state.type_resolution.alias_instances.each do |instance|
+		row := state.type_resolution.type_aliases[instance.definition]
+		if instance.arguments.size() == 0
+			id := mir_test_value_id(m, instance.type_name)
+			if id > 0
+				host_named_type(tree, types, row.source_id, row.name, id)
+			end
+		end
+	end
+	m.records.each do |row|
+		host_named_type(tree, types, row.source_id, row.name, row.type_id)
+	end
+	m.newtypes.each do |row|
+		host_named_type(tree, types, row.source_id, row.name, row.type_id)
+	end
+	m.types.each.with_index do |_type, index|
+		id := index + mir_type_composite_start()
+		enum_id := mir_enum_id(m, id)
+		if enum_id >= 0
+			row := m.enums[enum_id]
+			owner := script_tree_owner(tree, row.source_id)
+			if owner > 0 && script_public_name(row.name)
+				mut unit := tree.units[owner]
+				target := "$E" + integer_string(id)
+				unit.values[target] = true
+				unit.public_values.push(target + " as " + row.name)
+				host_type(types, id)
+			end
+		end
+	end
+	m.objects.each.with_index do |row, index|
+		owner := script_tree_owner(tree, row.source_id)
+		if owner > 0 && !row.interface_type && script_public_name(row.name)
+			mut unit := tree.units[owner]
+			target := "Row" + integer_string(row.type_id)
+			unit.values[target] = true
+			unit.public_values.push(target + " as " + row.name)
+			if !layouts.include?(row.type_id)
+				layouts.push(row.type_id)
+			end
+			tree.members[index] = host_class_members(state, tree, index, types, awaited)
+		end
+	end
+	mut prepared: Hash<Integer, String> := {}
+	if m.globals.size() > 0
+		tree.units.each.with_index do |item, owner|
+			if owner == 0
+				next
+			end
+			mut unit := item
+			mut fields: Array<String> := []
+			mut roots: Array<Integer> := []
+			m.globals.each do |global|
+				if global.source_id == unit.source && !global.mutable && script_public_name(global.name)
+					target := host_type(types, global.type_id)
+					unit.types[target] = true
+					unit.values["$host"] = true
+					get := "global" + integer_string(global.id)
+					unit.values[get] = true
+					unit.constants.push(global.name)
+					roots.push(global.initializer)
+					fields.push(global.name + ": $host<" + target + ">(" + integer_string(global.type_id) + ", " + get + "()[0], true)")
+				end
+			end
+			if fields.size() > 0
+				ready := host_ready(state, unit, roots)
+				unit.lines.push("function $ready() { " + ready + " }")
+				prepared[owner] = "$ready(); "
+				unit.lines.push("export function $constants() { $ready(); return { " + fields.join(", ") + " }; }")
+			end
+		end
+	end
+	m.signatures.each do |sig|
+		owner := script_tree_owner(tree, sig.source_id)
+		if owner > 0 && sig.kind == mir_signature_ordinary() && script_public_name(sig.name)
+			mut unit := tree.units[owner]
+			name := sig.id == m.program[0].main_function ? "__trb_start" : script_export_name(state, sig, false)
+			prefix := "$public" + integer_string(sig.id)
+			if !prepared.key?(owner)
+				steps := host_ready(state, unit, [sig.id])
+				prepared[owner] = ""
+				if steps != ""
+					unit.lines.push("function $ready() { " + steps + " }")
+					prepared[owner] = "$ready(); "
+				end
+			end
+			ready := prepared[owner]
+			unit.lines.push(host_signature(m, sig, types, unit, "function " + prefix, false, false, ready, awaited))
+			unit.lines.push("export { " + prefix + " as " + name + " };")
+		end
+	end
+	mut i := 0
+	while i < types.queue.size()
+		id := types.queue[i]
+		definition := host_definition(m, id, types, layouts, awaited)
+		types.lines.push("type $T" + integer_string(id) + " = " + definition + ";")
+		i += 1
+	end
+	return types.lines.join("\n")
+end

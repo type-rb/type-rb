@@ -1,3 +1,5 @@
+import { ScriptTree, ScriptUnit, script_tree, script_tree_finish, script_tree_owner, script_helper_exports } from script_tree
+import { script_host_exports } from script_host
 import { official_source_kind } from project/official_catalog
 import { TypeScriptIndex } from project/typescript_imports
 import { string_starts_with } from support/path
@@ -42,6 +44,7 @@ import { integer_string } from support/literals
 # An application bundle owns the closure of its entry. Function values add
 # the same dependency as direct calls, including cases passed to the runner.
 record ScriptFunctions
+	owner: Array<ScriptUnit>
 	awaited: Hash<Integer, Boolean>
 	react: Array<Boolean>
 	jsx: Array<Boolean>
@@ -55,6 +58,10 @@ record ScriptFunctions
 end
 
 def script_schedule(mut functions: ScriptFunctions, callee: Integer)
+	if functions.owner.size() > 0
+		mut unit := functions.owner[0]
+		unit.calls[callee] = true
+	end
 	if !functions.seen.key?(callee)
 		functions.seen[callee] = true
 		functions.queue.push(callee)
@@ -132,11 +139,22 @@ end
 
 def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>, omitted: Hash<Integer, Boolean>, strings: Hash<Integer, String>): String
 	kind := op.kind
+	if functions.owner.size() > 0
+		mut unit := functions.owner[0]
+		if kind == mir_op_global_read() || kind == mir_op_global_write()
+			unit.values["global" + integer_string(op.payload)] = true
+		elsif kind == mir_op_object_convert()
+			unit.values["witness" + integer_string(op.payload)] = true
+		end
+	end
 	a := source_operand(op.first)
 	b := source_operand(op.second)
 	mut expression := ""
 	if kind == mir_op_jsx() && !ruby
 		functions.jsx[0] = true
+		if functions.owner.size() > 0
+			functions.owner[0].jsx[0] = true
+		end
 		expression = script_jsx(m, op, strings)
 		if expression == ""
 			return ""
@@ -275,7 +293,8 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	elsif kind == mir_op_object_new()
 		expression = "[]"
 		if !ruby
-			expression = "new Row" + integer_string(m.objects[op.payload].type_id) + "()"
+			row := "Row" + integer_string(m.objects[op.payload].type_id)
+			expression = functions.owner.size() > 0 ? "Object.create(" + row + ".prototype) as " + row : "new " + row + "()"
 		end
 	elsif kind == mir_op_object_field() || kind == mir_op_object_store()
 		expression = a + "[" + integer_string(op.payload) + "]"
@@ -667,6 +686,12 @@ end
 # Library roots are the module's public callables, not an executable entry.
 # The scheduler retains private functions and imported callees by MIR identity.
 def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>, packages: Array<TypeScriptIndex>): String
+	mut tree := script_tree()
+	return script_generate(state, ruby, roots, names, packages, tree, false)
+end
+
+def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>, names: Array<String>, packages: Array<TypeScriptIndex>, mut tree: ScriptTree, application: Boolean): String
+	split := tree.units.size() > 0
 	m := state.scalar_mir
 	error := mir_program_error(m)
 	if error != ""
@@ -674,13 +699,16 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		return ""
 	end
 	entry := m.program[0].main_function
-	library := roots.size() > 0
+	library := split || roots.size() > 0
 	if !library && (entry < 0 || mir_function_index(m, entry) < 0)
 		diagnostic(state, "TRBN4004", 1, "source output requires a main function")
 		return ""
 	end
 	mut layouts: Array<Integer> := []
-	mut lines := [script_runtime(ruby, library)]
+	mut lines := [script_runtime(ruby, library, split)]
+	if split
+		script_helper_exports(tree, lines[0])
+	end
 	if !ruby
 		m.records.each do |row|
 			if row.name == "File" && sparse_integer_at(state.standard_modules, row.source_id) == official_source_kind("trb/platform/typescript/browser")
@@ -690,7 +718,7 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	end
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
-	mut functions := ScriptFunctions.new(awaited: script_awaited(state, grouped), react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
+	mut functions := ScriptFunctions.new(owner: [], awaited: script_awaited(state, grouped), react: [false], jsx: [false], mount: [false], witnesses: [], string_helpers: [], queue: [], seen: {}, test_runtime: [false], test_types: [])
 	if library
 		roots.each do |root|
 			script_schedule(functions, root)
@@ -698,10 +726,16 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	else
 		script_schedule(functions, entry)
 	end
-	active := script_active_globals(state, roots)
+	mut active := script_active_globals(state, roots)
 	mut globals := ""
+	if split
+		m.globals.each do |global|
+			active[global.id] = true
+			tree.units[0].calls[global.initializer] = true
+		end
+	end
 	if m.globals.size() > 0 && !has_diagnostic(state)
-		globals = script_globals(state, ruby, layouts, active, functions.awaited)
+		globals = script_globals(state, ruby, layouts, active, functions.awaited, split)
 	end
 	if has_diagnostic(state)
 		return ""
@@ -739,6 +773,14 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 				script_package_error(state, id)
 				return ""
 			end
+			if split
+				if definition.include?("const Component$" + integer_string(id) + " = ")
+					tree.components[id] = true
+				end
+				if definition.include?("function $props" + integer_string(id) + "(")
+					tree.props[id] = true
+				end
+			end
 			lines.push(definition)
 			index += 1
 			next
@@ -748,19 +790,43 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 			return ""
 		end
 		position := indices[id]
-		lines.push(script_function(state, m.functions[position], grouped[position], ruby, layouts, functions))
+		mut destination := lines
+		mut local_layouts := layouts
+		if split
+			owner := script_tree_owner(tree, sig.source_id)
+			unit := tree.units[owner]
+			functions.owner.push(unit)
+			if owner != 0
+				destination = unit.lines
+				local_layouts = unit.layouts
+			end
+		end
+		destination.push(script_function(state, m.functions[position], grouped[position], ruby, local_layouts, functions))
+		if split
+			functions.owner.pop()
+		end
 		if !ruby && script_component(m, sig)
 			functions.react[0] = true
-			wrapper := script_component_wrapper(m, sig, layouts)
+			wrapper := script_component_wrapper(m, sig, local_layouts)
 			if wrapper == ""
 				source_output_error(state, sig.source_id, sig.line, "unsupported public React props for " + sig.name)
 				return ""
 			end
-			lines.push(wrapper)
+			destination.push(wrapper)
 		end
 		index += 1
 	end
-	if functions.jsx[0] || functions.react[0]
+	if split
+		tree.units.each do |unit|
+			unit.layouts.each do |id|
+				if !layouts.include?(id)
+					layouts.push(id)
+				end
+			end
+		end
+		lines.push(script_host_exports(state, tree, layouts, functions.awaited))
+	end
+	if functions.jsx[0] || functions.react[0] || (split && m.react_source[0] >= 0)
 		lines[0] = "import * as React from \"react\";\n" + lines[0]
 		if functions.mount[0]
 			imports.push("import { createRoot as $trb$createRoot } from \"react-dom/client\";")
@@ -769,10 +835,15 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	if imports.size() > 0
 		lines[0] = imports.join("\n") + "\n" + lines[0]
 	end
-	if functions.jsx[0]
+	if functions.jsx[0] && !split
 		lines[0] = "// TypeRB React bundle\n" + lines[0]
 	end
 	functions.witnesses.each do |witness|
+		if split
+			m.object_witnesses[witness].methods.each do |method|
+				tree.units[0].calls[m.object_methods[method].function] = true
+			end
+		end
 		lines.push(script_witness(m, witness, ruby))
 	end
 	index = 0
@@ -811,6 +882,9 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 				members.push("[" + integer_string(slot) + "]!: " + member + ";")
 			end
 			if !ruby
+				if split && tree.members.key?(owner)
+					members.push(tree.members[owner])
+				end
 				lines.push("class Row" + integer_string(id) + " { " + members.join(" ") + " }")
 			end
 			index += 1
@@ -835,6 +909,9 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 		index += 1
 	end
 	functions.string_helpers.each do |helper|
+		if split
+			script_helper_exports(tree, helper)
+		end
 		lines.push(helper)
 	end
 	if functions.test_runtime[0]
@@ -846,6 +923,11 @@ def script_bundle(mut state: CompilerState, ruby: Boolean, roots: Array<Integer>
 	end
 	if globals != ""
 		lines.push(globals)
+	end
+	if split
+		tree.units[0].lines.push(lines.join("\n"))
+		script_tree_finish(m, tree, m.react_source[0] >= 0, application)
+		return ""
 	end
 	if library
 		lines.push(script_bind_exports(m, ruby, roots, names, functions.awaited))

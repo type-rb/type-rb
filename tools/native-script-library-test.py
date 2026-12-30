@@ -31,7 +31,7 @@ def consume(project, mode, stem, ts, rb, expected):
         return
     source = project / (stem + ".ts")
     source.write_text(ts)
-    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+    run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext",
          "--allowImportingTsExtensions", source], project)
     for runtime in ("node", "bun"):
         assert run([runtime, source], project).stdout == expected
@@ -127,7 +127,11 @@ end
 
     build(project, "src/prices")
     output = dist / "prices" / ("unit." + ext)
-    assert output.read_text() == single and not (dist / ("totals." + ext)).exists()
+    assert not (dist / ("totals." + ext)).exists()
+    if mode == "ruby":
+        assert output.read_text() == single
+    else:
+        assert 'from "../trb/runtime/$program.ts"' in output.read_text()
     saved = dist / "asset.txt"
     saved.write_text("local asset\n")
 
@@ -186,6 +190,16 @@ puts [{unit_quote}(40), {retail_quote}(38), report([10,28])].join(" ")
     ]:
         invalid = src / "unsupported.trb"
         invalid.write_text(authored)
+        if mode == "typescript" and symbol in ("Price", "value"):
+            build(project)
+            generated = dist / "unsupported.ts"
+            assert f" as {symbol} " in generated.read_text()
+            generated.unlink()
+            invalid.unlink()
+            # A successful tree build can renumber internal type IDs. Compare
+            # the next failed build with the most recent successful publish.
+            stable = output.read_bytes()
+            continue
         result = build(project, status=1)
         assert str(invalid) in result.stderr and symbol in result.stderr and "unsupported public" in result.stderr, result
         assert output.read_bytes() == stable and not (dist / ("unsupported." + ext)).exists()

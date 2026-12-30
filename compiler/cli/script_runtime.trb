@@ -122,7 +122,7 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>, awaited
 	return ""
 end
 
-def script_runtime(ruby: Boolean, library: Boolean): String
+def script_runtime(ruby: Boolean, library: Boolean, split: Boolean = false): String
 	if ruby
 		mut header := "module TypeRBApplication"
 		if library
@@ -151,7 +151,9 @@ def script_runtime(ruby: Boolean, library: Boolean): String
 		].join("\n")
 	end
 	mut header := "(() => {"
-	if library
+	if split
+		header = ""
+	elsif library
 		header = "const $trb$library = (() => {"
 	end
 	return [

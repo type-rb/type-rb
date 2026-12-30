@@ -200,9 +200,9 @@ def declarations(root, compiler):
     run("check")
     run("build")
     entry = app / "build/main.ts"
-    assert 'from "sample-text"' in entry.read_text()
+    assert 'from "sample-text"' in (entry.parent / "trb/runtime/$program.ts").read_text()
     (module / "index.d.ts").write_text("export declare function render(value: string): string;\n")
-    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--strict", "--module", "nodenext",
+    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--allowImportingTsExtensions", "--strict", "--module", "nodenext",
                     "--target", "es2023", entry], cwd=app, check=True, timeout=60)
     output = subprocess.check_output(["node", "--input-type=module", "--eval",
                                      "import('./build/main.ts').then(m => m.__trb_start())"],
@@ -229,10 +229,10 @@ def declarations(root, compiler):
                       'def main()\n  recordValue(42, enabled())\nend\n')
     run("check")
     run("build")
-    assert "recordValue as " in entry.read_text() and "render as " not in entry.read_text()
+    assert "recordValue as " in (entry.parent / "trb/runtime/$program.ts").read_text() and "render as " not in (entry.parent / "trb/runtime/$program.ts").read_text()
     (module / "index.js").write_text("export function recordValue(n, b) { console.log(n, b) }\n")
     (module / "index.d.ts").write_text("export declare function recordValue(n: number, b: boolean): void;\n")
-    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--strict", "--module", "nodenext",
+    subprocess.run(["tsc", "--ignoreConfig", "--noEmit", "--allowImportingTsExtensions", "--strict", "--module", "nodenext",
                     "--target", "es2023", entry], cwd=app, check=True, timeout=60)
     assert subprocess.check_output(["node", app / "build/trb/entry/application/main.ts"],
                                    cwd=app, text=True, timeout=30) == "42 true\n"

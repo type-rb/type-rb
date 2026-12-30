@@ -79,7 +79,7 @@ def screen(root, compiler, native):
     source = app / "src/app.trb"
     if native:
         completion(app, compiler, source)
-        bundle = (app / "build/trb/entry/application/bundle.tsx").read_text()
+        bundle = (app / "build/app.tsx").read_text()
         # Both the variable and literal have a single scalar representation.
         tones = re.findall(r'\["tone"\]: (\(v[0-9]+ === null [^,]+)', bundle)
         assert len(tones) == 2 and all("[0][0] ===" not in value for value in tones), tones

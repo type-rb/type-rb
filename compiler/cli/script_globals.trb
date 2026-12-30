@@ -35,7 +35,7 @@ end
 
 # A slot remains absent until its initializer returns. An initialized slot
 # containing nil must still be readable. Keep storage local to this bundle.
-def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<Integer>, active: Hash<Integer, Boolean>, awaited: Hash<Integer, Boolean>): String
+def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<Integer>, active: Hash<Integer, Boolean>, awaited: Hash<Integer, Boolean>, split: Boolean): String
 	m := state.scalar_mir
 	mut lines: Array<String> := []
 	mut initializers: Array<String> := []
@@ -68,6 +68,8 @@ def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<I
 			call := "function" + integer_string(global.initializer) + "()"
 			if ruby
 				initializers.push("@" + slot + " = [" + call + "]")
+			elsif split
+				initializers.push("function $init" + integer_string(identity) + "() { if (" + slot + " === undefined) " + slot + " = [" + call + "]; }")
 			else
 				initializers.push(slot + " = [" + call + "];")
 			end
