@@ -1717,7 +1717,8 @@
         "newtype-method-invalid-module-generic",
         "newtype-method-invalid-named-positional",
         "newtype-method-explicit-forwarding",
-        "nullable-type-parameter-array"
+        "nullable-type-parameter-array",
+        "generic-class-nullable-array"
       ],
       "pending": [
         "Remaining method-specific generic combinations and deferred generic class methods; enum ordinary/REPL contract decision (#1160)",
@@ -2437,7 +2438,8 @@
         "local-empty-array-in-hash",
         "global-empty-array-in-hash",
         "nullable-type-parameter-array",
-        "output-float-array-portable"
+        "output-float-array-portable",
+        "generic-class-nullable-array"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -141624,6 +141626,57 @@
         "repl": {
           "code": 0,
           "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "generic-class-nullable-array",
+      "title": "Generic class methods preserve optional array identity",
+      "declarations": "class Box<T>\n\t@value: T\n\tdef initialize(value: T)\n\t\t@value = value\n\tend\n\tdef get(present: Boolean): T?\n\t\tif present\n\t\t\treturn @value\n\t\tend\n\t\treturn nil\n\tend\n\tdef echo(value: T?): T?\n\t\treturn value\n\tend\nend\ndef probe(box: Box<Array<String>>?)\n\tvalues := box&.echo([\"x\"])\n\tif values != nil\n\t\tputs(values[0])\n\tend\n\tputs(box&.echo(nil) == nil)\nend\ndef display()\n\tmut items := [\"a\"]\n\tbox := Box<Array<String>>.new(items)\n\tvalues := box.get(true)\n\titems.push(\"b\")\n\tif values != nil\n\t\tputs(values.size())\n\tend\n\tputs(box.get(false) == nil)\n\tprobe(box)\n\tprobe(nil)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\ntrue\nx\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\ntrue\nx\ntrue\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "2\ntrue\nx\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "2\ntrue\nx\ntrue\ntrue\n",
           "stderr": ""
         }
       }
