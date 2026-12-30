@@ -5,12 +5,12 @@ import { check, compiler_collect_project_sources, compiler_read_source, load_con
 import { cli_diagnostic } from diagnostics
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
 import { go_source_bundle, GoSourceBundle } from go_source
-import { native_cli_directory_stat, native_cli_write } from host
+import { native_cli_write } from host
 import { CliOptions, cli_absolute, cli_error } from main
 import { parse_project_config, project_go_version_supported } from project/config
 import { package_json_quote } from project/package_json
 import { script_project_entry } from script_project
-import { ScriptArtifact, script_finish_output, script_lock_error, script_lock_project_output, script_output_parent, script_stage_changes } from script_publish
+import { ScriptArtifact, script_finish_output, script_lock_error, script_lock_project_output, script_output_stat, script_stage_changes } from script_publish
 import { load_integer, load_string } from support/storage
 import { CompilerState, has_diagnostic } from state/state
 import { path_directory, path_join, path_normalize, string_starts_with, string_ends_with } from support/path
@@ -20,14 +20,11 @@ import { path_directory, path_join, path_normalize, string_starts_with, string_e
 def go_regular_output(output: String, relative: String, mut status: Array<Integer>): String
 	path := path_join(output, relative)
 	mut kind := [0]
-	status[0] = -1
-	if script_output_parent(output, path_directory(path))
-		status[0] = native_cli_directory_stat(path, 0, kind)
-		if status[0] == 0 && kind[0] == 0
-			return compiler_read_source(path)
-		elsif status[0] != 2
-			status[0] = -1
-		end
+	status[0] = script_output_stat(output, path, kind)
+	if status[0] == 0 && kind[0] == 0
+		return compiler_read_source(path)
+	elsif status[0] != 2
+		status[0] = -1
 	end
 	return ""
 end

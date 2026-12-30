@@ -11,6 +11,29 @@ record ScriptArtifact
 	text: String
 end
 
+# Inspect without creating directories before stale copies have been staged.
+# A regular ancestor makes the child absent. Publication still requires an
+# unchanged copy receipt before it can move that ancestor out of the way.
+def script_output_stat(root: String, path: String, mut kind: Array<Integer>): Integer
+	parent := path_directory(path)
+	if parent != root
+		if parent == path
+			return -1
+		end
+		status := script_output_stat(root, parent, kind)
+		if status != 0
+			return status
+		end
+		if kind[0] == 0
+			return 2
+		end
+		if kind[0] != 1
+			return -1
+		end
+	end
+	return native_cli_directory_stat(path, 0, kind)
+end
+
 # Use lstat below outDir. In particular a module path must never follow an
 # existing symlink into another directory.
 def script_output_parent(root: String, path: String): Boolean

@@ -210,10 +210,56 @@ def replacements(compiler, root, protect):
     assert (out / "b/again").read_bytes() == b"restored"
 
 
+def generated_directory(compiler, root, mode, protect):
+    config = project(root, mode)
+    out = root / config["outDir"]
+    put(root / "lib", b"old")
+    build(compiler, root)
+    assert (out / "lib").read_bytes() == b"old"
+    (root / "lib").unlink()
+    put(root / "src/lib/x.trb", b"def x(): Integer\n return 42\nend\n")
+    if protect and mode != "go":
+        put(out / "lib", b"edited")
+        before = snapshot(out)
+        build(compiler, root, fail=True)
+        assert snapshot(out) == before
+        put(out / "lib", b"old")
+    build(compiler, root)
+    if mode == "go":
+        # Go puts source modules in a common package, not under lib.
+        assert not (out / "lib").exists()
+        assert any((out / "trb/application").glob("*.go"))
+    else:
+        suffix = "ts" if mode == "typescript" else "rb"
+        assert (out / f"lib/x.{suffix}").is_file()
+
+
+def go_package_directory(compiler, root, protect):
+    # Ruby has no generated trb directory. Switch the existing project to Go.
+    out = root / project(root, "ruby")["outDir"]
+    put(root / "trb", b"old")
+    build(compiler, root)
+    (root / "trb").unlink()
+    project(root, "go")
+    if protect:
+        put(out / "trb", b"edited")
+        before = snapshot(out)
+        build(compiler, root, fail=True)
+        assert snapshot(out) == before
+        put(out / "trb", b"old")
+    build(compiler, root)
+    assert any((out / "trb/application").glob("*.go"))
+
+
 def probe_project_files(root, native, reference=None):
+    go_package_directory(native, root / "go-directory", True)
+    if reference:
+        go_package_directory(reference, root / "go-directory-ref", False)
     for mode in ("typescript", "ruby", "go"):
+        generated_directory(native, root / ("generated-" + mode), mode, True)
         compare(native, root / mode, mode)
         if reference:
+            generated_directory(reference, root / ("generated-ref-" + mode), mode, False)
             compare(reference, root / ("reference-" + mode), mode)
     if reference:
         replacements(reference, root / "reference-replace", False)
