@@ -43,7 +43,7 @@ def _conflict_statement(table: String, draft: OrmSql::Draft, unique: String): St
 	return _insert_statement(table, draft.columns, 1, " OR ABORT") + " ON CONFLICT (" + unique + ") DO "
 end
 
-def _driver_insert_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, SQLite::Error>
+def _driver_insert_absent(source: String, table: String, draft: OrmSql::Draft, unique: String, _own: Boolean): Result<Integer, SQLite::Error>
 	return _driver_change(source, _conflict_statement(table, draft, unique) + "NOTHING", draft.values, draft.scope)
 end
 
@@ -51,7 +51,7 @@ def _conflict_transaction(): Boolean
 	return false
 end
 
-def _driver_upsert(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, _key: String, projection: String, width: Integer): Result<Array<SQLite::Parameter>?, SQLite::Error>
+def _driver_upsert(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, _key: String, projection: String, width: Integer, _own: Boolean): Result<Array<SQLite::Parameter>?, SQLite::Error>
 	assignments := update.split(",").map { |column| column + " = excluded." + column }.join(", ")
 	statement := _conflict_statement(table, draft, unique) + "UPDATE SET " + assignments
 	return _driver_one(source, statement, draft.values, _row_shape(width), draft.scope, 1, projection)

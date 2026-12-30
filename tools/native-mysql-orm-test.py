@@ -66,6 +66,7 @@ unchanged = 2
 changed = 2
 offers = 2
 """
+DEADLOCKS = "SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks';"
 SEED = "TRUNCATE reports; INSERT INTO reports(title) VALUES ('見本');"
 
 
@@ -190,7 +191,12 @@ def drafts(cli, project, env, query, client):
 
     results = compete(*(f"guard{index}" for index in range(4)))
     assert results == ["done\nguard = 1\n"] * 4, results
-    assert query("SELECT COUNT(*) FROM entries WHERE code LIKE 'guard%';") == "4"
+    # Once the row exists, its writers wait for each other instead.
+    before = query(DEADLOCKS)
+    results = compete(*(f"guard{index}" for index in range(4, 12)))
+    assert results == ["done\nguard = 1\n"] * 8, results
+    assert query(DEADLOCKS) == before
+    assert query("SELECT COUNT(*) FROM entries WHERE code LIKE 'guard%';") == "12"
     assert query("SELECT COUNT(*), MAX(score) < 25 FROM entries WHERE code = 'shared';") == "1\t1"
     # An application's transaction is lost as a whole, even when it ignores the failure.
     results = compete("swallow", "reverse", "swallow", "reverse")
@@ -228,8 +234,7 @@ def destroy(cli, project, env, query):
     out = run([binary], project, env)
     assert out == DESTROY, out
     # Each session starts from the other partner of every pair.
-    deadlocks = "SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks';"
-    before = int(query(deadlocks))
+    before = int(query(DEADLOCKS))
     for _ in range(5):
         pairs = ", ".join(f"({row}, NULL), ({row + 1}, NULL)" for row in range(1, 200, 2))
         query(f"INSERT INTO partners VALUES {pairs};"
@@ -240,7 +245,7 @@ def destroy(cli, project, env, query):
         results = [session.communicate(timeout=120)[0] for session in sessions]
         assert results == ["done\n"] * 2, results
         assert query("SELECT COUNT(*) FROM partners;") == "0"
-        if int(query(deadlocks)) > before:
+        if int(query(DEADLOCKS)) > before:
             break
     else:
         raise AssertionError("the sessions never met in a deadlock")
