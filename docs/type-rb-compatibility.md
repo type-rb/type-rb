@@ -10,7 +10,7 @@ development, without claiming a supported version range.
 
 The machine-readable
 [`compatibility/current.json`](../compatibility/current.json) records this
-exact mapping beside the independent Native `0.5.0-alpha.6` implementation
+exact mapping beside the independent Native `0.5.0-alpha.7` implementation
 identity. Its strict schema and CI validation keep TypeRB, bootstrap, MIR,
 runtime ABI, backend, target, and evidence identities separate. The current
 target list contains the internal Darwin arm64 and Linux arm64 seed
