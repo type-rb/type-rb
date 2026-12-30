@@ -77,7 +77,7 @@ changing an expected result, and the compiler source remains inside bootstrap
 snapshot v4. The implementing PR records hosted validation. The transport
 observations above retain their original reference identities.
 
-The current shared reference is TypeRB `0.5.0-alpha.6` at
-[`49d62b8d7678dd12f440df3c5b4c12ae6feb4f49`](https://github.com/type-rb/type-rb-go/commit/49d62b8d7678dd12f440df3c5b4c12ae6feb4f49).
+The current shared reference is TypeRB `0.5.0-alpha.7` at
+[`af5c2f3495b64829647458189850dce68c93f1c9`](https://github.com/type-rb/type-rb-go/commit/af5c2f3495b64829647458189850dce68c93f1c9).
 The reference AST and bundled official sources are unchanged. The transport
 observations above retain their original reference identities.

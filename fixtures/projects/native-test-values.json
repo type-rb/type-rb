@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "typeRBRevision": "49d62b8d7678dd12f440df3c5b4c12ae6feb4f49",
+  "typeRBRevision": "af5c2f3495b64829647458189850dce68c93f1c9",
   "scope": "Portable assertion value and origin observations; unresolved authored Nil Result forms are tracked separately in #1297. No source or expected observation is inferred from Native output.",
   "groups": {
     "values": {

@@ -7,7 +7,7 @@ runs:
     - uses: actions/checkout@v5
       with:
         repository: type-rb/type-rb-go
-        ref: 49d62b8d7678dd12f440df3c5b4c12ae6feb4f49
+        ref: af5c2f3495b64829647458189850dce68c93f1c9
         path: .type-rb
     - uses: actions/setup-go@v6
       with:
