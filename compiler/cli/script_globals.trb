@@ -35,14 +35,13 @@ end
 
 # A slot remains absent until its initializer returns. An initialized slot
 # containing nil must still be readable. Keep storage local to this bundle.
-def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<Integer>, active: Hash<Integer, Boolean>, awaited: Hash<Integer, Boolean>): String
+def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<Integer>, active: Hash<Integer, Boolean>, awaited: Hash<Integer, Boolean>, split: Boolean): String
 	m := state.scalar_mir
 	mut lines: Array<String> := []
 	mut initializers: Array<String> := []
 	m.globals.each do |global|
 		target := script_type(m, mir_storage_type_name(m, global.type_id), layouts, awaited)
-		# Tagged unions are internal to functions and model values. Keep
-		# the existing source diagnostic at the global declaration.
+		# Preserve the existing restriction on globals for both targets.
 		if target == "" || mir_union_id(m, global.type_id) >= 0
 			source_output_error(state, global.source_id, global.line, "unsupported source global type for " + global.name)
 			return ""
@@ -54,7 +53,7 @@ def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<I
 			lines.push("  @" + slot + " || raise('constant is not initialized')")
 			lines.push("end")
 		else
-			lines.push("let " + slot + ": [" + target + "] | undefined;")
+			lines.push("var " + slot + ": [" + target + "] | undefined;")
 			lines.push("function " + get + "(): [" + target + "] {")
 			lines.push("  if (" + slot + " === undefined) throw new Error('constant is not initialized');")
 			lines.push("  return " + slot + ";")
@@ -68,6 +67,9 @@ def script_globals(mut state: CompilerState, ruby: Boolean, mut layouts: Array<I
 			call := "function" + integer_string(global.initializer) + "()"
 			if ruby
 				initializers.push("@" + slot + " = [" + call + "]")
+			elsif split
+				target := script_type(m, mir_storage_type_name(m, global.type_id), layouts, awaited)
+				initializers.push("function $init" + integer_string(identity) + "(init: () => " + target + ") { if (" + slot + " === undefined) " + slot + " = [init()]; }")
 			else
 				initializers.push(slot + " = [" + call + "];")
 			end

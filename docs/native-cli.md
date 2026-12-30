@@ -230,13 +230,18 @@ in the same Go project or with a Native worker on the same queue.
 Unsupported operations report a source diagnostic before the Go tool is launched.
 
 In mode `ruby` or `typescript`, build a project with a top-level `main()` to
-generate a bundled source entry at `<outDir>/trb/entry/application/main.rb`
-or `main.ts`. The entry includes checked functions from imported modules.
+generate an application entry at `<outDir>/trb/entry/application/main.rb`
+or `main.ts`. Ruby bundles the checked functions in the entry. TypeScript
+loads the generated modules through relative ES imports with explicit
+`.ts` or `.tsx` extensions. Use a TypeScript-aware runtime or bundler. For
+`tsc --noEmit`, enable `allowImportingTsExtensions`. When emitting JavaScript,
+enable `rewriteRelativeImportExtensions`.
 It supports Integer arithmetic, Boolean control flow, String output, and
 arrays, String- or Integer-keyed hashes, records, plain classes, nullable
-values and enum payloads. Ruby and TypeScript keep union alternatives distinct
-in function arguments and local values. Union-typed globals and exported
-union signatures remain unsupported. Both outputs support Unicode whitespace
+values and enum payloads. TypeScript represents a union with the value
+itself. A pattern test must be able to distinguish alternatives at runtime.
+For example, a newtype and its underlying number can be passed through a
+function, but a pattern cannot tell them apart. Union globals are unsupported. Both outputs support Unicode whitespace
 trimming, literal replacement, prefix/suffix/substring tests, and code-point
 offsets from `String#index` and `rindex`. Integer ranges support iteration and
 inclusive or exclusive Unicode code-point slices. Both outputs also support strict
@@ -250,8 +255,13 @@ new entries. Both outputs support `Bytes#concat`, checked array slices,
 powers reject negative exponents and results outside the portable range.
 
 The generated entry initializes globals in dependency order. It skips
-modules outside the entry's imports. A module loaded directly by a Ruby
-or TypeScript caller has its own state and runs its own initializers.
+modules outside the entry's imports. Each directly loaded Ruby bundle
+has its own state. TypeScript modules in a build share one runtime, class
+definitions and global slots. A host can call exports without starting the
+application. Importing a module initializes its constants once. Members
+of an import cycle share the compiler's initialization order. Other modules
+import public functions and constants from that same path by their public
+names. A test can substitute those exports without knowing compiler IDs.
 A global can hold an interface such as a queue adapter. Calls use the
 checked implementation and preserve named argument order. A callback
 created inside a loop retains the values captured on that iteration.
@@ -261,18 +271,41 @@ example, `src/prices/unit.trb` with `def quote(count: Integer): Integer`
 produces `<outDir>/prices/unit.rb` or `.ts`. Ruby callers can use
 `require_relative "dist/prices/unit"` and call `quote(40)`. TypeScript
 callers can use `import { quote } from "./dist/prices/unit.ts"`.
-Each generated module includes the private helpers and imported functions
-its exports call. A host can load the authored main module and call
-`__trb_start()` explicitly. Running the bundled application entry starts
-the program immediately.
+A host can load the authored main module and call `__trb_start()`
+explicitly. Running the application entry starts the program immediately.
+TypeScript callers can omit trailing positional arguments that have
+defaults on an exported function, constructor or method. Defaults evaluate
+in order on each call. An asynchronous default runs in the function body
+before later defaults. Constructors cannot suspend. Imported standard
+classes expose their public methods even when called only by the host.
+Use the public names from the source. Compiler-generated bindings shared
+between files are internal to a single build.
 
-`trb build src/prices` writes the selected modules. To stream a single
+`trb build src/prices` writes the selected modules and, for TypeScript,
+the dependencies they need. Build the whole tree when deploying it.
+To stream a single
 library module without writing the output tree, use
 `trb build --stdout src/prices/unit.trb`. A library with one source file
 also supports `trb build --stdout`. An application with a `main()` needs
 the generated entry and uses a tree build.
 
-The host-facing functions accept fixed positional parameters and use
+Generated TypeScript uses plain objects with named fields for records.
+Newtypes use the underlying value and nullable values use `null` for absence.
+An enum without payloads uses its raw value or variant name. Other enums use
+objects with a `kind` discriminator and named fields, including `value` or
+`error` for Result. Class instances share a constructor and keep their fields
+under `__trb_` names. npm instances and browser File values retain their
+original prototypes. An npm options record with a Result-to-Promise callback
+exposes that callback as a Promise-returning function when constructed.
+
+Calls between generated modules and calls from TypeScript use the same
+values. Passing records, arrays and maps preserves identity and mutations.
+A Hash is a `Map` even at a public TypeScript export. The reference backend
+uses plain objects. Map retains insertion order for numeric-looking strings
+and treats `__proto__` as an ordinary key. npm declarations that require
+string-keyed objects still receive objects at the npm boundary.
+
+Ruby and single-file library exports accept fixed positional parameters and use
 `Integer`, `String`, `Boolean`, arrays of those values, or a `Void`
 return. A nullable parameter or result around a supported scalar or array
 uses Ruby `nil` or TypeScript `null` for absence. Present values, including
@@ -281,7 +314,7 @@ Ruby retains callable suffixes such as `available?`. TypeScript
 encodes that name as `$trb$question$617661696c61626c653f` and uses
 `$trb$bang$` for the corresponding bang suffix. Library-only builds report
 unsupported public declarations with their source locations. Project assets,
-public nominal types, generated package manifests and package runtime
+additional library signatures, generated package manifests and package runtime
 integration remain open. The Web/ORM/Jobs report API runs as a Native
 executable. In Go mode, an in-process test can dispatch a request to a
 file-based route, decode a percent-encoded path parameter, bind typed path
@@ -466,9 +499,9 @@ nested JSX needs a `children` field. Public components receive named props
 in TypeScript. A public props record defined alongside the component is
 available to consumers as an exported type. Props support scalar values,
 React nodes and events, nullable values, arrays, and unions whose alternatives
-can be distinguished in JavaScript. Callback arguments and results must be
-directly usable in JavaScript at this public boundary. A library build rejects
-unsupported public signatures. An application omits them from module exports.
+can be distinguished in JavaScript. TypeScript tree builds can also pass records to callbacks across
+the public boundary. Single-file exports require callback arguments and
+results to be directly usable in JavaScript.
 
 Within an application, components can also pass records, lists of records,
 enums, state handles, string literal choices and callbacks taking records or
@@ -489,13 +522,12 @@ receives the original event. `use_state(initial)` provides `value` and
 `set(next)`. Follow React's Rules of Hooks. TypeRB preserves the call sites
 and does not diagnose conditional hook calls.
 
-The application driver loads one self-contained `bundle.tsx` when the entry
-reaches JSX. All components in that bundle share one initialization of the
-application globals. A directly loaded module still has its own state.
-The reference compiler imports other generated modules. Native instead
-bundles reachable functions in each output, so a module calling a function
-that contains JSX can also have the `.tsx` extension. Ordinary TypeScript
-modules keep `.ts`.
+A file containing generated JSX uses `.tsx`. A module that only calls
+an imported component can keep `.ts`. Use the same components and props
+types in a TSX test or a story by importing the generated source module,
+for example `import { Card, type CardProps } from "./dist/card.tsx"`.
+Mounting is separate from loading the component. The application driver
+imports the main module and calls its start function.
 
 The CLI records output checksums under the project's `.trb` directory. If a
 module changes extension, the previous file must match the recorded bytes.
@@ -1214,11 +1246,11 @@ For example, the public TanStack Query adapter uses a generic options record
 with a `queryFn` callback. Its `result_to_promise_rejection` bridge resolves
 a successful TypeRB result to its public value and rejects a failure with
 the converted error. An options helper can return the original callback.
-The compiler converts record slots to named object fields, unwraps
-nullable values and converts string-keyed hashes to objects at the npm
-boundary. Returned objects are converted back to typed fields. Arrays
-of plain strings, numbers and booleans share their storage across this
-boundary, so package mutations are visible to the caller. Package changes
+The npm boundary converts string-keyed hashes to objects, maps absent
+nullable results to `null` and distinguishes union alternatives. It trusts
+the package declaration for plain scalar results and arrays of strings,
+numbers or booleans. It does not validate each element. These arrays share
+storage across the boundary, so package mutations are visible to the caller. Package changes
 to a converted record or to the slots of an array of records do not update
 the TypeRB value. A shared scalar array inside a record still uses the
 same storage.

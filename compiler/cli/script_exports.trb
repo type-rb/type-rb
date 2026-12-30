@@ -6,7 +6,6 @@ import { MirModule, MirSignature } from mir/model/module
 import { mir_element_type, mir_nullable_element, mir_storage_type_name } from mir/model/types
 import { mir_test_value_id } from mir/model/test_contract
 import { cli_checksum } from cli_checksum
-import { script_type } from script_runtime
 import { source_output_error } from source_operands
 import { CompilerState } from state/state
 import { compiler_string_bytes } from support/compiler_bytes
@@ -37,9 +36,9 @@ def script_public_name(name: String): Boolean
 	return true
 end
 
-def script_check_library_declarations(mut state: CompilerState, source: Integer): Boolean
+def script_check_library_declarations(mut state: CompilerState, source: Integer, split: Boolean = false): Boolean
 	mut record_index := 0
-	while record_index < state.declarations.record_count[0]
+	while !split && record_index < state.declarations.record_count[0]
 		name := load_string(state.declarations.record_names, record_index)
 		if load_integer(state.declarations.record_modules, record_index) == source && script_public_name(name)
 			if script_props_record(state.scalar_mir, source, record_index)
@@ -52,19 +51,19 @@ def script_check_library_declarations(mut state: CompilerState, source: Integer)
 		record_index += 1
 	end
 	state.nominal.objects.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
 	end
 	state.nominal.enums.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
 	end
 	state.nominal.newtypes.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
@@ -82,7 +81,7 @@ def script_check_library_declarations(mut state: CompilerState, source: Integer)
 		end
 	end
 	state.type_resolution.type_aliases.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
@@ -94,7 +93,7 @@ def script_check_library_declarations(mut state: CompilerState, source: Integer)
 		end
 	end
 	state.global_bindings.globals.each do |row|
-		if row.source_id == source && script_public_name(row.name)
+		if !split && row.source_id == source && script_public_name(row.name)
 			source_output_error(state, source, row.line, "unsupported public declaration for source library: " + row.name)
 			return false
 		end
@@ -138,17 +137,17 @@ def script_props_record(m: MirModule, source: Integer, record_id: Integer): Bool
 	return false
 end
 
-def script_export_signature(state: CompilerState, sig: MirSignature): Boolean
-	if script_component(state.scalar_mir, sig)
+def script_export_signature(state: CompilerState, sig: MirSignature, split: Boolean = false): Boolean
+	if !split && script_component(state.scalar_mir, sig)
 		return script_public_component(state.scalar_mir, sig)
 	end
-	if !script_export_type(state, sig.result_type)
+	if !split && !script_export_type(state, sig.result_type)
 		return false
 	end
 	start := load_integer(state.declarations.function_parameter_starts, sig.id)
 	mut index := 0
 	while index < sig.parameter_types.size()
-		if load_integer(state.declarations.parameter_named_only, start + index) != 0 || sparse_integer_at(state.parsed.parameter_defaults, start + index) > 0 || !script_export_type(state, sig.parameter_types[index])
+		if load_integer(state.declarations.parameter_named_only, start + index) != 0 || (!split && sparse_integer_at(state.parsed.parameter_defaults, start + index) > 0) || (!split && !script_export_type(state, sig.parameter_types[index]))
 			return false
 		end
 		index += 1
@@ -168,10 +167,13 @@ def script_export_name(state: CompilerState, sig: MirSignature, ruby: Boolean): 
 		end
 		return name
 	end
-	if string_ends_with(name, "!") || string_ends_with(name, "?")
+	reserved := "await break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public arguments eval".split(" ")
+	if string_ends_with(name, "!") || string_ends_with(name, "?") || reserved.include?(name)
 		mut result := "$trb$question$"
 		if string_ends_with(name, "!")
 			result = "$trb$bang$"
+		elsif reserved.include?(name)
+			result = "$trb$binding$"
 		end
 		digits := "0123456789abcdef"
 		compiler_string_bytes(name).each do |byte|
@@ -182,61 +184,31 @@ def script_export_name(state: CompilerState, sig: MirSignature, ruby: Boolean): 
 	return name
 end
 
-# Internally a present optional occupies a one-element tuple. Only the host
-# entry wraps arguments and unwraps the result, preserving array references.
-def script_optional_wrapper(m: MirModule, sig: MirSignature, ruby: Boolean, awaited: Hash<Integer, Boolean>): String
+# Only Ruby wraps present optional values.
+def script_optional_wrapper(m: MirModule, sig: MirSignature): String
+	result := script_optional_payload(m, sig.result_type) != ""
+	mut needed := result
 	mut parameters: Array<String> := []
 	mut arguments: Array<String> := []
-	return_optional := script_optional_payload(m, sig.result_type) != ""
-	mut needed := return_optional
 	sig.parameter_types.each.with_index do |name, index|
 		arg := "p" + integer_string(index)
-		mut parameter := arg
-		mut value := arg
-		payload := script_optional_payload(m, name)
-		mut type_name := name
-		mut suffix := ""
-		if payload != ""
+		parameters.push(arg)
+		if script_optional_payload(m, name) != ""
 			needed = true
-			type_name = payload
-			suffix = " | null"
-			value = arg + " === null ? null : [" + arg + "]"
-			if ruby
-				value = arg + ".nil? ? nil : [" + arg + "]"
-			end
+			arguments.push(arg + ".nil? ? nil : [" + arg + "]")
+		else
+			arguments.push(arg)
 		end
-		if !ruby
-			mut layouts: Array<Integer> := []
-			parameter += ": " + script_type(m, type_name, layouts, {}) + suffix
-		end
-		parameters.push(parameter)
-		arguments.push(value)
 	end
 	if !needed
 		return ""
 	end
 	id := integer_string(sig.id)
-	signature := "export" + id + "(" + parameters.join(", ") + ")"
 	call := "function" + id + "(" + arguments.join(", ") + ")"
-	if ruby
-		if return_optional
-			return "def " + signature + "\nvalue = " + call + "\nvalue.nil? ? nil : value[0]\nend"
-		end
-		return "def " + signature + "\n" + call + "\nend"
-	end
-	if awaited.key?(sig.id)
-		if return_optional
-			return "async function " + signature + " {\nconst value = await " + call + ";\nreturn value === null ? null : value[0];\n}"
-		end
-		return "async function " + signature + " {\nreturn " + call + ";\n}"
-	end
-	if return_optional
-		return "function " + signature + " {\nconst value = " + call + ";\nreturn value === null ? null : value[0];\n}"
-	end
-	return "function " + signature + " {\nreturn " + call + ";\n}"
+	return "def export" + id + "(" + parameters.join(", ") + ")\n" + (result ? "value = " + call + "\nvalue.nil? ? nil : value[0]" : call) + "\nend"
 end
 
-def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, names: Array<String>, awaited: Hash<Integer, Boolean>): String
+def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, names: Array<String>): String
 	mut wrappers: Array<String> := []
 	mut bindings: Array<String> := []
 	mut exported: Array<String> := []
@@ -244,7 +216,7 @@ def script_bind_exports(m: MirModule, ruby: Boolean, roots: Array<Integer>, name
 	roots.each.with_index do |root, index|
 		name := names[index]
 		mut function := "function" + integer_string(root)
-		wrapper := script_optional_wrapper(m, m.signatures[root], ruby, awaited)
+		wrapper := ruby ? script_optional_wrapper(m, m.signatures[root]) : ""
 		if wrapper != ""
 			wrappers.push(wrapper)
 			function = "export" + integer_string(root)

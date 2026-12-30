@@ -22,3 +22,5 @@ export declare function onReset(): () => void;
 export declare function isReset(fn: () => void): string;
 export declare function cacheKeys<T>(filters: T[]): string;
 export declare function echoKey<T>(item: T): T;
+export type Options = {queryKey: string[]};
+export declare function options(): Options;

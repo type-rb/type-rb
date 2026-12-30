@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix="script jobs ") as td:
         if runtime == "bun":
             modules = sorted((project / "dist").rglob("*.ts"))
             assert entry in modules
-            run(project, env, ["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", *modules])
+            run(project, env, ["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", *modules])
         else:
             run(project, env, ["ruby", "-c", entry])
         missing = run(project, env, [runtime, entry])

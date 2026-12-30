@@ -129,7 +129,7 @@ end
     suffix = "rb" if runtime == "ruby" else "ts"
     entry = root / "dist/trb/entry/application" / ("main." + suffix)
     if runtime != "ruby":
-        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], root)
+        run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", entry], root)
     else:
         run(["ruby", "-c", entry], root)
     if runtime != "browser":
@@ -204,12 +204,12 @@ def forwarding(project, entry):
                       " puts(score(0))", "end", ""])
         main.write_text("\n".join(lines))
         run([native, "build"], project)
-        sizes.append(entry.stat().st_size)
+        sizes.append((project / "dist/main.ts").stat().st_size)
         assert run(["node", entry], project).stdout == f"{count * (count + 5) // 2}\n0\n"
     # Doubling locals and branches used to quadruple the declarations and
     # parallel copies. Allow for wider IDs without timing the host.
     assert all(2 * large < 5 * small for small, large in zip(sizes, sizes[1:])), sizes
-    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+    run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
 
     main.write_text("""def rotate(turns: Integer, first: Integer, second: Integer): Integer
  mut left := first
@@ -244,7 +244,7 @@ def main()
 end
 """)
     run([native, "build"], project)
-    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+    run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
     expected = "0\n23\n5\n1\n32\n5\n4\n23\n"
     assert run(["node", entry], project).stdout == expected
     if reference:
@@ -318,7 +318,7 @@ end
         assert output == expected, (runtime, compiler, output)
     run([native, "build"], project)
     if runtime != "ruby":
-        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+        run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext",
              "dist/trb/entry/application/main.ts"], project)
     for body in (
         "b = sample()\n  puts(b.tip.id)",
@@ -405,7 +405,7 @@ end
         assert actual == expected, (runtime, compiler, actual)
     if runtime != "ruby":
         run([native, "build"], project)
-        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+        run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext",
              "dist/trb/entry/application/main.ts"], project)
     for statement, reason in [
         ("i := 2\n puts(i ** -1)", "negative Integer exponent"),
@@ -426,8 +426,177 @@ end
     (src / "branch.trb").unlink()
 
 
+def public_shapes(project):
+    """TypeScript callers can supply values directly, including falsy values."""
+    src = project / "src"
+    src.mkdir(parents=True)
+    config = {"name": "shapes", "sourceDir": "src", "outDir": "dist", "mode": "typescript",
+              "typescript": {"runtime": "node", "moduleType": "module", "packageManager": "npm"}}
+    (project / "trbconfig.jsonc").write_text(json.dumps(config))
+    source = src / "shapes.trb"
+    source.write_text("""newtype Id = Integer
+alias Maybe = String?
+def greet(name: String, times: Integer = 2, label: String = name + times.to_s()): String
+ return label
+end
+class Scale
+ @base: Integer
+ def initialize(x: Integer = 4, y: Integer = x + 1)
+  @base = y
+ end
+ def add(n: Integer = @base): Integer
+  return @base + n
+ end
+ def self.offset(n: Integer = 3): Integer
+  return n + 1
+ end
+end
+class Base
+ def title(): String
+  return "base"
+ end
+end
+class Child < Base
+end
+enum Color
+ Red
+ Green
+end
+enum State
+ Ready = "READY"
+ Done = "DONE"
+end
+enum Mark
+ Dot
+ Box(width: Integer, label: String)
+end
+record Item
+ code: Id
+ note: String?
+ choice: String | Boolean
+end
+def pass(item: Item): Item
+ return item
+end
+def maybe(x: Maybe?): Maybe?
+ return x
+end
+def store(x: Id | Integer): Id | Integer
+ return x
+end
+def color(): Color
+ return Color::Red
+end
+def state(): State
+ return State::Done
+end
+def boxed(): Mark
+ return Mark::Box(2, "ok")
+end
+def width(mark: Mark): Integer
+ case mark
+ when Mark::Dot
+  return 0
+ when Mark::Box(w, _)
+  return w
+ end
+end
+""")
+    run([native, "build"], project)
+    (project / "consumer.ts").write_text("""import {Base, Child, Mark, State, color, state, store,
+  boxed, width, pass, maybe, greet, Scale, type Item} from "./dist/shapes.ts";
+if (greet("a") !== "a2" || greet("b", 0) !== "b0" || greet("c", 2, "") !== "")
+  throw Error("function defaults");
+if (new Scale().add() !== 10 || new Scale(7).add(0) !== 8 || Scale.offset() !== 4)
+  throw Error("class defaults");
+const child = new Child();
+if (!(child instanceof Base) || child.title() !== "base") throw Error("inheritance");
+const item: Item = {code:0, note:null, choice:false};
+if (pass(item) !== item || maybe(null) !== null || maybe("") !== "" || store(0) !== 0)
+  throw Error("representation");
+if (state() !== "DONE" || State.Ready !== "READY" || color() !== "Red")
+  throw Error("enum");
+const box = boxed();
+if (box.kind !== "Box" || box.width !== 2 || box.label !== "ok" ||
+    width({kind:"Dot"}) !== 0 || width(Mark.Box(3, "x")) !== 3)
+  throw Error("payload");
+""")
+    run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext",
+         "--module", "esnext", "consumer.ts"], project)
+    run(["node", "consumer.ts"], project)
+    source.write_text("""newtype Id = Integer
+def number(x: Id | Integer): Integer
+ case x
+ when Integer(i)
+  return i
+ else
+  return 0
+ end
+end
+""")
+    assert "cannot distinguish" in run([native, "build"], project, 1).stderr
+
+
+def module_cycle(project):
+    """An import cycle can call across the cycle after initialization."""
+    src = project / "src"
+    src.mkdir(parents=True)
+    config = {"name": "cycle", "sourceDir": "src", "outDir": "dist", "mode": "typescript",
+              "typescript": {"runtime": "node", "moduleType": "module", "packageManager": "npm"}}
+    (project / "trbconfig.jsonc").write_text(json.dumps(config))
+    (src / "seed.trb").write_text("""mut counter := 0
+def stamp(): Integer
+ counter += 1
+ return counter
+end
+""")
+    (src / "left.trb").write_text("""import { right } from right
+import { stamp } from seed
+LEFT := stamp()
+def left(n: Integer): Integer
+ if n == 0
+  return LEFT
+ end
+ return right(n - 1)
+end
+""")
+    (src / "right.trb").write_text("""import { left } from left
+import { stamp } from seed
+RIGHT := stamp()
+def right(n: Integer): Integer
+ if n == 0
+  return RIGHT
+ end
+ return left(n - 1)
+end
+""")
+    (src / "main.trb").write_text("""import { left } from left
+import { right } from right
+import { stamp } from seed
+def main()
+ puts(left(1))
+ puts(right(1))
+ puts(stamp())
+end
+""")
+    observations = []
+    for compiler in [native] + ([reference] if reference else []):
+        dist = project / "dist"
+        if dist.exists():
+            shutil.rmtree(dist)
+        run([compiler, "build"], project)
+        entry = dist / "trb/entry/application/main.ts"
+        result = run(["node", entry], project).stdout
+        assert sorted(result.splitlines()) == ["1", "2", "3"], result
+        observations.append(result)
+    assert len(set(observations)) == 1, observations
+
+
+
 with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
     root = Path(temporary).resolve()
+    public_shapes(root / "shapes")
+    module_cycle(root / "cycle")
     checksum_compatibility(root / "checksums")
     for flags in (["--mode", "ruby"], ["--mode", "typescript", "--runtime=node"]):
         assert "run requires FILE.trb" in run([native, "run", *flags], root, 1).stderr
@@ -456,15 +625,22 @@ with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
         ext = "rb" if runtime == "ruby" else "ts"
         entry = project / "dist/trb/entry/application" / ("main." + ext)
         if runtime != "ruby":
-            run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+            run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
         if runtime == "browser":
             # Execute transpiled browser code in a realm with a console and no
             # process global. The Native CLI itself has no browser runner.
             js = project / "transpiled"
-            run(["tsc", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
-            smoke = ("const fs = require('node:fs'), vm = require('node:vm'); "
-                     "vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {console})")
-            assert run(["node", "-e", smoke, js / "main.js"], project).stdout == "42\n"
+            run(["tsc", "--target", "esnext", "--module", "esnext", "--rewriteRelativeImportExtensions", "--outDir", js, entry], project)
+            smoke = """const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+const context = vm.createContext({console});
+const modules = new Map();
+function load(file) {
+  if (!modules.has(file)) modules.set(file, new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), {context, identifier:file}));
+  return modules.get(file);
+}
+const root = load(process.argv[1]);
+root.link((dep, ref) => load(path.resolve(path.dirname(ref.identifier),dep))).then(() => root.evaluate());"""
+            assert run(["node", "--experimental-vm-modules", "-e", smoke, js / "trb/entry/application/main.js"], project).stdout == "42\n"
             assert "browser application entrypoint" in run([native, "run"], project, 1).stderr
             assert "browser test execution" in run([native, "test", "missing.trb"], project, 1).stderr
         else:
@@ -513,7 +689,7 @@ with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
                 if runtime == "ruby":
                     run(["ruby", "-c", generated_tests], project)
                 else:
-                    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", generated_tests], project)
+                    run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", generated_tests], project)
 
         assert "supported only for mode go" in run([native, "test", "--compile"], project, 1).stderr
         assert "supported only for mode go" in run([native, "build", "--compile"], project, 1).stderr
@@ -564,7 +740,7 @@ end
 """)
         run([native, "build"], project)
         if mode == "typescript":
-            run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+            run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
         if runtime != "browser":
             for compiler in [native] + ([reference] if reference else []):
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
@@ -584,16 +760,16 @@ end
                 assert expected.startswith(zeros)
                 expected = "ok\n0\nok\n-0\n" + expected[len(zeros):]
             if runtime == "browser":
-                run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
-                actual = run(["node", "-e", smoke, js / "main.js"], project).stdout
+                run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--rewriteRelativeImportExtensions", "--outDir", js, entry], project)
+                actual = run(["node", "--experimental-vm-modules", "-e", smoke, js / "trb/entry/application/main.js"], project).stdout
             else:
                 actual = run([runtime, entry], project).stdout
             assert actual == expected, (runtime, case["id"], actual, expected)
         main.write_text('def main()\n value := "-0".to_i()\n puts(value)\n puts(value.to_s())\nend\n')
         run([native, "build"], project)
         if runtime == "browser":
-            run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--outDir", js, entry], project)
-            shown = run(["node", "-e", smoke, js / "main.js"], project).stdout
+            run(["tsc", "--strict", "--target", "esnext", "--module", "esnext", "--rewriteRelativeImportExtensions", "--outDir", js, entry], project)
+            shown = run(["node", "--experimental-vm-modules", "-e", smoke, js / "trb/entry/application/main.js"], project).stdout
         else:
             shown = run([runtime, entry], project).stdout
         assert shown == ("0\n0\n" if runtime == "ruby" else "-0\n0\n"), (runtime, shown)

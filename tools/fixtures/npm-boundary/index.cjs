@@ -60,3 +60,5 @@ exports.cacheKeys = filters => {
   cache.clear();
   return [hits, match, flags.join("")].join("/");
 };
+// The host declaration is trusted for values that need no conversion.
+exports.options = () => ({queryKey: ["items", 7]});

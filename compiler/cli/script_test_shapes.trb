@@ -14,7 +14,7 @@ def script_shape_name(value: String, ruby: Boolean): String
 	return package_json_quote(value)
 end
 
-def script_variant_shape(tag: Integer, name: String, names: Array<String>, fields: Array<Integer>, ruby: Boolean): String
+def script_variant_shape(tag: Integer, name: String, names: Array<String>, fields: Array<Integer>, ruby: Boolean, alternative: String = ""): String
 	mut labels: Array<String> := []
 	mut types: Array<String> := []
 	names.each do |label|
@@ -23,11 +23,11 @@ def script_variant_shape(tag: Integer, name: String, names: Array<String>, field
 	fields.each do |field|
 		types.push(integer_string(field))
 	end
-	return "[" + integer_string(tag) + ", " + script_shape_name(name, ruby) + ", [" + labels.join(", ") + "], [" + types.join(", ") + "]]"
+	return "[" + integer_string(tag) + ", " + script_shape_name(name, ruby) + ", [" + labels.join(", ") + "], [" + types.join(", ") + "]" + (alternative == "" ? "" : ", " + package_json_quote(alternative)) + "]"
 end
 
 # Both adapters consume the same verified field and variant descriptions.
-# Numbered object slots never require calling methods on the authored value.
+# Direct field reads never require calling methods on the authored value.
 def script_test_shapes(mut state: CompilerState, roots: Array<Integer>, ruby: Boolean): String
 	m := state.scalar_mir
 	plan := mir_test_inspection_plan(m, roots)
@@ -35,7 +35,7 @@ def script_test_shapes(mut state: CompilerState, roots: Array<Integer>, ruby: Bo
 		diagnostic(state, "TRBN4004", 1, plan.error)
 		return ""
 	end
-	mut lines := ["type Variant = [tag: number, name: string, labels: string[], fields: number[]];", "type Shape = [kind: string, identity: boolean, element: number, variants: Variant[]];", "function test_shape(id: number): Shape { switch (id) {"]
+	mut lines := ["type Variant = [tag: number, name: string, labels: string[], fields: number[], alternative?: string];", "type Shape = [kind: string, identity: boolean, element: number, variants: Variant[]];", "function test_shape(id: number): Shape { switch (id) {"]
 	if ruby
 		lines = ["def test_shape(id)", "case id"]
 	end
@@ -58,7 +58,16 @@ def script_test_shapes(mut state: CompilerState, roots: Array<Integer>, ruby: Bo
 			end
 		elsif node.kind == "enum" || node.kind == "enum_integer" || node.kind == "enum_scalar"
 			node.value.variants.each.with_index do |tag, index|
-				variants.push(script_variant_shape(tag, node.labels[index], [], node.value.fields[index], ruby))
+				variant := m.enum_variants[tag]
+				mut names: Array<String> := []
+				mut alternative := ""
+				if !ruby
+					alternative = variant.name
+					while names.size() < variant.field_count
+						names.push(m.enum_fields[variant.field_start + names.size()].name)
+					end
+				end
+				variants.push(script_variant_shape(tag, node.labels[index], names, node.value.fields[index], ruby, alternative))
 			end
 		end
 		mut identity := "false"

@@ -44,6 +44,7 @@ def declarations():
     return dict(cacheKeys=dict(function(string, array(t)), typeParameters=["T"]),
                 echoKey=dict(function(t, t), typeParameters=["T"]),
                 Card=record("Card", name=string, tags=strings),
+                Options=record("Options", queryKey=strings), options=function(named("Options")),
                 Page=record("Page", data=cards), GridProps=record("GridProps", cards=cards),
                 Grid=function(named("ReactNode"), named("GridProps"), kind="component"),
                 useCards=function(named("Page")), useSelection=function(string, strings, card, callback),
@@ -101,6 +102,12 @@ def screen(root, compiler, native):
     app = project(root, "native" if native else "reference")
     shutil.copy(BOARD / "keys.trb", app / "src")
     build(app, compiler, native)
+    (app / "inspect.ts").write_text("""
+import {query_key} from "./build/keys.ts";
+import assert from "node:assert/strict";
+assert.deepEqual(query_key(), ["items", 7]);
+""")
+    run(app, "bun", "inspect.ts")
     result = json.loads(run(app, "node", "render.cjs"))
     print(app.name, result)
     return result

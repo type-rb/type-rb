@@ -1,4 +1,4 @@
-import { cacheKeys, echoKey } from "demo-board"
+import { cacheKeys, echoKey, options } from "demo-board"
 
 enum Shelf
 	Open = "open"
@@ -26,4 +26,8 @@ def check_keys(): String
 		return "invalid round trip"
 	end
 	return cacheKeys<Filter>([first, equal, closed, next_page, wide])
+end
+
+def query_key(): Array<String>
+	return options().queryKey
 end

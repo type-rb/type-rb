@@ -163,7 +163,7 @@ def check_script_models(cli, root, runtime):
     if runtime == "ruby":
         run(["ruby", "-c", entry], root, environment)
     else:
-        run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext",
+        run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext",
              *sorted((root / "dist").rglob("*.ts"))], root, environment)
     database = root / "reports.sqlite"
     environment["DATABASE_URL"] = str(database)

@@ -24,7 +24,7 @@ end
 
 # A request makes its caller asynchronous. Constructing a closure which
 # performs a request does not make the enclosing function asynchronous.
-def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>): Hash<Integer, Boolean>
+def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>, defaults: Hash<Integer, Array<Integer>>): Hash<Integer, Boolean>
 	m := state.scalar_mir
 	mut pending: Array<Integer> := []
 	mut found: Hash<Integer, Boolean> := {}
@@ -38,6 +38,13 @@ def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>): Hash<I
 		return found
 	end
 	mut callers: Hash<Integer, Array<Integer>> := {}
+	defaults.keys().each do |id|
+		defaults[id].each do |helper|
+			if helper >= 0
+				script_call_edge(callers, helper, id)
+			end
+		end
+	end
 	m.object_witnesses.each do |witness|
 		mut slot := 0
 		m.object_methods.each do |method|
@@ -105,35 +112,35 @@ def script_browser_fetch(m: MirModule, sig: MirSignature, inputs: Array<Integer>
 		if id < 0
 			return ""
 		end
-		tags[name] = integer_string(id)
+		tags[name] = "'" + name + "'"
 	end
 	mut args: Array<String> := []
 	inputs.each { |id| args.push(source_operand(id)) }
 	return [
 		"const [base, path, method, query, headers, payload, timeout] = [" + args.join(", ") + "] as const;",
-		"const encode = (pairs: [string,string][]) => pairs.map(([k,v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');",
+		"const encode = (pairs: {name:string,value:string}[]) => pairs.map(({name:k,value:v}) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');",
 		"let url = base ? new URL(path, base.endsWith('/') ? base : base + '/').toString() : path;",
 		"if (query.length) url += (url.includes('?') ? '&' : '?') + encode(query);",
 		"const fields = new globalThis.Headers();",
-		"if (headers) for (const [k,v] of headers[0][0]) fields.append(k,v);",
+		"if (headers) for (const {name:k,value:v} of headers.__trb__entries) fields.append(k,v);",
 		"const content = (type: string) => { if (!fields.has('content-type')) fields.set('content-type', type); };",
 		"let body: BodyInit | undefined;",
-		"if (payload) { const part = payload[0]; switch (part[0]) {",
-		"case " + tags["Text"] + ": body = part[1]; content('text/plain; charset=utf-8'); break;",
-		"case " + tags["Bytes"] + ": body = new Uint8Array(part[1]); break;",
-		"case " + tags["Json"] + ": body = part[1]; content('application/json'); break;",
-		"case " + tags["Form"] + ": body = encode(part[1]); content('application/x-www-form-urlencoded;charset=UTF-8'); break;",
-		"case " + tags["File"] + ": { const file = $browserFiles.get(part[1]); if (!file) throw new Error('expected browser File'); body = file; if (file.type) content(file.type); break; }",
+		"if (payload) { const part = payload; switch (part.kind) {",
+		"case " + tags["Text"] + ": body = part.value; content('text/plain; charset=utf-8'); break;",
+		"case " + tags["Bytes"] + ": body = new Uint8Array(part.value); break;",
+		"case " + tags["Json"] + ": body = part.value; content('application/json'); break;",
+		"case " + tags["Form"] + ": body = encode(part.value); content('application/x-www-form-urlencoded;charset=UTF-8'); break;",
+		"case " + tags["File"] + ": { const file = part.value as globalThis.File; if (!file) throw new Error('expected browser File'); body = file; if (file.type) content(file.type); break; }",
 		"} }",
 		"const controller = new AbortController(); let expired = false;",
-		"const timer = timeout && setTimeout(() => { expired = true; controller.abort(); }, timeout[0]);",
+		"const timer = timeout && setTimeout(() => { expired = true; controller.abort(); }, timeout);",
 		"try {",
 		"  const response = await globalThis.fetch(url, {method, headers: fields, body, signal: controller.signal});",
-		"  const pairs: [string,string][] = []; response.headers.forEach((v,k) => pairs.push([k,v]));",
-		"  return [response.status, pairs, response.url, new Uint8Array(await response.arrayBuffer()), '', ''];",
+		"  const pairs: {name:string,value:string}[] = []; response.headers.forEach((v,k) => pairs.push({name:k,value:v}));",
+		"  return {status:response.status, headers:pairs, url:response.url, bytes:new Uint8Array(await response.arrayBuffer()), failure:'', message:''};",
 		"} catch (e) {",
 		"  const cause = expired ? 'timeout' : e instanceof DOMException && e.name === 'AbortError' ? 'abort' : 'network';",
-		"  return [0, [], '', new Uint8Array(), cause, e instanceof Error ? e.message : String(e)];",
+		"  return {status:0, headers:[], url:'', bytes:new Uint8Array(), failure:cause, message:e instanceof Error ? e.message : String(e)};",
 		"} finally { if (timer !== null) clearTimeout(timer); }",
 	].join("\n")
 end
@@ -154,7 +161,7 @@ def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer): Strin
 		if id < 0
 			return ""
 		end
-		tags[name] = integer_string(id)
+		tags[name] = "'" + name + "'"
 	end
 	error_record := m.enum_fields[m.enum_variants[err].field_start].type_id
 	mut syntax := -1
@@ -169,23 +176,23 @@ def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer): Strin
 	return [
 		"type Value = Enum" + integer_string(owner) + ";",
 		"function convert(x: unknown, path: string): Value {",
-		"  if (x === null) return [" + tags["Null"] + "];",
-		"  if (typeof x === 'boolean') return [" + tags["Boolean"] + ", x];",
-		"  if (typeof x === 'string') return [" + tags["String"] + ", x];",
+		"  if (x === null) return {kind:" + tags["Null"] + "};",
+		"  if (typeof x === 'boolean') return {kind:" + tags["Boolean"] + ", value:x};",
+		"  if (typeof x === 'string') return {kind:" + tags["String"] + ", value:x};",
 		"  if (typeof x === 'number') {",
 		"    if (!Number.isFinite(x)) throw new Error((path || '/') + ': JSON number is not finite');",
-		"    if (!Number.isInteger(x)) return [" + tags["Float"] + ", x];",
+		"    if (!Number.isInteger(x)) return {kind:" + tags["Float"] + ", value:x};",
 		"    if (!Number.isSafeInteger(x)) throw new Error((path || '/') + ': JSON integer is outside the portable range');",
-		"    return [" + tags["Integer"] + ", x];",
+		"    return {kind:" + tags["Integer"] + ", value:x};",
 		"  }",
-		"  if (Array.isArray(x)) return [" + tags["Array"] + ", x.map((v,i) => convert(v, path + '/' + i))];",
+		"  if (Array.isArray(x)) return {kind:" + tags["Array"] + ", value:x.map((v,i) => convert(v, path + '/' + i))};",
 		"  if (typeof x !== 'object') throw new Error('unsupported JSON value');",
 		"  const fields = new Map<string, Value>();",
 		"  for (const [k,v] of Object.entries(x)) fields.set(k, convert(v, path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
-		"  return [" + tags["Object"] + ", fields];",
+		"  return {kind:" + tags["Object"] + ", value:fields};",
 		"}",
-		"try { return [" + integer_string(ok) + ", convert(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(" + source_operand(input) + ")), '')]; }",
-		"catch (e) { return [" + integer_string(err) + ", [[" + integer_string(syntax) + "], e instanceof Error ? e.message : String(e), '', null, null]]; }",
+		"try { return {kind:'Ok',value:convert(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(" + source_operand(input) + ")), '')}; }",
+		"catch (e) { return {kind:'Err',error:{kind:'Syntax',message:e instanceof Error ? e.message : String(e),path:'',line:null,column:null}}; }",
 	].join("\n")
 end
 
@@ -197,7 +204,7 @@ def script_browser_file(m: MirModule, sig: MirSignature, input: Integer): String
 		return ""
 	end
 	read := sig.name == "_browser_read" ? "new Uint8Array(await file.arrayBuffer())" : "await file.text()"
-	return "try { const file = $browserFiles.get(" + source_operand(input) + "); if (!file) throw new Error('file unavailable'); return [" + integer_string(ok) + ", " + read + "]; } catch (e) { return [" + integer_string(err) + ", [e instanceof Error ? e.message : String(e)]]; }"
+	return "try { const file = " + source_operand(input) + " as globalThis.File; return {kind:'Ok',value:" + read + "}; } catch (e) { return {kind:'Err',error:{message:e instanceof Error ? e.message : String(e)}}; }"
 end
 
 def script_browser_stringify(m: MirModule, sig: MirSignature, input: Integer): String
@@ -214,21 +221,21 @@ def script_browser_stringify(m: MirModule, sig: MirSignature, input: Integer): S
 		if id < 0
 			return ""
 		end
-		tags[name] = integer_string(id)
+		tags[name] = "'" + name + "'"
 	end
 	return [
 		"function plain(v: Enum" + integer_string(owner) + "): unknown {",
-		"  switch (v[0]) {",
+		"  switch (v.kind) {",
 		"    case " + tags["Null"] + ": return null;",
-		"    case " + tags["Integer"] + ": if (!Number.isSafeInteger(v[1])) throw new Error('JSON integer is outside the portable range'); return v[1];",
-		"    case " + tags["Float"] + ": if (!Number.isFinite(v[1])) throw new Error('JSON Float must be finite'); return v[1];",
-		"    case " + tags["Boolean"] + ": case " + tags["String"] + ": return v[1];",
-		"    case " + tags["Array"] + ": return v[1].map(plain);",
-		"    case " + tags["Object"] + ": return Object.fromEntries(Array.from(v[1], ([key, item]) => [key, plain(item)]));",
+		"    case " + tags["Integer"] + ": if (!Number.isSafeInteger(v.value)) throw new Error('JSON integer is outside the portable range'); return v.value;",
+		"    case " + tags["Float"] + ": if (!Number.isFinite(v.value)) throw new Error('JSON Float must be finite'); return v.value;",
+		"    case " + tags["Boolean"] + ": case " + tags["String"] + ": return v.value;",
+		"    case " + tags["Array"] + ": return v.value.map(plain);",
+		"    case " + tags["Object"] + ": return Object.fromEntries(Array.from(v.value, ([key, item]) => [key, plain(item)]));",
 		"  }",
 		"  throw new Error('JSON encoding produced no value');",
 		"}",
-		"try { return [" + integer_string(ok) + ", JSON.stringify(plain(" + source_operand(input) + "))]; }",
-		"catch (e) { return [" + integer_string(err) + ", e instanceof Error ? e.message : String(e)]; }",
+		"try { return {kind:'Ok',value:JSON.stringify(plain(" + source_operand(input) + "))}; }",
+		"catch (e) { return {kind:'Err',error:e instanceof Error ? e.message : String(e)}; }",
 	].join("\n")
 end
