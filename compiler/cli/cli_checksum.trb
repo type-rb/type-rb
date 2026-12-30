@@ -1,0 +1,16 @@
+import trb/std/digest
+
+# Match the portable compiler's receipts and public name suffixes. The CLI
+# already links the digest provider, including for multi-megabyte artifacts.
+def cli_checksum(text: String): String
+	bytes := Digest.sha256(text.to_bytes())
+	digits := "0123456789abcdef"
+	mut result := "sha256:"
+	mut index := 0
+	while index < bytes.size()
+		byte := bytes.at(index)
+		result += digits[byte / 16] + digits[byte % 16]
+		index += 1
+	end
+	return result
+end

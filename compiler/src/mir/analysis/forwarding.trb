@@ -1,0 +1,82 @@
+import { MirFlowAliases, mir_build_flow_with_values, mir_flow_alias, mir_flow_alias_store, mir_flow_alias_table, mir_flow_blocks } from mir/analysis/flow
+import { mir_live_add, mir_live_before } from mir/analysis/liveness
+import { MirFunction, MirModule, MirValue } from mir/model/module
+
+def mir_forwarded_source(aliases: MirFlowAliases, value: Integer): Integer
+	source := mir_flow_alias(aliases, value)
+	return source < 0 ? value : source
+end
+
+# A read-only plan for verified SSA. A parameter can forward an earlier
+# definition when every edge supplies that same identity. Inspect both arms
+# even if they target one block. In reverse postorder each reachable block
+# after entry has an earlier predecessor. An unresolved backedge contributes
+# its own ID, never a guess about a future iteration.
+def mir_forwarded_parameters(m: MirModule, f: MirFunction, values: Array<MirValue>): MirFlowAliases
+	flow := mir_build_flow_with_values(m, f, mir_flow_blocks(m, f), values)
+	mut aliases := mir_flow_alias_table(flow)
+	mut order: Array<Integer> := []
+	flow.ranks.each do |_rank|
+		order.push(-1)
+	end
+	flow.ranks.each.with_index do |rank, index|
+		if rank > 0
+			order[rank] = index
+		end
+	end
+	order.each do |index|
+		if index < 0
+			next
+		end
+		block := m.blocks[f.block_start + index]
+		starts := flow.incoming_starts[index]
+		mut slot := 0
+		while slot < block.parameter_count
+			mut source := mir_forwarded_source(aliases, m.arguments[starts[0] + slot])
+			mut edge := 1
+			while edge < starts.size()
+				if source != mir_forwarded_source(aliases, m.arguments[starts[edge] + slot])
+					source = -1
+					break
+				end
+				edge += 1
+			end
+			if source >= 0
+				mir_flow_alias_store(aliases, m.arguments[block.parameter_start + slot], source)
+			end
+			slot += 1
+		end
+	end
+
+	# Keep every name read directly by an instruction or terminator. Only
+	# edge operands will be substituted, and their sources already point
+	# past the entire forwarding chain. No operation or effect is removed.
+	mut candidates: Array<Integer> := []
+	values.each do |value|
+		if mir_flow_alias(aliases, value.id) >= 0
+			mir_live_add(candidates, value.id)
+		end
+	end
+	if candidates.size() == 0
+		return aliases
+	end
+	mut index := f.block_start
+	while index < f.block_start + f.block_count
+		block := m.blocks[index]
+		if block.condition >= 0
+			mir_flow_alias_store(aliases, block.condition, -1)
+		end
+		if block.return_value >= 0
+			mir_flow_alias_store(aliases, block.return_value, -1)
+		end
+		mut position := block.instruction_start
+		while position < block.instruction_start + block.instruction_count
+			mir_live_before(m, candidates, m.instructions[position], []).each do |id|
+				mir_flow_alias_store(aliases, id, -1)
+			end
+			position += 1
+		end
+		index += 1
+	end
+	return aliases
+end

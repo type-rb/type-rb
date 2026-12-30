@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the explicit React provider with a real React DOM and strict TS."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -232,6 +233,15 @@ def incremental(root, compiler):
     ts = root / "dist/reader.ts"
     tsx = ts.with_suffix(".tsx")
     original = ts.read_bytes()
+
+    def checksum(data):
+        return "sha256:" + hashlib.sha256(data).hexdigest()
+
+    # Old receipts must still authorize only the exact bytes originally emitted.
+    ledger = root / ".trb" / ("typescript-" + checksum(str(ts.parent).encode()) + ".txt")
+    receipt = f"{checksum(b'reader.ts')} {checksum(original)}"
+    assert receipt in ledger.read_text().splitlines()
+    ledger.write_text(f"TypeRB outputs v1\n{receipt}\n")
     file.write_text('import { ReactNode } from trb/platform/typescript/react\ndef View(): ReactNode\n return <p />\nend\n')
     tsx.write_text("// authored")
     run(root, compiler, "build", error=True)

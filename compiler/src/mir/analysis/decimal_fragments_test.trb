@@ -33,6 +33,60 @@ describe("MIR decimal String fragments") do
 		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR decimal fragment plan differs")
 	end
 
+	test("uses one frame slot for isolated decimal reads, including literal operands") do
+		source := "def render(n: Integer)\ntext := n.to_s()\nputs(text.size())\nputs(n.to_s() == \"-123\")\nputs(\"123\" != n.to_s())\nputs(n.to_s().include?(\"2\"))\nputs(\"a-123b\".include?(n.to_s()))\nend\ndef main()\nrender(-123)\nputs(9007199254740991.to_s().size())\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(state.scalar_mir.decimal_fragments[0].size()).to_equal(5)
+		expect(state.scalar_mir.decimal_fragments[1].size()).to_equal(1)
+		intrinsic_mir_erase(state)
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		qbe := output_source(emit_qbe(state))
+		expect(occurrence_count(qbe, "call $trbn_integer_to_stack_string(")).to_equal(6)
+		binary := Process.environment("TYPE_RB_NATIVE_QBE")
+		if binary != nil
+			case logical_run_qbe(binary, qbe)
+			when Result::Ok(actual)
+				expect(actual).to_equal("4\ntrue\ntrue\ntrue\ntrue\n16\n")
+			when Result::Err(error)
+				puts(error)
+				expect(false).to_be_true()
+			end
+		end
+	end
+
+	test("bounds decimal reads independently of concatenation candidates") do
+		# Concatenations, reads, expected stack conversions. Put the reads
+		# first so that reaching their limit must not stop the scan.
+		[[6, 3, 9], [8, 1, 9], [0, 9, 8], [1, 9, 9], [9, 0, 0]].each do |counts|
+			mut source := "def render(n: Integer)\n"
+			mut index := 0
+			while index < counts[1]
+				source += "puts(n.to_s().size())\n"
+				index += 1
+			end
+			index = 0
+			while index < counts[0]
+				source += "puts(\"v=\" + n.to_s())\n"
+				index += 1
+			end
+			source += "end\ndef main()\nrender(123)\nend\n"
+			mut state := logical_checked_source(source)
+			expect(check(state)).to_be_true()
+			expect(state.scalar_mir.decimal_fragments[0].size()).to_equal(counts[2])
+			expect(verify_mir(state.scalar_mir, true)).to_equal("")
+			qbe := output_source(emit_qbe(state))
+			expect(occurrence_count(qbe, "call $trbn_integer_to_stack_string(")).to_equal(counts[2])
+		end
+	end
+
+	test("preserves a decimal reused after a size read or another conversion") do
+		source := "def render(n: Integer, other: Integer): String\ntext := n.to_s()\nputs(text.size())\nputs(n.to_s() == other.to_s())\nreturn text\nend\ndef main()\nputs(render(100, 200))\nend\n"
+		mut state := logical_checked_source(source)
+		expect(check(state)).to_be_true()
+		expect(state.scalar_mir.decimal_fragments[0].size()).to_equal(1)
+	end
+
 	test("keeps escaping decimals and consumers that can return or forward the fragment") do
 		source := "def render(value: Integer, tail: String)\ntext := value.to_s()\nputs(text + \"x\")\nputs(text)\nputs(value.to_s() + tail)\nputs(\"\" + value.to_s())\nputs(\"[\" + value.to_s() + \"]\")\nend\ndef main()\nrender(100, \"\")\nend\n"
 		mut state := logical_checked_source(source)

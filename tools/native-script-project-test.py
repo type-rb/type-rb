@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the Native Ruby and TypeScript application entry and test runner."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -140,6 +141,114 @@ end
         result = run([compiler, "test", "src/notices_test.trb"], root)
         assert "1 test(s), 0 failure(s)" in result.stdout
 
+
+
+def checksum_compatibility(root):
+    # Use the portable package algorithm on raw octets. Its String adapter
+    # requires the compiler's own bootstrap context to read non-ASCII bytes.
+    compiler = Path(__file__).resolve().parents[1] / "compiler"
+    root.mkdir()
+    for source in ("cli/cli_checksum", "src/project/package_checksum",
+                   "src/support/compiler_bytes", "src/support/literals"):
+        path = root / (source.split("/", 1)[1] + ".trb")
+        path.parent.mkdir(exist_ok=True)
+        shutil.copyfile(compiler / (source + ".trb"), path)
+    main = root / "main.trb"
+    main.write_text("""import { cli_checksum } from cli_checksum
+import { package_checksum_bytes } from project/package_checksum
+
+def compare(text: String)
+ data := text.to_bytes()
+ mut octets: Array<Integer> := []
+ mut i := 0
+ while i < data.size()
+  octets.push(data.at(i))
+  i += 1
+ end
+ puts(package_checksum_bytes(octets))
+ puts(cli_checksum(text))
+end
+
+def main()
+ compare("")
+ mut text := ""
+ while text.size() < 65
+  text += "a"
+  if [55, 56, 63, 64, 65].include?(text.size())
+   compare(text)
+  end
+ end
+ compare("雨🌱")
+ mut large := "ab"
+ while large.size() < 2097152
+  large += large
+ end
+ compare(large)
+end
+""")
+    inputs = [b"a" * size for size in (0, 55, 56, 63, 64, 65)] + ["雨🌱".encode(), b"ab" * 1048576]
+    expected = ["sha256:" + hashlib.sha256(data).hexdigest() for data in inputs for _ in range(2)]
+    assert run([native, "run", main], root).stdout.splitlines() == expected
+
+
+def forwarding(project, entry):
+    main = project / "src/main.trb"
+    sizes = []
+    for count in (20, 40, 80):
+        lines = ["def score(seed: Integer): Integer"]
+        lines.extend(f" part{i} := seed + {i}" for i in range(count))
+        lines.append(" mut total := 0")
+        for i in range(count):
+            lines.extend([f" if part{i} > {i}", f"  total += part{i}", " end"])
+        lines.extend([" return total", "end", "def main()", " puts(score(3))",
+                      " puts(score(0))", "end", ""])
+        main.write_text("\n".join(lines))
+        run([native, "build"], project)
+        sizes.append(entry.stat().st_size)
+        assert run(["node", entry], project).stdout == f"{count * (count + 5) // 2}\n0\n"
+    # Doubling locals and branches used to quadruple the declarations and
+    # parallel copies. Allow for wider IDs without timing the host.
+    assert all(2 * large < 5 * small for small, large in zip(sizes, sizes[1:])), sizes
+    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+
+    main.write_text("""def rotate(turns: Integer, first: Integer, second: Integer): Integer
+ mut left := first
+ mut right := second
+ mut step := 0
+ mut history: Array<Integer> := []
+ while step < turns
+  old := left
+  left = right
+  right = old
+  if left > right
+   history.push(left)
+  else
+   history.push(right)
+  end
+  step += 1
+ end
+ if turns > 0
+  saved := history[0]
+  get := fn(): Integer
+   return saved + first
+  end
+  puts(get())
+ end
+ puts(history.size())
+ return left * 10 + right
+end
+def main()
+ puts(rotate(0, 2, 3))
+ puts(rotate(1, 2, 3))
+ puts(rotate(4, 2, 3))
+end
+""")
+    run([native, "build"], project)
+    run(["tsc", "--noEmit", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+    expected = "0\n23\n5\n1\n32\n5\n4\n23\n"
+    assert run(["node", entry], project).stdout == expected
+    if reference:
+        assert run([reference, "run"], project).stdout == expected
 
 
 def browser_values(project, runtime):
@@ -319,6 +428,7 @@ end
 
 with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
     root = Path(temporary).resolve()
+    checksum_compatibility(root / "checksums")
     for flags in (["--mode", "ruby"], ["--mode", "typescript", "--runtime=node"]):
         assert "run requires FILE.trb" in run([native, "run", *flags], root, 1).stderr
     for runtime in ("ruby", "node", "bun", "browser"):
@@ -460,6 +570,8 @@ end
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
         if runtime in ("ruby", "node"):
             browser_values(project, runtime)
+        if runtime == "node":
+            forwarding(project, entry)
         # Exercise the same inputs and expected output as the Native language corpus.
         for case in corpus_cases:
             main.write_text(case["declarations"] + "\ndef main()\n" + case["body"] + "\nend\n")

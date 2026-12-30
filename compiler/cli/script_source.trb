@@ -28,7 +28,8 @@ import { go_source_string } from go_data
 import { source_binary_operator, source_operand, source_operands, source_output_error, source_scalar_literal } from source_operands
 import { script_bind_exports } from script_exports
 import { script_runtime, script_type } from script_runtime
-import { mir_function_value_groups } from mir/analysis/flow
+import { MirFlowAliases, mir_flow_alias, mir_function_value_groups } from mir/analysis/flow
+import { mir_forwarded_parameters, mir_forwarded_source } from mir/analysis/forwarding
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirSignature, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_type_float, mir_type_string } from mir/model/type_ids
@@ -435,12 +436,24 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 	return source_operand(op.result) + " = " + expression
 end
 
-def script_edge(m: MirModule, f: MirFunction, target: Integer, start: Integer, count: Integer, ruby: Boolean): String
+def script_edge(m: MirModule, f: MirFunction, target: Integer, start: Integer, count: Integer, ruby: Boolean, forwarded: MirFlowAliases): String
 	dest := m.blocks[mir_block_index(m, f, target)]
+	mut destinations: Array<String> := []
+	mut sources: Array<String> := []
+	mut slot := 0
+	while slot < count
+		parameter := m.arguments[dest.parameter_start + slot]
+		if ruby || mir_flow_alias(forwarded, parameter) < 0
+			destinations.push(source_operand(parameter))
+			value := m.arguments[start + slot]
+			sources.push(source_operand(ruby ? value : mir_forwarded_source(forwarded, value)))
+		end
+		slot += 1
+	end
 	mut copy := ""
-	if count > 0
-		left := source_operands(m, dest.parameter_start, count).join(", ")
-		right := source_operands(m, start, count).join(", ")
+	if destinations.size() > 0
+		left := destinations.join(", ")
+		right := sources.join(", ")
 		copy = "[" + left + "] = [" + right + "];\n"
 		if ruby
 			copy = left + " = " + right + "\n"
@@ -449,7 +462,7 @@ def script_edge(m: MirModule, f: MirFunction, target: Integer, start: Integer, c
 	return copy + "block = " + integer_string(target)
 end
 
-def script_transfer(m: MirModule, f: MirFunction, block: MirBlock, ruby: Boolean): String
+def script_transfer(m: MirModule, f: MirFunction, block: MirBlock, ruby: Boolean, forwarded: MirFlowAliases): String
 	if block.terminator == mir_terminator_return()
 		if block.return_value < 0
 			return "return"
@@ -457,12 +470,12 @@ def script_transfer(m: MirModule, f: MirFunction, block: MirBlock, ruby: Boolean
 		return "return " + source_operand(block.return_value)
 	end
 	if block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch()
-		first := script_edge(m, f, block.first_target, block.first_argument_start, block.first_argument_count, ruby)
+		first := script_edge(m, f, block.first_target, block.first_argument_start, block.first_argument_count, ruby, forwarded)
 		if block.terminator == mir_terminator_jump()
 			return first
 		end
 		condition := source_operand(block.condition)
-		second := script_edge(m, f, block.second_target, block.second_argument_start, block.second_argument_count, ruby)
+		second := script_edge(m, f, block.second_target, block.second_argument_start, block.second_argument_count, ruby, forwarded)
 		if ruby
 			return "if " + condition + "\n" + first + "\nelse\n" + second + "\nend"
 		end
@@ -540,9 +553,16 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	if ruby
 		lines[0] = "def " + name
 	end
+	mut forwarded := MirFlowAliases.new(dense: [], sparse: {})
+	if !ruby && f.block_count > 1
+		forwarded = mir_forwarded_parameters(m, f, values)
+	end
 	mut floats: Hash<Integer, Boolean> := {}
 	mut async_values: Hash<Integer, Boolean> := {}
 	values.each do |v|
+		if !ruby && mir_flow_alias(forwarded, v.id) >= 0
+			next
+		end
 		if functions.awaited.key?(-v.type_id)
 			async_values[v.id] = true
 		end
@@ -622,7 +642,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			end
 			position += 1
 		end
-		lines.push(script_transfer(m, f, block, ruby))
+		lines.push(script_transfer(m, f, block, ruby, forwarded))
 		if !ruby && (block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch())
 			lines.push("break;")
 		end
