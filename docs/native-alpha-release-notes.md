@@ -1,29 +1,31 @@
-TypeRB v0.5.0-alpha.6 pairs the Native compiler `trb` with the Go companion `trbg`.
+TypeRB v0.5.0-alpha.7 pairs the Native compiler `trb` with the Go companion `trbg`.
 
-## Work with related rows
+## Language and output changes
 
-Schema-locked SQLite models can declare `belongs_to` and `has_one`, preload direct associations and map columns to enums with `enum_column`. Queries can combine conditions with `or`, filter by arrays, remove duplicates with `distinct` and change every selected row with `update_all` or `delete_all`. Native, Go, Ruby and Bun output share this behavior. Generated Go can also run schema-locked MySQL models.
+Put parentheses around the parameters in every function and method definition. Use `def ready()` for an empty parameter list. A binary operator at the end of a line continues the expression on the next line. Compound conditions narrow nullable values and stable fields, and branches use the expected type.
 
-SQLite models now read String, Integer and enum values that another program stored as a BLOB. Keys stored as a BLOB still return `InvalidData`.
+`puts` prints an absent value as `nil`. JSON encoding sorts object keys by UTF-8 bytes and writes both signed zeros as `0`.
 
-## Pass newtypes to the ORM and Jobs
+## Build React applications
 
-ORM operations accept a newtype whose representation matches the column. A job's `perform` method can take an open newtype of `Boolean`, `Integer`, `Float` or `String`. Go, Ruby and TypeScript output now support programs that use newtypes.
+In TypeScript mode, `trb` checks JSX, emits TSX and supports state, events and typed props. You can import generated modules from TypeScript using their public names. Modules share state and class identity, and calls between them use public exports. Public functions take the declared arguments without a hidden execution parameter.
 
-## Performance
+Use npm declaration indexing and adapters for supported external components, functions and classes. Projects with npm dependencies need TypeScript 7.0.2 for `trb install`, including projects that manage their own dependencies. Browser applications can send requests with Fetch, decode typed JSON, read files and handle text or binary responses. Ambient cancellation and automatic copying of static assets are still open.
 
-Native speeds up literal String searches, linked objects, small allocations, integer multiplication in loops and removing the first element of an Array. The Web server parses requests with fewer allocations and reuses an idle SQLite connection for single-row reads. Executables omit functions that the program never references.
+## Run workers and work with related rows
 
-## Changes in the Go companion
+Generated Go applications can run SQL Jobs on MySQL 8.4. The queue and ORM can use separate databases. Workers sharing a queue table must use the same lease timeout of at least one second. Store times in UTC when sharing a table with other workers. Direct Native executables still require SQLite for these database operations.
 
-`trbg` now returns `InvalidData` when `update_all` or `delete_all` runs on an ordered, limited or otherwise modified query. Ruby and Bun output previously changed every matching row. Associations with a `nil` key have no related rows, and association scopes stay within their owner.
+Schema-locked models support drafts, bulk inserts, upserts, joins, existence filters and dependent actions for `destroy`. SQLite association lookups use the referenced column's collation. Bulk writes reject MySQL association keys that may have lost precision.
 
-## Installation and scope
+## Run and diagnose applications
 
-MySQL applications still need a Native adapter. This alpha does not establish full v0.5 compatibility.
+Native Web servers can serve the same address from multiple processes. Native panics report source locations. This release reduces work in string indexing, JSON parsing, Hash snapshots and generation of TypeScript branches.
 
-Native archives include the compiler, QBE and the libraries used to build Native applications on Arm64 macOS and Linux. Native executable builds require the system C toolchain. Go source builds use Go, and Ruby and TypeScript execution use the selected runtime.
+The Go companion keeps the caller's working directory for `trbg run`, improves nullable field checks and handles nested arrays and JSON output more consistently.
 
-Use `brew install type-rb/tap/trb` or `brew upgrade type-rb/tap/trb` after the tap update. The matching `trbg` companion runs alongside it on Arm64 and x86-64 macOS and Linux. [Go companion release](https://github.com/type-rb/type-rb-go/releases/tag/v0.5.0-alpha.6)
+## Install the pair
 
-See the [Native command guide](https://github.com/type-rb/type-rb/blob/v0.5.0-alpha.6/docs/native-cli.md) for the supported source operations and the [v0.5 transition contract](https://github.com/type-rb/type-rb/blob/v0.5.0-alpha.6/docs/native-transition.md) for the full release criteria.
+After the tap update, run `brew install type-rb/tap/trb type-rb/tap/trbg` or upgrade an existing installation with `brew upgrade type-rb/tap/trb type-rb/tap/trbg`. Native archives include QBE and the supporting libraries for Arm64 macOS and Linux. Building executables requires the system C toolchain and, on Linux, `ld.lld`. The [Go companion](https://github.com/type-rb/type-rb-go/releases/tag/v0.5.0-alpha.7) also runs on x86-64 macOS and Linux and remains available for source workflows outside the Native subset.
+
+This prerelease leaves full language, package, tooling and platform qualification open. See the [Native command guide](https://github.com/type-rb/type-rb/blob/v0.5.0-alpha.7/docs/native-cli.md) and [transition contract](https://github.com/type-rb/type-rb/blob/v0.5.0-alpha.7/docs/native-transition.md).

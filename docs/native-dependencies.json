@@ -161,7 +161,7 @@
         "docs/native-dependency-policy.md",
         "tools/package-native-alpha.py",
         ".github/workflows/release-native-alpha.yml",
-        "https://github.com/type-rb/type-rb/releases/download/v0.5.0-alpha.5/build-info.json"
+        "https://github.com/type-rb/type-rb/releases/download/v0.5.0-alpha.6/build-info.json"
       ],
       "next": "Verify the Darwin and Linux Arm64 compiler and QBE hashes against the Main validation archives for each paired release. Additional hosts require separate qualification.",
       "pin": "qbe",
@@ -674,7 +674,7 @@
       "name": "Pinned Go site generator and highlighter",
       "scope": "Site CI only",
       "role": "Keep canonical documentation publishing through the Native repository transition.",
-      "configuration": "Canonical Pages builds trb-site from type-rb/type-rb-go commit eafd67a2931706ce9c57fcf3cd14a092d72aa92e with Go 1.27.5. It renders canonical documentation in docs-only mode, verifies the shared feature contract, and highlights code with Node.js 26.14.0 and the locked Shiki package.",
+      "configuration": "Canonical Pages builds trb-site from type-rb/type-rb-go commit 5a44d032d72b2bf231d4ca64f4c1c9a3080707ea with Go 1.27.5. It renders canonical documentation in docs-only mode, verifies the shared feature contract, and highlights code with Node.js 26.14.0 and the locked Shiki package.",
       "requiredBy": [
         "distribution"
       ],
@@ -682,7 +682,7 @@
       "next": "Verify the generator revision, tool versions and source hashes in the deployed site-build.txt after a toolchain change.",
       "evidence": [
         ".github/workflows/pages.yml",
-        "https://github.com/type-rb/type-rb-go/tree/eafd67a2931706ce9c57fcf3cd14a092d72aa92e/tools/site",
+        "https://github.com/type-rb/type-rb-go/tree/5a44d032d72b2bf231d4ca64f4c1c9a3080707ea/tools/site",
         "https://type-rb.github.io/site-build.txt",
         "docs/native-dependency-policy.md"
       ],

@@ -225,17 +225,18 @@ def insert_absent(database: String, environment: String, table: String, draft: O
 	end
 	if draft.scope == 0 && _conflict_transaction()
 		inserted := try _transact<Integer>(nil, database, environment, fn(tx: Transaction): Result<Integer, DbError>
-			return _inserted_absent("", table, _draft_in(draft, tx), unique)
+			return _inserted_absent("", table, _draft_in(draft, tx), unique, true)
 		end, _write_retries())
 	return Result<Boolean, DbError>::Ok(inserted > 0)
 end
 source := try _orm_database(database, environment, draft.scope)
-added := try _inserted_absent(source, table, draft, unique)
+added := try _inserted_absent(source, table, draft, unique, false)
 return Result<Boolean, DbError>::Ok(added > 0)
 end
 
-def _inserted_absent(source: String, table: String, draft: OrmSql::Draft, unique: String): Result<Integer, DbError>
-	case _driver_insert_absent(source, table, draft, unique)
+# A transaction that the ORM began for this write alone is its own.
+def _inserted_absent(source: String, table: String, draft: OrmSql::Draft, unique: String, own: Boolean): Result<Integer, DbError>
+	case _driver_insert_absent(source, table, draft, unique, own)
 	when Result::Ok(count)
 		return Result<Integer, DbError>::Ok(count)
 	when Result::Err(error)
@@ -250,19 +251,19 @@ def upsert_row(database: String, environment: String, table: String, draft: OrmS
 	end
 	if draft.scope == 0 && _conflict_transaction()
 		return _transact<Array<SQLite::Parameter>>(nil, database, environment, fn(tx: Transaction): Result<Array<SQLite::Parameter>, DbError>
-			return _upserted("", table, _draft_in(draft, tx), unique, update, key, projection, width, "database upsert failed")
+			return _upserted("", table, _draft_in(draft, tx), unique, update, key, projection, width, "database upsert failed", true)
 		end, _write_retries())
 end
 source := try _orm_database(database, environment, draft.scope)
-return _upserted(source, table, draft, unique, update, key, projection, width, "database upsert failed")
+return _upserted(source, table, draft, unique, update, key, projection, width, "database upsert failed", false)
 end
 
 def _draft_in(draft: OrmSql::Draft, tx: Transaction): OrmSql::Draft
 	return OrmSql::Draft.new(scope: scope_id(tx), columns: draft.columns, values: draft.values)
 end
 
-def _upserted(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, key: String, projection: String, width: Integer, message: String): Result<Array<SQLite::Parameter>, DbError>
-	case _driver_upsert(source, table, draft, unique, update, key, projection, width)
+def _upserted(source: String, table: String, draft: OrmSql::Draft, unique: String, update: String, key: String, projection: String, width: Integer, message: String, own: Boolean): Result<Array<SQLite::Parameter>, DbError>
+	case _driver_upsert(source, table, draft, unique, update, key, projection, width, own)
 	when Result::Ok(row)
 		if row != nil
 			return Result<Array<SQLite::Parameter>, DbError>::Ok(row)
@@ -291,7 +292,7 @@ def upsert_rows(database: String, environment: String, table: String, drafts: Ar
 	return _write_together(database, environment, scope, fn(tx: Transaction): Result<Integer, DbError>
 		mut written := 0
 		while written < drafts.size()
-			_row := try _upserted("", table, _draft_in(drafts[written], tx), unique, update, key, projection, width, "database bulk upsert failed")
+			_row := try _upserted("", table, _draft_in(drafts[written], tx), unique, update, key, projection, width, "database bulk upsert failed", scope == 0)
 			written += 1
 		end
 		return Result<Integer, DbError>::Ok(written)
