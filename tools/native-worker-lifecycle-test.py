@@ -272,6 +272,9 @@ class Fixture:
         if self.go:
             self.notices = directory / "notices.sqlite"
             with sqlite3.connect(self.notices) as connection:
+                # Marker polling must not block the handler's first commit.
+                mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()
+                assert mode == ("wal",), mode
                 connection.execute(SCHEMA)
             self.env["JOBS_PROBE_NOTICES"] = str(self.notices)
             self.env["TRBN_QBE"] = str(directory / "absent")
@@ -328,11 +331,11 @@ class Fixture:
             started_at = time.monotonic()
             cli = subprocess.Popen([self.binary, "jobs", "start", "--queue=mail"], cwd=self.root,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=self.env, start_new_session=True)
+            held = False
             try:
                 def ready():
                     if cli.poll() is not None:
-                        log.seek(0)
-                        raise AssertionError(("worker exited before handler start", cli.returncode, log.read().decode()))
+                        raise AssertionError(f"worker exited before handler start (status {cli.returncode})")
                     row = self.row()
                     if not row or row[0] != "running" or self.marker_text() is None:
                         return None
@@ -343,7 +346,18 @@ class Fixture:
                         return worker, handler, row
                     return None
 
-                worker, handler, row = poll(ready, 35, "handler never entered the held state")
+                try:
+                    worker, handler, row = poll(ready, 35, "handler never entered the held state")
+                    held = True
+                except AssertionError as error:
+                    # Read without moving the worker's shared output offset.
+                    output = os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode(errors="replace")
+                    with sqlite3.connect(self.database) as connection:
+                        connection.row_factory = sqlite3.Row
+                        job = connection.execute("SELECT * FROM trb_jobs WHERE id=?", (self.job,)).fetchone()
+                    raise AssertionError(
+                        f"{error}; job {self.job}: {dict(job) if job else None}; worker output: {output!r}"
+                    ) from error
                 program, = self.scratch.glob("trbn-jobs-*/worker")
                 self.observations["workers"].append({
                     "case": self.scratch.parent.name, "bytes": program.stat().st_size,
@@ -353,7 +367,9 @@ class Fixture:
                 yield cli, worker, handler, row, log
             finally:
                 if cli.poll() is None:
-                    self.release_handler()
+                    # A failed marker write can also block the release write.
+                    if held:
+                        self.release_handler()
                     cli.send_signal(signal.SIGTERM)
                     try:
                         cli.wait(timeout=5)
@@ -485,7 +501,12 @@ def verify(fixture, quick):
 
     fixture.case("idle-snapshot")
     with sqlite3.connect(fixture.database) as observer:
+        if fixture.go:
+            observer.execute("ATTACH DATABASE ? AS probe", (str(fixture.notices),))
         observer.execute("BEGIN")
+        if fixture.go:
+            # Hold the marker read across startup to exercise concurrent publication.
+            assert observer.execute("SELECT count(*) FROM probe.notices").fetchone() == (0,)
         assert observer.execute("SELECT state FROM trb_jobs").fetchone() == ("ready",)
         with fixture.start() as (cli, worker, handler, row, log):
             fixture.release_handler()
