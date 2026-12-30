@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/type-rb/type-rb-go",
-  "revision": "9a3e0681a5b620442c763d464f7f7d7f63e57d97",
+  "revision": "be3bb42927e28b95da2bee9691ff06d3c30a1629",
   "sourceRoot": "internal/official/packages",
   "files": [
     {
