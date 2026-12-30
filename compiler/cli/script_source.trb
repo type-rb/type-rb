@@ -82,7 +82,8 @@ def script_array_text(m: MirModule, id: Integer, operand: String, ruby: Boolean,
 	mut payload := "item"
 	if optional > 0
 		element = optional
-		payload = "item[0]"
+		# Ruby keeps a present value in a slot; TypeScript stores it directly.
+		payload = ruby ? "item[0]" : "item"
 	end
 	mut item := "String(" + payload + ")"
 	if mir_element_type(m, element) > 0

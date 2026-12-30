@@ -810,8 +810,12 @@ end
         before = set(standalone.iterdir())
         argument = "quoted space; $literal"
         assert run([native, "run", *args, entry_file, "--", argument], standalone).stdout == "é 🌱\n42\n" + argument + "\n"
-        entry_file.write_text('def main()\n a: Array<String?> := ["x", nil]\n b: Array<Array<Integer>?> := [[1], nil]\n puts(a)\n puts(b)\nend\n')
-        assert run([native, "run", *args, entry_file], standalone).stdout == '["x", nil]\n[[1], nil]\n'
+        nullable = [("String", '"xyz"'), ("Integer", "12"), ("Float", "1.5"), ("Boolean", "true"),
+                    ("Array<Integer>", "[34, 5]"), ("Array<Array<String>?>", '[["xyz"], nil]')]
+        entry_file.write_text("def main()\n" + "".join(
+            f" v{i}: Array<{kind}?> := [{value}, nil]\n puts(v{i})\n" for i, (kind, value) in enumerate(nullable)) + "end\n")
+        expected = "".join(f"[{value}, nil]\n" for _, value in nullable)
+        assert run([native, "run", *args, entry_file], standalone).stdout == expected
         assert set(standalone.iterdir()) == before
         print(runtime, "application, standalone and test runner passed", flush=True)
     print("browser source checked, process boundaries passed", flush=True)
