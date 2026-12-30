@@ -4,7 +4,7 @@ import { union_type } from frontend/types/union_types
 import { callable_type } from frontend/types/callable_types
 import { CompilerState, diagnostic, has_diagnostic, terminal_token } from state/state
 import { InternalTypeAnnotation, TypeNameOrigin, store_fused_literal } from state/source_state
-import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
+import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 
 def token_is(state: CompilerState, index: Integer, text: String): Boolean
 	kind := load_integer(state.source_tokens.token_kinds, index)
@@ -121,7 +121,19 @@ def parse_type_atom(mut state: CompilerState, mut position: Array<Integer>): Str
 			advance(position)
 			skip_newlines(state, position)
 		end
-		if !expect(state, position, ")") || !expect(state, position, "->")
+		if !expect(state, position, ")")
+			return ""
+		end
+		# Indexed declarations need nullable callbacks and unions. Group
+		# their canonical types without introducing visible helper aliases.
+		if parameters.size() == 1 && !token_is(state, position[0], "->") && sparse_string_at(state.module_graph.typescript_modules, state.module_graph.active_module[0]) != ""
+			if token_is(state, position[0], "?")
+				advance(position)
+				return parameters[0] + "?"
+			end
+			return parameters[0]
+		end
+		if !expect(state, position, "->")
 			return ""
 		end
 		skip_newlines(state, position)

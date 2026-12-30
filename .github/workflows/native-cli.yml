@@ -191,6 +191,7 @@ jobs:
           python3 tools/native-npm-package-test.py bin/trbn
           python3 tools/native-npm-index-test.py bin/trbn
           python3 tools/native-npm-boundary-test.py bin/trbn
+          python3 tools/native-npm-components-test.py bin/trbn
           python3 tools/native-browser-test.py bin/trbn
           python3 tools/native-jsx-test.py bin/trbn
 

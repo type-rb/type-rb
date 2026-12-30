@@ -54,7 +54,8 @@ def package_runtime(): String
 		"    const a = $object(last), b = $object(next);",
 		"    if (!keys && Object.keys(a).length !== Object.keys(b).length) return $link(id, source, next);",
 		"    for (const k of keys ?? Object.keys(b)) {",
-		"      if (Object.hasOwn(a,k) !== Object.hasOwn(b,k) || !$same(a[k], b[k])) return $link(id, source, next);",
+		"      // Host objects such as File expose declared fields through prototype getters.",
+		"      if ((k in a) !== (k in b) || !$same(a[k], b[k])) return $link(id, source, next);",
 		"    }",
 		"  }",
 		"  return last as T;",
@@ -360,11 +361,18 @@ def package_convert(state: CompilerState, plan: PackageCodec, target: String, mu
 		if outward
 			return "return $reuse(" + key + ", v, {" + items.join(", ") + "}, [" + names.join(", ") + "]);"
 		end
-		return "const x = $object(v); return $reuse<" + target + ">(" + key + ", x, [" + items.join(", ") + "]);"
+		converted := "$reuse<" + target + ">(" + key + ", x, [" + items.join(", ") + "])"
+		if row.name == "File" && sparse_integer_at(state.standard_modules, row.source_id) == official_source_kind("trb/platform/typescript/browser")
+			return "const x = $object(v); const file = " + converted + "; $browserFiles.set(file, v as globalThis.File); return file;"
+		end
+		return "const x = $object(v); return " + converted + ";"
 	end
 	owner := mir_object_id(m, id)
 	if owner >= 0
 		object := m.objects[owner]
+		if object.source_id == m.react_source[0] &&["MouseEvent", "FormEvent", "ChangeEvent", "KeyboardEvent", "SyntheticEvent"].include?(object.name)
+			return "return v as " + target + ";"
+		end
 		if sparse_string_at(state.module_graph.typescript_modules, object.source_id) != ""
 			return outward ? "return v.native;" : "return Object.assign(new " + target + "(), {native:v});"
 		end
@@ -409,17 +417,40 @@ def package_function_name(state: CompilerState, sig: MirSignature): String
 	return sig.name
 end
 
+# A function returning ReactNode can also be used explicitly as a JSX
+# tag. This only needs a tag binding, not a change to ordinary calls.
+def package_jsx_tag(m: MirModule, id: Integer): Boolean
+	m.jsx.each do |parts|
+		parts.each do |part|
+			if part.component == id
+				return true
+			end
+		end
+	end
+	return false
+end
+
 def package_function(state: CompilerState, sig: MirSignature, specifier: String, mut imports: Array<String>, mut codecs: PackageCodecs): String
 	m := state.scalar_mir
 	number := integer_string(sig.id)
-	host := "$host" + number
+	mut host := "$host" + number
 	mut name := package_function_name(state, sig)
 	mut constructor := false
+	mut member := ""
 	if sig.parameter_types.size() > 0
 		owner := mir_object_id(m, mir_test_value_id(m, sig.parameter_types[0]))
-		if owner >= 0 && m.objects[owner].initializer == sig.id
-			constructor = true
-			name = state.nominal.objects[state.nominal.object_instances[owner].definition].name
+		if owner >= 0
+			constructor = m.objects[owner].initializer == sig.id
+			if !constructor
+				m.object_methods.each do |method|
+					if method.owner == owner && method.function == sig.id
+						member = method.name
+					end
+				end
+			end
+			if constructor || member != ""
+				name = state.nominal.objects[state.nominal.object_instances[owner].definition].name
+			end
 		end
 	end
 	if codecs.packages.size() != 1
@@ -427,9 +458,13 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 	end
 	doc := codecs.packages[0].doc
 	module_id := package_json_member(doc, package_json_member(doc, 0, "modules"), specifier)
-	definition := package_json_member(doc, package_json_member(doc, module_id, "exports"), name)
+	mut definition := typescript_definition(doc, module_id, name)
+	if member != ""
+		definition = package_json_member(doc, package_json_member(doc, definition, "instanceMembers"), member)
+	end
+	component := typescript_text(doc, definition, "kind") == "component"
 	host_types := typescript_items(doc, definition, "parameters")
-	offset := constructor ? 1 : 0
+	offset := (constructor || member != "") ? 1 : 0
 	if definition < 0 || host_types.size() + offset != sig.parameter_types.size()
 		return ""
 	end
@@ -447,15 +482,29 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 		parameters.push(item + (optional ? "?: " : ": ") + target)
 		if i >= offset
 			mut value := package_codec(codecs, id, true, host_types[i - offset]) + "(" + item + ")"
-			if optional
+			if optional && component
+				value = "(" + item + " === undefined ? null : " + value + ")"
+			elsif optional
 				value = "...(" + item + " === undefined ? [] : [" + value + "])"
 			end
 			args.push(value)
 		end
 	end
-	imports.push("import { " + name + " as " + host + " } from " + package_json_quote(specifier) + ";")
 	values := args.join(", ")
-	mut call := "Reflect.apply(" + host + ", undefined, [" + values + "])"
+	mut prefix := ""
+	mut call := ""
+	if member == ""
+		path := name.split(".")
+		imports.push("import { " + path[0] + " as " + host + " } from " + package_json_quote(specifier) + ";")
+		if path.size() == 2
+			host += "." + path[1]
+		end
+		call = "Reflect.apply(" + host + ", undefined, [" + values + "])"
+	else
+		# Resolve the method on the original instance, including its prototype.
+		prefix = "const method = $object(p0.native)[" + package_json_quote(member) + "]; if (typeof method !== 'function') throw new TypeError('expected npm method'); "
+		call = "Reflect.apply(method, p0.native, [" + values + "])"
+	end
 	mut wrapper := ""
 	mut result := "void"
 	if constructor
@@ -466,9 +515,18 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 		if result == ""
 			return ""
 		end
-		if script_react_node(m, id)
-			wrapper = script_component_wrapper(m, sig, codecs.layouts)
+		if script_react_node(m, id) && (component || package_jsx_tag(m, sig.id))
+			mut codec := ""
+			if sig.parameter_types.size() == 1
+				codec = package_codec(codecs, mir_test_value_id(m, sig.parameter_types[0]), true, host_types[0])
+			end
+			wrapper = script_component_wrapper(m, sig, codecs.layouts, host, codec)
 			if wrapper == ""
+				return ""
+			end
+		end
+		if component
+			if !script_react_node(m, id) || sig.parameter_types.size() > 1
 				return ""
 			end
 			call = "return React.createElement(" + host + " as React.ElementType, " + (values == "" ? "null" : values + " as React.Attributes") + ")"
@@ -494,7 +552,7 @@ def package_function(state: CompilerState, sig: MirSignature, specifier: String,
 	while codecs.queue.size() > 0
 		codecs.queue.pop()
 	end
-	functions.push("function function" + number + "(" + parameters.join(", ") + "): " + result + " { " + call + "; }")
+	functions.push("function function" + number + "(" + parameters.join(", ") + "): " + result + " { " + prefix + call + "; }")
 	functions.push(wrapper)
 	return functions.join("\n")
 end

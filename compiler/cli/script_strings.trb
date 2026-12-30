@@ -1,6 +1,6 @@
 import { MirInstruction } from mir/model/module
-import { mir_op_string_slice, mir_op_scalar_conversion, mir_op_string_query, mir_op_string_replace, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
-import { mir_convert_string_integer_status, mir_convert_string_to_integer, mir_string_query_contains, mir_string_query_first, mir_string_query_last, mir_string_query_prefix, mir_string_query_suffix, mir_string_trim_left, mir_string_trim_right } from mir/model/operation_modes
+import { mir_op_string_sequence, mir_op_string_slice, mir_op_scalar_conversion, mir_op_string_query, mir_op_string_replace, mir_op_string_split, mir_op_string_trim } from mir/model/instructions
+import { mir_string_sequence_chars, mir_string_sequence_reverse, mir_string_sequence_codepoints, mir_convert_float_to_integer, mir_convert_string_to_float, mir_convert_string_integer_status, mir_convert_string_to_integer, mir_string_query_contains, mir_string_query_first, mir_string_query_last, mir_string_query_prefix, mir_string_query_suffix, mir_string_trim_left, mir_string_trim_right } from mir/model/operation_modes
 import { source_operand } from source_operands
 
 def script_string_helper(mut helpers: Array<String>, source: String)
@@ -112,7 +112,30 @@ def script_query_expression(value: String, pattern: String, mode: Integer, ruby:
 end
 
 def script_string_expression(op: MirInstruction, value: String, pattern: String, ruby: Boolean, mut helpers: Array<String>): String
-	if op.kind == mir_op_string_slice()
+	if op.kind == mir_op_string_sequence()
+		if op.payload == mir_string_sequence_reverse()
+			return ruby ? value + ".reverse" : "Array.from(" + value + ").reverse().join('')"
+		elsif op.payload == mir_string_sequence_chars()
+			return ruby ? value + ".chars" : "Array.from(" + value + ")"
+		elsif op.payload == mir_string_sequence_codepoints()
+			return ruby ? value + ".codepoints" : "Array.from(" + value + ", c => c.codePointAt(0)!)"
+		end
+	elsif op.kind == mir_op_scalar_conversion() && op.payload == mir_convert_float_to_integer()
+		if ruby
+			script_string_helper(helpers, "def float_integer(n)\n  raise RangeError, 'Float cannot be converted to Integer' unless n.finite?\n  integer(n.truncate)\nend")
+		else
+			script_string_helper(helpers, "function float_integer(n: number): number {\n  if (!Number.isFinite(n)) throw new RangeError('Float cannot be converted to Integer');\n  return integer(Math.trunc(n));\n}")
+		end
+		return "float_integer(" + value + ")"
+	elsif op.kind == mir_op_scalar_conversion() && op.payload == mir_convert_string_to_float()
+		pattern := "[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?"
+		if ruby
+			script_string_helper(helpers, "def parse_float(text)\n  raise ArgumentError, 'invalid Float' unless /\\A" + pattern + "\\z/.match?(text)\n  n = text.sub(/[.](?=[eE])/, '.0').to_f\n  raise RangeError, 'Float is outside the portable range' unless n.finite?\n  n\nend")
+		else
+			script_string_helper(helpers, "function parse_float(text: string): number {\n  if (!/^" + pattern + "$/.test(text)) throw new Error('invalid Float');\n  const n = Number(text);\n  if (!Number.isFinite(n)) throw new RangeError('Float is outside the portable range');\n  return n;\n}")
+		end
+		return "parse_float(" + value + ")"
+	elsif op.kind == mir_op_string_slice()
 		if ruby
 			script_string_helper(helpers, [
 					"def slice_text(text, bounds)",

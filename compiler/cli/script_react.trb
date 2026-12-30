@@ -1,6 +1,6 @@
 import { react_property } from frontend/providers/react
 import { mir_callable_id } from mir/lowering/callables
-import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_signature_ordinary, mir_signature_typescript } from mir/model/call_kinds
 import { MirInstruction, MirModule, MirSignature } from mir/model/module
 import { mir_object_id } from mir/model/objects
 import { mir_test_value_id } from mir/model/test_contract
@@ -53,6 +53,9 @@ end
 
 def script_component_name(m: MirModule, id: Integer): String
 	name := m.signatures[id].name
+	if m.signatures[id].kind == mir_signature_typescript()
+		return "Component$" + integer_string(id)
+	end
 	m.signatures.each do |other|
 		if other.name == name && other.id != id || name == "React"
 			return name + "$" + integer_string(id)
@@ -131,8 +134,13 @@ def script_react_field(m: MirModule, id: Integer, value: String, host: Boolean, 
 	if union >= 0
 		mut choices: Array<String> := []
 		alternatives := m.unions[union].alternatives
+		payload := value + "[1]"
+		mut direct := true
 		alternatives.each.with_index do |alternative, i|
-			mut choice := script_react_value(m, alternative, value + "[1]", host, stack)
+			mut choice := script_react_value(m, alternative, payload, host, stack)
+			if choice != payload
+				direct = false
+			end
 			if choice == ""
 				return ""
 			end
@@ -140,6 +148,11 @@ def script_react_field(m: MirModule, id: Integer, value: String, host: Boolean, 
 				choice = value + "[0] === " + integer_string(alternative) + " ? " + choice
 			end
 			choices.push(choice)
+		end
+		# Literal unions all project the same slot. Comparing their tags
+		# after TypeScript has narrowed the tuple can be a type error.
+		if direct
+			return payload
 		end
 		return "(" + choices.join(" : ") + ")"
 	end
@@ -311,7 +324,11 @@ end
 def script_prop_type(m: MirModule, id: Integer, mut layouts: Array<Integer>): String
 	optional := mir_nullable_element(m, id)
 	if optional > 0
-		return script_prop_type(m, optional, layouts) + " | null"
+		inner := script_prop_type(m, optional, layouts)
+		if mir_callable_id(m, optional) >= 0
+			return "(" + inner + ") | null"
+		end
+		return inner + " | null"
 	end
 	element := mir_element_type(m, id)
 	if element > 0
@@ -351,11 +368,19 @@ def script_component_field(m: MirModule, id: Integer): Boolean
 	return true
 end
 
-def script_component_wrapper(m: MirModule, sig: MirSignature, mut layouts: Array<Integer>): String
+def script_component_wrapper(m: MirModule, sig: MirSignature, mut layouts: Array<Integer>, host: String = "", codec: String = ""): String
 	mut parameters := ""
 	mut argument := ""
 	if sig.parameter_types.size() == 1
-		row := m.records[mir_record_id(m, mir_test_value_id(m, sig.parameter_types[0]))]
+		mut id := mir_test_value_id(m, sig.parameter_types[0])
+		inner := mir_nullable_element(m, id)
+		if inner > 0
+			id = inner
+		end
+		if mir_record_id(m, id) < 0
+			return ""
+		end
+		row := m.records[mir_record_id(m, id)]
 		mut props: Array<String> := []
 		mut values: Array<String> := []
 		mut i := 0
@@ -365,44 +390,94 @@ def script_component_wrapper(m: MirModule, sig: MirSignature, mut layouts: Array
 				return ""
 			end
 			optional := mir_nullable_element(m, field.type_id) > 0
-			props.push("readonly " + field.name + (optional ? "?" : "") + ": " + script_prop_type(m, field.type_id, layouts))
-			values.push(script_react_in(m, field.type_id, "props." + field.name))
+			mut key := field.name
+			mut access := "props." + field.name
+			if key.split("-").size() > 1
+				key = package_json_quote(key)
+				access = "props[" + key + "]"
+			end
+			props.push("readonly " + key + (optional || (host != "" && field.name == "children") ? "?" : "") + ": " + script_prop_type(m, field.type_id, layouts))
+			values.push(script_react_in(m, field.type_id, access))
 			i += 1
 		end
 		parameters = "props: {" + props.join("; ") + "}"
 		argument = "[" + values.join(", ") + "]"
+		if inner > 0
+			argument = "[" + argument + "]"
+		end
+	end
+	if host != ""
+		# Keep the actual npm object as element.type, including memo and
+		# forwardRef. Only the attributes need a conversion function.
+		tag := "const " + script_component_name(m, sig.id) + " = " + host + " as React.ElementType;"
+		if codec == ""
+			return tag
+		end
+		return tag + "\nfunction $props" + integer_string(sig.id) + "(" + parameters + ") { return " + codec + "(" + argument + ") as React.Attributes; }"
 	end
 	return "function " + script_component_name(m, sig.id) + "(" + parameters + "): React.ReactNode {\nreturn function" + integer_string(sig.id) + "(" + argument + ");\n}"
 end
 
-def script_jsx(m: MirModule, op: MirInstruction): String
+def script_jsx(m: MirModule, op: MirInstruction, strings: Hash<Integer, String>): String
 	mut result := ""
 	mut tags: Array<String> := []
 	mut index := 0
 	mut attribute := false
 	mut intrinsic := false
-	m.jsx[op.payload].each do |part|
+	mut external := -1
+	mut props := ""
+	mut property := false
+	parts := m.jsx[op.payload]
+	parts.each.with_index do |part, slot|
+		if part.kind == token_jsx_children() || part.kind == token_jsx_empty()
+			if props != ""
+				result += " {...$props" + integer_string(external) + "({" + props + "})}"
+				props = ""
+			end
+			external = -1
+		end
 		if part.kind == token_jsx_open()
 			intrinsic = part.component < 0
 			mut name := part.text
 			if part.component >= 0
 				name = script_component_name(m, part.component)
+				if m.signatures[part.component].kind == mir_signature_typescript()
+					external = part.component
+				end
 				index += 1
 			end
 			result += "<" + name
 			tags.push(name)
 		elsif part.kind == token_jsx_attribute()
-			result += " " + part.text
+			# React handles key, ref and nested children itself.
+			property = external >= 0 && part.text != "key" && part.text != "ref"
+			if property
+				props += "[" + package_json_quote(part.text) + "]: "
+				if slot + 1 >= parts.size() || parts[slot + 1].kind != token_jsx_begin()
+					props += "true, "
+				end
+			else
+				result += " " + part.text
+			end
 		elsif part.kind == token_jsx_begin()
-			if attribute
+			if attribute && !property
 				result += "="
 			end
-			value := source_operand(m.arguments[op.first + index])
+			operand := m.arguments[op.first + index]
+			mut value := source_operand(operand)
+			# Keep contextual literal types without re-evaluating computed props.
+			if intrinsic && attribute && strings.key?(operand)
+				value = package_json_quote(strings[operand])
+			end
 			expression := script_react_value(m, part.type_id, value, attribute && intrinsic, [])
 			if expression == ""
 				return ""
 			end
-			result += "{" + expression + "}"
+			if attribute && property
+				props += expression + ", "
+			else
+				result += "{" + expression + "}"
+			end
 			index += 1
 		elsif part.kind == token_jsx_close()
 			result += "</" + tags[tags.size() - 1] + ">"

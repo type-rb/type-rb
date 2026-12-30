@@ -240,7 +240,14 @@ union signatures remain unsupported. Both outputs support Unicode whitespace
 trimming, literal replacement, prefix/suffix/substring tests, and code-point
 offsets from `String#index` and `rindex`. Integer ranges support iteration and
 inclusive or exclusive Unicode code-point slices. Both outputs also support strict
-decimal `to_i` and `try_to_i` within the portable Integer range.
+decimal `to_i` and `try_to_i` within the portable Integer range. Strings support
+`to_f`, `reverse`, `chars` and `codepoints`. Floats support `to_i`, `round`,
+`floor` and `ceil`. Array `reverse` returns a copy, while `shift` and `unshift`
+modify the original array. Hash operations include `values`, `dup`, `delete`,
+`each`, `merge` and `update`. A merge copies the hash before applying the
+new entries. Both outputs support `Bytes#concat`, checked array slices,
+`each_slice`, `Integer#clamp`, multiplication and exponentiation. Integer
+powers reject negative exponents and results outside the portable range.
 
 The generated entry initializes globals in dependency order. It skips
 modules outside the entry's imports. A module loaded directly by a Ruby
@@ -502,8 +509,21 @@ declared by a package adapter. Required and optional fields may appear in
 either order. A required field typed as `string | undefined` is present
 with value `undefined` when passed `nil`. Optional fields defaulted to
 `nil` are omitted. A handler that makes a browser request can be passed
-to a `() => void` prop. Compound names such as `Table.Row` are still
-unsupported.
+to a `() => void` prop.
+
+An adapter can declare optional callbacks, literal unions and compound
+components such as `Ribbon.Mark`. Use the imported name or its local alias
+as the root of the JSX tag. The element keeps the actual React component,
+including memo and forwarded refs. Hyphenated attributes such as
+`aria-label` keep their original spelling. An unsupported indexed prop
+reports an error at the attribute when used.
+
+Event callbacks receive the original React event. The browser `File`
+record exposes the file metadata and retains the original file on an
+unchanged round trip to the package. Optional props objects and trailing
+arguments can be omitted. Omission alone does not allow an explicit `nil`
+argument when the adapter declares a non-null type.
+
 The formatter may preserve braces on a string attribute or a separate closing
 tag for an empty child expression where the reference formatter simplifies it.
 The React project tests cover a subset of `language.jsx`. Complete shared
@@ -519,10 +539,17 @@ network failure, abort and timeout. Use `try raw.json<Array<Item>>()` on
 the raw response to decode a typed body. Invalid UTF-8, malformed JSON and
 schema errors yield a contract error carrying the raw response.
 
+For other payloads, use `raw.bytes()` or `raw.text()`. Both preserve the
+response metadata. Text decoding replaces invalid UTF-8 with U+FFFD.
+`raw.no_body()` returns an error carrying the response if any bytes remain.
+Use `try json_body(value)` to prepare a typed request body with the JSON
+content type. A browser `File` received through an npm callback retains the
+original host object. Its asynchronous `read()` and `read_text()` methods
+return bytes or text in a `Result` with a `FileReadError` on failure.
+
 The emitter propagates asynchronous calls to the enclosing functions. Use
 a callback for requests in React. Requests during rendering and global
-initialization are unsupported. Browser file selection, ambient cancellation
-and additional response formats are outside this slice.
+initialization are unsupported. Ambient cancellation remains unsupported.
 
 ### MySQL models in generated Go
 
@@ -1171,10 +1198,13 @@ For example, a catalog for a package depending on `sample-text` can contain
 Use `import { render } from "sample-text"` in a configured TypeScript project.
 The compiler expands imported names and their referenced types on demand.
 The supported declarations include functions with explicit type arguments,
-opaque class constructors, React components, records with optional fields
-and aliases for unions discriminated by literal fields. TypeScript
-`number` maps to `Float`. A trailing optional parameter with a nullable
-indexed type may be omitted. For `label(text?: string)`, calling `label()`
+opaque classes and interfaces, React components, records with optional fields
+and aliases for unions discriminated by literal fields. A function returning
+`ReactNode` is called with its positional arguments. A declaration marked
+as a component creates a React element. Adapter parameters and results of
+type `Bytes` use JavaScript `Uint8Array` values. TypeScript `number` maps to
+`Float`. A trailing optional parameter may be omitted even if its indexed
+type is non-nullable. For `label(text?: string)`, calling `label()`
 passes zero arguments and `label(nil)` passes one `undefined` argument.
 An explicit `nil` passes `null` when the type also accepts `null`.
 Rerun install after editing a catalog. Even a frozen installation can refresh
@@ -1205,8 +1235,10 @@ Query this can subscribe a component to changes in `data` even if its
 TypeRB code reads only `status`. Refetching changed data can therefore
 trigger an extra render without changing the displayed status.
 
-Overload selection, converting arbitrary Promise callbacks back to TypeRB,
-and general-purpose class methods are outside this support. Importing
+Indexed instance methods call the host object with its original receiver.
+Only classes can be constructed. Interfaces describe objects obtained from
+the host. Overload selection, method-specific type parameters and converting
+arbitrary Promise callbacks back to TypeRB remain unsupported. Importing
 records from npm does not change the restrictions on public exports
 from a TypeRB library.
 
