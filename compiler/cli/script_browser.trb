@@ -140,7 +140,7 @@ end
 
 # JSON.parse supplies the browser grammar. Rebuild the checked JSON::Value
 # tree so that the ordinary generated decoder still owns the schema.
-def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer): String
+def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer, float_at: Integer): String
 	result := mir_enum_id(m, mir_test_value_id(m, sig.result_type))
 	ok := script_variant_id(m, result, "Ok")
 	err := script_variant_id(m, result, "Err")
@@ -168,20 +168,30 @@ def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer): Strin
 	end
 	return [
 		"type Value = Enum" + integer_string(owner) + ";",
+		"const steps: string[] = [];",
 		"function convert(x: unknown, path: string): Value {",
 		"  if (x === null) return [" + tags["Null"] + "];",
 		"  if (typeof x === 'boolean') return [" + tags["Boolean"] + ", x];",
 		"  if (typeof x === 'string') return [" + tags["String"] + ", x];",
 		"  if (typeof x === 'number') {",
 		"    if (!Number.isFinite(x)) throw new Error((path || '/') + ': JSON number is not finite');",
-		"    if (!Number.isInteger(x)) return [" + tags["Float"] + ", x];",
+		"    if (!Number.isInteger(x) || (!Number.isSafeInteger(x) && " + source_operand(float_at) + "(steps))) return [" + tags["Float"] + ", x];",
 		"    if (!Number.isSafeInteger(x)) throw new Error((path || '/') + ': JSON integer is outside the portable range');",
 		"    return [" + tags["Integer"] + ", x];",
 		"  }",
-		"  if (Array.isArray(x)) return [" + tags["Array"] + ", x.map((v,i) => convert(v, path + '/' + i))];",
+		"  if (Array.isArray(x)) {",
+		"    steps.push('');",
+		"    const items = x.map((v,i) => convert(v, path + '/' + i));",
+		"    steps.pop();",
+		"    return [" + tags["Array"] + ", items];",
+		"  }",
 		"  if (typeof x !== 'object') throw new Error('unsupported JSON value');",
 		"  const fields = new Map<string, Value>();",
-		"  for (const [k,v] of Object.entries(x)) fields.set(k, convert(v, path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
+		"  for (const [k,v] of Object.entries(x)) {",
+		"    steps.push('.' + k);",
+		"    fields.set(k, convert(v, path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
+		"    steps.pop();",
+		"  }",
 		"  return [" + tags["Object"] + ", fields];",
 		"}",
 		"try { return [" + integer_string(ok) + ", convert(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(" + source_operand(input) + ")), '')]; }",

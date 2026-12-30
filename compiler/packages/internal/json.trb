@@ -685,7 +685,18 @@ def _number_text(parser: JsonParser, start: Integer, finish: Integer): String
 	return BuilderStorage.snapshot_utf8(parser.bytes, start, finish, finish - start)
 end
 
-def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: Boolean): Result<PublicJSON::Value, PublicJSON::Error>
+alias JsonFloatPath = (Array<String>) -> Boolean
+
+# Borrow the live container stacks once per compound document. The scalar
+# path has no parents and does not need to allocate any stacks.
+record JsonDecodeStack
+	float_at: JsonFloatPath
+	pending: Array<JsonNode>
+	objects: Array<Hash<String, PublicJSON::Value>>
+	object_keys: Array<Array<String>>
+end
+
+def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: Boolean, float_root: Boolean, stack: JsonDecodeStack?): Result<PublicJSON::Value, PublicJSON::Error>
 	mut number := 0.0
 	if finite
 		number = BuilderStorage.snapshot_utf8(parser.bytes, start, finish, finish - start).to_f()
@@ -698,6 +709,9 @@ def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: B
 		end
 	end
 	if number < -9007199254740991.0 || number > 9007199254740991.0
+		if float_root || (stack != nil && _float_member(stack))
+			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Float(number))
+		end
 		return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Decode, "JSON integer is outside the portable range", ""))
 	end
 	integer := number.to_i()
@@ -705,6 +719,30 @@ def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: B
 		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Integer(integer))
 	end
 	return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Float(number))
+end
+
+# Reconstruct only the active path, and only for a large number. The next
+# object key is the first one without a completed value. Array indexes use
+# an empty step, distinct from every dot-prefixed object key.
+def _float_member(stack: JsonDecodeStack): Boolean
+	mut path: Array<String> := []
+	pending := stack.pending
+	objects := stack.objects
+	object_keys := stack.object_keys
+	mut object := 0
+	mut i := 0
+	while i < pending.size()
+		case pending[i]
+		when JsonNode::Object(_members)
+			path.push("." + object_keys[object][objects[object].size()])
+			object += 1
+		else
+			path.push("")
+		end
+		i += 1
+	end
+	float_at := stack.float_at
+	return float_at(path)
 end
 
 def _path(parents: Array<Integer>, parts: Array<String>, positions: Array<Integer>, identity: Integer): String
@@ -769,12 +807,12 @@ end
 
 # Only open containers need a stack entry. Each completed child advances
 # its parent's output size by one. Object keys are already unique here.
-def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, PublicJSON::Error>
+def _value(parser: JsonParser, identity: Integer, float_root: Boolean, float_at: JsonFloatPath?): Result<PublicJSON::Value, PublicJSON::Error>
 	root := parser.nodes[identity]
 	if _closing_byte(root) < 0
 		case root
 		when JsonNode::Number(start, finish, finite)
-			return _number_value(parser, start, finish, finite)
+			return _number_value(parser, start, finish, finite, float_root, nil)
 		else
 			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(_simple_value(root))
 		end
@@ -783,6 +821,10 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 	mut arrays: Array<Array<PublicJSON::Value>> := []
 	mut objects: Array<Hash<String, PublicJSON::Value>> := []
 	mut object_keys: Array<Array<String>> := []
+	mut stack: JsonDecodeStack? := nil
+	if float_at != nil
+		stack = JsonDecodeStack.new(float_at: float_at, pending: pending, objects: objects, object_keys: object_keys)
+	end
 	mut current := identity
 	mut completed := PublicJSON::Value::Null
 	while current >= 0
@@ -809,7 +851,7 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 			end
 			completed = PublicJSON::Value::Object({})
 		when JsonNode::Number(start, finish, finite)
-			case _number_value(parser, start, finish, finite)
+			case _number_value(parser, start, finish, finite, false, stack)
 			when Result::Ok(value)
 				completed = value
 			when Result::Err(error)
@@ -853,7 +895,7 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 	return Result<PublicJSON::Value, PublicJSON::Error>::Ok(completed)
 end
 
-def parse(source: String): Result<PublicJSON::Value, PublicJSON::Error>
+def parse(source: String, float_root: Boolean = false, float_at: JsonFloatPath? = nil): Result<PublicJSON::Value, PublicJSON::Error>
 	mut parser := JsonParser.new(source.to_bytes())
 	first := _next_token_byte(parser)
 	if first < 0
@@ -892,7 +934,7 @@ def parse(source: String): Result<PublicJSON::Value, PublicJSON::Error>
 		end
 		return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Syntax, message, ""))
 	end
-	return _value(parser, root)
+	return _value(parser, root, float_root, float_at)
 end
 
 # Skip a quoted span without interpreting its contents. JSON.parse owns escape

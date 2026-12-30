@@ -90,6 +90,6 @@ def _browser_fetch(base: String, path: String, method: String, query: Array<URL:
 	return _BrowserReply.new(status: 0, headers: [], url: path, bytes: "".to_bytes(), failure: "network", message: "browser transport unavailable")
 end
 
-def _browser_parse(bytes: Bytes): Result<JSON::Value, JSON::Error>
+def _browser_parse(bytes: Bytes, _float_at: (Array<String>) -> Boolean): Result<JSON::Value, JSON::Error>
 	return JSON.parse(bytes.to_s())
 end

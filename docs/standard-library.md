@@ -1000,12 +1000,19 @@ Typed codecs support booleans, numbers, strings, nullable values, arrays,
 `Hash<String, V>`, nested records, raw-value enums, and `@json` record-field
 wire names. Raw-value enums encode as their declared String or Integer raw
 value and reject unknown values during decode. Unknown object fields are
-ignored. Schema information remains in typed IR; generated code does not
-reflect over target objects.
+ignored after their JSON values have passed the usual parse checks.
+Schema information remains in typed IR. Generated code does not reflect over
+target objects.
 
 `JSON.parse` accepts strict JSON. `JSONC.parse` additionally accepts line and
 block comments. Both reject trailing commas. Parse, stringify, encode, decode,
 and accessors return typed errors with JSON Pointer paths where applicable.
+
+`JSON.decode<Float>` accepts both `100000000000000000000` and `1e20`.
+Inexact numbers round to the nearest binary64 value, with ties to even.
+Overflow such as `1e400` returns a decode error. The same rule applies to
+nested Float fields and elements. `JSON.decode<Integer>` and `JSON.parse`
+still reject integral numbers outside the portable Integer range.
 
 `JSON.encode` and `JSON.stringify` follow the output rules for strings,
 numbers and object keys in [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2).

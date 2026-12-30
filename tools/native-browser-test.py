@@ -15,6 +15,7 @@ import trb/std/url
 record Item
  id: Integer
  title: String
+ amount: Float?
 end
 
 def load(client: HttpClient): Result<String, RequestError>
@@ -23,6 +24,10 @@ def load(client: HttpClient): Result<String, RequestError>
   headers: Headers.new([Header.new(name: "x-test", value: "ok")]),
   body: RequestBody::Text("input"), timeout_milliseconds: 500)
  response := try raw.json<Array<Item>>()
+ amount := response.body[0].amount
+ if amount != nil && amount == 100000000000000000000.0
+  return Result<String, RequestError>::Ok("large Float")
+ end
  return Result<String, RequestError>::Ok(response.status.to_s() + ":" + response.body[0].title)
 end
 
@@ -66,6 +71,9 @@ globalThis.fetch = async (url, options) => {
   }
   const data = {ok:'[{"id":1,"title":"read"}]', invalid:'[', missing:'[{"id":1}]',
     bytes:new Uint8Array([255]), unsafe:'[{"id":9007199254740992,"title":"x"}]',
+    large:'[{"id":1,"title":"x","amount":1e20}]',
+    unknown:'[{"id":1,"title":"x","amount":1e20,"extra":1e20}]',
+    overflow:'[{"id":1,"title":"x","amount":1e400}]',
     wrong:'[{"id":false,"title":"x"}]'};
   return new Response(data[mode], {status: 404, headers:{'x-response':'one'}});
 };
@@ -145,8 +153,8 @@ def bodies(root, binary):
 
 def exercise(root, binary, source):
     compile_app(root, binary, source)
-    for case in ("ok", "missing", "bytes", "invalid", "unsafe", "wrong", "network", "abort", "timeout"):
-        expected = {"ok": "404:read", "network": "network", "abort": "abort", "timeout": "timeout"}
+    for case in ("ok", "missing", "bytes", "invalid", "unsafe", "large", "unknown", "overflow", "wrong", "network", "abort", "timeout"):
+        expected = {"ok": "404:read", "large": "large Float", "network": "network", "abort": "abort", "timeout": "timeout"}
         output = run(root, "bun", "driver.mjs", case)
         assert output.strip() == expected.get(case, "contract"), (case, output)
 

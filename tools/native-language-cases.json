@@ -3589,6 +3589,8 @@
         "json-codec-web-explicit-scalar",
         "json-codec-web-explicit-nullable",
         "json-codec-web-explicit-mismatch",
+        "json-codec-large-float",
+        "json-codec-float-representations",
         "json-wire-key-order",
         "json-wire-nested-order",
         "json-wire-nested-names"
@@ -111982,6 +111984,108 @@
           "code": 0,
           "stdout": "",
           "stderr": "(trb):2: error[TRBN4004]: expected Integer, found String\n(trb):2: error[TRBN4003]: unresolved local response\n(trb):2: error[TRBN4003]: unresolved local response\n"
+        }
+      }
+    },
+    {
+      "id": "json-codec-large-float",
+      "title": "Float round trips, rounding, nested values and strict range checks",
+      "declarations": "import trb/std/json\nrecord Amount\n  values: Hash<String, Array<Float?>> @json(\"a~/b\")\n  count: Integer\nend\ndef floating(source: String)\n  number := JSON.decode<Float>(source) catch |error|\n    puts(error.path + \":\" + error.message)\n    return\n  end\n  text := JSON.encode(number) catch |error|\n    puts(error.message)\n    return\n  end\n  puts(text)\nend\ndef amounts(source: String)\n  rows := JSON.decode<Array<Amount>>(source) catch |error|\n    puts(error.path + \":\" + error.message)\n    return\n  end\n  encoded := JSON.encode(rows) catch |error|\n    puts(error.message)\n    return\n  end\n  puts(encoded)\nend\ndef integer(source: String)\n  number := JSON.decode<Integer>(source) catch |error|\n    puts(error.path + \":\" + error.message)\n    return\n  end\n  puts(number)\nend\ndef untyped(source: String)\n  _number := JSON.parse(source) catch |error|\n    puts(error.path + \":\" + error.message)\n    return\n  end\n  puts(\"unexpected success\")\nend\ndef display()\n  text := JSON.encode<Float>(100000000000000000000.0) catch |error|\n    puts(error.message)\n    return\n  end\n  floating(text)\n  floating(\"1e20\")\n  floating(\"9007199254740993\")\n  floating(\"-9007199254740995\")\n  floating(\"1e400\")\n  amounts(\"[{\\\"a~/b\\\":{\\\"k\\\":[null,1e20,-100000000000000000000]},\\\"count\\\":1}]\")\n  amounts(\"[{\\\"a~/b\\\":{\\\"x/y~\\\":[0,1e400]},\\\"count\\\":1}]\")\n  amounts(\"[{\\\"a~/b\\\":{},\\\"count\\\":1e20}]\")\n  amounts(\"[{\\\"a~/b\\\":{},\\\"other/field~\\\":[1e20],\\\"count\\\":1}]\")\n  amounts(\"[{\\\"a~/b\\\":{\\\"k\\\":{\\\"0\\\":1e20}},\\\"count\\\":1}]\")\n  integer(\"9007199254740991\")\n  integer(\"100000000000000000000\")\n  integer(\"1e20\")\n  untyped(\"{\\\"n\\\":[1e20]}\")\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "100000000000000000000\n100000000000000000000\n9007199254740992\n-9007199254740996\n:JSON number is not finite\n[{\"a~/b\":{\"k\":[null,100000000000000000000,-100000000000000000000]},\"count\":1}]\n/0/a~0~1b/x~1y~0/1:JSON number is not finite\n/0/count:JSON integer is outside the portable range\n/0/other~1field~0/0:JSON integer is outside the portable range\n/0/a~0~1b/k/0:JSON integer is outside the portable range\n9007199254740991\n:JSON integer is outside the portable range\n:JSON integer is outside the portable range\n/n/0:JSON integer is outside the portable range\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "100000000000000000000\n100000000000000000000\n9007199254740992\n-9007199254740996\n:JSON number is not finite\n[{\"a~/b\":{\"k\":[null,100000000000000000000,-100000000000000000000]},\"count\":1}]\n/0/a~0~1b/x~1y~0/1:JSON number is not finite\n/0/count:JSON integer is outside the portable range\n/0/other~1field~0/0:JSON integer is outside the portable range\n/0/a~0~1b/k/0:JSON integer is outside the portable range\n9007199254740991\n:JSON integer is outside the portable range\n:JSON integer is outside the portable range\n/n/0:JSON integer is outside the portable range\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "100000000000000000000\n100000000000000000000\n9007199254740992\n-9007199254740996\n:JSON number is not finite\n[{\"a~/b\":{\"k\":[null,100000000000000000000,-100000000000000000000]},\"count\":1}]\n/0/a~0~1b/x~1y~0/1:JSON number is not finite\n/0/count:JSON integer is outside the portable range\n/0/other~1field~0/0:JSON integer is outside the portable range\n/0/a~0~1b/k/0:JSON integer is outside the portable range\n9007199254740991\n:JSON integer is outside the portable range\n:JSON integer is outside the portable range\n/n/0:JSON integer is outside the portable range\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "100000000000000000000\n100000000000000000000\n9007199254740992\n-9007199254740996\n:JSON number is not finite\n[{\"a~/b\":{\"k\":[null,100000000000000000000,-100000000000000000000]},\"count\":1}]\n/0/a~0~1b/x~1y~0/1:JSON number is not finite\n/0/count:JSON integer is outside the portable range\n/0/other~1field~0/0:JSON integer is outside the portable range\n/0/a~0~1b/k/0:JSON integer is outside the portable range\n9007199254740991\n:JSON integer is outside the portable range\n:JSON integer is outside the portable range\n/n/0:JSON integer is outside the portable range\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "json-codec-float-representations",
+      "title": "Open Float newtype, nullable alias and widening union",
+      "declarations": "import trb/std/json\nnewtype Measure = Float\nalias Scale = Float\nrecord Sample\n  level: Measure\n  scale: Scale?\n  values: Hash<String, Float> @json(\"__proto__\")\nend\ndef display()\n  sample := JSON.decode<Sample>(\"{\\\"level\\\":1e20,\\\"scale\\\":9007199254740993,\\\"__proto__\\\":{\\\"__proto__\\\":1e20}}\") catch |error|\n    puts(error.message)\n    return\n  end\n  puts(sample.level.value() == 100000000000000000000.0)\n  puts(sample.values.fetch(\"__proto__\") == 100000000000000000000.0)\n  scale := sample.scale\n  if scale != nil\n    puts(scale == 9007199254740992.0)\n  end\n  widened := JSON.decode<Integer | Float>(\"1e20\") catch |error|\n    puts(error.message)\n    return\n  end\n  puts(widened == 100000000000000000000.0)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\ntrue\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\ntrue\ntrue\ntrue\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "true\ntrue\ntrue\ntrue\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "true\ntrue\ntrue\ntrue\n",
+          "stderr": ""
         }
       }
     },

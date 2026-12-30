@@ -531,7 +531,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 		elsif sig.name == "_browser_read" || sig.name == "_browser_read_text"
 			body = script_browser_file(m, sig, inputs[0])
 		else
-			body = script_browser_parse(m, sig, inputs[0])
+			body = script_browser_parse(m, sig, inputs[0], inputs[1])
 		end
 		if body == ""
 			source_output_error(state, sig.source_id, sig.line, "unsupported browser host layout for " + sig.name)
