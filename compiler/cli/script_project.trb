@@ -1,5 +1,6 @@
 import { order_global_module } from frontend/syntax/global_declarations
 import { cli_execute_script, script_execution_root } from script_execute
+import { project_files, project_reserve } from project_files
 import { script_publish_typescript } from script_typescript
 import { TypeScriptIndex, typescript_imports } from project/typescript_imports
 import { cli_typescript_inputs } from declaration_adapters
@@ -157,6 +158,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			return cli_error("--stdout cannot emit compiler native support files; build a target tree instead")
 		end
 	end
+	mut files := project_files(root, config.copy_files, options)
 	mut artifacts: Array<ScriptArtifact> := []
 	if !ruby && options.stdout[0] == 0
 		mut tree := script_tree()
@@ -183,6 +185,8 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		mut selected_modules: Array<Integer> := []
 		all.each do |id|
 			name := load_string(state.module_graph.module_names, id)
+			project_reserve(files, name + ".ts")
+			project_reserve(files, name + ".tsx")
 			if application && name == "trb/entry/application/bundle"
 				return cli_error("source output conflicts with the application bundle: " + name)
 			elsif application && name == "trb/entry/application/main"
@@ -217,7 +221,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		if npm_text != ""
 			tree.artifacts.push(ScriptArtifact.new(path: "package.json", text: npm_text))
 		end
-		return script_publish_typescript(root, output, tree.artifacts, application)
+		return script_publish_typescript(files, output, tree.artifacts, application)
 	end
 	mut extension := ".ts"
 	if ruby
@@ -251,5 +255,8 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		end
 		artifacts.push(ScriptArtifact.new(path: entry, text: text))
 	end
-	return script_publish(output, artifacts)
+	script_source_modules(state, authored, "").each do |id|
+		project_reserve(files, load_string(state.module_graph.module_names, id) + extension)
+	end
+	return script_publish(output, artifacts, files)
 end
