@@ -37,6 +37,8 @@ record CheckedBody
 	generic_application_names: StringStorage
 	generic_application_types: StringStorage
 	generic_application_finishes: IntegerStorage
+	# The REPL retains nominal display for statically resolved enum output.
+	enum_puts: Array<Integer>
 	enum_patterns: Array<EnumPattern>
 	enum_pattern_origins: IntegerStorage
 	nullable_reads: StringStorage
@@ -82,7 +84,7 @@ def checked_body_new(function: Integer, origin: Integer, finish: Integer): Check
 		generic_application_names: string_storage_span(origin, finish),
 		generic_application_types: string_storage_span(origin, finish),
 		generic_application_finishes: integer_storage_span(origin, finish),
-		enum_patterns: [],
+		enum_puts: [], enum_patterns: [],
 		enum_pattern_origins: integer_storage_span(origin, finish),
 		nullable_reads: string_storage_span(origin, finish),
 		safe_finishes: integer_storage_span(origin, finish),
@@ -135,7 +137,7 @@ def checked_body_lowering(previous: CheckedBody, function: Integer, origin: Inte
 		generic_application_names: previous.generic_application_names,
 		generic_application_types: previous.generic_application_types,
 		generic_application_finishes: previous.generic_application_finishes,
-		enum_patterns: [],
+		enum_puts: [], enum_patterns: [],
 		enum_pattern_origins: integer_storage_span(origin, finish),
 		nullable_reads: string_storage_span(origin, finish),
 		safe_finishes: integer_storage_span(origin, finish),

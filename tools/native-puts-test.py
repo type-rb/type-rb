@@ -92,6 +92,25 @@ end
     rejected = run(binary, 'check', source, success=False)
     assert 'puts does not yet support Array<Hash<String, Integer>>' in rejected.stderr, rejected
 
+    # A statically resolved enum keeps its REPL presentation. Passing the
+    # same value to a function accepting Any uses dynamic output instead.
+    modes = """import trb/std/io
+enum Mode
+    Cold
+    Hot
+end
+def show(mode: Mode)
+    IO.puts(mode)
+end
+def dynamic(value: Any)
+    puts(value)
+end
+"""
+    printed = run(binary, 'repl', text=modes + 'puts(Mode::Cold)\nshow(Mode::Hot)\n:quit\n')
+    assert printed.stdout == 'Mode::Cold\nMode::Hot\n' and not printed.stderr, printed
+    failed = run(binary, 'repl', text=modes + 'dynamic(Mode::Cold)\n:quit\n')
+    assert not failed.stdout and 'Any value cannot be printed' in failed.stderr, failed
+
     # A non-printable tagged element fails before publishing any part of the line.
     for value in ['Point.new(x: 2)', '{"a" => 1}']:
         body = f'item: Any := {value}\n    values: Array<Any> := [1, item]\n    puts([values])'
