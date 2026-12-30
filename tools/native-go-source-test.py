@@ -113,6 +113,17 @@ with tempfile.TemporaryDirectory(prefix="native-go-source-") as temporary:
     optional = root / "optional.trb"
     optional.write_text('def main()\n a: Array<String?> := ["x", nil]\n b: Array<Array<Integer>?> := [[1], nil]\n puts(a)\n puts(b)\nend\n')
     assert run([native, "run", "--mode", "go", optional], root).stdout == '["x", nil]\n[[1], nil]\n'
+    dynamic = root / "dynamic.trb"
+    dynamic.write_text("""newtype Id = Integer
+def main()
+    items: Array<Integer | String> := [1, "a"]
+    scores: Array<Float?> := [8.0, nil]
+    values: Array<Any> := [items, scores, [Id.new(2)], items]
+    puts(values)
+end
+""")
+    assert run([native, "run", "--mode", "go", dynamic], root).stdout == '[[1, "a"], [8.0, nil], [2], [1, "a"]]\n'
+
     # The two paths return on different lines in one TypeRB function. Go
     # keywords, generated operands and the fmt import can all be TypeRB names.
     branches = root / "branches.trb"

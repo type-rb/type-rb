@@ -334,18 +334,23 @@ end
 # Only puts uses portable Float text for array elements. Keep expression
 # inspection independent from program output.
 def repl_render_value(state: CompilerState, store: ReplStore, id: Integer, depth: Integer, output: Boolean): String
+	mut path: Array<Integer> := []
+	return repl_render_path(state, store, id, depth, output, path)
+end
+
+def repl_render_path(state: CompilerState, store: ReplStore, id: Integer, depth: Integer, output: Boolean, mut path: Array<Integer>): String
 	if repl_absent(store, id)
 		return "nil"
 	end
 	if nullable_element(repl_type(store, id)) != "" || union_parts(repl_type(store, id)).size() > 0
-		return repl_render_value(state, store, store.children[id][0], depth, output)
+		return repl_render_path(state, store, store.children[id][0], depth, output, path)
 	end
 	value := repl_get(store, id)
 	if find_newtype_type(state, value.type_name) >= 0
-		return repl_render_value(state, store, value.children[0], depth, output)
+		return repl_render_path(state, store, value.children[0], depth, output, path)
 	end
 	if string_starts_with(value.type_name, "Interface#")
-		return repl_render_value(state, store, value.children[0], depth, output)
+		return repl_render_path(state, store, value.children[0], depth, output, path)
 	end
 	if value.type_name == "Integer"
 		return integer_string(value.integer)
@@ -379,6 +384,9 @@ def repl_render_value(state: CompilerState, store: ReplStore, id: Integer, depth
 		return "StringBuilder(" + repl_quote_string(repl_builder_snapshot(store, value.children)) + ")"
 	end
 	if value.type_name == "String"
+		if output && depth == 0
+			return value.text
+		end
 		return repl_quote_string(value.text)
 	end
 	if value.type_name == "Range<Integer>"
@@ -398,7 +406,7 @@ def repl_render_value(state: CompilerState, store: ReplStore, id: Integer, depth
 	if value.type_name == "Void"
 		return ""
 	end
-	if depth > 12
+	if !output && depth > 12
 		return "..."
 	end
 	if value.type_name == "Hash" || hash_key_type(value.type_name) != ""
@@ -479,6 +487,10 @@ def repl_render_value(state: CompilerState, store: ReplStore, id: Integer, depth
 	mut result := nominal_name + "("
 	mut closing := ")"
 	if value.type_name == "Array" || string_starts_with(value.type_name, "Array<")
+		if path.include?(id)
+			return "[...]"
+		end
+		path.push(id)
 		result = "["
 		closing = "]"
 	end
@@ -492,8 +504,11 @@ def repl_render_value(state: CompilerState, store: ReplStore, id: Integer, depth
 			start := load_integer(state.declarations.record_field_starts, record_index)
 			result += load_string(state.declarations.field_names, start + index) + ": "
 		end
-		result += repl_render_value(state, store, value.children[index], depth + 1, output)
+		result += repl_render_path(state, store, value.children[index], depth + 1, output, path)
 		index += 1
+	end
+	if closing == "]"
+		path.pop()
 	end
 	return result + closing
 end

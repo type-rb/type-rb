@@ -2,7 +2,7 @@ import { mir_callable_id } from mir/lowering/callables
 import { MirModule } from mir/model/module
 import { mir_newtype_id } from mir/model/newtypes
 import { mir_object_id } from mir/model/objects
-import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_record_id, mir_union_id, mir_semantic_type_name, mir_storage_type_name } from mir/model/types
+import { mir_element_type, mir_enum_id, mir_hash_key_type, mir_hash_value_type, mir_nullable_element, mir_printable_element, mir_record_id, mir_union_id, mir_semantic_type_name, mir_storage_type_name } from mir/model/types
 import { mir_test_value_id } from mir/model/test_contract
 import { integer_string } from support/literals
 
@@ -90,6 +90,20 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 	# unions have distinct Go dynamic types for every alternative.
 	union := mir_union_id(native_module, id)
 	if union >= 0 && !public_api
+		# Internal output may carry printable alternatives through an interface.
+		# Only erase their tags when type assertions can still distinguish them.
+		if mir_printable_element(native_module, id, 0)
+			mut stored: Array<String> := []
+			native_module.unions[union].alternatives.each do |alternative|
+				part := mir_storage_type_name(native_module, alternative)
+				storage := go_type_name(native_module, part, layouts, public_api, records)
+				if storage == "" || storage == "any" || stored.include?(storage)
+					return ""
+				end
+				stored.push(storage)
+			end
+			return "any"
+		end
 		mut nominal := false
 		native_module.unions[union].alternatives.each do |alternative|
 			t := mir_semantic_type_name(native_module, alternative)

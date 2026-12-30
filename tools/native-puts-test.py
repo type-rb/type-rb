@@ -81,6 +81,17 @@ end
             check_program(f'show({literal})', literal,
                           f'def show(value: Array<{element}> | {other})\n    puts(value)\nend\n')
 
+    check_program('empty: Array<Any> := []\n    puts(empty)', '[]')
+    check_program('values: Array<Float | String> := [8.0, "s"]\n    puts(values)', '[8.0, "s"]')
+    check_program('items: Array<Id?> := [Id.new(3), nil]\n    puts([items])',
+                  '[[3, nil]]', 'newtype Id = Integer\n')
+    check_program('mut a: Array<Any> := []\n    a.push(a)\n    puts(a)', '[[...]]')
+    check_program('child := ["a"]\n    items: Array<Any> := [child, child]\n    puts(items)',
+                  '[["a"], ["a"]]')
+    source.write_text('def main()\n    puts([{"x" => 1}])\nend\n')
+    rejected = run(binary, 'check', source, success=False)
+    assert 'puts does not yet support Array<Hash<String, Integer>>' in rejected.stderr, rejected
+
     for literal, size in [('[["a"], []]', '2'), ('[[], ["a"]]', '2'), ('[[1], [], [2]]', '3')]:
         check_program(f'values := {literal}\n    puts(values.size())', size)
     # An untyped [] contributes Array<Any>, not its sibling's type.

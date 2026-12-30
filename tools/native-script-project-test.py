@@ -25,6 +25,8 @@ corpus_cases = [by_id[name] for name in (
     *(f"string-transform-split-{name}" for name in (
         "empty", "missing", "edges", "overlap", "wide-pattern", "unicode", "combining", "literal", "space", "nul")),
     "power-integer", "power-float", "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
+    "puts-array-union-elements", "puts-array-any-elements", "puts-array-nullable-floats",
+    "puts-newtype-values", "output-float-array-portable",
     "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
 

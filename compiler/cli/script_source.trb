@@ -31,15 +31,16 @@ import { mir_object_id } from mir/model/objects
 import { package_json_quote } from project/package_json
 import { script_test_call, script_test_runtime } from script_tests
 import { go_source_string } from go_data
-import { source_binary_operator, source_operand, source_operands, source_output_error, source_scalar_literal } from source_operands
+import { source_binary_operator, source_operand, source_dynamic_array_output, source_operands, source_output_error, source_scalar_literal } from source_operands
 import { script_bind_exports } from script_exports
 import { script_runtime, script_type } from script_runtime
 import { MirFlowAliases, mir_flow_alias, mir_function_value_groups } from mir/analysis/flow
 import { mir_forwarded_parameters, mir_forwarded_source } from mir/analysis/forwarding
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
 import { MirBlock, MirFunction, MirInstruction, MirModule, MirSignature, MirValue, mir_block_index, mir_function_index } from mir/model/module
-import { mir_type_float, mir_type_string } from mir/model/type_ids
-import { mir_element_type, mir_enum_id, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
+import { mir_type_float, mir_type_integer, mir_type_string } from mir/model/type_ids
+import { mir_representation_type } from mir/model/newtypes
+import { mir_tagged_output, mir_output_tags, mir_union_id, mir_element_type, mir_enum_id, mir_nullable_element, mir_record_id, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
 import { binary_power, unary_negate, unary_not, unary_positive } from frontend/types/operators
 import { CompilerState, diagnostic, has_diagnostic } from state/state
@@ -76,12 +77,110 @@ def script_schedule(mut functions: ScriptFunctions, callee: Integer)
 	end
 end
 
+# Ruby uses arrays for both collection storage and tagged/optional slots.
+# A small layout string follows each payload until the next tag or scalar.
+def script_output_layout(m: MirModule, id: Integer): String
+	t := mir_representation_type(m, id)
+	child := mir_element_type(m, t)
+	if child > 0
+		return "a" + script_output_layout(m, child)
+	end
+	optional := mir_nullable_element(m, t)
+	if optional > 0
+		return "?" + script_output_layout(m, optional)
+	end
+	if mir_tagged_output(m, t)
+		return "t"
+	end
+	return ""
+end
+
+def ruby_output_helper(m: MirModule): String
+	mut cases: Array<String> := []
+	mir_output_tags(m).each do |id|
+		cases.push(integer_string(id) + " => '" + script_output_layout(m, id) + "'")
+	end
+	return [
+		"OUTPUT_LAYOUTS = {" + cases.join(", ") + "}.freeze",
+		"def array_text(value, layout, path = {}.compare_by_identity)",
+		"  return 'nil' if value.nil?",
+		"  case layout[0]",
+		"  when 't' then array_text(value[1], OUTPUT_LAYOUTS.fetch(value[0]), path)",
+		"  when '?' then array_text(value[0], layout[1..], path)",
+		"  when 'a'",
+		"    return '[...]' if path[value]",
+		"    path[value] = true",
+		"    child = layout[1..]",
+		"    items = value.map { |v| array_text(v, child, path) }",
+		"    path.delete(value)",
+		"    '[' + items.join(', ') + ']'",
+		"  else value.is_a?(Float) ? decimal(value) : value.inspect",
+		"  end",
+		"end",
+	].join("\n")
+end
+
+# TypeScript erases both numeric types to number. A whole number can be
+# displayed as a Float only at depths where Integer is not an alternative.
+def script_output_numbers(m: MirModule, id: Integer, depth: Integer, mut floats: Array<Integer>, mut integers: Array<Integer>)
+	t := mir_representation_type(m, id)
+	if t == mir_type_float()
+		floats.push(depth)
+	elsif t == mir_type_integer()
+		integers.push(depth)
+	elsif mir_element_type(m, t) > 0
+		script_output_numbers(m, mir_element_type(m, t), depth + 1, floats, integers)
+	elsif mir_nullable_element(m, t) > 0
+		script_output_numbers(m, mir_nullable_element(m, t), depth, floats, integers)
+	elsif mir_union_id(m, t) >= 0
+		m.unions[mir_union_id(m, t)].alternatives.each do |part|
+			script_output_numbers(m, part, depth, floats, integers)
+		end
+	end
+end
+
+def script_dynamic_output(m: MirModule, id: Integer, operand: String, ruby: Boolean, mut functions: ScriptFunctions): String
+	script_string_helper(functions.string_helpers, script_decimal(ruby))
+	if ruby
+		script_string_helper(functions.string_helpers, ruby_output_helper(m))
+		return "array_text(" + operand + ", '" + script_output_layout(m, id) + "')"
+	end
+	script_string_helper(functions.string_helpers, [
+			"function arrayText(value: unknown, floats: number[], depth = 0, path = new Set<unknown>()): string {",
+			"  if (value == null) return 'nil';",
+			"  if (Array.isArray(value)) {",
+			"    if (path.has(value)) return '[...]';",
+			"    path.add(value);",
+			"    const items = value.map(v => arrayText(v, floats, depth + 1, path));",
+			"    path.delete(value);",
+			"    return '[' + items.join(', ') + ']';",
+			"  }",
+			"  if (typeof value === 'string') return JSON.stringify(value);",
+			"  if (typeof value === 'number' && (!Number.isInteger(value) || floats.includes(depth))) return decimal(value);",
+			"  return String(value);",
+			"}",
+		].join("\n"))
+	mut floats: Array<Integer> := []
+	mut integers: Array<Integer> := []
+	script_output_numbers(m, id, 0, floats, integers)
+	mut depths: Array<String> := []
+	floats.each do |depth|
+		if !integers.include?(depth)
+			depths.push(integer_string(depth))
+		end
+	end
+	return "arrayText(" + operand + ", [" + depths.join(", ") + "])"
+end
+
 def script_array_text(m: MirModule, id: Integer, operand: String, ruby: Boolean, mut functions: ScriptFunctions): String
-	mut element := mir_element_type(m, id)
+	if source_dynamic_array_output(m, id)
+		return script_dynamic_output(m, id, operand, ruby, functions)
+	end
+	mut element := mir_representation_type(m, mir_element_type(m, id))
 	optional := mir_nullable_element(m, element)
 	mut payload := "item"
 	if optional > 0
-		element = optional
+		element = mir_representation_type(m, optional)
 		# Ruby keeps a present value in a slot; TypeScript stores it directly.
 		payload = ruby ? "item[0]" : "item"
 	end
