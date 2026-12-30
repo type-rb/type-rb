@@ -98,7 +98,11 @@ def mir_function_decimal_fragments(native_module: MirModule, function: MirFuncti
 	if function.kind != mir_function_control()
 		return sites
 	end
+	# Each candidate requires a whole-function use scan. Keep the original
+	# limit for concatenation and Float parsing independent of scalar reads.
+	limit := 8
 	mut candidates := 0
+	mut read_candidates := 0
 	mut at := function.block_start
 	while at < function.block_start + function.block_count
 		block := native_module.blocks[at]
@@ -106,8 +110,12 @@ def mir_function_decimal_fragments(native_module: MirModule, function: MirFuncti
 		while index < block.instruction_start + block.instruction_count
 			mut producer := -1
 			kind := native_module.instructions[index].kind
+			mut read := false
 			if kind == mir_op_string_size() || kind == mir_op_string_compare() || kind == mir_op_string_query()
-				producer = mir_decimal_read(native_module, block.instruction_start, index)
+				if read_candidates < limit
+					read = true
+					producer = mir_decimal_read(native_module, block.instruction_start, index)
+				end
 			elsif index >= block.instruction_start + 2 && kind == mir_op_string_concat()
 				producer = mir_adjacent_decimal_fragment(native_module, index)
 				if producer >= 0 && !mir_decimal_concat_copies(concats, joins, index)
@@ -117,10 +125,13 @@ def mir_function_decimal_fragments(native_module: MirModule, function: MirFuncti
 				producer = index - 1
 			end
 			if producer >= 0
-				# As for projected splits, bound the cost of whole-function use scans.
-				candidates += 1
-				if candidates > 8
-					return []
+				if read
+					read_candidates += 1
+				else
+					candidates += 1
+					if candidates > limit
+						return []
+					end
 				end
 				if mir_value_uses_confined(native_module, function, native_module.instructions[producer].result, [index])
 					mir_live_add(sites, producer)
