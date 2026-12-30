@@ -36,6 +36,20 @@ with tempfile.TemporaryDirectory(prefix='native-hash-range-') as temporary:
     # among live keys, including an entry with a zero value. The projections
     # must stay paired, independently mutable and rooted across collection.
     body += """
+def reuse()
+    mut table := { -9007199254740991 => 2, 0 => 0, 9007199254740991 => 3 }
+    table.delete(0)
+    puts(table.values().size())
+    table[0] = 0
+    mut sum := 0
+    table.each do |key, value|
+        sum += value
+        table.delete(key)
+    end
+    puts(sum)
+    puts(table.size())
+end
+
 def project(count: Integer)
     mut table: Hash<String, Integer> := {}
     mut i := 0
@@ -64,7 +78,7 @@ end
     source = root / 'main.trb'
     sizes = (0, 1, 4, 5, 16, 17)
     projections = ''.join(f'project({size})\n' for size in sizes)
-    source.write_text(body + '\ndef main()\n' + projections
+    source.write_text(body + '\ndef main()\nreuse()\n' + projections
                       + '(0...20).each do |_index|\nhash_exercise()\nrange_exercise()\nend\nend\n')
     emitted = run([binary, '--internal-driver', 'emit-qbe', source])
     assert emitted.stderr == '', emitted
@@ -72,6 +86,10 @@ end
     assert 'call $trbn_array_new_reserved(' in entries, entries
     assert 'call $trbn_array_push_paced(' not in entries, entries
     assert 'call $trbn_hash_value_address(' not in entries, entries
+    assert 'jnz %clean, @clean, @loop' in entries, entries
+    clean, deleted = entries.split('\n@clean\n', 1)[1].split('\n@loop\n', 1)
+    assert 'cnel %clean_key, 0' in clean and '%tomb' not in clean, clean
+    assert 'cnel %key, %tomb' in deleted, deleted
     forced, hooks = collect_in_authored_code(emitted.stdout)
     assert hooks >= 15, hooks
     il, assembly, program = [root / name for name in ('program.ssa', 'program.s', 'program')]
@@ -79,7 +97,7 @@ end
     run([binary.with_name('qbe'), '-o', assembly, il])
     run(['/usr/bin/cc', assembly, '-lm', '-o', program])
     result = run([program], stats=True)
-    expected = ''.join(f'{size}\n{size}\nextra\n42\n' for size in sizes)
+    expected = '2\n5\n0\n' + ''.join(f'{size}\n{size}\nextra\n42\n' for size in sizes)
     expected += (fixture.with_suffix('.out').read_text() + ranges.with_suffix('.out').read_text()) * 20
     assert result.stdout == expected, result
     statistics = {}
