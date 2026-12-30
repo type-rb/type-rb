@@ -1,5 +1,6 @@
+import { order_global_module } from frontend/syntax/global_declarations
 import { cli_execute_script, script_execution_root } from script_execute
-import { script_is_tsx, script_publish_typescript } from script_typescript
+import { script_publish_typescript } from script_typescript
 import { TypeScriptIndex, typescript_imports } from project/typescript_imports
 import { cli_typescript_inputs } from declaration_adapters
 import { check, compiler_collect_project_sources, compiler_read_source, load_configured_package_sources, load_project_packages, project_select_entry } from compiler
@@ -12,7 +13,8 @@ import { cli_npm_manifest, cli_npm_sync, cli_react_dependencies } from npm_packa
 import { parse_project_config } from project/config
 import { script_check_library_declarations, script_export_name, script_export_signature, script_public_name } from script_exports
 import { ScriptArtifact, script_publish } from script_publish
-import { emit_script_source, script_bundle } from script_source
+import { script_tree, script_tree_roots } from script_tree
+import { emit_script_source, script_bundle, script_generate } from script_source
 import { source_output_error } from source_operands
 import { CompilerState, has_diagnostic } from state/state
 import { path_directory, path_normalize, string_starts_with } from support/path
@@ -156,6 +158,67 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		end
 	end
 	mut artifacts: Array<ScriptArtifact> := []
+	if !ruby && options.stdout[0] == 0
+		mut tree := script_tree()
+		mut all := script_source_modules(state, authored, "")
+		mut visited: Array<Integer> := []
+		mut order: Array<Integer> := []
+		while visited.size() < state.module_graph.module_count[0]
+			visited.push(0)
+		end
+		modules.each do |id|
+			order_global_module(state, id, visited, order)
+		end
+		if application
+			entry := state.scalar_mir.program[0].main_function
+			order_global_module(state, state.scalar_mir.signatures[entry].source_id, visited, order)
+		end
+		# File-backed dependencies keep their resolved package path. Do
+		# not publish unrelated packages present in the install graph.
+		state.scalar_mir.source_is_file.each.with_index do |file, id|
+			if file && visited[id] != 0 && !authored.key?(load_string(state.module_graph.module_files, id))
+				all.push(id)
+			end
+		end
+		mut selected_modules: Array<Integer> := []
+		all.each do |id|
+			name := load_string(state.module_graph.module_names, id)
+			if application && name == "trb/entry/application/bundle"
+				return cli_error("source output conflicts with the application bundle: " + name)
+			elsif application && name == "trb/entry/application/main"
+				return cli_error("source output conflicts with the application entry: " + name)
+			elsif name == "trb/runtime/$program"
+				return cli_error("source output conflicts with the shared runtime: " + name)
+			end
+			if visited[id] != 0
+				selected_modules.push(id)
+				if !application && authored.key?(load_string(state.module_graph.module_files, id)) && !script_check_library_declarations(state, id, true)
+					native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+					return 1
+				end
+			end
+		end
+		roots := script_tree_roots(state, all, selected_modules, tree)
+		if !application
+			roots.each do |id|
+				sig := state.scalar_mir.signatures[id]
+				if sig.kind == mir_signature_ordinary() && authored.key?(load_string(state.module_graph.module_files, sig.source_id)) && visited[sig.source_id] != 0 && !script_export_signature(state, sig, true)
+					source_output_error(state, sig.source_id, sig.line, "unsupported public function signature for source library: " + sig.name)
+					native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+					return 1
+				end
+			end
+		end
+		script_generate(state, false, roots, [], imports.cache, tree, application)
+		if has_diagnostic(state)
+			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
+			return 1
+		end
+		if npm_text != ""
+			tree.artifacts.push(ScriptArtifact.new(path: "package.json", text: npm_text))
+		end
+		return script_publish_typescript(root, output, tree.artifacts, application)
+	end
 	mut extension := ".ts"
 	if ruby
 		extension = ".rb"
@@ -172,8 +235,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
 		end
-		target := !ruby && script_is_tsx(text) ? path + "x" : path
-		artifacts.push(ScriptArtifact.new(path: target, text: text))
+		artifacts.push(ScriptArtifact.new(path: path, text: text))
 	end
 	if options.stdout[0] != 0
 		if native_cli_write(artifacts[0].text, 1) < 0
@@ -187,26 +249,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 			native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 			return 1
 		end
-		if !ruby && script_is_tsx(text)
-			# The extensionless driver import must resolve to exactly one
-			# bundle, including when a partial build omits that source file.
-			bootstrap := "trb/entry/application/bundle"
-			script_source_modules(state, authored, "").each do |id|
-				if load_string(state.module_graph.module_names, id) == bootstrap
-					return cli_error("source output conflicts with the application bundle: " + bootstrap)
-				end
-			end
-			artifacts.push(ScriptArtifact.new(path: bootstrap + ".tsx", text: text))
-			artifacts.push(ScriptArtifact.new(path: entry, text: "import \"./bundle.js\";\n"))
-		else
-			artifacts.push(ScriptArtifact.new(path: entry, text: text))
-		end
-	end
-	if npm_text != ""
-		artifacts.push(ScriptArtifact.new(path: "package.json", text: npm_text))
-	end
-	if !ruby
-		return script_publish_typescript(root, output, artifacts, application)
+		artifacts.push(ScriptArtifact.new(path: entry, text: text))
 	end
 	return script_publish(output, artifacts)
 end

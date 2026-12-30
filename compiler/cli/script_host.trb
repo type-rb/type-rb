@@ -1,0 +1,176 @@
+import { ScriptTree, script_tree_owner } from script_tree
+import { script_public_name, script_export_name } from script_exports
+import { script_component, script_component_name } from script_react
+import { script_type } from script_runtime
+import { MirModule, MirSignature } from mir/model/module
+import { mir_storage_type_name, mir_enum_id } from mir/model/types
+import { mir_global_index } from mir/lowering/globals
+import { mir_signature_ordinary } from mir/model/call_kinds
+import { mir_test_value_id } from mir/model/test_contract
+import { mir_type_composite_start } from mir/model/type_ids
+import { package_json_quote } from project/package_json
+import { CompilerState } from state/state
+import { integer_string } from support/literals
+import { ScriptArtifact } from script_publish
+import { load_string } from support/storage
+
+# Modules export their actual functions and values. Only class methods
+# need a forwarding declaration, to supply the implicit receiver.
+def host_method(m: MirModule, defaults: Hash<Integer, Array<Integer>>, sig: MirSignature, prefix: String, receiver: Boolean, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
+	mut args: Array<String> := []
+	mut params: Array<String> := []
+	sig.parameter_types.each.with_index do |parameter, index|
+		if receiver && index == 0
+			args.push("this")
+		else
+			value := "p" + integer_string(index)
+			optional := defaults.key?(sig.id) && defaults[sig.id][index] >= 0
+			params.push(value + (optional ? "?: " : ": ") + script_type(m, parameter, layouts, awaited))
+			args.push(value)
+		end
+	end
+	mut call := "function" + integer_string(sig.id) + "(" + args.join(", ") + ")"
+	head := prefix + "(" + params.join(", ") + ")"
+	if prefix == "constructor"
+		return head + " { " + call + "; }"
+	end
+	return head + " { return " + call + "; }"
+end
+
+def host_class_members(state: CompilerState, mut tree: ScriptTree, owner: Integer, seen: Hash<Integer, Boolean>, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>): String
+	m := state.scalar_mir
+	row := m.objects[owner]
+	mut owner_unit := tree.units[tree.owners[row.source_id]]
+	mut members: Array<String> := []
+	if row.initializer >= 0 && seen.key?(row.initializer)
+		id := row.initializer
+		owner_unit.calls[id] = true
+		members.push(host_method(m, tree.defaults, m.signatures[id], "constructor", true, layouts, awaited))
+	end
+	m.object_methods.each do |method|
+		if method.owner == owner && seen.key?(method.function) && script_public_name(method.name) && method.function != row.initializer
+			id := method.function
+			owner_unit.calls[id] = true
+			member := host_method(m, tree.defaults, m.signatures[id], "[" + package_json_quote(method.name) + "]", !method.class_member, layouts, awaited)
+			members.push((method.class_member ? "static " : "") + member)
+		end
+	end
+	return members.join(" ")
+end
+
+def host_named_type(m: MirModule, mut tree: ScriptTree, props: Hash<Integer, Integer>, source: Integer, name: String, id: Integer, awaited: Hash<Integer, Boolean>)
+	index := script_tree_owner(tree, source)
+	if index == 0 || !script_public_name(name)
+		return
+	end
+	mut unit := tree.units[index]
+	if props.key?(id) && m.signatures[props[id]].source_id == source
+		unit.lines.push("export type " + name + " = Parameters<typeof " + script_component_name(m, props[id]) + ">[0];")
+		return
+	end
+	target := script_type(m, mir_storage_type_name(m, id), unit.layouts, awaited)
+	if target != ""
+		unit.lines.push("export type " + name + " = " + target + ";")
+	end
+end
+
+def script_host_exports(state: CompilerState, mut tree: ScriptTree, seen: Hash<Integer, Boolean>, mut layouts: Array<Integer>, awaited: Hash<Integer, Boolean>)
+	m := state.scalar_mir
+	mut source := 0
+	while source < state.module_graph.module_count[0]
+		if load_string(state.module_graph.module_names, source) == "trb/std/result/index"
+			tree.artifacts.push(ScriptArtifact.new(path: "trb/std/result/index.ts", text: [
+						"export type Result<T,E> = {readonly kind:'Ok'; readonly value:T} | {readonly kind:'Err'; readonly error:E};",
+						"export const Result = Object.freeze({",
+						"  Ok<T,E>(value:T):Result<T,E> { return {kind:'Ok', value}; },",
+						"  Err<T,E>(error:E):Result<T,E> { return {kind:'Err', error}; }",
+						"});",
+						"",
+					].join("\n")))
+		end
+		source += 1
+	end
+	mut props: Hash<Integer, Integer> := {}
+	if m.react_source[0] >= 0
+		m.signatures.each do |sig|
+			if seen.key?(sig.id) && sig.parameter_types.size() == 1 && script_component(m, sig)
+				props[mir_test_value_id(m, sig.parameter_types[0])] = sig.id
+			end
+		end
+	end
+	state.type_resolution.alias_instances.each do |instance|
+		row := state.type_resolution.type_aliases[instance.definition]
+		if instance.arguments.size() == 0
+			id := mir_test_value_id(m, instance.type_name)
+			if id > 0
+				host_named_type(m, tree, props, row.source_id, row.name, id, awaited)
+			end
+		end
+	end
+	m.records.each do |row|
+		host_named_type(m, tree, props, row.source_id, row.name, row.type_id, awaited)
+	end
+	m.newtypes.each do |row|
+		host_named_type(m, tree, props, row.source_id, row.name, row.type_id, awaited)
+	end
+	m.types.each.with_index do |_type, index|
+		id := index + mir_type_composite_start()
+		enum_id := mir_enum_id(m, id)
+		if enum_id >= 0
+			row := m.enums[enum_id]
+			owner := script_tree_owner(tree, row.source_id)
+			if owner > 0 && script_public_name(row.name)
+				mut unit := tree.units[owner]
+				target := "Enum" + integer_string(enum_id)
+				unit.values[target] = true
+				unit.public_values.push(target + " as " + row.name)
+				unit.layouts.push(id)
+			end
+		end
+	end
+	m.objects.each.with_index do |row, index|
+		owner := script_tree_owner(tree, row.source_id)
+		if owner > 0 && !row.interface_type && script_public_name(row.name)
+			mut unit := tree.units[owner]
+			target := "Row" + integer_string(row.type_id)
+			unit.lines.push("export { " + target + " as " + row.name + " };")
+			if !layouts.include?(row.type_id)
+				layouts.push(row.type_id)
+			end
+			tree.members[index] = host_class_members(state, tree, index, seen, unit.layouts, awaited)
+		end
+	end
+	m.signatures.each do |sig|
+		owner := script_tree_owner(tree, sig.source_id)
+		if owner > 0 && seen.key?(sig.id) && sig.kind == mir_signature_ordinary() && script_public_name(sig.name)
+			mut unit := tree.units[owner]
+			name := sig.id == m.program[0].main_function ? "__trb_start" : script_export_name(state, sig, false)
+			target := script_component(m, sig) ? script_component_name(m, sig.id) : "function" + integer_string(sig.id)
+			tree.names[sig.id] = name
+			unit.lines.push("Object.defineProperty(" + target + ", 'name', {value:" + package_json_quote(name) + "});")
+			unit.lines.push("export { " + target + " as " + name + " };")
+		end
+	end
+	m.global_initialization.each do |id|
+		global := m.globals[mir_global_index(m, id)]
+		mut unit := tree.units[script_tree_owner(tree, global.source_id)]
+		n := integer_string(id)
+		# Members of an import cycle initialize the same slots in the
+		# compiler's order, regardless of which module executes first.
+		if unit.source >= 0
+			group := state.global_bindings.module_components[unit.source]
+			state.global_bindings.component_modules[group].each do |source|
+				mut peer := tree.units[script_tree_owner(tree, source)]
+				peer.values["$init" + n] = true
+				peer.calls[global.initializer] = true
+				peer.lines.push("$init" + n + "(function" + integer_string(global.initializer) + ");")
+			end
+		else
+			unit.lines.push("$init" + n + "(function" + integer_string(global.initializer) + ");")
+		end
+		if !global.mutable && script_public_name(global.name) && unit.source >= 0
+			unit.values["global" + n] = true
+			unit.lines.push("export const " + global.name + " = global" + n + "()[0];")
+		end
+	end
+end

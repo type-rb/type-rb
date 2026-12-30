@@ -171,6 +171,43 @@ if __name__ == "__main__":
             "name": "browser-app", "mode": "typescript", "sourceDir": "src", "outDir": "dist",
             "packageManagement": "external", "typescript": {"runtime": "browser", "moduleType": "module"}}))
         (root / "driver.mjs").write_text(HOST)
+        compile_app(root, args.binary.resolve(), SOURCE.replace(
+            "import { HttpClient,", "import { File, HttpClient,") + """
+def download(file: File, content: String = upload(file), title: String = content + "!"): String
+ return title
+end
+def upload(file: File): String
+ client := HttpClient.new("https://example.test")
+ case client.request("/upload", method: HttpMethod.post(), body: RequestBody::File(file))
+ when Result::Ok(response)
+  return response.text().body
+ when Result::Err(error)
+  return error.message
+ end
+end
+""")
+        for module in ("http", "platform/typescript/browser", "std/url", "std/result"):
+            assert (root / "dist/trb" / module / "index.ts").is_file(), module
+        (root / "upload.mjs").write_text("""
+import assert from 'node:assert/strict';
+import {upload, download} from './dist/main.ts';
+import {Headers as HeaderList} from './dist/trb/http/index.ts';
+assert.equal(new HeaderList().first("x"), null);
+const headers = new HeaderList([{name:"X", value:"one"},{name:"x", value:"two"}]);
+assert.equal(headers.first("x"), "one");
+let calls = 0;
+const file = new File(['hello'], 'example.txt');
+globalThis.fetch = async (_, {body}) => {
+  ++calls;
+  assert.equal(body, file);
+  return new Response(await body.text());
+};
+assert.equal(await upload(file), 'hello');
+assert.equal(await download(file), 'hello!');
+assert.equal(await download(file, ''), '!');
+assert.equal(calls, 2);
+""")
+        run(root, "bun", "upload.mjs")
         bodies(root, args.binary.resolve())
         exercise(root, args.binary.resolve(), SOURCE)
         indirect = SOURCE.replace("case load(client)", """read := fn(): Result<String, RequestError>

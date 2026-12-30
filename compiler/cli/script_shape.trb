@@ -1,0 +1,205 @@
+import { literal_type_base } from frontend/types/literal_types
+import { MirModule } from mir/model/module
+import { mir_object_id } from mir/model/objects
+import { mir_enum_id, mir_record_id, mir_nullable_element, mir_semantic_type_name, mir_storage_type_name, mir_union_id } from mir/model/types
+import { package_json_quote } from project/package_json
+import { script_literal_match, script_prop_kind } from script_react
+import { integer_string } from support/literals
+
+def script_simple_enum(m: MirModule, owner: Integer): Boolean
+	row := m.enums[owner]
+	mut tag := row.variant_start
+	while tag < row.variant_start + row.variant_count
+		if m.enum_variants[tag].field_count != 0
+			return false
+		end
+		tag += 1
+	end
+	return true
+end
+
+def script_enum_literal(m: MirModule, tag: Integer): String
+	m.enum_scalars.each do |scalar|
+		if scalar.variant == tag
+			return mir_storage_type_name(m, scalar.type_id) == "String" ? package_json_quote(scalar.text) : scalar.text
+		end
+	end
+	return package_json_quote(m.enum_variants[tag].name)
+end
+
+def script_enum_expression(m: MirModule, tag: Integer, args: Array<String>): String
+	variant := m.enum_variants[tag]
+	if script_simple_enum(m, variant.owner)
+		return script_enum_literal(m, tag)
+	end
+	mut fields := ["kind: " + package_json_quote(variant.name)]
+	args.each.with_index do |value, i|
+		fields.push("[" + package_json_quote(m.enum_fields[variant.field_start + i].name) + "]: " + value)
+	end
+	return "{ " + fields.join(", ") + " }"
+end
+
+def script_enum_declaration(m: MirModule, owner: Integer): String
+	row := m.enums[owner]
+	mut tag := row.variant_start
+	mut members: Array<String> := []
+	while tag < row.variant_start + row.variant_count
+		variant := m.enum_variants[tag]
+		name := package_json_quote(variant.name)
+		mut params: Array<String> := []
+		mut args: Array<String> := []
+		mut i := 0
+		while i < variant.field_count
+			arg := "p" + integer_string(i)
+			field := package_json_quote(m.enum_fields[variant.field_start + i].name)
+			params.push(arg + ": Extract<Enum" + integer_string(owner) + ", {kind:" + name + "}>[" + field + "]")
+			args.push(arg)
+			i += 1
+		end
+		mut value := script_enum_expression(m, tag, args)
+		if !script_simple_enum(m, owner)
+			value = "(" + params.join(", ") + "): Enum" + integer_string(owner) + " => (" + value + ")"
+		end
+		members.push("[" + name + "]: " + value)
+		tag += 1
+	end
+	return "const Enum" + integer_string(owner) + " = Object.freeze({" + members.join(", ") + "});"
+end
+
+# A projection from a discriminated record union lowers to a sequence
+# of tests and extracts. A shared literal can describe several records.
+# Match the more specific required field set first, just as at npm input.
+def script_record_match(m: MirModule, owner: Integer, alternative: Integer, value: String): String
+	row := m.records[mir_record_id(m, alternative)]
+	mut labels: Hash<String, Integer> := {}
+	mut required: Hash<String, Boolean> := {}
+	mut count := 0
+	mut literal := false
+	mut checks: Array<String> := []
+	mut i := row.field_start
+	while i < row.field_start + row.field_count
+		field := m.fields[i]
+		name := mir_semantic_type_name(m, field.type_id)
+		if mir_nullable_element(m, field.type_id) <= 0
+			required[field.name] = true
+			count += 1
+			access := "(" + value + " as Record<string, unknown>)[" + package_json_quote(field.name) + "]"
+			if literal_type_base(name) != ""
+				literal = true
+				checks.push(script_literal_match(name, access))
+			else
+				checks.push(access + " !== undefined")
+			end
+		end
+		labels[field.name] = field.type_id
+		i += 1
+	end
+	m.unions[owner].alternatives.each do |other|
+		if other == alternative
+			next
+		end
+		record_id := mir_record_id(m, other)
+		if record_id < 0
+			return ""
+		end
+		peer := m.records[record_id]
+		mut extra: Array<String> := []
+		mut common := 0
+		mut different := false
+		mut ambiguous := false
+		i = peer.field_start
+		while i < peer.field_start + peer.field_count
+			field := m.fields[i]
+			if labels.key?(field.name) && field.type_id != labels[field.name]
+				if literal_type_base(mir_semantic_type_name(m, field.type_id)) != "" && literal_type_base(mir_semantic_type_name(m, labels[field.name])) != ""
+					different = true
+				else
+					ambiguous = true
+				end
+			end
+			if mir_nullable_element(m, field.type_id) <= 0
+				if required.key?(field.name)
+					common += 1
+				else
+					extra.push("(" + value + " as Record<string, unknown>)[" + package_json_quote(field.name) + "] !== undefined")
+				end
+			end
+			i += 1
+		end
+		if different
+			next
+		end
+		if ambiguous || (common != count && !extra.empty?())
+			return ""
+		end
+		if !extra.empty?()
+			checks.push("!(" + extra.join(" && ") + ")")
+		end
+	end
+	return literal ? checks.join(" && ") : ""
+end
+
+# Bytes and class instances have their own prototypes. In particular a
+# missing optional field can be an empty record, never an instance.
+def script_union_kind(m: MirModule, id: Integer): String
+	if mir_storage_type_name(m, id) == "Bytes"
+		return "bytes"
+	end
+	object := mir_object_id(m, id)
+	if object >= 0 && !m.objects[object].interface_type
+		return "instance"
+	end
+	enum_id := mir_enum_id(m, id)
+	if enum_id >= 0 && script_simple_enum(m, enum_id)
+		return "scalar enum"
+	end
+	return script_prop_kind(m, id)
+end
+
+# Values that cannot be distinguished may still be stored or forwarded.
+# Require an unambiguous runtime discriminator only at a pattern test.
+def script_union_match(m: MirModule, id: Integer, alternative: Integer, value: String): String
+	owner := mir_union_id(m, id)
+	if owner < 0
+		return ""
+	end
+	if mir_record_id(m, alternative) >= 0
+		return script_record_match(m, owner, alternative, value)
+	end
+	name := mir_semantic_type_name(m, alternative)
+	kind := script_union_kind(m, alternative)
+	m.unions[owner].alternatives.each do |other|
+		other_kind := script_union_kind(m, other)
+		if (kind == "scalar enum" && (other_kind == "string" || other_kind == "number")) || (other_kind == "scalar enum" && (kind == "string" || kind == "number"))
+			return ""
+		end
+		if other != alternative && other_kind == kind
+			if literal_type_base(name) == "" || literal_type_base(mir_semantic_type_name(m, other)) == ""
+				return ""
+			end
+		end
+	end
+	if literal_type_base(name) != ""
+		return script_literal_match(name, "(" + value + " as unknown)")
+	elsif kind == "bytes"
+		return value + " instanceof Uint8Array"
+	elsif kind == "instance"
+		return value + " instanceof Row" + integer_string(alternative)
+	elsif kind == "scalar enum"
+		row := m.enums[mir_enum_id(m, alternative)]
+		mut tag := row.variant_start
+		mut tests: Array<String> := []
+		while tag < row.variant_start + row.variant_count
+			tests.push("(" + value + " as unknown) === " + script_enum_literal(m, tag))
+			tag += 1
+		end
+		return "(" + tests.join(" || ") + ")"
+	elsif kind == "null"
+		return value + " === null"
+	elsif kind == "array"
+		return "Array.isArray(" + value + ")"
+	elsif kind != ""
+		return "typeof " + value + " === " + package_json_quote(kind)
+	end
+	return ""
+end
