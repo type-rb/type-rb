@@ -1047,7 +1047,9 @@
         "compound-stable-field",
         "nullable-output-io",
         "compound-field-invalidated",
-        "nullable-type-parameter-array"
+        "nullable-type-parameter-array",
+        "output-nullable-to-any",
+        "nullable-any-presence"
       ],
       "pending": [
         "Class/callback and general pattern narrowing; remaining collection/union optional conversions",
@@ -1505,7 +1507,9 @@
         "newtype-method-invalid-named-positional",
         "newtype-method-explicit-forwarding",
         "newtype-value-without-call",
-        "puts-newtype-values"
+        "puts-newtype-values",
+        "output-newtype-values",
+        "output-newtype-unions"
       ],
       "pending": [
         "Class/interface representation dependencies",
@@ -1957,7 +1961,8 @@
         "puts-union-float-string-arrays",
         "puts-union-float-string",
         "puts-union-float-array",
-        "puts-array-union-elements"
+        "puts-array-union-elements",
+        "output-newtype-unions"
       ],
       "pending": [
         "Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference"
@@ -2447,7 +2452,12 @@
         "puts-array-union-elements",
         "puts-array-any-elements",
         "puts-array-nullable-floats",
-        "puts-newtype-values"
+        "puts-newtype-values",
+        "output-newtype-values",
+        "output-newtype-unions",
+        "output-nullable-to-any",
+        "literal-explicit-any-numbers",
+        "nullable-any-presence"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -2538,7 +2548,9 @@
         "global-empty-array-in-hash",
         "local-empty-hash-in-hash",
         "global-empty-hash-in-hash",
-        "hash-literal-index-receiver"
+        "hash-literal-index-receiver",
+        "literal-explicit-any-numbers",
+        "nullable-any-presence"
       ],
       "pending": [
         "Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120)"
@@ -82747,7 +82759,7 @@
     },
     {
       "id": "dynamic-typed-nullable-box",
-      "title": "Typed nullable boxing preserves each reference execution path (#691)",
+      "title": "Typed optional absence survives boxing and conversion to Any?",
       "declarations": "def boxed(value: String?): Any\nreturn value\nend\ndef optional(value: Any): Any?\nreturn value\nend\ndef probe()\nputs(optional(boxed(nil)) == nil)\nputs(optional(boxed(\"present\")) == nil)\nend\n",
       "body": "probe()\n",
       "files": {},
@@ -82764,7 +82776,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "false\nfalse\n",
+          "stdout": "true\nfalse\n",
           "stderr": ""
         },
         "repl": {
@@ -82786,7 +82798,7 @@
         },
         "execute": {
           "code": 0,
-          "stdout": "false\nfalse\n",
+          "stdout": "true\nfalse\n",
           "stderr": ""
         },
         "repl": {
@@ -141635,6 +141647,261 @@
         "repl": {
           "code": 0,
           "stdout": "[1, 2]\n[\"a\", \"b\"]\n[true, false]\n[1.5, 2.0]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "nullable-any-presence",
+      "title": "Presence checks after optional storage is erased",
+      "declarations": "def report(value: Any?)\n\tputs(value == nil)\n\tif value != nil\n\t\tputs(value)\n\tend\nend\ndef optional(value: Any): Any?\n\treturn value\nend\ndef display()\n\tpresent: Float? := 0.25\n\tmissing: Float? := nil\n\ta: Any := present\n\tb: Any := missing\n\treport(a)\n\treport(b)\n\treport(present)\n\treport(missing)\n\tfirst: Any? := b\n\tsecond: Any? := a\n\tputs(first == nil)\n\tputs(second == nil)\n\titems: Array<Any> := [missing, present]\n\tputs(optional(items[0]) == nil)\n\tputs(optional(items[1]) == nil)\n\trow: Hash<String, Any> := {\"empty\" => missing, \"value\" => present}\n\tputs(optional(row.fetch(\"empty\")) == nil)\n\tputs(optional(row.fetch(\"value\")) == nil)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "false\n0.25\ntrue\nfalse\n0.25\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "false\n0.25\ntrue\nfalse\n0.25\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "false\n0.25\ntrue\nfalse\n0.25\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "false\n0.25\ntrue\nfalse\n0.25\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "literal-explicit-any-numbers",
+      "title": "Explicit Any elements preserve Integer values beside Floats",
+      "declarations": "def show(values: Array<Any>, row: Hash<String, Any>)\n\tputs(values)\n\tputs([row.fetch(\"n\")])\nend\n\ndef values(): Array<Any>\n\treturn [3, 0.5]\nend\n\ndef row(): Hash<String, Any>\n\treturn {\"f\" => 0.5, \"n\" => 3}\nend\n\ndef display()\n\ta: Array<Any> := [0.5, 3]\n\th: Hash<String, Any> := {\"n\" => 3, \"f\" => 0.5}\n\tshow(a, h)\n\tshow([0.5, 3], {\"f\" => 0.5, \"n\" => 3})\n\tshow(values(), row())\n\trows: Array<Hash<String, Any>> := [{\"n\" => 3, \"f\" => 0.5}]\n\tgroups: Hash<String, Array<Any>> := {\"items\" => [0.5, 3]}\n\tshow(groups.fetch(\"items\"), rows[0])\n\tfloats: Array<Float> := [0.5, 3]\n\tputs(floats)\n\tputs([0.5, 3])\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[0.5, 3]\n[3]\n[0.5, 3]\n[3]\n[3, 0.5]\n[3]\n[0.5, 3]\n[3]\n[0.5, 3.0]\n[0.5, 3.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[0.5, 3]\n[3]\n[0.5, 3]\n[3]\n[3, 0.5]\n[3]\n[0.5, 3]\n[3]\n[0.5, 3.0]\n[0.5, 3.0]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[0.5, 3]\n[3]\n[0.5, 3]\n[3]\n[3, 0.5]\n[3]\n[0.5, 3]\n[3]\n[0.5, 3.0]\n[0.5, 3.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[0.5, 3]\n[3]\n[0.5, 3]\n[3]\n[3, 0.5]\n[3]\n[0.5, 3]\n[3]\n[0.5, 3.0]\n[0.5, 3.0]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "output-nullable-to-any",
+      "title": "Nullable scalars and arrays stored in Any",
+      "declarations": "def show(value: Any)\n\tputs(value)\nend\ndef show_optional(i: Integer?, f: Float?, b: Boolean?, s: String?, values: Array<Integer>?)\n\titem: Any := f\n\tputs(item)\n\tputs([item])\n\tshow(i)\n\tshow(b)\n\tshow(s)\n\tshow(values)\n\titems: Array<Any> := [i, f, b, s, values]\n\tputs(items)\nend\ndef display()\n\tshow_optional(0, 0.25, false, \"text\", [3])\n\tshow_optional(nil, nil, nil, nil, nil)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "0.25\n[0.25]\n0\nfalse\ntext\n[3]\n[0, 0.25, false, \"text\", [3]]\nnil\n[nil]\nnil\nnil\nnil\nnil\n[nil, nil, nil, nil, nil]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0.25\n[0.25]\n0\nfalse\ntext\n[3]\n[0, 0.25, false, \"text\", [3]]\nnil\n[nil]\nnil\nnil\nnil\nnil\n[nil, nil, nil, nil, nil]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "0.25\n[0.25]\n0\nfalse\ntext\n[3]\n[0, 0.25, false, \"text\", [3]]\nnil\n[nil]\nnil\nnil\nnil\nnil\n[nil, nil, nil, nil, nil]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0.25\n[0.25]\n0\nfalse\ntext\n[3]\n[0, 0.25, false, \"text\", [3]]\nnil\n[nil]\nnil\nnil\nnil\nnil\n[nil, nil, nil, nil, nil]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "output-newtype-unions",
+      "title": "Unions and nested optional arrays of newtypes",
+      "declarations": "newtype Label = String\nnewtype Ratio = Float\nnewtype Labels = Array<Label>\ndef display()\n\tgroup := Labels.new([Label.new(\"item\")])\n\toptional: Array<Labels?> := [group, nil]\n\tputs(optional)\n\tmixed: Array<Label | Ratio | Labels> := [Label.new(\"x\"), Ratio.new(8.0), group]\n\tputs(mixed)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[[\"item\"], nil]\n[\"x\", 8.0, [\"item\"]]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[[\"item\"], nil]\n[\"x\", 8.0, [\"item\"]]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[[\"item\"], nil]\n[\"x\", 8.0, [\"item\"]]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[[\"item\"], nil]\n[\"x\", 8.0, [\"item\"]]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "output-newtype-values",
+      "title": "Newtype values and arrays use their underlying display",
+      "declarations": "newtype Id = Integer\nnewtype Name = String\nnewtype Ratio = Float\nnewtype Tags = Array<String>\ndef display()\n\tids: Array<Id?> := [Id.new(2), nil]\n\tputs(ids)\n\tputs([Name.new(\"hi\")])\n\tputs(Ratio.new(0.00001))\n\tputs(Tags.new([\"a\"]))\n\tputs(Id.new(1))\n\tputs(Name.new(\"hi\"))\n\tputs([Id.new(1), Id.new(2)])\n\tputs([Ratio.new(0.00001)])\n\tputs([Tags.new([\"a\", \"b\"])])\n\tmixed: Array<Any> := [Name.new(\"x\"), Id.new(3)]\n\tputs(mixed)\n\tvalue: Id? := Id.new(4)\n\tputs(value)\nend\n",
+      "body": "  display()\n",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[2, nil]\n[\"hi\"]\n0.00001\n[\"a\"]\n1\nhi\n[1, 2]\n[0.00001]\n[[\"a\", \"b\"]]\n[\"x\", 3]\n4\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[2, nil]\n[\"hi\"]\n0.00001\n[\"a\"]\n1\nhi\n[1, 2]\n[0.00001]\n[[\"a\", \"b\"]]\n[\"x\", 3]\n4\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[2, nil]\n[\"hi\"]\n0.00001\n[\"a\"]\n1\nhi\n[1, 2]\n[0.00001]\n[[\"a\", \"b\"]]\n[\"x\", 3]\n4\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[2, nil]\n[\"hi\"]\n0.00001\n[\"a\"]\n1\nhi\n[1, 2]\n[0.00001]\n[[\"a\", \"b\"]]\n[\"x\", 3]\n4\n",
           "stderr": ""
         }
       }
