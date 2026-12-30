@@ -1,0 +1,201 @@
+import { cli_checksum } from cli_checksum
+import { compiler_read_source } from compiler
+import { native_cli_asset_mode, native_cli_chmod, native_cli_directory_children, native_cli_directory_stat, native_cli_file_read, native_cli_file_scope, native_cli_save } from host
+import { CliOptions } from main
+import { cli_package_save } from packages
+import { ScriptArtifact, script_output_parent } from script_publish
+import { integer_string } from support/literals
+import { path_basename, path_directory, path_join, path_normalize, string_ends_with, string_starts_with } from support/path
+
+record ProjectFiles
+	root: String
+	enabled: Boolean
+	full: Boolean
+	reserved: Hash<String, Boolean>
+end
+
+def project_files(root: String, configured: Boolean, options: CliOptions): ProjectFiles
+	mut enabled := configured
+	if options.copy_files[0] >= 0
+		enabled = options.copy_files[0] == 1
+	end
+	return ProjectFiles.new(root: path_normalize(root), enabled: enabled, full: options.source[0] == "", reserved: {})
+end
+
+def project_reserve(mut files: ProjectFiles, relative: String)
+	files.reserved[relative] = true
+end
+
+# A receipt contains only digests. Never interpret metadata as a path to remove.
+# Discover candidate paths from a fresh non-following walk of the output.
+record CopyReceipt
+	path: String
+	entries: Hash<String, String>
+end
+
+def project_copy_receipt(files: ProjectFiles, output: String): CopyReceipt
+	return CopyReceipt.new(path: path_join(files.root, ".trb/copied-" + cli_checksum(output) + ".txt"), entries: {})
+end
+
+def project_read_receipt(mut receipt: CopyReceipt): String
+	mut kind := [0]
+	status := native_cli_directory_stat(receipt.path, 0, kind)
+	if status == 2
+		return ""
+	elsif status != 0 || kind[0] != 0
+		return "cannot inspect copied file metadata " + receipt.path
+	end
+	lines := compiler_read_source(receipt.path).split("\n")
+	if lines.size() == 0 || lines[0] != "TypeRB copies v1"
+		return "invalid copied file metadata"
+	end
+	lines.each.with_index do |line, i|
+		if i > 0 && line != ""
+			fields := line.split(" ")
+			if fields.size() != 2
+				return "invalid copied file metadata"
+			end
+			receipt.entries[fields[0]] = fields[1]
+		end
+	end
+	return ""
+end
+
+def project_save_receipt(receipt: CopyReceipt): String
+	mut entries := ["TypeRB copies v1"]
+	receipt.entries.keys().each do |key|
+		entries.push(key + " " + receipt.entries[key])
+	end
+	return cli_package_save(receipt.path, entries.join("\n") + "\n")
+end
+
+def project_skip_directory(name: String): Boolean
+	return name == ".git" || name == ".trb" || name == "node_modules" || string_starts_with(name, "trb-run-") || string_starts_with(name, "trb-test-")
+end
+
+def project_walk_files(root: String, prefix: String, excluded: String, stage: String, mut paths: Array<String>): String
+	mut directory := root
+	if prefix != ""
+		directory = path_join(root, prefix)
+	end
+	mut names: Array<String> := []
+	mut kinds: Array<Integer> := []
+	mut failure := [directory]
+	if native_cli_directory_children(directory, directory + "/", 9007199254740991, names, kinds, failure) != 0
+		return "cannot enumerate project files in " + failure[0]
+	end
+	# Also recognize outDir when a case-insensitive filesystem reports a
+	# different spelling from the configured path.
+	if excluded != "" && names.include?(path_basename(stage))
+		return ""
+	end
+	names.each.with_index do |name, i|
+		relative := prefix + name
+		path := path_join(root, relative)
+		if kinds[i] == 1
+			if path != excluded && path != stage && !project_skip_directory(name)
+				error := project_walk_files(root, relative + "/", excluded, stage, paths)
+				if error != ""
+					return error
+				end
+			end
+		elsif kinds[i] == 0 && name != ".git" && !string_ends_with(name, ".trb")
+			paths.push(relative)
+		end
+	end
+	return ""
+end
+
+# Read opaque bytes, including NUL and invalid UTF-8, through the same raw
+# storage as File#read. Only one copied file needs to be live at a time.
+def project_file_bytes(path: String, mut data: Array<String>): Boolean
+	mut phase := [0, 0]
+	reader := fn(descriptor: Integer): Integer
+		return native_cli_file_read(descriptor, 9007199254740991, 0, data)
+	end
+	status := native_cli_file_scope(path, 0, reader, phase)
+	return status == 0 && phase[1] == 0
+end
+
+def project_copy_stamp(mode: Integer, data: String): String
+	return integer_string(mode) + ":" + cli_checksum(data)
+end
+
+def project_stage_copy(path: String, prepared: String, key: String, mut receipt: CopyReceipt): String
+	mode := native_cli_asset_mode(path)
+	mut data := [""]
+	if mode < 0 || !project_file_bytes(path, data)
+		return "cannot read project file " + path
+	end
+	if native_cli_save(prepared, data[0], 0) != 0 || native_cli_chmod(prepared, mode) != 0
+		return "cannot stage project file " + path
+	end
+	receipt.entries[key] = project_copy_stamp(mode, data[0])
+	return ""
+end
+
+def project_copy_matches(path: String, stamp: String): Boolean
+	mode := native_cli_asset_mode(path)
+	mut data := [""]
+	return mode >= 0 && project_file_bytes(path, data) && project_copy_stamp(mode, data[0]) == stamp
+end
+
+def project_stage_files(files: ProjectFiles, output: String, stage: String, mut writes: Array<ScriptArtifact>, mut removals: Array<ScriptArtifact>, mut receipt: CopyReceipt): String
+	if !script_output_parent(files.root, path_directory(receipt.path))
+		return "cannot create copied file metadata directory"
+	end
+	mut prior := project_copy_receipt(files, output)
+	error := project_read_receipt(prior)
+	if error != ""
+		return error
+	end
+	mut reserved := files.reserved.dup()
+	writes.each do |artifact|
+		reserved[artifact.path] = true
+	end
+	removals.each do |artifact|
+		reserved[artifact.path] = true
+	end
+	if !files.full
+		prior.entries.keys().each do |key|
+			receipt.entries[key] = prior.entries[key]
+		end
+		reserved.keys().each do |path|
+			key := cli_checksum(path)
+			if receipt.entries.key?(key)
+				receipt.entries.delete(key)
+			end
+		end
+	end
+	if files.enabled
+		mut sources: Array<String> := []
+		failure := project_walk_files(files.root, "", output, stage, sources)
+		if failure != ""
+			return failure
+		end
+		sources.each do |relative|
+			if !reserved.key?(relative)
+				prepared := path_join(stage, "new-" + integer_string(writes.size()))
+				message := project_stage_copy(path_join(files.root, relative), prepared, cli_checksum(relative), receipt)
+				if message != ""
+					return message
+				end
+				writes.push(ScriptArtifact.new(path: relative, text: ""))
+			end
+		end
+	end
+	if files.full && prior.entries.keys().size() > 0
+		mut previous: Array<String> := []
+		failure := project_walk_files(output, "", "", stage, previous)
+		if failure != ""
+			return failure
+		end
+		previous.each do |relative|
+			key := cli_checksum(relative)
+			if !reserved.key?(relative) && !receipt.entries.key?(key) && prior.entries.key?(key) && project_copy_matches(path_join(output, relative), prior.entries[key])
+				removals.push(ScriptArtifact.new(path: relative, text: prior.entries[key]))
+			end
+		end
+	end
+	return ""
+end

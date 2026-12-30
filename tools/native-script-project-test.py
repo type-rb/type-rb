@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from source_project_files import probe_project_files
 from source_test_values import probe_structures, probe_value_assertions, value_fixtures
 
 native = Path(sys.argv[1]).resolve()
@@ -595,6 +596,7 @@ end
 
 with tempfile.TemporaryDirectory(prefix="script projects ") as temporary:
     root = Path(temporary).resolve()
+    probe_project_files(root / "project files", native, reference)
     public_shapes(root / "shapes")
     module_cycle(root / "cycle")
     checksum_compatibility(root / "checksums")
