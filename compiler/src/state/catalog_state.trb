@@ -21,10 +21,25 @@ def compiler_diagnostics_new(): CompilerDiagnostics
 	)
 end
 
+record TypeScriptPropError
+	source_id: Integer
+	component: String
+	name: String
+	message: String
+end
+
+record JsxMember
+	source_id: Integer
+	root: String
+	member: String
+end
+
 # Parsed module and import catalogs. Generic specialization shares source facts
 # but owns its active-module cursor and import-use facts.
 record CompilerModuleGraph
 	typescript_modules: StringStorage
+	jsx_members: Array<JsxMember>
+	typescript_prop_errors: Array<TypeScriptPropError>
 	quoted_imports: IntegerStorage
 	typescript_target: Array<Boolean>
 	react_source: Array<Integer>
@@ -120,7 +135,7 @@ end
 
 def compiler_module_graph_new(capacity: Integer): CompilerModuleGraph
 	return CompilerModuleGraph.new(
-		typescript_modules: string_storage(capacity), quoted_imports: integer_storage(capacity),
+		typescript_modules: string_storage(capacity), jsx_members: [], typescript_prop_errors: [], quoted_imports: integer_storage(capacity),
 		typescript_target: [false], react_source: [-1], orm_mysql: [false], jobs_mysql: [false], orm_model_modules: [], web_routes: [], web_middlewares: [], web_endpoints: [],
 		module_names: string_storage(capacity),
 		module_files: string_storage(capacity),
@@ -145,7 +160,7 @@ end
 
 def compiler_module_graph_fork(graph: CompilerModuleGraph, active_module: Array<Integer>): CompilerModuleGraph
 	return CompilerModuleGraph.new(
-		typescript_modules: graph.typescript_modules, quoted_imports: graph.quoted_imports,
+		typescript_modules: graph.typescript_modules, jsx_members: graph.jsx_members, typescript_prop_errors: graph.typescript_prop_errors, quoted_imports: graph.quoted_imports,
 		typescript_target: graph.typescript_target, react_source: graph.react_source, orm_mysql: graph.orm_mysql, jobs_mysql: graph.jobs_mysql, orm_model_modules: graph.orm_model_modules, web_routes: graph.web_routes, web_middlewares: graph.web_middlewares, web_endpoints: graph.web_endpoints,
 		module_names: graph.module_names,
 		module_files: graph.module_files,

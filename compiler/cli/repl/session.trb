@@ -1,3 +1,5 @@
+import { typescript_omission_only } from frontend/checking/body/calls
+import { nullable_element } from frontend/types/nullable_types
 import { terminal_color_enabled, terminal_error_color_enabled, terminal_paint, terminal_style_annotation, terminal_style_error } from terminal
 import { repl_input_accepted, repl_input_cancelled, repl_input_eof, repl_input_terminal_error } from repl/input_status
 import { repl_flow_kind_slot, repl_flow_normal } from repl/flow_kinds
@@ -817,6 +819,19 @@ def repl_candidate(mut candidates: ReplCandidates, label: String, insertion: Str
 	return
 end
 
+# The index describes positional types, without source parameter names.
+# Keep the generated default slots out of hover and completion signatures.
+def repl_package_parameter(state: CompilerState, function: Integer, slot: Integer): String
+	if function < 0 || sparse_string_at(state.module_graph.typescript_modules, load_integer(state.declarations.function_modules, function)) == ""
+		return ""
+	end
+	mut value := load_string(state.declarations.parameter_types, slot)
+	if typescript_omission_only(state, function, slot)
+		value = nullable_element(value)
+	end
+	return repl_type_name(state, value)
+end
+
 def repl_function_detail(state: CompilerState, index: Integer): String
 	mut detail := load_string(state.declarations.function_names, index) + "("
 	start := load_integer(state.declarations.function_parameter_starts, index)
@@ -831,7 +846,12 @@ def repl_function_detail(state: CompilerState, index: Integer): String
 			detail += "*, "
 			named = true
 		end
-		detail += load_string(state.declarations.parameter_names, start + parameter) + ": " + repl_type_name(state, load_string(state.declarations.parameter_types, start + parameter))
+		native := repl_package_parameter(state, index, start + parameter)
+		if native == ""
+			detail += load_string(state.declarations.parameter_names, start + parameter) + ": " + repl_type_name(state, load_string(state.declarations.parameter_types, start + parameter))
+		else
+			detail += native
+		end
 		if sparse_integer_at(state.parsed.parameter_defaults, start + parameter) > 0
 			detail += " = ..."
 		end

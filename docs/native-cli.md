@@ -502,8 +502,21 @@ declared by a package adapter. Required and optional fields may appear in
 either order. A required field typed as `string | undefined` is present
 with value `undefined` when passed `nil`. Optional fields defaulted to
 `nil` are omitted. A handler that makes a browser request can be passed
-to a `() => void` prop. Compound names such as `Table.Row` are still
-unsupported.
+to a `() => void` prop.
+
+An adapter can declare optional callbacks, literal unions and compound
+components such as `Ribbon.Mark`. Use the imported name or its local alias
+as the root of the JSX tag. The element keeps the actual React component,
+including memo and forwarded refs. Hyphenated attributes such as
+`aria-label` keep their original spelling. An unsupported indexed prop
+reports an error at the attribute when used.
+
+Event callbacks receive the original React event. The browser `File`
+record exposes the file metadata and retains the original file on an
+unchanged round trip to the package. Optional props objects and trailing
+arguments can be omitted. Omission alone does not allow an explicit `nil`
+argument when the adapter declares a non-null type.
+
 The formatter may preserve braces on a string attribute or a separate closing
 tag for an empty child expression where the reference formatter simplifies it.
 The React project tests cover a subset of `language.jsx`. Complete shared
@@ -1172,9 +1185,12 @@ Use `import { render } from "sample-text"` in a configured TypeScript project.
 The compiler expands imported names and their referenced types on demand.
 The supported declarations include functions with explicit type arguments,
 opaque class constructors, React components, records with optional fields
-and aliases for unions discriminated by literal fields. TypeScript
-`number` maps to `Float`. A trailing optional parameter with a nullable
-indexed type may be omitted. For `label(text?: string)`, calling `label()`
+and aliases for unions discriminated by literal fields. A function returning
+`ReactNode` is called with its positional arguments. A declaration marked
+as a component creates a React element. Adapter parameters and results of
+type `Bytes` use JavaScript `Uint8Array` values. TypeScript `number` maps to
+`Float`. A trailing optional parameter may be omitted even if its indexed
+type is non-nullable. For `label(text?: string)`, calling `label()`
 passes zero arguments and `label(nil)` passes one `undefined` argument.
 An explicit `nil` passes `null` when the type also accepts `null`.
 Rerun install after editing a catalog. Even a frozen installation can refresh

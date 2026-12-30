@@ -19,7 +19,8 @@ import { builtin_result_method } from frontend/checking/builtins/results
 import { mir_builtin_number_parse } from frontend/checking/builtins/number_parsing
 import { mir_builtin_lookup } from frontend/checking/builtins/lookup
 import { literal_scalar_type } from frontend/checking/nominal/literal_cases
-import { mir_literal_scalar } from mir/lowering/nullable
+import { string_starts_with } from support/path
+import { mir_literal_scalar, mir_nullable_coerce } from mir/lowering/nullable
 import { find_newtype_type } from frontend/types/newtype_types
 import { checked_raw_enum_value } from frontend/checking/nominal/raw_enums
 import { raw_enum_type } from frontend/types/raw_enum_types
@@ -99,6 +100,17 @@ def checked_call_bindings(state: CompilerState, function: Integer, category: Int
 	return function_argument_bindings(state, function)
 end
 
+def typescript_omission_only(state: CompilerState, function: Integer, parameter: Integer): Boolean
+	if function < 0 || sparse_integer_at(state.parsed.parameter_defaults, parameter) == 0
+		return false
+	end
+	source := load_integer(state.declarations.function_modules, function)
+	if sparse_string_at(state.module_graph.typescript_modules, source) == ""
+		return false
+	end
+	return string_starts_with(load_string(state.declarations.parameter_names, parameter), "_opt")
+end
+
 def check_call(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, callee_category: Integer, callee_name: String, target: Integer, mut receiver: Integer, bound: Boolean): CheckedValue
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
@@ -170,6 +182,11 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 				value_origin := position[0]
 				argument = orm_boundary_value(state, locals, check_expression_value(state, position, locals, 1, expected), expected, value_origin)
 				argument = finish_expression_argument(state, locals, argument, expected, value_origin, position[0], borrowed, context)
+			elsif typescript_omission_only(state, function, parameter_start + slot)
+				# Only the generated omission default can supply nil here.
+				value_origin := position[0]
+				argument = check_expression_argument(state, position, locals, 1, nullable_element(expected), borrowed, context)
+				argument = mir_nullable_coerce(state, locals, argument, expected, value_origin)
 			else
 				argument = check_expression_argument(state, position, locals, 1, expected, borrowed, context)
 			end

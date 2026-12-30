@@ -201,7 +201,7 @@ def find_visible_declaration(mut state: CompilerState, source: Integer, name: St
 	mut index := 0
 	mut qualified := false
 	while index < name.size()
-		if name[index] == ":"
+		if name[index] == ":" || name[index] == "."
 			qualified = true
 		end
 		if qualified
