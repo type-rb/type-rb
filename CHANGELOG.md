@@ -4,6 +4,11 @@ This file records user-visible changes in TypeRB releases.
 
 ## 0.5.0-alpha.7 - 2026-12-30
 
+- Narrow nullable values and stable fields in compound conditions. Branches
+  use the expected type. A trailing binary operator continues the expression.
+  Function and method definitions require parentheses, even without arguments.
+- Print absent values as `nil`. JSON output sorts object keys by UTF-8 bytes
+  and encodes positive and negative zero as `0`.
 - Build React applications with JSX, typed npm declarations and browser
   requests. TypeScript modules share state and import public functions by
   name. Projects with npm dependencies need TypeScript 7.0.2 at install time.

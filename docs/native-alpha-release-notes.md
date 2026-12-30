@@ -1,5 +1,11 @@
 TypeRB v0.5.0-alpha.7 pairs the Native compiler `trb` with the Go companion `trbg`.
 
+## Language and output changes
+
+Put parentheses around the parameters in every function and method definition. Use `def ready()` for an empty parameter list. A binary operator at the end of a line continues the expression on the next line. Compound conditions narrow nullable values and stable fields, and branches use the expected type.
+
+`puts` prints an absent value as `nil`. JSON encoding sorts object keys by UTF-8 bytes and writes both signed zeros as `0`.
+
 ## Build React applications
 
 In TypeScript mode, `trb` checks JSX, emits TSX and supports state, events and typed props. You can import generated modules from TypeScript using their public names. Modules share state and class identity, and calls between them use public exports. Public functions take the declared arguments without a hidden execution parameter.
