@@ -1,5 +1,5 @@
 import { ascii_code } from support/literals
-import { project_json_advance, project_json_array, project_json_ascii_character, project_json_boolean, project_json_has_key, project_json_literal_at, project_json_object_after_value, project_json_object_key, project_json_object_open, project_json_set_error, project_json_skip_ignored, project_json_skip_value, project_json_string, project_json_string_map } from project/config_json
+import { project_json_advance, project_json_array, project_json_ascii_character, project_json_has_key, project_json_literal_at, project_json_object_after_value, project_json_object_key, project_json_object_open, project_json_set_error, project_json_skip_ignored, project_json_skip_value, project_json_string, project_json_string_map } from project/config_json
 
 record ProjectGoConfig
 	module_name: String
@@ -58,7 +58,7 @@ record ProjectConfig
 	mode: String
 	source_dir: String
 	out_dir: String
-	copy_files: Boolean
+	copy_files: Array<String>
 	jobs_configuration: String
 	orm_options: String
 	package_management: String
@@ -119,7 +119,7 @@ def parse_project_go_config(
 						elsif field == "schema"
 							sqldef_schema = project_json_string(source, position, line, error, error_line)
 						elsif field == "arguments"
-							project_json_array(source, position, line, error, error_line, true)
+							project_json_array(source, position, line, error, error_line, "arguments")
 						else
 							project_json_set_error(error, error_line, "unsupported go.sqldef configuration field " + field, sqldef_key_line[0])
 						end
@@ -333,7 +333,7 @@ def parse_project_database(
 						if field == "command" || field == "version"
 							project_json_string(source, position, line, error, error_line)
 						elsif field == "arguments"
-							project_json_array(source, position, line, error, error_line, true)
+							project_json_array(source, position, line, error, error_line, "arguments")
 						else
 							project_json_set_error(error, error_line, "unsupported db.sqldef configuration field " + field, sqldef_key_line[0])
 						end
@@ -645,7 +645,7 @@ def parse_project_config(source: String): ProjectConfig
 	mut mode := ""
 	mut source_dir := "."
 	mut out_dir := "build"
-	mut copy_files := true
+	mut copy_files: Array<String> := []
 	mut package_management := "managed"
 	mut go_config := ProjectGoConfig.new(
 		module_name: "",
@@ -697,7 +697,19 @@ def parse_project_config(source: String): ProjectConfig
 			elsif key == "outDir"
 				out_dir = project_json_string(source, position, line, error, error_line)
 			elsif key == "copyFiles"
-				copy_files = project_json_boolean(source, position, line[0], error, error_line)
+				if position[0] >= source.size() || source[position[0]] != "["
+					project_json_set_error(error, error_line, "copyFiles must be an array of strings", line[0])
+				else
+					copy_files = project_json_array(source, position, line, error, error_line, "copyFiles")
+					mut pattern_index := 0
+					while pattern_index < copy_files.size()
+						pattern := copy_files[pattern_index]
+						if !project_copy_pattern_valid(pattern)
+							project_json_set_error(error, error_line, "invalid copyFiles pattern: " + pattern, key_line[0])
+						end
+						pattern_index += 1
+					end
+				end
 			elsif key == "packageManagement"
 				package_management = project_json_string(source, position, line, error, error_line)
 			elsif key == "packages"
@@ -919,4 +931,37 @@ def parse_project_config(source: String): ProjectConfig
 		error: error[0],
 		error_line: error_line[0],
 	)
+end
+
+# Project-relative names with single-segment stars and complete ** segments.
+def project_copy_pattern_valid(pattern: String): Boolean
+	if pattern.size() == 0 || pattern[0] == "!"
+		return false
+	end
+	mut part := ""
+	mut recursive := false
+	mut i := 0
+	while i <= pattern.size()
+		if i == pattern.size() || pattern[i] == "/"
+			if part == "" || part == "." || part == ".." || part == ".trb" || part == ".git" || part == "node_modules"
+				return false
+			end
+			if recursive && part != "**"
+				return false
+			end
+			part = ""
+			recursive = false
+		else
+			c := pattern[i]
+			if c == "\\" || c == ":" || c == "?" || c == "[" || c == "]" || c == "{" || c == "}" || ascii_code(c) == 0
+				return false
+			end
+			if c == "*" && i > 0 && pattern[i - 1] == "*"
+				recursive = true
+			end
+			part += c
+		end
+		i += 1
+	end
+	return true
 end

@@ -120,7 +120,7 @@ record CliOptions
 	stdout: Array<Integer>
 	frozen: Array<Integer>
 	offline: Array<Integer>
-	copy_files: Array<Integer>
+	no_copy: Array<Integer>
 	arguments: Array<String>
 	error: Array<String>
 end
@@ -142,7 +142,7 @@ def cli_usage(): Integer
 	puts("  " + tool + " FILE.trb [-- ARGS...]    Build and run a file")
 	puts("  " + tool + " check [SOURCE]          Check a file or project")
 	puts("  " + tool + " build [SOURCE]          Emit QBE or Go source for the selected mode")
-	puts("  " + tool + " build --copy=BOOL       Override project copyFiles for source output")
+	puts("  " + tool + " build --no-copy         Skip configured project files for source output")
 	puts("  " + tool + " build --compile [SOURCE] Build an executable")
 	puts("  " + tool + " build --compile --debug  Build a Go executable for source debugging")
 	puts("  " + tool + " run [SOURCE] [-- ARGS...] Build and run")
@@ -178,23 +178,18 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		end
 		separator += 1
 	end
-	if has_inline && argument != "--copy"
+	if has_inline
 		if !cli_any(cli_any(cli_any(argument == "--mode", argument == "--config"), cli_any(argument == "--outfile", argument == "--runtime")), cli_any(argument == "--frozen", argument == "--offline"))
 			options.error[0] = "unexpected option value for " + argument
 			return
 		end
 	end
 	index[0] += 1
-	if argument == "--copy" && !has_inline
-		if index[0] >= arguments.size()
-			options.error[0] = "missing value for --copy"
-			return
-		end
-		inline_value = arguments[index[0]]
-		index[0] += 1
-		has_inline = true
+	if argument == "--no-copy"
+		options.no_copy[0] = 1
+		return
 	end
-	if cli_any(argument == "--copy", cli_any(argument == "--frozen", argument == "--offline"))
+	if cli_any(argument == "--frozen", argument == "--offline")
 		mut value := 1
 		if has_inline
 			if cli_any(cli_any(cli_any(inline_value == "false", inline_value == "False"), cli_any(inline_value == "FALSE", inline_value == "f")), cli_any(inline_value == "F", inline_value == "0"))
@@ -204,9 +199,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 				return
 			end
 		end
-		if argument == "--copy"
-			options.copy_files[0] = value
-		elsif argument == "--frozen"
+		if argument == "--frozen"
 			options.frozen[0] = value
 		else
 			options.offline[0] = value
@@ -298,7 +291,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 end
 
 def cli_parse(arguments: Array<String>): CliOptions
-	mut options := CliOptions.new(command: [""], source: [""], config: [""], mode: [""], runtime: [""], output: [""], compile: [0], debug: [0], stdout: [0], frozen: [-1], offline: [-1], copy_files: [-1], arguments: [], error: [""])
+	mut options := CliOptions.new(command: [""], source: [""], config: [""], mode: [""], runtime: [""], output: [""], compile: [0], debug: [0], stdout: [0], frozen: [-1], offline: [-1], no_copy: [0], arguments: [], error: [""])
 	mut index := [0]
 	while index[0] < arguments.size()
 		cli_parse_argument(options, arguments, index)
@@ -448,8 +441,8 @@ def native_cli_main(): Integer
 	elsif options.source[0] != ""
 		return cli_error("install does not accept package arguments")
 	end
-	if options.copy_files[0] >= 0 && (command != "build" || options.compile[0] != 0)
-		return cli_error("--copy requires a source build without --compile")
+	if options.no_copy[0] != 0 && (command != "build" || options.compile[0] != 0)
+		return cli_error("--no-copy requires a source build without --compile")
 	end
 	if command != "build"
 		if cli_any(cli_any((options.compile[0] != 0), (options.stdout[0] != 0)), options.output[0] != "")
@@ -526,8 +519,8 @@ def native_cli_main(): Integer
 		end
 		runtime = options.runtime[0]
 	end
-	if options.copy_files[0] >= 0 && (config == "" || mode == "trb")
-		return cli_error("--copy requires a Go, Ruby or TypeScript project")
+	if options.no_copy[0] != 0 && (config == "" || mode == "trb")
+		return cli_error("--no-copy requires a Go, Ruby or TypeScript project")
 	end
 	if mode == "ruby"
 		runtime = "ruby"

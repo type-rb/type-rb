@@ -247,7 +247,7 @@ int main(void) {
                 (project/'src/main.trb').write_text(source)
                 config = project/'trbconfig.jsonc'
                 config.write_text(json.dumps({'name':'float-parser-contract','version':'0.1.0',
-                    'mode':'go','sourceDir':'src','outDir':'build','copyFiles':False,
+                    'mode':'go','sourceDir':'src','outDir':'build',
                     'packageManagement':'managed','go':{'module':'example.org/float-parser-contract','version':'1.27'}}))
                 target = root/'reference-program'
                 run([args.reference.resolve(), 'build', '--config', config, '--compile', '--outfile', target])

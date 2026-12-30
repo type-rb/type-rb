@@ -341,7 +341,7 @@ def build_programs(args, workspace, evidence, env):
         shutil.copyfile(SOURCE, project / "src/main.trb")
         config = project / "trbconfig.jsonc"
         write(config, {"name": "representative-performance", "version": "0.1.0", "mode": "go",
-                       "sourceDir": "src", "outDir": "build", "copyFiles": False,
+                       "sourceDir": "src", "outDir": "build",
                        "packageManagement": "managed", "go": {"module": "example.org/representative", "version": "1.27"}})
         binaries["typerb-go"] = workspace / "typerb-go"
         result = observe([args.reference, "build", "--config", config, "--compile", "--outfile", binaries["typerb-go"]],

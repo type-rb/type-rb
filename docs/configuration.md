@@ -14,7 +14,7 @@ accepts line and block comments. Trailing commas are not allowed.
   "mode": "go",
   "sourceDir": ".",
   "outDir": "build",
-  "copyFiles": true,
+  "copyFiles": ["public/**"],
   "packageManagement": "managed",
   "packages": {
     "acme/contracts": "v1.2.3"
@@ -37,6 +37,45 @@ trb init --mode go --module example.com/my-app .
 trb init --mode ruby .
 trb init --mode typescript .
 ```
+
+## Static project files
+
+A Go, Ruby or TypeScript source build copies only files selected by
+`copyFiles`. Omit the field or use `[]` to copy nothing.
+
+```jsonc
+"copyFiles": ["index.html", "public/**", "src/**/*.css"]
+```
+
+Paths start at the project root. The output keeps the relative path,
+bytes and permission bits. With `outDir` set to `dist`, the example writes
+`index.html` to `dist/index.html` and `src/main.css` to `dist/src/main.css`.
+
+- Use `/` between components. A single `*` matches zero or more characters
+  within a component. A complete `**` component matches zero or more levels.
+  `src/**/*.css` includes both `src/main.css` and `src/theme/dark.css`.
+- Wildcards do not match a leading dot. Write each hidden component
+  explicitly. For example, `**` skips `.env`. Adding `.env` copies that file.
+- Name regular files or use a pattern such as `public/**` for a directory.
+  Absolute paths, empty components, `.`, `..`, negation, character classes
+  and brace expansion are unsupported.
+- A pattern that matches no eligible files is an error. A file matched
+  several times is copied once. A collision with a generated file or its
+  parent path is an error, including during a selected build. TypeScript
+  reserves both `.ts` and `.tsx` for a module and reserves `package.json`
+  when TypeRB manages packages. Use more specific patterns than `**`
+  in managed projects. Generated manifests such as the Go module file
+  and managed TypeScript package manifest do not require a copy pattern.
+- Broad patterns skip symbolic links, TypeRB source files, the current
+  output tree, `.trb`, `.git`, `node_modules` and directories starting with
+  `trb-run-` or `trb-test-`. Directly selecting these paths fails.
+
+Selecting one source still copies every configured asset. A full build
+removes obsolete copies only if their contents and permissions are unchanged.
+A selected build leaves obsolete copies in place. `trb build --no-copy`
+skips the configured files for one build and follows the same cleanup rules.
+The flag takes no value. `--stdout` skips copying, and `--compile` rejects
+`--no-copy`.
 
 ## Modes
 
