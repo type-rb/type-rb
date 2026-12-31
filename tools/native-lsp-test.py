@@ -536,9 +536,11 @@ def import_action_session(executable, configured):
                 pos = document_point(text, at)
                 return {"start": pos, "end": pos}
 
-            def repair(text, target, insertion, at=0):
+            def repair(text, target, insertion, at=0, skip_literal=False):
                 errors = update(text)
-                start = text.index(target)
+                start = text.rindex(target) if skip_literal else text.index(target)
+                if skip_literal:
+                    assert not actions(point(text, text.index(target)), errors)
                 expected = {"start": document_point(text, start),
                             "end": document_point(text, start + len(target))}
                 assert errors[0]["range"] == expected, (text, errors)
@@ -566,7 +568,44 @@ def import_action_session(executable, configured):
                    "Result", "import trb/std/result\n")
             repair("def display(days: Array<Date>)\n\tputs(days.size())\nend\n",
                    "Date", "import { Date } from trb/std/time\n")
+            repair("alias Birthday = Date\ndef main()\nend\n",
+                   "Date", "import { Date } from trb/std/time\n")
+            repair("alias Output = Process::Output\ndef main()\nend\n",
+                   "Process::Output", "import trb/std/process\n")
+            repair("def main()\n\tf := now\n\tf()\nend\n", "now", "import { now } from trb/std/time\n")
+            for target, method in (("Date", "year"), ("Array<Date>", "size")):
+                text = f"alias Local = {target}\ndef inspect(value: Local)\n\tputs(value.{method}())\nend\n"
+                errors = update(text)
+                fix, = actions(errors[0]["range"])
+                assert fix["title"] == "Add import for Date", fix
+                assert actions(point(text, text.index("Date") + 1)) == [fix]
+                assert not actions(point(text, text.index("Local")))
+                edit, = fix["edit"]["changes"][doc["uri"]]
+                assert not update({"range": edit["range"], "text": edit["newText"]}, False)
             repair("def main()\n\tnow()\nend\n", "now", "import { now } from trb/std/time\n")
+            repair('def main()\n\tputs("Date 🌕 #{Date.new(2025, 1, 2).year().to_s()}")\nend\n',
+                   "Date", "import { Date } from trb/std/time\n", skip_literal=True)
+            repair('def main()\r\n\tputs("🌕 #{Path.new("file").to_s()}")\r\nend\r\n',
+                   "Path", "import trb/std/path\r\n")
+            repair('def main()\n\tputs("#{Process.argv().size().to_s()}")\nend\n',
+                   "Process", "import trb/std/process\n")
+            repair('def main()\n\tout := Process::Output.new(stdout: "ok", stderr: "", status: 0, success: true)\n\tputs(out.stdout)\nend\n',
+                   "Process::Output", "import trb/std/process\n")
+            for text in ('def main()\n\tputs("upcas".upcas())\nend\n',
+                         'def main()\n\tputs("upcas 🌍 #{"Ada".upcas()}")\nend\n'):
+                errors = update(text)
+                at = text.rindex("upcas")
+                assert errors[0]["range"] == {"start": document_point(text, at),
+                    "end": document_point(text, at + len("upcas"))}, (text, errors)
+                assert not actions(errors[0]["range"], errors)
+            errors = update("def read(day: Date, path: Path)\nend\n")
+            for name in ("Date", "Path"):
+                assert name in errors[0]["message"], errors
+                fix, = actions(errors[0]["range"])
+                assert fix["title"] == "Add import for " + name, fix
+                edit, = fix["edit"]["changes"][doc["uri"]]
+                errors = update({"range": edit["range"], "text": edit["newText"]}, name == "Date")
+            assert not errors
             source = "def display(day: Date)\n\tmissing(day)\nend\n"
             errors = update(source)
             fix, = actions(errors[0]["range"])
@@ -574,6 +613,7 @@ def import_action_session(executable, configured):
             later = update("import { Date } from trb/std/time\n" + source)
             assert "missing" in later[0]["message"], later
             for invalid in ('def main()\n\tDate.new("Ada")\nend\n',
+                            'def main()\n\tputs("🌕 #{Date.new(2025, 1, 2).year()}")\nend\n',
                             'def main()\n\tputs("Date".missing()) # Date\nend\n',
                             "def display(out: Process::Missing)\nend\n",
                             "import { Date as Day } from trb/std/time\ndef f(day: Date)\nend\n"):

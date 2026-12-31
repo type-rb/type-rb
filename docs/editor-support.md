@@ -68,7 +68,11 @@ start with `Day.new`. The editor keeps that spelling and its import.
 When a name is already in the file, use **Quick Fix** on the missing name.
 For example, either part of `Process::Output` in a parameter type can
 offer **Add import for Process**. The edit changes only the import list.
-An unknown nested type or an ambiguous declaration has no automatic fix.
+In `alias Birthday = Date`, a missing `Date` can be imported from the
+alias definition or from a parameter that the compiler flags as an
+unknown `Birthday`. Names inside `#{...}` are also eligible. The same
+spelling in the surrounding text is left alone. An unknown nested type
+or an ambiguous declaration has no automatic fix.
 
 ## Portable syntax highlighting
 

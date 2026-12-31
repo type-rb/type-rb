@@ -1,12 +1,14 @@
 import trb/std/json
+import { completion_context } from completion_context
 import { completion_declarations } from completion_declarations
-import { completion_missing_imports } from completion_imports
+import { CompletionImport, completion_missing_imports } from completion_imports
 import { compiler_source_slice } from frontend/syntax/lexer
 import { LspToken, lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { lsp_field, lsp_integer } from lsp/protocol
 import { lsp_available_imports, lsp_cursor, lsp_member_access, lsp_spelling, lsp_import_edits, lsp_import_insertion, lsp_import_text_edit, lsp_query_state } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
+import { repl_syntax } from repl/syntax
 import { CompilerState, has_diagnostic } from state/state
 import { string_starts_with } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
@@ -22,6 +24,33 @@ def lsp_diagnostic_owner(state: CompilerState, path: String): Integer
 	return owner
 end
 
+# A diagnostic for Array<Date> can be caused by Date. Look through
+# nested arguments for a still-unbound import root.
+def lsp_import_type_root(subject: String, missing: Array<CompletionImport>): String
+	syntax := lsp_cursor(subject, 0, false)
+	mut names: Hash<String, Boolean> := {}
+	missing.each { |item| names[item.owner] = true }
+	mut i := 0
+	while i < syntax.offsets.size()
+		word := lsp_spelling(syntax, i)
+		if names.key?(word) && !lsp_member_access(syntax, i - 1)
+			return word
+		end
+		i += 1
+	end
+	return lsp_spelling(syntax, 0)
+end
+
+def lsp_selects_name(token: LspToken, first: Integer, last: Integer): Boolean
+	if token.start < 0
+		return false
+	end
+	if first == last
+		return first >= token.start && first <= token.finish
+	end
+	return first < token.finish && last > token.start
+end
+
 # Some resolution diagnostics carry a line and a name but no column. Limit
 # the lookup to those messages and let the lexer locate an actual identifier.
 def lsp_missing_name(mut workspace: LspWorkspace, state: CompilerState, owner: Integer): String
@@ -29,37 +58,53 @@ def lsp_missing_name(mut workspace: LspWorkspace, state: CompilerState, owner: I
 		return ""
 	end
 	message := load_string(state.diagnostics.messages, 0)
-	prefixes := ["unresolved local ", "unresolved function ", "unresolved record ", "unresolved enum ", "unresolved generic function ", "invalid nominal type application ", "unknown parameter type ", "unknown result type ", "unknown field type ", "unknown local type ", "unknown constant type ", "unknown enum payload type "]
+	prefixes := ["unresolved local ", "unresolved function ", "unresolved record ", "unresolved enum ", "unresolved generic function ", "invalid nominal type application ", "unknown parameter type ", "unknown result type ", "unknown field type ", "unknown local type ", "unknown constant type ", "unknown enum payload type ", "invalid type alias target "]
 	mut i := 0
 	while i < prefixes.size()
 		if string_starts_with(message, prefixes[i]) && message.size() > prefixes[i].size()
 			subject := compiler_source_slice(message, prefixes[i].size(), message.size())
-			syntax := lsp_cursor(subject, 0, false)
-			# A diagnostic for Array<Date> can be caused by Date. Look
-			# through nested arguments for a still-unbound import root.
 			if subject.include?("<")
 				available := lsp_available_imports(workspace, state, owner)
 				missing := completion_missing_imports(state, owner, completion_declarations(state, owner), available)
-				mut names: Hash<String, Boolean> := {}
-				missing.each { |item| names[item.owner] = true }
-				mut j := 0
-				while j < syntax.offsets.size()
-					word := lsp_spelling(syntax, j)
-					if names.key?(word) && !lsp_member_access(syntax, j - 1)
-						return word
-					end
-					j += 1
-				end
+				return lsp_import_type_root(subject, missing)
 			end
-			return lsp_spelling(syntax, 0)
+			return lsp_spelling(lsp_cursor(subject, 0, false), 0)
 		end
 		i += 1
 	end
 	return ""
 end
 
-def lsp_reference_token(source: String, state: CompilerState, name: String): LspToken
-	return lsp_token(source, -1, load_integer(state.diagnostics.lines, 0), sparse_integer_at(state.diagnostics.columns, 0), "", name)
+def lsp_reference_token(source: String, state: CompilerState, name: String, member: Boolean = false): LspToken
+	line := load_integer(state.diagnostics.lines, 0)
+	column := sparse_integer_at(state.diagnostics.columns, 0)
+	direct := lsp_token(source, -1, line, column, "", name, member)
+	if name == "" || column > 0 || !source.include?("\#{")
+		return direct
+	end
+	# Interpolations are a single outer token. Reuse the completion
+	# context to expose an inner expression without moving its offsets.
+	start := lsp_offset(source, line - 1, 0)
+	limit := lsp_offset(source, line, 0)
+	spans := repl_syntax(source)
+	mut i := 0
+	while i < spans.starts.size()
+		at := spans.starts[i]
+		if (limit >= 0 && at >= limit) || (direct.start >= 0 && at >= direct.start)
+			break
+		end
+		if at >= start && spans.words[i] == name
+			selection := completion_context(source, spans.ends[i])
+			if !selection.blocked && selection.source != source
+				token := lsp_token(selection.source, -1, line, 0, "", name, member)
+				if token.start == at
+					return token
+				end
+			end
+		end
+		i += 1
+	end
+	return direct
 end
 
 def lsp_diagnostics(mut workspace: LspWorkspace, state: CompilerState, path: String): String
@@ -75,9 +120,15 @@ def lsp_diagnostics(mut workspace: LspWorkspace, state: CompilerState, path: Str
 		start = source.size()
 	end
 	mut finish := start
-	name := lsp_missing_name(workspace, state, owner)
+	mut name := lsp_missing_name(workspace, state, owner)
+	message := load_string(state.diagnostics.messages, 0)
+	prefix := "unsupported method "
+	member := load_string(state.diagnostics.codes, 0) == "TRBN4004" && string_starts_with(message, prefix)
+	if member
+		name = compiler_source_slice(message, prefix.size(), message.size())
+	end
 	if column > 0 || name != ""
-		token := lsp_reference_token(source, state, name)
+		token := lsp_reference_token(source, state, name, member)
 		if token.start >= 0
 			start = token.start
 			finish = token.finish
@@ -132,16 +183,30 @@ def lsp_import_actions(mut workspace: LspWorkspace, path: String, params: JSON::
 	if owner < 0
 		return "[]"
 	end
-	name := lsp_missing_name(workspace, state, owner)
+	mut name := lsp_missing_name(workspace, state, owner)
 	if name == ""
 		return "[]"
 	end
 	token := lsp_reference_token(source, state, name)
-	if token.start < 0 || last < token.start || first > token.finish || (first != last && (first == token.finish || last == token.start))
-		return "[]"
-	end
+	mut selected := lsp_selects_name(token, first, last)
 	available := lsp_available_imports(workspace, state, owner)
 	missing := completion_missing_imports(state, owner, completion_declarations(state, owner), available)
+	# An annotation may fail before the compiler reaches the alias
+	# definition. Accept a selection on the use or on its local target.
+	mut alias_index := 0
+	while alias_index < state.type_resolution.type_aliases.size()
+		row := state.type_resolution.type_aliases[alias_index]
+		if row.source_id == owner && row.name == name
+			name = lsp_import_type_root(row.target, missing)
+			target := lsp_token(source, -1, row.line, 0, "", name)
+			selected = selected || lsp_selects_name(target, first, last)
+			break
+		end
+		alias_index += 1
+	end
+	if !selected
+		return "[]"
+	end
 	mut i := 0
 	while i < missing.size()
 		item := missing[i]
@@ -153,8 +218,19 @@ def lsp_import_actions(mut workspace: LspWorkspace, path: String, params: JSON::
 				# A later, independent error need not block the first fix.
 				# Reject errors in the import, this use or another file.
 				shift := insertion.text.include?("\n") ? 1 : 0
-				if lsp_diagnostic_owner(checked, path) < 0 || load_integer(checked.diagnostics.lines, 0) <= load_integer(state.diagnostics.lines, 0) + shift
+				after := lsp_diagnostic_owner(checked, path)
+				line := load_integer(checked.diagnostics.lines, 0)
+				use := load_integer(state.diagnostics.lines, 0) + shift
+				if after < 0 || line < use
 					return "[]"
+				end
+				if line == use
+					# The first unresolved type can hide a second one
+					# on the same line, e.g. two parameter annotations.
+					other := lsp_missing_name(workspace, checked, after)
+					if other == "" || other == name || lsp_reference_token(updated, checked, other).start <= token.finish + insertion.text.size()
+						return "[]"
+					end
 				end
 			end
 			title := package_json_quote("Add import for " + name)

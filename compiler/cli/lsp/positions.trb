@@ -138,7 +138,7 @@ end
 
 # Read the compiler's token identities. Quoted text and comments cannot resolve
 # to declarations merely because they contain the same identifier.
-def lsp_token(source: String, offset: Integer, line: Integer, column: Integer, declaration: String, reference: String = ""): LspToken
+def lsp_token(source: String, offset: Integer, line: Integer, column: Integer, declaration: String, reference: String = "", member: Boolean = false): LspToken
 	mut state := compiler_new(source.size() + 8)
 	mut offsets: Array<Integer> := []
 	lex_source_offsets(state, source, token_kind_end_of_input(), offsets, true)
@@ -155,9 +155,8 @@ def lsp_token(source: String, offset: Integer, line: Integer, column: Integer, d
 		mut match := is_id && start <= offset && offset < finish
 		if at_line && reference != ""
 			match = is_id && name == reference && (column <= 0 || load_integer(tokens.token_columns, i) == column)
-			if i > 0 &&[".", "&.", "::"].include?(load_string(tokens.token_texts, i - 1))
-				match = false
-			end
+			qualified := i > 0 &&[".", "&.", "::"].include?(load_string(tokens.token_texts, i - 1))
+			match = match && qualified == member
 			# Include the nested type in the same diagnostic and selection.
 			mut last := i
 			while match && last + 2 < offsets.size() && load_string(tokens.token_texts, last + 1) == "::" && load_integer(tokens.token_kinds, last + 2) == token_kind_identifier()
