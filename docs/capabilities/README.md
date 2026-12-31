@@ -28,7 +28,7 @@ The four evidence states have narrow meanings:
 
 These states report current implementation evidence. They do not establish
 release support or compatibility guarantees; production readiness and full
-coverage remain [project goals](../mir-consolidation.md). Public evidence links
+coverage remain [project goals](../architecture.md#complete-toolchain-goal). Public evidence links
 point only to this repository.
 The stated execution path is part of the scope: snapshot/recovery verification
 must not be presented as ordinary `trbn` check, execution or REPL support.

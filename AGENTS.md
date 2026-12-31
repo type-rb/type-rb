@@ -3,8 +3,8 @@
 Use English for committed documentation, code comments, commit messages, and
 pull request text. The project targets production use: full TypeRB language,
 standard-library and official-package coverage, Go/Ruby/TypeScript emission and
-execution, and Native output. Follow `docs/mir-consolidation.md` for the current
-milestone and measured Pure Go goals. Describe incomplete coverage and unstable
+execution, and Native output. Follow `docs/performance-policy.md` for the measured
+Pure Go goals. Describe incomplete coverage and unstable
 interfaces as current gaps, not permanent exclusions from that objective.
 
 For release scope and feature selection, also follow the accepted
@@ -85,8 +85,7 @@ outward-facing text before publication.
 - Keep snapshots, MIR, ABI profiles, and runtime interfaces internal and unstable
   until an explicit promotion decision. Stable public CLI/ABI contracts and
   supported releases are goals; establish their compatibility and security
-  policies as coverage and validation mature. Implement the dependencies in
-  `docs/mir-consolidation.md` without claiming unverified support.
+  policies as coverage and validation mature, without claiming unverified support.
 
 ## Conditional project guidance
 
@@ -120,12 +119,8 @@ outward-facing text before publication.
   `docs/bootstrap-seed-updates.md`. Verify actual published immutable assets
   before changing exact pins; unaccepted candidates and floating downloads are
   not replacement seeds.
-- Current development follows `docs/mir-consolidation.md`: prioritize the complete
-  MIR ownership milestone through cohesive changes. Integration uses explicit
-  migration cost observations; temporary performance/size regressions are allowed.
-  Keep correctness, safety and reproducibility blocking. Reserve detailed cost
-  qualification for coherent milestones and use daily/weekly trends in between.
-- For measurements, follow the active milestone policy and
-  `docs/optimization-tradeoffs.md`. Retain failed observations and fixed baselines;
-  report application and compiler/toolchain costs separately. Migration CI is not
-  final performance qualification. Historical strict contracts stay explicit.
+- For performance and measurements, follow `docs/performance-policy.md`. Temporary
+  cost regressions are allowed during MIR consolidation; correctness, safety and
+  reproducibility stay blocking. Retain failed observations and fixed baselines,
+  and report application and compiler/toolchain costs separately. Migration CI is
+  not final performance qualification.

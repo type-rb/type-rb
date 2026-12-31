@@ -15,8 +15,13 @@ narratives here. Per-feature notes written before this policy remain in the
 
 ## Current development priority
 
-The [basic-language completion plan](basic-language-completion.md) groups the
+[Issue #454](https://github.com/type-rb/type-rb-native/issues/454) groups the
 remaining implementation and verification work into one completion milestone.
+Remove a pending inventory entry only after its contract has executable
+coverage. `--require-parity` must keep failing while known gaps or uncovered
+basic contracts remain. Diagnostic position, failure class and erroneous
+acceptance are observable contracts. Wording and terminal presentation are
+tracked separately.
 
 Complete useful language families together with their MIR dependencies, instead
 of waiting for individual unsupported programs to be reported. TypeRB at
@@ -31,7 +36,7 @@ support. Keep raw byte operations explicit where source decoding or terminal
 editing needs them; character indexing and terminal cell widths remain separate
 contracts.
 
-The [MIR consolidation milestone](mir-consolidation.md) coordinates the shared
+The [MIR consolidation milestone](https://github.com/type-rb/type-rb-native/issues/439) coordinates the shared
 ownership work. Correctness, memory safety, process and reproducibility checks
 remain required. Temporary performance/size regressions are observed during
 integration; detailed qualification occurs at coherent milestones. A feature

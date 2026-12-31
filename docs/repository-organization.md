@@ -54,7 +54,7 @@ roles. No stable public protocol or snapshot version is changed by this rename.
 
 ## Remaining consolidation
 
-The [MIR milestone](mir-consolidation.md) owns the remaining structural work.
+The [MIR milestone](https://github.com/type-rb/type-rb-native/issues/439) owns the remaining structural work.
 Accepted ordinary functions now require verified typed values, operations and
 control flow. The direct emitter and its token Array/header/assignment analyses
 are removed. Numeric expansion, Array-header validity and root plans are selected
@@ -122,7 +122,7 @@ portable-entry workflow use their exact old source paths. Initial-root metadata,
 immutable seeds and recorded results retain their authenticated identities.
 These are reproduction inputs, not alternate current implementation owners.
 
-See [compiler layout](compiler-project-layout.md), [retired controllers](retired-experiment-tools.md)
+See [compiler layout](compiler-project-layout.md), [historical records](history.md)
 and [validation](ci-validation.md) for those boundaries.
 
 `compiler/src/backend/qbe/runtime/array_join.trb` owns the Array-to-String assembly runtime;

@@ -1,6 +1,6 @@
 # Native MIR ownership status
 
-The active [consolidation milestone](mir-consolidation.md) prioritizes complete
+The active [consolidation milestone](https://github.com/type-rb/type-rb-native/issues/439) prioritizes complete
 verified MIR ownership, removal of the ordinary direct path and cohesive source
 organization. Correctness and reproducibility remain required. Detailed
 performance qualification follows the architecture milestone; daily and weekly

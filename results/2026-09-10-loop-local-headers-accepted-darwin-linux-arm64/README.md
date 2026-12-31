@@ -42,7 +42,7 @@ All ordinary 1.05 relative limits and per-observation catastrophic bounds pass.
 The two interleaved comparisons retain all 72 observations: 16 warmups and 56
 retained rows. The combined executable size is 698256 bytes, 2072 bytes above
 the immediate control. [PR #390](https://github.com/type-rb/type-rb-native/pull/390)
-and [Decision 0032](../../docs/decisions/0032-loop-local-header-compiler-budget.md)
+and [Decision 0032](https://github.com/type-rb/type-rb/blob/724fa6209bc8981362d64de9384078432e722136/docs/decisions/0032-loop-local-header-compiler-budget.md)
 independently set Darwin/Linux/combined ceilings to 366000/334000/700000 bytes.
 Build/RSS, application, QBE and other acceptance authorities remain unchanged.
 The compiler QBE is 1195739 bytes, SHA-256

@@ -5,7 +5,7 @@
 Accepted for the self-hosted optimizer transition.
 
 The cost-decision procedure was amended on 2026-09-07 by
-[Optimization costs and trade-off evaluation](../optimization-tradeoffs.md).
+the [performance policy](../performance-policy.md#adopting-a-change).
 It supersedes the blanket requirement to recover every added byte before
 investigating another useful pass. Remove duplicate/superseded emitter ownership
 and track cumulative cost; separately justify useful optimizer code. Historical
