@@ -66,7 +66,7 @@ def prepare(root):
     adapter = root / "adapter"
     (adapter / "src").mkdir(parents=True)
     (adapter / "src/index.trb").write_text("# Declarations only\n")
-    save(adapter / "trbpackage.json",
+    save(adapter / "trbpackage.jsonc",
          dict(name="example/board", version="1.0.0", formatVersion=1, sourceDir="src", modes=["typescript"],
               nativeDependencies={"typescript": {"demo-board": "1.0.0"}},
               declarationAdapters={"typescript": "declarations.json"}))

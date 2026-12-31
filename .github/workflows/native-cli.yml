@@ -226,6 +226,10 @@ jobs:
           python3 tools/check-conformance-sources.py .trb/bootstrap/core/compiler
           python3 tools/bootstrap-module-cycles.py --compiler .trb/bootstrap/core/compiler \
             --qbe bin/qbe --profile "$PLATFORM-v0" --evidence "$RUNNER_TEMP/module-cycles"
+      - name: Verify the shared package metadata corpus
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: python3 tools/package-metadata-contract-test.py .trb/bootstrap/core/compiler --qbe bin/qbe --profile "$PLATFORM-v0"
       - name: Verify static link path failures
         run: python3 tools/native-link-path-test.py --qbe bin/qbe
       - name: Verify full-width runtime conditions

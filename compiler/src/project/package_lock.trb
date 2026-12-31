@@ -1,7 +1,7 @@
-import { project_config_trimmed, project_config_valid_package_name } from project/config
-import { json_null, json_number, json_object, json_string } from project/json_kinds
-import { PackageJson, package_json_fail, package_json_member, package_json_parse, package_json_string_field, package_sorted_indices } from project/package_json
-import { package_version_valid } from project/package_manifest
+import { project_config_valid_package_name } from project/config
+import { json_number, json_object, json_string } from project/json_kinds
+import { PackageJson, package_json_fail, package_json_member, package_json_string_field, package_metadata_parse, package_sorted_indices } from project/package_json
+import { package_dependency_blank, package_version_valid } from project/package_manifest
 import { string_starts_with } from support/path
 
 record LockedPackage
@@ -28,10 +28,14 @@ def package_checksum_valid(value: String): Boolean
 	if value.size() != 71 || !string_starts_with(value, "sha256:")
 		return false
 	end
-	mut index := 7
+	return package_lower_hex(value, 7)
+end
+
+def package_lower_hex(value: String, start: Integer): Boolean
+	mut index := start
 	while index < value.size()
 		mut valid := false
-		digits := "0123456789abcdefABCDEF"
+		digits := "0123456789abcdef"
 		mut digit := 0
 		while digit < digits.size()
 			if value[index] == digits[digit]
@@ -73,11 +77,15 @@ def package_lock_fields(mut document: PackageJson, id: Integer, allowed: Array<S
 		if !valid
 			package_json_fail(document, "unknown lock field " + key)
 		end
+		value := document.nodes[package_json_member(document, id, key)]
+		if value.kind == json_string() && value.text == ""
+			package_json_fail(document, "empty lock field " + key)
+		end
 	end
 end
 
 def package_lock_mapping(mut document: PackageJson, id: Integer, mut aliases: Array<String>, mut names: Array<String>, required: Boolean)
-	if id < 0 || document.nodes[id].kind == json_null()
+	if id < 0
 		if required
 			package_json_fail(document, "imports and packages are required")
 		end
@@ -100,7 +108,7 @@ def package_lock_mapping(mut document: PackageJson, id: Integer, mut aliases: Ar
 end
 
 def package_lock_parse(source: String): PackageLock
-	mut document := package_json_parse(source)
+	mut document := package_metadata_parse(source, false)
 	package_lock_fields(document, 0, ["formatVersion", "configChecksum", "imports", "packages"])
 	format := package_json_member(document, 0, "formatVersion")
 	if format < 0 || document.nodes[format].kind != json_number() || document.nodes[format].text != "1"
@@ -132,7 +140,10 @@ def package_lock_parse(source: String): PackageLock
 			if !project_config_valid_package_name(name) || !package_version_valid(version)
 				package_json_fail(document, "invalid locked package identity")
 			end
-			if project_config_trimmed(path) != ""
+			if path != ""
+				if package_dependency_blank(path)
+					package_json_fail(document, "local package requires a nonblank path")
+				end
 				if origin != "" || revision != "" || content != ""
 					package_json_fail(document, "local package cannot contain source, revision, or checksum")
 				end
@@ -140,8 +151,11 @@ def package_lock_parse(source: String): PackageLock
 					package_json_fail(document, "local package requires a manifest checksum")
 				end
 			else
-				if origin == "" || revision == "" || !package_checksum_valid(content)
+				if package_dependency_blank(origin) || !package_checksum_valid(content)
 					package_json_fail(document, "remote package requires source, revision, and sha256 checksum")
+				end
+				if revision.size() != 40 || !package_lower_hex(revision, 0)
+					package_json_fail(document, "remote package requires a full lowercase Git revision")
 				end
 				if manifest != ""
 					package_json_fail(document, "remote package cannot contain a separate manifest checksum")

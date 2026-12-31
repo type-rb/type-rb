@@ -125,7 +125,7 @@ def reference_files(root, checkout):
         if name in objects:
             raise ValidationError("duplicate pinned file: " + source_path)
         objects[name] = oid
-    if not any(name.endswith("/trbpackage.json") for name in objects):
+    if not any(name.endswith("/trbpackage.jsonc") for name in objects):
         raise ValidationError("pinned reference has no official package manifests")
     for name, label in required.values():
         if name not in objects:
@@ -237,13 +237,38 @@ def adapter_source(root, relative=URL_ADAPTER):
     return path.read_text()
 
 
+def catalog_manifest(path, data):
+    def fields(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValidationError(f"{path}: duplicate field {name}")
+            result[name] = value
+        return result
+
+    def invalid_number(value):
+        raise ValidationError(f"{path}: invalid JSON number {value}")
+
+    # Protect quoted strings and keep token boundaries across comments.
+    token = r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/'
+    source = re.sub(token, lambda m: m[0] if m[0].startswith('"') else " ",
+                    data.decode("utf-8"), flags=re.DOTALL)
+    try:
+        result = json.loads(source, object_pairs_hook=fields, parse_constant=invalid_number)
+    except json.JSONDecodeError as error:
+        raise ValidationError(f"{path}: {error}") from error
+    if not isinstance(result, dict):
+        raise ValidationError(f"{path}: expected a manifest object")
+    return result
+
+
 def catalog_source(files):
     packages = []
     names = set()
     for path, data in sorted(files.items()):
-        if not path.endswith("/trbpackage.json"):
+        if not path.endswith("/trbpackage.jsonc"):
             continue
-        manifest = json.loads(data)
+        manifest = catalog_manifest(path, data)
         name, module, source = (manifest[key] for key in ("name", "module", "source"))
         if not all(isinstance(value, str) and value for value in (name, module, source)):
             raise ValidationError("official catalog requires name, module and source: " + path)

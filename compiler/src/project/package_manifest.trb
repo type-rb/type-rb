@@ -1,10 +1,8 @@
 import { compiler_string_bytes } from support/compiler_bytes
-import { json_array, json_null, json_number, json_object, json_string } from project/json_kinds
-import { ProjectPackageRequirement, project_config_declared_mode, project_config_trimmed, project_config_valid_package_name } from project/config
-import { PackageJson, package_json_canonical, package_json_digit, package_json_fail, package_json_member, package_json_parse, package_json_quote, package_json_string_field, package_sorted_indices } from project/package_json
-import { package_json_checksum } from project/package_checksum
-import { unicode_whitespace_data } from project/unicode_package_tables
-import { unicode_identifier_contains, unicode_identifier_point } from support/unicode_identifiers
+import { json_array, json_number, json_object, json_string } from project/json_kinds
+import { ProjectPackageRequirement, project_config_blank, project_config_declared_mode, project_config_trimmed, project_config_valid_package_name } from project/config
+import { PackageJson, package_json_digit, package_json_encode, package_json_fail, package_json_member, package_json_quote, package_json_string_field, package_metadata_indices, package_metadata_parse, package_metadata_quote, package_sorted_indices } from project/package_json
+import { package_checksum } from project/package_checksum
 import { path_normalize, string_starts_with } from support/path
 
 record PackageNativeDependency
@@ -34,42 +32,33 @@ def package_requirement_names(packages: Array<ProjectPackageRequirement>): Array
 	return names
 end
 
+def package_config_model(packages: Array<ProjectPackageRequirement>): String
+	return "{\"kind\":\"project-packages\",\"packages\":" + package_requirements_json(packages) + "}"
+end
+
 def package_requirements_json(packages: Array<ProjectPackageRequirement>): String
-	order := package_sorted_indices(package_requirement_names(packages))
 	mut result := "{"
-	mut index := 0
-	while index < order.size()
-		if index > 0
-			result += ","
-		end
-		package := packages[order[index]]
-		result += package_json_quote(package.name) + ":"
-		if package.source == "" && package.path == ""
-			result += package_json_quote(package.version)
+	mut separator := ""
+	package_metadata_indices(package_requirement_names(packages)).each do |index|
+		package := packages[index]
+		result += separator + package_metadata_quote(package.name) + ":{"
+		if package.path != ""
+			result += "\"path\":" + package_metadata_quote(package.path)
 		else
-			result += "{"
-			mut separator := ""
 			if package.source != ""
-				result += "\"source\":" + package_json_quote(package.source)
-				separator = ","
+				result += "\"source\":" + package_metadata_quote(package.source) + ","
 			end
-			if package.version != ""
-				result += separator + "\"version\":" + package_json_quote(package.version)
-				separator = ","
-			end
-			if package.path != ""
-				result += separator + "\"path\":" + package_json_quote(package.path)
-			end
-			result += "}"
+			result += "\"version\":" + package_metadata_quote(package.version)
 		end
-		index += 1
+		result += "}"
+		separator = ","
 	end
 	return result + "}"
 end
 
 def package_json_requirements(mut document: PackageJson, id: Integer): Array<ProjectPackageRequirement>
 	mut result: Array<ProjectPackageRequirement> := []
-	if id < 0 || document.nodes[id].kind == json_null()
+	if id < 0
 		return result
 	end
 	node := document.nodes[id]
@@ -87,7 +76,11 @@ def package_json_requirements(mut document: PackageJson, id: Integer): Array<Pro
 		if child.kind == json_string()
 			version = child.text
 		elsif child.kind == json_object()
-			child.keys.each do |key|
+			child.keys.each.with_index do |key, j|
+				field := child.children[j]
+				if document.nodes[field].kind != json_string() || document.nodes[field].text == ""
+					package_json_fail(document, "package requirement " + key + " must be a nonempty string")
+				end
 				if key != "version" && key != "path" && key != "source"
 					package_json_fail(document, "unknown package requirement field " + key)
 				end
@@ -101,15 +94,14 @@ def package_json_requirements(mut document: PackageJson, id: Integer): Array<Pro
 		if !project_config_valid_package_name(name)
 			package_json_fail(document, "invalid dependency name " + package_json_quote(name))
 		end
-		if project_config_trimmed(path) != ""
+		if path != "" && (version != "" || source != "")
+			package_json_fail(document, "dependency " + name + " path cannot be combined with source or version")
+		elsif !package_dependency_blank(path)
 			clean := path_normalize(path)
 			if string_starts_with(path, "/") || clean == ".." || string_starts_with(clean, "../")
 				package_json_fail(document, "dependency " + name + " path must stay below the package root")
 			end
-			if project_config_trimmed(version) != "" || project_config_trimmed(source) != ""
-				package_json_fail(document, "dependency " + name + " path cannot be combined with source or version")
-			end
-		elsif project_config_trimmed(version) == ""
+		elsif package_dependency_blank(version)
 			package_json_fail(document, "dependency " + name + " requires a version or path")
 		end
 		result.push(ProjectPackageRequirement.new(name: name, source: source, version: version, path: path))
@@ -205,20 +197,12 @@ def package_version_valid(raw: String): Boolean
 end
 
 def package_dependency_blank(value: String): Boolean
-	mut position := 0
-	while position < value.size()
-		point := unicode_identifier_point(value[position])
-		if !unicode_identifier_contains(point, unicode_whitespace_data())
-			return false
-		end
-		position += 1
-	end
-	return true
+	return project_config_blank(value)
 end
 
 def package_native_dependencies(mut document: PackageJson, id: Integer): Array<PackageNativeDependency>
 	mut dependencies: Array<PackageNativeDependency> := []
-	if id < 0 || document.nodes[id].kind == json_null()
+	if id < 0
 		return dependencies
 	end
 	groups := document.nodes[id]
@@ -231,9 +215,7 @@ def package_native_dependencies(mut document: PackageJson, id: Integer): Array<P
 			package_json_fail(document, "nativeDependencies has unsupported mode " + package_json_quote(mode))
 		end
 		group := document.nodes[groups.children[i]]
-		if group.kind == json_null()
-			next
-		elsif group.kind != json_object()
+		if group.kind != json_object()
 			package_json_fail(document, "nativeDependencies." + mode + " must be an object")
 			next
 		end
@@ -261,7 +243,7 @@ end
 
 def package_adapter_mode(mut document: PackageJson, field: String): Integer
 	id := package_json_member(document, 0, field)
-	if id < 0 || document.nodes[id].kind == json_null()
+	if id < 0
 		return -1
 	end
 	if document.nodes[id].kind != json_object()
@@ -307,24 +289,60 @@ def package_adapter_test(mut document: PackageJson, id: Integer): String
 	return config
 end
 
+def package_manifest_map(document: PackageJson, field: String): String
+	id := package_json_member(document, 0, field)
+	if id < 0
+		return "{}"
+	end
+	if field != "nativeDependencies"
+		return package_json_encode(document, id, true)
+	end
+	groups := document.nodes[id]
+	mut result := "{"
+	mut separator := ""
+	package_metadata_indices(groups.keys).each do |index|
+		group := groups.children[index]
+		if document.nodes[group].keys.size() > 0
+			result += separator + package_metadata_quote(groups.keys[index]) + ":" + package_json_encode(document, group, true)
+			separator = ","
+		end
+	end
+	return result + "}"
+end
+
+def package_manifest_model(document: PackageJson, name: String, version: String, source_dir: String, modes: Array<String>, packages: Array<ProjectPackageRequirement>): String
+	mut model := "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":" + package_manifest_map(document, "adapterTests")
+	model += ",\"declarationAdapters\":" + package_manifest_map(document, "declarationAdapters")
+	model += ",\"declarationProviders\":" + package_manifest_map(document, "declarationProviders")
+	model += ",\"formatVersion\":1"
+	if package_json_member(document, 0, "modes") >= 0
+		model += ",\"modes\":["
+		mut separator := ""
+		package_metadata_indices(modes).each do |index|
+			model += separator + package_metadata_quote(modes[index])
+			separator = ","
+		end
+		model += "]"
+	end
+	model += ",\"name\":" + package_metadata_quote(name) + ",\"nativeDependencies\":" + package_manifest_map(document, "nativeDependencies")
+	model += ",\"packages\":" + package_requirements_json(packages) + ",\"runtimeAdapters\":" + package_manifest_map(document, "runtimeAdapters")
+	return model + ",\"sourceDir\":" + package_metadata_quote(source_dir) + ",\"version\":" + package_metadata_quote(version) + "}}"
+end
+
 def package_manifest_parse(source: String): PackageManifest
-	mut document := package_json_parse(source)
+	mut document := package_metadata_parse(source, true)
 	root := document.nodes[0]
 	if root.kind != json_object()
 		package_json_fail(document, "package manifest must be an object")
 	end
 	root.keys.each do |key|
 		if key != "formatVersion" && key != "name" && key != "version" && key != "sourceDir" && key != "modes" && key != "packages" && key != "nativeDependencies" && key != "declarationAdapters" && key != "adapterTests"
-			mut known := false
-			if key == "declarationProviders" || key == "runtimeAdapters" || key == "nativeTypeProviders" || key == "compilerExtension"
-				known = true
-			end
-			if !known
+			if key != "declarationProviders" && key != "runtimeAdapters"
 				package_json_fail(document, "unknown package manifest field " + key)
 			else
 				child := document.nodes[package_json_member(document, 0, key)]
-				if (key == "compilerExtension" && child.kind != json_null()) || (child.kind != json_null() && (child.kind != json_object() || child.keys.size() != 0))
-					package_json_fail(document, "package manifest field " + key + " is not implemented")
+				if child.kind != json_object() || child.keys.size() != 0
+					package_json_fail(document, "expected an empty object for " + key)
 				end
 			end
 		end
@@ -338,8 +356,10 @@ def package_manifest_parse(source: String): PackageManifest
 	name := package_json_string_field(document, 0, "name")
 	version := package_json_string_field(document, 0, "version")
 	mut source_dir := package_json_string_field(document, 0, "sourceDir")
-	if source_dir == ""
+	if package_json_member(document, 0, "sourceDir") < 0
 		source_dir = "src"
+	elsif source_dir == ""
+		package_json_fail(document, "sourceDir must not be empty")
 	end
 	if !project_config_valid_package_name(name)
 		package_json_fail(document, "invalid package name " + package_json_quote(name))
@@ -353,9 +373,9 @@ def package_manifest_parse(source: String): PackageManifest
 	end
 	mut modes: Array<String> := []
 	modes_id := package_json_member(document, 0, "modes")
-	if modes_id >= 0 && document.nodes[modes_id].kind != json_null()
-		if document.nodes[modes_id].kind != json_array()
-			package_json_fail(document, "modes must be an array")
+	if modes_id >= 0
+		if document.nodes[modes_id].kind != json_array() || document.nodes[modes_id].children.size() == 0
+			package_json_fail(document, "modes must be a nonempty array")
 		else
 			document.nodes[modes_id].children.each do |child|
 				mode := document.nodes[child]
@@ -375,24 +395,8 @@ def package_manifest_parse(source: String): PackageManifest
 		modes = ["go", "ruby", "typescript", "trb"]
 	end
 	packages := package_json_requirements(document, package_json_member(document, 0, "packages"))
-	mut canonical := "{\"formatVersion\":1,\"name\":" + package_json_quote(name) + ",\"version\":" + package_json_quote(version) + ",\"sourceDir\":" + package_json_quote(source_dir) + ",\"modes\":["
-	mut index := 0
-	while index < modes.size()
-		if index > 0
-			canonical += ","
-		end
-		canonical += package_json_quote(modes[index])
-		index += 1
-	end
-	canonical += "]"
-	if packages.size() > 0
-		canonical += ",\"packages\":" + package_requirements_json(packages)
-	end
 	native_id := package_json_member(document, 0, "nativeDependencies")
 	native_dependencies := package_native_dependencies(document, native_id)
-	if native_id >= 0 && document.nodes[native_id].keys.size() > 0
-		canonical += ",\"nativeDependencies\":" + package_json_canonical(document, native_id)
-	end
 	mut catalog := ""
 	adapter := package_adapter_mode(document, "declarationAdapters")
 	if adapter >= 0
@@ -400,7 +404,6 @@ def package_manifest_parse(source: String): PackageManifest
 			package_json_fail(document, "declarationAdapters.typescript must be a path")
 		end
 		catalog = package_adapter_path(document, document.nodes[adapter].text)
-		canonical += ",\"declarationAdapters\":{\"typescript\":" + package_json_quote(document.nodes[adapter].text) + "}"
 	end
 	mut test_config := ""
 	test := package_adapter_mode(document, "adapterTests")
@@ -409,16 +412,7 @@ def package_manifest_parse(source: String): PackageManifest
 			package_json_fail(document, "adapterTests.typescript requires declarationAdapters.typescript")
 		end
 		test_config = package_adapter_test(document, test)
-		canonical += ",\"adapterTests\":{\"typescript\":{\"config\":" + package_json_quote(package_json_string_field(document, test, "config"))
-		command := package_json_member(document, test, "command")
-		if command >= 0
-			canonical += ",\"command\":" + package_json_canonical(document, command)
-		end
-		canonical += "}}"
 	end
-	if package_json_member(document, 0, "compilerExtension") >= 0
-		canonical += ",\"compilerExtension\":null"
-	end
-	canonical += "}"
-	return PackageManifest.new(declaration_catalog: catalog, adapter_test_config: test_config, name: name, version: version, source_dir: source_dir, modes: modes, packages: packages, native_dependencies: native_dependencies, checksum: package_json_checksum(canonical), error: document.error[0])
+	canonical := package_manifest_model(document, name, version, source_dir, modes, packages)
+	return PackageManifest.new(declaration_catalog: catalog, adapter_test_config: test_config, name: name, version: version, source_dir: source_dir, modes: modes, packages: packages, native_dependencies: native_dependencies, checksum: package_checksum(canonical), error: document.error[0])
 end

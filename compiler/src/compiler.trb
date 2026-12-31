@@ -35,9 +35,9 @@ import { mir_signature_compiler_runtime, mir_signature_standard } from mir/model
 import { validate_compilation_units } from frontend/resolution/module_components
 import { qbe_runtime_needs } from backend/qbe/runtime/requirements
 import { mir_program_error } from mir/verify/program
-import { package_checksum, package_checksum_bytes, package_json_checksum } from project/package_checksum
+import { package_checksum, package_checksum_bytes } from project/package_checksum
 import { emit_bytes_runtime } from backend/qbe/emit/bytes
-import { package_manifest_parse, package_requirements_json } from project/package_manifest
+import { package_config_model, package_manifest_parse } from project/package_manifest
 import { TypeScriptEntry, TypeScriptImports, typescript_definition, typescript_dependency, typescript_import_error, typescript_imports, typescript_items, typescript_read, typescript_source, typescript_text } from project/typescript_imports
 import { package_json_member, package_name_less, package_sorted_indices } from project/package_json
 import { ProjectPackages, ResolvedLocalPackage, package_canonical_import, package_path_safe, project_packages_fail, project_packages_new } from project/packages
@@ -1062,14 +1062,14 @@ def compiler_load_locked_package(mut packages: ProjectPackages, locked: LockedPa
 			return
 		end
 	end
-	manifest_path := path_join(root, "trbpackage.json")
+	manifest_path := path_join(root, "trbpackage.jsonc")
 	if !compiler_file_exists(manifest_path)
 		project_packages_fail(packages, "cannot read package manifest " + manifest_path)
 		return
 	end
 	manifest := package_manifest_parse(compiler_read_source(manifest_path))
 	if manifest.error != ""
-		project_packages_fail(packages, manifest.error)
+		project_packages_fail(packages, "TypeRB package " + locked.name + ": " + manifest_path + ": " + manifest.error)
 		return
 	end
 	if locked.path != "" && manifest.checksum != locked.manifest_checksum
@@ -1100,7 +1100,7 @@ def compiler_load_locked_package(mut packages: ProjectPackages, locked: LockedPa
 end
 
 def compiler_load_package_lock(config: ProjectConfig, config_path: String, lock: PackageLock): ProjectPackages
-	mut packages := project_packages_new(package_json_checksum(package_requirements_json(config.packages)))
+	mut packages := project_packages_new(package_checksum(package_config_model(config.packages)))
 	if lock.error != ""
 		project_packages_fail(packages, lock.error)
 		return packages
@@ -1125,7 +1125,7 @@ def compiler_load_package_lock(config: ProjectConfig, config_path: String, lock:
 end
 
 def load_project_packages(config: ProjectConfig, config_path: String): ProjectPackages
-	mut packages := project_packages_new(package_json_checksum(package_requirements_json(config.packages)))
+	mut packages := project_packages_new(package_checksum(package_config_model(config.packages)))
 	if config.packages.size() == 0
 		return packages
 	end
