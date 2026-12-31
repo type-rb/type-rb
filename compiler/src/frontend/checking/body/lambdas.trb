@@ -38,7 +38,7 @@ def captured_body_locals(mut state: CompilerState, parent: CheckedLocals): Check
 			declared := load_string(parent.types, slot)
 			mutable := load_integer(parent.mutable, slot)
 			inherited := local_bind(locals, name, declared, mutable)
-			if !state.callables.scope_queries.empty?()
+			if state.callables.scope_queries.size() > 0
 				local_retain_origin(locals, inherited, local_declaration_origin(parent, slot))
 			end
 			if slot < concurrent_boundary
