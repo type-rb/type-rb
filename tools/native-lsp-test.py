@@ -423,6 +423,328 @@ def discovery_session(executable):
         print("configured editor test discovery, refresh and project isolation passed")
 
 
+def runnable_modes(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="trb run lenses ") as tmp:
+        root = Path(tmp).resolve()
+        main, _, args = fixture(root, configured)
+        source = "def main()\n\tputs(42)\nend\n"
+        main.write_text(source)
+        cases = [("trb", ""), ("ruby", ""), ("typescript", "node"), ("typescript", "bun")]
+        if configured:
+            cases.append(("typescript", "browser"))
+        else:
+            cases.append(("", ""))
+        for mode, runtime in cases:
+            if configured:
+                config = {"name": "example", "mode": mode, "sourceDir": "src"}
+                if runtime:
+                    config["typescript"] = {"runtime": runtime}
+                Path(args[-1]).write_text(json.dumps(config))
+            else:
+                args = (["--mode", mode] if mode else []) + (["--runtime", runtime] if runtime else []) + [str(main)]
+            with server([executable, "lsp", *args], root) as client:
+                caps = client.request("initialize", {"capabilities": {}}, 1)["capabilities"]
+                client.send("initialized", {})
+                doc = {"uri": main.as_uri()}
+                client.send("textDocument/didOpen", {"textDocument": dict(
+                    doc, version=1, languageId="trb", text=source)})
+                lenses = client.request("textDocument/codeLens", {"textDocument": doc}, 2)
+                if runtime == "browser":
+                    assert "codeLensProvider" not in caps and lenses == [], (caps, lenses)
+                else:
+                    assert "codeLensProvider" in caps and len(lenses) == 1, (mode, runtime, lenses)
+                    assert lenses[0]["command"]["command"] == "typerb.runProject", lenses
+                client.request("shutdown", None, 3)
+                client.send("exit", None)
+                assert client.proc.wait(timeout=5) == 0
+
+
+def member_session(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="trb-members-") as tmp:
+        root = Path(tmp).resolve()
+        main, _, args = fixture(root, configured)
+        doc = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=1, languageId="trb", text=VALID)})
+            client.diagnostics(doc["uri"], 1, nonempty=False)
+            version = 1
+
+            def query(body, method="completion", declarations="", expect_diagnostic=False):
+                nonlocal version
+                version += 1
+                prefix, suffix = (declarations + "def main()\n\t" + body + "\nend\n").split("‸")
+                source = prefix + suffix
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": [{"text": source}]})
+                if expect_diagnostic:
+                    assert client.diagnostics(doc["uri"], version, nonempty=True)
+                return client.request("textDocument/" + method, {"textDocument": doc,
+                    "position": document_point(source, len(prefix))}, 100 + version)
+
+            for body in ['name := "Ada"\n\tname.upc‸', '"Ada".upc‸']:
+                result = query(body)
+                edit = next(item for item in result["items"] if item["label"] == "upcase")
+                assert edit["detail"] == "upcase(): String" and edit["kind"] == 2, edit
+                assert edit["textEdit"]["newText"] == "upcase()", edit
+
+            # The pinned CLI predates live iteration and index receivers.
+            if info.get("serverInfo", {}).get("name") == "TypeRB Native":
+                # Methods are checked in a separate template program. No
+                # constructor or call site should be necessary to edit them.
+                for decl in [
+                        "def display<T>(value: T, name: String)\n puts(name.upc‸)\nend\n",
+                        "class User\n @name: String\n def initialize(name: String)\n"
+                        "  @name = name\n end\n def upper(): String\n  return @name.upc‸\n end\nend\n",
+                        "class User\n def name(): String\n  return \"Ada\"\n end\n"
+                        " def upper(): String\n  return self.name().upc‸\n end\nend\n"]:
+                    choices = query("", declarations=decl)["items"]
+                    assert any(item["textEdit"]["newText"] == "upcase()" for item in choices), (decl, choices)
+                for body in [
+                        'name := "Ada"\n\tage: Integer := true\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown()\n\tname.upc‸',
+                        'name := "Ada"\n\tother.\n\tname.upc‸',
+                        'name := "Ada"\n\tname.upc‸\n\tputs(',
+                        'name := "Ada"\n\tname.upc‸\n\tputs("',
+                        'name := "Ada"\n\tname.upc‸\n\tother.']:
+                    matches = query(body, expect_diagnostic=True)
+                    assert matches["isIncomplete"], matches
+                    assert [item["textEdit"]["newText"] for item in matches["items"]] == ["upcase()"], matches
+                for body in [
+                        'name := "Ada"\n\tname := 42\n\tname.upc‸',
+                        'name := "Ada"\n\tname = 42\n\tname.upc‸',
+                        'name := "Ada"\n\tif true\n\t\tname: Integer := "Ada"\n\t\tname.upc‸\n\tend',
+                        'name := 42\n\tunknown()\n\tname.upc‸',
+                        'name := 42\n\tname.upc‸\n\tputs(']:
+                    assert not query(body)["items"], body
+                names = 'names := ["Ada", "Grace"]\n\t'
+                for body, label, insertion in [
+                        (names + 'names.map { |name| name.upc‸ }', 'upcase', 'upcase()'),
+                        (names + 'names.map { |name| name.upc‸', 'upcase', 'upcase()'),
+                        (names + 'names.map { |word| wo‸ }', 'word', 'word'),
+                        (names + 'names.each { |word| ‸ }', 'word', 'word'),
+                        (names + 'value := true ? ["a"] : nam‸', 'names', 'names'),
+                        (names + 'puts(\n\t\tnames.first().‸\n\t)', 'upcase', 'upcase()'),
+                        (names + 'list := [\n\t\tnames[0].‸,\n\t\tnames[1]\n\t]', 'upcase', 'upcase()'),
+                        (names + 'names[0].‸ # input', 'upcase', 'upcase()'),
+                        (names + 'names.map { |word| "🍐 #{word.upc‸}" }', 'upcase', 'upcase()'),
+                        (names + 'puts("hello #{names[0].upc‸', 'upcase', 'upcase()'),
+                        (names + 'names.each do |name|\n\t\tname.upc‸\n\tend', 'upcase', 'upcase()'),
+                        (names + 'names.map do |word|\n\t\tword.upc‸', 'upcase', 'upcase()'),
+                        (names + 'names[0].downc‸', 'downcase', 'downcase()'),
+                        (names + 'names.ma‸', 'map', 'map'),
+                        (names + 'names.map.wi‸', 'with_index', 'with_index'),
+                        (names + 'names.each_slice(2).wi‸', 'with_index', 'with_index'),
+                        (names + 'names.map.with_index { |word, i| i.pos‸ }', 'positive?', 'positive?()'),
+                        (names + 'names.‸', 'join', 'join'),
+                        ('" Ada ".strip().upc‸', 'upcase', 'upcase()'),
+                        ('" Ada ".upc‸ase()', 'upcase', 'upcase'),
+                        ('"Ada".size().pos‸', 'positive?', 'positive?()'),
+                        ('scores := {ada: 42}\n\tscores.keys().first().upc‸', 'upcase', 'upcase()'),
+                        ('name: String? := nil\n\tname&.upc‸', 'upcase', 'upcase()')]:
+                    items = query(body)["items"]
+                    matches = [item for item in items if item["label"] == label]
+                    assert len(matches) == 1 and matches[0]["textEdit"]["newText"] == insertion, (body, items)
+                for declaration in [
+                        "def select<T>(item: ‸)\nend\n",
+                        "class User\n def self.show(name: ‸)\n end\nend\n",
+                        "def show(name: Integer | ‸)\nend\n"]:
+                    labels = {choice["label"] for choice in query("", declarations=declaration)["items"]}
+                    assert "String" in labels and labels.isdisjoint({"Nil", "puts", "if"}), (declaration, labels)
+                scoped = query("", declarations=(
+                    "def closed<Other>(other: Other)\nend\n"
+                    "class Box<Element>\n def wrap<Key>(value: ‸)\n end\nend\n"))
+                parameters = {item["label"] for item in scoped["items"] if item["kind"] == 25}
+                assert parameters == {"Key", "Element"}, scoped
+                edit = query('value: Byt‸es? := nil')["items"][0]["textEdit"]
+                assert edit["newText"] == "Bytes" and edit["range"]["end"]["character"] == 13, edit
+                entry = query('puts("🍋" + "Ada".upc‸)')["items"][0]
+                assert entry["textEdit"]["range"] == {
+                    "start": {"line": 1, "character": 19}, "end": {"line": 1, "character": 22}}, entry
+                assert not query('number := 42\n\tnumber.upc‸')["items"]
+                for body in ['# name.upc‸', '"name.upc‸"', r'"literal \#{name.upc‸}"',
+                             "'#{name.upc‸}'", '"#{name} name.upc‸"']:
+                    assert not query('name := "Ada"\n\t' + body)["items"], body
+                hover = query('name := "Ada"\n\tputs("🍐 #{name.upc‸ase()}")', "hover")
+                assert "upcase(): String" in hover["contents"]["value"], hover
+                hover = query('puts("Ada".upc‸ase())', "hover")
+                assert "upcase(): String" in hover["contents"]["value"], hover
+                identity = 'def identity<T>(value: T): T\n\treturn value\nend\n'
+                for body, header, detail, active in [
+                        ('puts(‸', '', 'puts(value: String | Integer | Boolean)', 0),
+                        ('identity<String>(‸', identity, 'identity<String>(value: String): String', 0),
+                        ('identity<Array<String>>(‸["Ada"])', identity,
+                         'identity<Array<String>>(value: Array<String>): Array<String>', 0),
+                        ('Process.run("echo", ‸["hello"])', 'import trb/std/process\n',
+                         'run(command: String, args: Array<String>)', 1)]:
+                    signature = query(body, "signatureHelp", header)
+                    assert signature and signature["activeParameter"] == active, (body, signature)
+                    assert signature["signatures"][0]["label"].startswith(detail), (body, signature)
+                process = query('Process.‸', declarations='import trb/std/process\n')
+                members = {item['label'] for item in process['items']}
+                assert {'argv', 'environment', 'run', 'working_directory'} <= members, members
+                assert not {'_run', 'new', 'Output', 'Error'} & members, members
+                hover = query('pu‸ts("Ada")', "hover")
+                assert "puts(value:" in hover["contents"]["value"], hover
+                help_ = query('puts("Ada".replace_all("a,", ‸"b"))', "signatureHelp")
+                assert help_["activeParameter"] == 1, help_
+                assert help_["signatures"][0]["parameters"] == [
+                    {"label": "pattern: String"}, {"label": "replacement: String"}], help_
+                for receiver, required, absent in [
+                        ('"Ada"', {'chars', 'upcase', 'try_to_i', 'replace_all'}, {'push'}),
+                        ('42', {'positive?', 'to_s', 'clamp'}, {'upcase'}),
+                        ('0.5', {'round', 'to_i', 'finite?'}, {'even?'}),
+                        ('true', {'to_s'}, {'size'}),
+                        ('"Ada".to_bytes()', {'valid_utf8?', 'at'}, {'upcase'}),
+                        ('["Ada"]', {'sort', 'join', 'each', 'map', 'select'}, {'keys'}),
+                        ('[1]', {'sort', 'reduce', 'each_slice', 'include?'}, {'join'}),
+                        ('(1..3)', {'to_a', 'map'}, {'sort_by'}),
+                        ('{ada: 1}', {'each', 'keys', 'values', 'fetch'}, {'map'})]:
+                    items = query(receiver + ".‸")["items"]
+                    labels = {item["label"] for item in items}
+                    assert len(items) == len(labels) and required <= labels and not labels & absent, (receiver, labels)
+                declarations = """record User
+  name: String
+  age: Integer
+end
+class Box<T>
+  readonly @label: String
+  @_value: T
+  def initialize(label: String, value: T)
+    @label = label
+    @_value = value
+  end
+  def read(): T
+    return @_value
+  end
+  def _hidden(): T
+    return @_value
+  end
+end
+newtype Label = String do
+  private new
+  def self.parse(text: String): Label
+    return self.new(text)
+  end
+  def text(): String
+    return value()
+  end
+end
+enum State
+  Ready = "ready"
+  Done = "done"
+  def ready?(): Boolean
+    return self == State::Ready
+  end
+end
+enum Message
+  Hello(text: String)
+  Bye
+end
+module Greeter
+  def self.greet(text: String): String
+    return "Hi " + text
+  end
+  def self._hidden()
+  end
+end
+def greet(who: String, *, prefix: String, loud: Boolean = false): String
+  if loud
+    return prefix + who.upcase()
+  end
+  return prefix + who
+end
+"""
+                more = 'LIMIT := 2\ninterface Named\n  display(): String\nend\n' + declarations
+                for expr, label, kind in [
+                        ('Gre‸', 'Greeter', 9), ('Bo‸', 'Box', 7), ('Nam‸', 'Named', 8),
+                        ('Sta‸', 'State', 13), ('La‸', 'Label', 7), ('LIM‸', 'LIMIT', 21),
+                        ('value: Byt‸', 'Bytes', 7), ('value: Array<Us‸', 'User', 7),
+                        ('pu‸', 'puts', 3), ('whi‸', 'while', 14)]:
+                    result = query(expr, declarations=more)
+                    assert any(item["label"] == label and item["kind"] == kind for item in result["items"]), (expr, result)
+                    assert all("::" not in item["label"] and "$" not in item["label"] for item in result["items"]), result
+                result = query("value: ‸", declarations=more)
+                names = {item["label"] for item in result["items"]}
+                assert {"User", "State", "String", "Box", "Named"} <= names, result
+                assert not names & {"LIMIT", "puts", "greet", "Greeter", "if"}, result
+                result = query('salutation := "Hi "\n\tgreet("Ada", prefix: salu‸)', declarations=more)
+                assert any(item["label"] == "salutation" for item in result["items"]), result
+                result = query("puts(LI‸MIT)", "hover", more)
+                assert "LIMIT: Integer" in result["contents"]["value"], result
+                for expr, expected, hidden in [
+                        ('User', {'new': 'new(name: String, age: Integer): User'}, {'age', 'name'}),
+                        ('Box<String>', {'new': 'new(label: String, value: String): Box<String>'}, {'read', 'label'}),
+                        ('User.new(name: "Ada", age: 1)', {'name': 'String', 'age': 'Integer'}, {'new'}),
+                        ('Box<String>.new("item", "Ada")', {'label': 'String', 'read': 'read(): String'},
+                         {'initialize', '_hidden', '_value', 'new'}),
+                        ('Label', {'parse': 'parse(text: String): Label'}, {'text', 'new'}),
+                        ('Label.parse("Ada")', {'text': 'text(): String', 'value': 'value(): String'}, {'parse'}),
+                        ('Greeter', {'greet': 'greet(text: String): String'}, {'_hidden'}),
+                        ('State', {'from_raw': 'from_raw(value: String): Result<State, EnumValueError>'}, {'ready?', 'Ready'}),
+                        ('State::Ready', {'ready?': 'ready?(): Boolean', 'raw_value': 'raw_value(): String'}, {'from_raw'})]:
+                    result = query(expr + ".‸", declarations=declarations)
+                    members = {item["label"]: item["detail"] for item in result["items"]}
+                    assert expected.items() <= members.items() and not hidden & members.keys(), (expr, members)
+                for expr, variants in [('State::‸', {'Ready', 'Done'}), ('State::Re‸', {'Ready'}),
+                                       ('Message::‸', {'Hello', 'Bye'})]:
+                    result = query(expr, declarations=declarations)
+                    assert {item["label"] for item in result["items"]} == variants, result
+                    for item in result["items"]:
+                        assert item["kind"] == 20 and item["textEdit"]["newText"] == item["label"], item
+                result = query('Message::Hello(‸"Ada")', "signatureHelp", declarations)
+                assert result["signatures"][0]["label"] == "Hello(text: String): Message", result
+                result = query('puts(State::Re‸ady.raw_value())', "hover", declarations)
+                assert "State::Ready" in result["contents"]["value"], result
+                result = query('User.new(age: ‸2, name: "Ada")', "signatureHelp", declarations)
+                assert result["activeParameter"] == 1 and result["signatures"][0]["label"].endswith(": User"), result
+                for body, expected in [
+                        ('User.new(na‸', {'name:': 'name: '}),
+                        ('User.new(age: 2, na‸)', {'name:': 'name: '}),
+                        ('User.new(na‸me: "Ada", age: 2)', {'name:': 'name'}),
+                        ('User.new(name: "Ada", na‸)', {}),
+                        ('User.new(na‸, name: "Ada")', {}),
+                        ('User.new(name: greet("A,", prefix: "Hi"), ag‸)', {'age:': 'age: '}),
+                        ('greet("Ada", ‸)', {'prefix:': 'prefix: ', 'loud:': 'loud: '}),
+                        ('greet("Ada", lo‸, loud: true)', {}),
+                        ('greet("Ada", loud: true, lo‸)', {}),
+                        ('greet(lo‸)', {}),
+                        ('greet("Ada", prefix: lo‸)', {}),
+                        ('greet("Ada", prefix: greet("Bob", lo‸))', {'loud:': 'loud: '})]:
+                    items = query(body, declarations=declarations)["items"]
+                    labels = {item["label"]: item["textEdit"]["newText"]
+                              for item in items if item["label"].endswith(":")}
+                    assert labels == expected, (body, labels)
+                result = query('Box<String>.new("label", "Ada").re‸ad()', "hover", declarations)
+                assert "read(): String" in result["contents"]["value"], result
+                # Like check, both workspace kinds must accept library-only buffers.
+                library = "def normalize(value: String): String\n\treturn value.upcase()\nend\n"
+                version += 1
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": [{"text": library}]})
+                assert not client.diagnostics(doc["uri"], version)
+                assert not client.request("textDocument/codeLens", {"textDocument": doc}, 7001)
+                position = document_point(library, library.index("upcase") + 3)
+                result = client.request("textDocument/completion", {"textDocument": doc, "position": position}, 7002)
+                assert [(item["label"], item["textEdit"]["newText"]) for item in result["items"]] == [("upcase", "upcase")], result
+                result = client.request("textDocument/hover", {"textDocument": doc, "position": position}, 7003)
+                assert "upcase(): String" in result["contents"]["value"], result
+                version += 1
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": [{"text": "def main(value: String)\n\tputs(value)\nend\n"}]})
+                errors = client.diagnostics(doc["uri"], version)
+                assert errors and "main must take no parameters" in errors[0]["message"], errors
+            assert main.read_text() == VALID
+            client.request("shutdown", None, 10000)
+            client.send("exit", None)
+            assert client.proc.wait(timeout=5) == 0
+        if info.get("serverInfo", {}).get("name") == "TypeRB Native":
+            runnable_modes(executable, configured)
+        print(f"{'configured' if configured else 'standalone'} member completion passed")
+
+
 def extension_host(executable, vscode, extension):
     with tempfile.TemporaryDirectory(prefix="trb-editor-host-") as tmp:
         stage = Path(tmp).resolve()
@@ -431,10 +753,17 @@ def extension_host(executable, vscode, extension):
             folder = root / name
             folder.mkdir(parents=True)
             fixture(folder, configured)
+        project = root / "repl project"
+        (project / "src").mkdir(parents=True)
+        (project / "trbconfig.jsonc").write_text(json.dumps({
+            "name": "example", "mode": "trb", "sourceDir": "src"}))
+        (project / "src" / "main.trb").write_text('def main()\n\tputs("run-entry")\nend\n')
         settings = root / ".vscode"
         settings.mkdir()
         (settings / "settings.json").write_text(json.dumps({
-            "typerb.server.path": str(executable), "files.autoSave": "off"
+            "typerb.server.path": str(executable), "files.autoSave": "off",
+            "terminal.integrated.env.osx": {"TRBN_HISTORY": str(root / "history.json")},
+            "terminal.integrated.env.linux": {"TRBN_HISTORY": str(root / "history.json")}
         }))
         suite = Path(__file__).with_name("native-lsp-vscode-test.cjs").resolve()
         subprocess.run([vscode, "--new-window", "--disable-gpu", "--skip-welcome",
@@ -456,6 +785,7 @@ if __name__ == "__main__":
     for configured in (True, False):
         exercise(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
+        member_session(args.executable.resolve(), configured)
     discovery_session(args.executable.resolve())
     if args.vscode:
         extension_host(args.executable.resolve(), args.vscode.resolve(), args.extension.resolve())

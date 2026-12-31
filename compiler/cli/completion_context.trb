@@ -1,0 +1,198 @@
+import { compiler_source_slice, interpolation_end, interpolation_quote_end, lex_source_offsets } from frontend/syntax/lexer
+import { token_is } from frontend/syntax/syntax_tokens
+import { enum_uppercase } from frontend/types/enum_types
+import { repl_style_comment, repl_style_incomplete, repl_style_string } from repl/display_kinds
+import { repl_block_open, repl_syntax } from repl/syntax
+import { CompilerState, compiler_new } from state/state
+import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { load_integer, load_string } from support/storage
+
+record CompletionContext
+	source: String
+	blocked: Boolean
+end
+
+# Some nominal roots only resolve through a constructor. Keep the normal
+# lookup first because an uppercase receiver can also be a constant.
+def completion_constructor_target(tokens: CompilerState, dot: Integer): Boolean
+	if dot < 1 || !token_is(tokens, dot, ".")
+		return false
+	end
+	if token_is(tokens, dot - 1, ">") || token_is(tokens, dot - 1, ">>")
+		return true
+	end
+	return load_integer(tokens.source_tokens.token_kinds, dot - 1) == token_kind_identifier() && enum_uppercase(load_string(tokens.source_tokens.token_texts, dot - 1))
+end
+
+def completion_parameter_list(tokens: CompilerState, opening: Integer): Boolean
+	mut name := opening - 1
+	if name < 0
+		return false
+	end
+	if token_is(tokens, name, "fn")
+		return true
+	end
+	if token_is(tokens, name, ">")
+		name -= 1
+		while name > 0 && !token_is(tokens, name, "<")
+			if load_integer(tokens.source_tokens.token_kinds, name) != token_kind_identifier() && !token_is(tokens, name, ",")
+				return false
+			end
+			name -= 1
+		end
+		name -= 1
+	end
+	return (name >= 1 && token_is(tokens, name - 1, "def")) || (name >= 3 && token_is(tokens, name - 1, ".") && token_is(tokens, name - 2, "self") && token_is(tokens, name - 3, "def"))
+end
+
+# A colon after a call label or hash key starts a value. A colon on a
+# parameter, variable or result starts a type. Ignore closed subexpressions.
+def completion_type_position(tokens: CompilerState, previous: Integer): Boolean
+	if previous < 0
+		return false
+	end
+	if token_is(tokens, previous, "implements") || token_is(tokens, previous, "->")
+		return true
+	end
+	last := load_string(tokens.source_tokens.token_texts, previous)
+	if last == "|"
+		# A union continues its type. A closing parameter pipe starts
+		# the block body, where values are visible again.
+		mut left := previous - 1
+		while left > 0 && (load_integer(tokens.source_tokens.token_kinds, left) == token_kind_identifier() || token_is(tokens, left, ","))
+			left -= 1
+		end
+		return !(left > 0 && token_is(tokens, left, "|") && (token_is(tokens, left - 1, "{") || token_is(tokens, left - 1, "do") || token_is(tokens, left - 1, "catch")))
+	end
+	if last != ":" && last != "<" && last != "," && last != "="
+		return false
+	end
+	mut i := previous
+	mut depth := 0
+	while i >= 0
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		if last == "="
+			if kind == token_kind_newline()
+				return false
+			elsif token_is(tokens, i, "alias") || token_is(tokens, i, "newtype")
+				return true
+			end
+		elsif kind == token_kind_symbol()
+			word := load_string(tokens.source_tokens.token_texts, i)
+			if last == ":" && depth == 0 && word == "?" && i + 1 < previous && !token_is(tokens, i + 1, ",") && load_integer(tokens.source_tokens.token_lines, i) == load_integer(tokens.source_tokens.token_lines, previous)
+				# The false branch of a conditional takes a value.
+				return false
+			elsif word == ")" || word == "]" || word == "}"
+				depth += 1
+			elsif word == "(" || word == "[" || word == "{"
+				if depth > 0
+					depth -= 1
+				elsif last == ":" && word == "("
+					return completion_parameter_list(tokens, i)
+				else
+					return false
+				end
+			elsif last != ":" && depth == 0 && word == "<" && i > 0 && load_integer(tokens.source_tokens.token_kinds, i - 1) == token_kind_identifier()
+				name := load_string(tokens.source_tokens.token_texts, i - 1)
+				return name != "" && name[0].upcase() == name[0]
+			elsif last != ":" && depth == 0 && word == ">"
+				return false
+			end
+		elsif last != ":" && depth == 0 && kind == token_kind_newline()
+			return false
+		end
+		i -= 1
+	end
+	return last == ":"
+end
+
+# An incomplete annotation can prevent resolution of the declaration
+# itself. Read only type parameters on still-open declaration headers.
+def completion_type_parameters(tokens: CompilerState, previous: Integer): Array<String>
+	mut names: Array<String> := []
+	mut depth := 0
+	mut i := previous
+	while i >= 0
+		if load_integer(tokens.source_tokens.token_kinds, i) == token_kind_identifier() && !(i > 0 && token_is(tokens, i - 1, ":"))
+			word := load_string(tokens.source_tokens.token_texts, i)
+			if word == "end"
+				depth += 1
+			elsif repl_block_open(word) || word == "catch"
+				if depth > 0
+					depth -= 1
+				elsif word == "def" || word == "class" || word == "record" || word == "enum" || word == "interface"
+					mut slot := i + 2
+					if slot < previous && token_is(tokens, i + 1, "self") && token_is(tokens, slot, ".")
+						slot += 2
+					end
+					if slot < previous && token_is(tokens, slot, "<")
+						slot += 1
+						while slot <= previous && load_integer(tokens.source_tokens.token_kinds, slot) == token_kind_identifier()
+							names.push(load_string(tokens.source_tokens.token_texts, slot))
+							slot += 1
+							if slot >= previous || !token_is(tokens, slot, ",")
+								break
+							end
+							slot += 1
+						end
+					end
+				end
+			end
+		end
+		i -= 1
+	end
+	return names
+end
+
+def completion_type_prefix(source: String, start: Integer, mut parameters: Array<String>): Boolean
+	mut tokens := compiler_new(start + 8)
+	mut offsets: Array<Integer> := []
+	lex_source_offsets(tokens, compiler_source_slice(source, 0, start), token_kind_end_of_input(), offsets, true)
+	previous := offsets.size() - 1
+	if !completion_type_position(tokens, previous)
+		return false
+	end
+	completion_type_parameters(tokens, previous).each { |name| parameters.push(name) }
+	return true
+end
+
+def completion_blank(source: String, mut start: Integer, finish: Integer): String
+	mut text := ""
+	while start < finish
+		text += source[start] == "\n" ? "\n" : " "
+		start += 1
+	end
+	return text
+end
+
+# Expose the expression under the cursor to the ordinary checker, including
+# when the user has not typed the closing quote yet. Keep all scalar offsets
+# stable so edits and hover ranges still refer to the original buffer.
+def completion_context(source: String, offset: Integer): CompletionContext
+	prefix := compiler_source_slice(source, 0, offset)
+	spans := repl_syntax(prefix)
+	last := spans.kinds.size() - 1
+	if last >= 0
+		kind := spans.kinds[last]
+		opening := !spans.pending.empty?() && spans.pending[spans.pending.size() - 1].expression == offset
+		if kind == repl_style_comment() || kind == repl_style_string() || kind == repl_style_incomplete() && !opening
+			return CompletionContext.new(source: source, blocked: true)
+		end
+	end
+	mut projected := source
+	spans.pending.each do |span|
+		start := span.expression
+		preamble := compiler_source_slice(projected, 0, span.quote) + completion_blank(source, span.quote, start - 1) + "("
+		finish := interpolation_end(source, source.size(), start)
+		mut closed := -1
+		if finish >= 0
+			closed = interpolation_quote_end(source, source.size(), finish + 1, "\"", [false])
+		end
+		if closed >= 0
+			projected = preamble + compiler_source_slice(projected, start, finish) + ")" + completion_blank(source, finish + 1, closed + 1) + compiler_source_slice(projected, closed + 1, projected.size())
+		else
+			projected = preamble + compiler_source_slice(projected, start, projected.size())
+		end
+	end
+	return CompletionContext.new(source: projected, blocked: false)
+end

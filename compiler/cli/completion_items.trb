@@ -1,0 +1,37 @@
+# The checker supplies the type at the actual access token. Both clients
+# present the same signatures, with their own argument insertion policy.
+record CompletionMember
+	name: String
+	detail: String
+	parameters: Array<String>
+	field: Boolean
+	iteration: Boolean
+end
+
+def completion_insertion(member: CompletionMember, terminal: Boolean, called: Boolean): String
+	if member.field || called
+		return member.name
+	end
+	if member.parameters.empty?()
+		return member.iteration ? member.name : member.name + "()"
+	end
+	return terminal ? member.name + "(" : member.name
+end
+
+def completion_method(mut items: Array<CompletionMember>, name: String, result: String, parameters: Array<String> = [], block: String = "")
+	mut detail := name
+	if block == "" || !parameters.empty?()
+		detail += "(" + parameters.join(", ") + ")"
+	end
+	if block != ""
+		detail += " { |" + block + " }"
+	end
+	if result != "Void"
+		detail += ": " + result
+	end
+	items.push(CompletionMember.new(name: name, detail: detail, parameters: parameters, field: false, iteration: block != ""))
+end
+
+def completion_field(mut items: Array<CompletionMember>, name: String, detail: String)
+	items.push(CompletionMember.new(name: name, detail: detail, parameters: [], field: true, iteration: false))
+end

@@ -1,3 +1,6 @@
+import { check, check_scope_program } from compiler
+import { CheckedScopeQuery } from state/callable_state
+import { logical_checked_source } from testing/pipeline
 import { checking_program_fork, generic_program_fork } from frontend/checking/program/generic_fork
 import { CheckedLambda, LambdaSyntax } from frontend/types/callable_types
 import { MirNumericPlan } from mir/model/module
@@ -8,6 +11,26 @@ import { integer_storage, load_integer, load_string, store_integer, store_string
 import { describe, expect, test } from trb/std/test
 
 describe("Generic fork fresh owners") do
+	test("keeps the checked receiver and its diagnostic in the queried template") do
+		source := "def display<T>(_item: T, name: String): String\nreturn name.upc()\nend\ndef main()\nend\n"
+		mut parent := logical_checked_source(source)
+		store_string(parent.module_graph.module_files, 0, "text.trb")
+		query := CheckedScopeQuery.new(path: "text.trb", line: 2, column: 12, bindings: [], count: [0], receiver: [], parameters: [])
+		parent.callables.scope_queries.push(query)
+		queried := check_scope_program(parent)
+		expect(queried.type_resolution.generic_template_mode[0]).to_be_true()
+		expect(has_diagnostic(queried)).to_be_true()
+		expect(query.receiver.size()).to_equal(1)
+		if query.receiver.size() == 1
+			expect(query.receiver[0].type_name).to_equal("String")
+		end
+		expect(parent.type_resolution.generic_template_mode[0]).to_be_false()
+		expect(has_diagnostic(parent)).to_be_false()
+		mut ordinary := logical_checked_source(source)
+		expect(check(ordinary)).to_be_false()
+		expect(has_diagnostic(ordinary)).to_be_true()
+	end
+
 	test("keeps the selected inference mode without changing generic fork isolation") do
 		[false, true].each do |interactive|
 			parent := compiler_new_with_mode(64, interactive)

@@ -19,7 +19,7 @@ import { load_integer, load_string, store_integer, store_string } from support/s
 
 # Unused declarations receive exactly the same abstract validation as used ones.
 # Concrete arguments cannot make an invalid unconstrained template legal.
-def check_generic_templates(mut state: CompilerState): Boolean
+def check_generic_templates(mut state: CompilerState, mut queried: Array<CompilerState>): Boolean
 	mut needed := state.type_resolution.generic_functions.size() > 0
 	if state.type_resolution.type_aliases.size() > 0
 		needed = true
@@ -35,6 +35,11 @@ def check_generic_templates(mut state: CompilerState): Boolean
 		return true
 	end
 	mut program := generic_program_fork(state)
+	# Only point queries follow the template fork. Its abstract types and
+	# nominal instance indices belong to this program, not the parent.
+	if !state.callables.scope_queries.empty?() && state.callables.scope_queries[0].path != ""
+		program.callables.scope_queries.push(state.callables.scope_queries[0])
+	end
 	mut alias_index := 0
 	while alias_index < program.type_resolution.type_aliases.size() && !has_diagnostic(program)
 		row := program.type_resolution.type_aliases[alias_index]
@@ -97,6 +102,13 @@ def check_generic_templates(mut state: CompilerState): Boolean
 	verify_resource_calls(program)
 	if !has_diagnostic(program)
 		declare_object_witnesses(program)
+	end
+	if !program.callables.scope_queries.empty?()
+		query := program.callables.scope_queries[0]
+		if !query.receiver.empty?() || !query.parameters.empty?() || query.count[0] > 0
+			queried.push(program)
+			return !has_diagnostic(program)
+		end
 	end
 	alias_index = 0
 	while alias_index < state.type_resolution.type_aliases.size() && !has_diagnostic(program)

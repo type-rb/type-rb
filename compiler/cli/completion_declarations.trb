@@ -1,0 +1,154 @@
+import { find_visible_declaration, find_visible_function } from frontend/resolution/declaration_lookup
+import { type_display } from frontend/resolution/type_resolution
+import { declaration_alias, declaration_enum, declaration_generic_function, declaration_generic_type, declaration_global, declaration_namespace, declaration_newtype, declaration_object, declaration_record } from frontend/types/declaration_kinds
+import { generic_enum } from frontend/types/generic_kinds
+import { CompilerState } from state/state
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+record CompletionDeclaration
+	name: String
+	kind: String
+	detail: String
+	function: Integer
+end
+
+def completion_type_kind(kind: String): Boolean
+	return kind == "record" || kind == "enum" || kind == "interface" || kind == "class" || kind == "newtype" || kind == "alias" || kind == "type"
+end
+
+def completion_declare(mut items: Array<CompletionDeclaration>, name: String, kind: String, detail: String = "", function: Integer = -1)
+	# Nested declarations belong to their owning namespace. Specializations
+	# and synthetic compiler names are never spellings to insert.
+	if name == "" || name == "_" || name.include?("::") || name.include?("$") || name.include?("<")
+		return
+	end
+	items.push(CompletionDeclaration.new(name: name, kind: kind, detail: detail == "" ? kind + " " + name : detail, function: function))
+end
+
+def completion_global(mut items: Array<CompletionDeclaration>, state: CompilerState, name: String, index: Integer)
+	bindings := state.global_bindings
+	kind := bindings.globals[index].constant ? "constant" : "variable"
+	mut detail := ""
+	if index < bindings.global_types.size() && bindings.global_types[index] != ""
+		detail = type_display(state, bindings.global_types[index])
+	end
+	completion_declare(items, name, kind, detail)
+end
+
+def completion_import(mut items: Array<CompletionDeclaration>, mut state: CompilerState, owner: Integer, name: String)
+	if name == ""
+		return
+	end
+	function := find_visible_function(state, owner, name)
+	if function >= 0
+		completion_declare(items, name, "function", "", function)
+		return
+	end
+	# Resolve the local spelling, including aliases. Do not expose imports
+	# made by a dependency in its own module.
+	object := find_visible_declaration(state, owner, name, declaration_object())
+	generic := find_visible_declaration(state, owner, name, declaration_generic_type())
+	binding := find_visible_declaration(state, owner, name, declaration_global())
+	if object >= 0
+		completion_declare(items, name, state.nominal.objects[object].interface_type ? "interface" : "class")
+	elsif generic >= 0
+		completion_declare(items, name, state.type_resolution.generic_definitions[generic].kind == generic_enum() ? "enum" : "record")
+	elsif binding >= 0
+		completion_global(items, state, name, binding)
+	elsif find_visible_declaration(state, owner, name, declaration_record()) >= 0
+		completion_declare(items, name, "record")
+	elsif find_visible_declaration(state, owner, name, declaration_enum()) >= 0
+		completion_declare(items, name, "enum")
+	elsif find_visible_declaration(state, owner, name, declaration_newtype()) >= 0
+		completion_declare(items, name, "newtype")
+	elsif find_visible_declaration(state, owner, name, declaration_alias()) >= 0
+		completion_declare(items, name, "alias")
+	elsif find_visible_declaration(state, owner, name, declaration_generic_function()) >= 0
+		completion_declare(items, name, "function")
+	elsif find_visible_declaration(state, owner, name, declaration_namespace()) >= 0
+		completion_declare(items, name, "module")
+	else
+		completion_declare(items, name, "module", "import " + name)
+	end
+end
+
+# Both editors use the current module's declaration table. The checked local
+# scope is added first by each client so an inner binding wins on collision.
+def completion_declarations(mut state: CompilerState, owner: Integer): Array<CompletionDeclaration>
+	mut items: Array<CompletionDeclaration> := []
+	if owner < 0 || owner >= state.module_graph.module_count[0]
+		return items
+	end
+	catalog := state.declarations
+	mut i := 0
+	while i < catalog.function_count[0]
+		if load_integer(catalog.function_modules, i) == owner && sparse_integer_at(state.parsed.function_expression_bodies, i) == 0 && sparse_integer_at(state.callables.function_lambdas, i) == 0
+			completion_declare(items, load_string(catalog.function_names, i), "function", "", i)
+		end
+		i += 1
+	end
+	i = 0
+	while i < catalog.record_count[0]
+		if load_integer(catalog.record_modules, i) == owner
+			completion_declare(items, load_string(catalog.record_names, i), "record")
+		end
+		i += 1
+	end
+	state.nominal.enums.each do |row|
+		if row.source_id == owner
+			completion_declare(items, row.name, "enum")
+		end
+	end
+	state.nominal.objects.each do |row|
+		if row.source_id == owner
+			completion_declare(items, row.name, row.interface_type ? "interface" : "class")
+		end
+	end
+	state.nominal.newtypes.each do |row|
+		if row.source_id == owner
+			completion_declare(items, row.name, "newtype")
+		end
+	end
+	state.type_resolution.generic_definitions.each do |row|
+		if row.source_id == owner
+			completion_declare(items, row.name, row.kind == generic_enum() ? "enum" : "record")
+		end
+	end
+	state.type_resolution.generic_functions.each do |row|
+		if row.source_id == owner && row.receiver_type == ""
+			completion_declare(items, row.name, "function")
+		end
+	end
+	state.type_resolution.type_aliases.each do |row|
+		if row.source_id == owner
+			completion_declare(items, row.name, "alias")
+		end
+	end
+	state.global_bindings.namespaces.each do |row|
+		if row.source_id == owner
+			completion_declare(items, row.name, "module")
+		end
+	end
+	i = 0
+	while i < state.global_bindings.globals.size()
+		row := state.global_bindings.globals[i]
+		if row.source_id == owner
+			completion_global(items, state, row.name, i)
+		end
+		i += 1
+	end
+	graph := state.module_graph
+	start := load_integer(graph.module_import_starts, owner)
+	i = start
+	while i < start + load_integer(graph.module_import_counts, owner)
+		completion_import(items, state, owner, load_string(graph.import_symbols, i))
+		i += 1
+	end
+	["Any", "Array", "Boolean", "Bytes", "Float", "Hash", "Integer", "Range", "String", "StringBuilder"].each do |name|
+		completion_declare(items, name, "type", "built-in type")
+	end
+	["alias", "break", "case", "catch", "class", "def", "do", "else", "elsif", "end", "enum", "false", "fn", "if", "implements", "import", "interface", "module", "mut", "newtype", "next", "nil", "readonly", "record", "return", "self", "then", "true", "try", "when", "while"].each do |name|
+		completion_declare(items, name, "keyword", "keyword")
+	end
+	return items
+end

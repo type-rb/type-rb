@@ -15,11 +15,17 @@ import { terminal_style } from terminal
 
 # Display spans preserve whitespace, comments and unfinished input. They do not
 # replace the compiler lexer or decide whether an expression may execute.
+record ReplInterpolation
+	quote: Integer
+	expression: Integer
+end
+
 record ReplSyntax
 	starts: Array<Integer>
 	ends: Array<Integer>
 	kinds: Array<Integer>
 	words: Array<String>
+	pending: Array<ReplInterpolation>
 end
 
 def repl_word(character: String): Boolean
@@ -42,7 +48,7 @@ def repl_keyword(word: String): Boolean
 end
 
 def repl_syntax_flat(source: String): ReplSyntax
-	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [])
+	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [], pending: [])
 	mut interpolation := [false]
 	mut index := 0
 	mut previous := ""
@@ -211,9 +217,13 @@ def repl_string_spans(mut spans: ReplSyntax, source: String, start: Integer, fin
 				if end_index < 0
 					end_index = finish
 					marker_kind = repl_style_incomplete()
+					spans.pending.push(ReplInterpolation.new(quote: start, expression: index + 2))
 				end
 				repl_syntax_span(spans, source, index, index + 2, marker_kind)
 				inner := repl_syntax(compiler_source_slice(source, index + 2, end_index))
+				inner.pending.each do |nested|
+					spans.pending.push(ReplInterpolation.new(quote: index + 2 + nested.quote, expression: index + 2 + nested.expression))
+				end
 				mut part := 0
 				while part < inner.starts.size()
 					repl_syntax_span(spans, source, index + 2 + inner.starts[part], index + 2 + inner.ends[part], inner.kinds[part])
@@ -235,7 +245,7 @@ end
 
 def repl_syntax(source: String): ReplSyntax
 	flat := repl_syntax_flat(source)
-	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [])
+	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [], pending: [])
 	mut index := 0
 	while index < flat.starts.size()
 		start := flat.starts[index]

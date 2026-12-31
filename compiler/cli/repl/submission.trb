@@ -1,0 +1,53 @@
+import { repl_checked_input } from repl/check
+import { ReplEnvironment, ReplStore, repl_type } from repl/model
+import { ReplProject } from repl/project
+import { repl_lines } from repl/projection
+import { repl_binding_value } from repl/values
+import { CheckedScopeQuery } from state/callable_state
+import { CheckedFlowFact, CheckedPresentation, ProjectedType } from state/source_state
+import { CompilerState } from state/state
+
+record ReplSession
+	project: ReplProject
+	text: Array<String>
+	store: ReplStore
+	environment: ReplEnvironment
+	submissions: Array<String>
+	facts: Array<Array<CheckedFlowFact>>
+	resets: Array<Integer>
+end
+
+# Queries and submissions share the retained type witnesses, flow facts and
+# declaration order. Only the session driver can commit or evaluate the result.
+def repl_check_submission(session: ReplSession, input: String, prefix: String, declarations: Boolean, authored: Array<String>, projected_types: Array<ProjectedType>, queries: Array<CheckedScopeQuery> = []): CompilerState
+	mut source := prefix + input + "\nreturn\nend\n"
+	if declarations
+		source = session.text[0] + input + "\n" + session.text[2] + "def main()\n" + session.text[1] + "return\nend\n"
+	end
+	mut start_line := repl_lines(prefix) + 1
+	mut finish_line := start_line + repl_lines(input) + 1
+	mut projected_start := repl_lines(session.text[0]) + 1
+	if declarations
+		projected_start = repl_lines(session.text[0] + input + "\n") + 1
+		start_line = repl_lines(session.text[0] + input + "\n" + session.text[2] + "def main()\n" + session.text[1]) + 1
+		finish_line = start_line
+	end
+	mut captured: Array<String> := []
+	mut binding := 0
+	while binding < session.environment.count[0]
+		type_name := repl_type(session.store, repl_binding_value(session.store, session.environment, binding))
+		if session.environment.mutable[binding] > 0 && type_name != "Array" && type_name != "Hash"
+			captured.push(session.environment.names[binding])
+		end
+		binding += 1
+	end
+	mut presentations: Array<CheckedPresentation> := []
+	mut retained := 0
+	while retained < session.environment.count[0]
+		if session.environment.presentations[retained] != ""
+			presentations.push(CheckedPresentation.new(name: session.environment.names[retained], type_name: session.environment.presentations[retained]))
+		end
+		retained += 1
+	end
+	return repl_checked_input(source, session.project, start_line, finish_line, session.facts[0], [], captured, projected_start, start_line, authored, session.submissions.size() + 1, presentations, projected_types, queries)
+end

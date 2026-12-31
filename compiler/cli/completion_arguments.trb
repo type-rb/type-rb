@@ -1,0 +1,103 @@
+import { type_display } from frontend/resolution/type_resolution
+import { token_is } from frontend/syntax/syntax_tokens
+import { CheckedParameter } from state/callable_state
+import { CompilerState } from state/state
+import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { load_integer, load_string } from support/storage
+
+record CompletionLabel
+	name: String
+	detail: String
+	insertion: String
+end
+
+# Walk lexer delimiters backwards. Literal strings and comments containing
+# commas or parentheses do not move the active argument.
+def completion_call_open(tokens: CompilerState, offsets: Array<Integer>, offset: Integer, label: Boolean): Integer
+	mut i := offsets.size() - 1
+	mut depth := 0
+	mut first := true
+	while i >= 0
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		if offsets[i] < offset && kind != token_kind_newline()
+			if first && label && !token_is(tokens, i, "(") && !token_is(tokens, i, ",")
+				return -1
+			end
+			first = false
+			if kind == token_kind_symbol()
+				symbol := load_string(tokens.source_tokens.token_texts, i)
+				if symbol == ")" || symbol == "]" || symbol == "}"
+					depth += 1
+				elsif symbol == "(" || symbol == "[" || symbol == "{"
+					if depth == 0
+						return symbol == "(" ? i : -1
+					end
+					depth -= 1
+				end
+			end
+		end
+		i -= 1
+	end
+	return -1
+end
+
+# Scan both sides of the edit. Replace an existing label without duplicating
+# its colon, and exclude names already supplied anywhere else in the call.
+def completion_labels(state: CompilerState, tokens: CompilerState, offsets: Array<Integer>, opening: Integer, start: Integer, parameters: Array<CheckedParameter>): Array<CompletionLabel>
+	mut choices: Array<CompletionLabel> := []
+	if opening < 0 || parameters.empty?()
+		return choices
+	end
+	mut used: Hash<String, Boolean> := {}
+	mut positional := 0
+	mut colon := false
+	mut depth := 0
+	mut first := true
+	mut i := opening + 1
+	while i < offsets.size()
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		if kind == token_kind_end_of_input() || depth == 0 && token_is(tokens, i, ")")
+			break
+		end
+		if depth == 0 && token_is(tokens, i, ",")
+			first = true
+		elsif first && kind != token_kind_newline()
+			first = false
+			if kind == token_kind_identifier() && i + 1 < offsets.size() && token_is(tokens, i + 1, ":")
+				if offsets[i] == start
+					colon = true
+				else
+					used[load_string(tokens.source_tokens.token_texts, i)] = true
+				end
+			elsif offsets[i] < start
+				positional += 1
+			end
+		end
+		if kind == token_kind_symbol()
+			symbol := load_string(tokens.source_tokens.token_texts, i)
+			if symbol == "(" || symbol == "[" || symbol == "{"
+				depth += 1
+			elsif symbol == ")" || symbol == "]" || symbol == "}"
+				depth -= 1
+			end
+		end
+		i += 1
+	end
+	mut slot := 0
+	while slot < parameters.size()
+		parameter := parameters[slot]
+		if !parameter.named
+			if positional > 0
+				positional -= 1
+			elsif !parameter.optional
+				return choices
+			end
+		elsif !used.key?(parameter.name)
+			detail := parameter.name + ": " + type_display(state, parameter.type_name)
+			insertion := colon ? parameter.name : parameter.name + ": "
+			choices.push(CompletionLabel.new(name: parameter.name + ":", detail: detail, insertion: insertion))
+		end
+		slot += 1
+	end
+	return choices
+end
