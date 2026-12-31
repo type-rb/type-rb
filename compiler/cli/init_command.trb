@@ -1,0 +1,212 @@
+import { native_cli_cwd } from host
+import { cli_absolute, cli_error, cli_usage } from main
+import { npm_index_version } from npm_index
+import { cli_npm_manifest } from npm_packages
+import { parse_project_config, project_config_declared_mode, project_default_go_version } from project/config
+import { package_json_quote } from project/package_json
+import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_changes } from script_publish
+import { path_basename, path_join, path_normalize, string_starts_with } from support/path
+
+def init_ruby_version(): String
+	return "4.0.10"
+end
+
+def init_configuration(name: String, mode: String, go_module: String, runtime: String, web: Boolean): String
+	mut source := "."
+	if web
+		source = "src"
+	end
+	mut lines := [
+		"// TypeRB project configuration. Comments are allowed; trailing commas are not.",
+		"{",
+		"  \"name\": " + package_json_quote(name) + ",",
+		"  \"version\": \"0.1.0\",",
+		"  \"mode\": " + package_json_quote(mode) + ",",
+		"  \"sourceDir\": " + package_json_quote(source) + ",",
+		"  \"outDir\": \"build\",",
+		"  \"copyFiles\": true,",
+	]
+	if mode == "trb"
+		lines.push("  \"packageManagement\": \"managed\"")
+	else
+		lines.push("  \"packageManagement\": \"managed\",")
+	end
+	if mode == "go"
+		lines.push("  \"go\": {")
+		lines.push("    \"module\": " + package_json_quote(go_module) + ",")
+		lines.push("    \"version\": " + package_json_quote(project_default_go_version()))
+		lines.push("  }")
+	elsif mode == "ruby"
+		lines.push("  \"ruby\": {")
+		lines.push("    \"source\": \"https://rubygems.org\",")
+		lines.push("    \"version\": " + package_json_quote(init_ruby_version()) + ",")
+		lines.push("    \"loader\": \"require_relative\"")
+		lines.push("  }")
+	elsif mode == "typescript"
+		mut manager := "npm"
+		if runtime == "bun"
+			manager = "bun"
+		end
+		lines.push("  \"devDependencies\": {")
+		lines.push("    \"typescript\": " + package_json_quote(npm_index_version()))
+		lines.push("  },")
+		lines.push("  \"typescript\": {")
+		lines.push("    \"packageManager\": " + package_json_quote(manager) + ",")
+		lines.push("    \"moduleType\": \"module\",")
+		lines.push("    \"runtime\": " + package_json_quote(runtime))
+		lines.push("  }")
+	end
+	return lines.join("\n") + "\n}\n"
+end
+
+def init_web_sources(mut files: Array<ScriptArtifact>)
+	files.push(ScriptArtifact.new(path: "src/main.trb", text: [
+				"import trb/web",
+				"",
+				"def main()",
+				"\tWeb.serve()",
+				"\treturn",
+				"end",
+				"",
+			].join("\n")))
+	files.push(ScriptArtifact.new(path: "src/routes/index.trb", text: [
+				"import { Context, Response } from trb/web",
+				"",
+				"record HelloResponse",
+				"\tmessage: String",
+				"end",
+				"",
+				"def get(_context: Context): Response",
+				"\treturn Response.json(HelloResponse.new(message: \"Hello, TypeRB!\"))",
+				"end",
+				"",
+			].join("\n")))
+	files.push(ScriptArtifact.new(path: "src/routes/_middleware.trb", text: [
+				"import { Context, Next, Response } from trb/web",
+				"import { Middleware, compose } from trb/web/middleware",
+				"import trb/web/middleware/logger",
+				"import trb/web/middleware/request_id",
+				"",
+				"MIDDLEWARES: Array<Middleware> := [",
+				"\tRequestID.middleware(),",
+				"\tLogger.middleware(),",
+				"]",
+				"",
+				"def call(context: Context, next_handler: Next): Response",
+				"\treturn compose(context, next_handler, MIDDLEWARES)",
+				"end",
+				"",
+			].join("\n")))
+end
+
+def init_project(root: String, mode: String, go_module: String, runtime: String, web: Boolean): Integer
+	text := init_configuration(path_basename(root), mode, go_module, runtime, web)
+	config := parse_project_config(text)
+	if config.error != ""
+		return cli_error(config.error)
+	end
+	mut files := [ScriptArtifact.new(path: "trbconfig.jsonc", text: text)]
+	if mode == "go"
+		if go_module.include?("\n") || go_module.include?("\r")
+			return cli_error("go.module must fit on one line")
+		end
+		manifest := "// Generated from trbconfig.jsonc by trb.\nmodule " + go_module + "\n\ngo " + config.go_config.version + "\n"
+		files.push(ScriptArtifact.new(path: "go.mod", text: manifest))
+	elsif mode == "ruby"
+		gemfile := "# Generated from trbconfig.jsonc by trb.\nsource \"https://rubygems.org\"\nruby \"" + init_ruby_version() + "\"\n"
+		files.push(ScriptArtifact.new(path: "Gemfile", text: gemfile))
+		files.push(ScriptArtifact.new(path: ".ruby-version", text: init_ruby_version() + "\n"))
+	elsif mode == "typescript"
+		manifest := cli_npm_manifest(config, [])
+		if manifest.error != ""
+			return cli_error(manifest.error)
+		end
+		files.push(ScriptArtifact.new(path: "package.json", text: manifest.text))
+	end
+	if web
+		init_web_sources(files)
+	end
+	lock := script_lock_output(root)
+	if lock < 0
+		return cli_error("cannot create or lock project directory " + root)
+	end
+	error := script_stage_changes(root, files, [], [], true)
+	status := script_finish_output(root, lock, error)
+	if status == 0
+		files.each do |file|
+			if file.path != ".ruby-version"
+				puts(path_join(root, file.path))
+			end
+		end
+	end
+	return status
+end
+
+def cli_init_command(arguments: Array<String>): Integer
+	mut flags := { "mode": "", "runtime": "", "module": "", "template": "" }
+	mut index := 1
+	while index < arguments.size()
+		option := arguments[index]
+		if option == "--"
+			index += 1
+			break
+		elsif option == "--help" || option == "-h"
+			return cli_usage()
+		elsif !string_starts_with(option, "-") || option == "-"
+			break
+		end
+		index += 1
+		mut start := 1
+		if string_starts_with(option, "--")
+			start = 2
+		end
+		mut finish := start
+		while finish < option.size() && option[finish] != "="
+			finish += 1
+		end
+		key := option.slice(start...finish)
+		if !flags.key?(key)
+			return cli_error("unknown init option " + option)
+		end
+		if finish < option.size()
+			flags[key] = option.slice((finish + 1)...option.size())
+		elsif index < arguments.size() && !string_starts_with(arguments[index], "--")
+			flags[key] = arguments[index]
+			index += 1
+		else
+			return cli_error("missing value for " + option)
+		end
+	end
+	if arguments.size() - index > 1
+		return cli_error("init accepts at most one directory")
+	end
+	mode := flags["mode"]
+	if mode == ""
+		return cli_error("init requires --mode go, --mode ruby, --mode typescript, or --mode trb")
+	elsif !project_config_declared_mode(mode)
+		return cli_error("mode must be go, ruby, typescript, or trb")
+	end
+	mut runtime := flags["runtime"]
+	if runtime != "" && mode != "typescript"
+		return cli_error("init --runtime is supported only for mode typescript")
+	elsif runtime == ""
+		runtime = "node"
+	end
+	template := flags["template"]
+	if template != "" && template != "web"
+		return cli_error("unknown project template " + package_json_quote(template) + "; available template: web")
+	end
+	cwd := native_cli_cwd()
+	if cwd == ""
+		return cli_error("cannot resolve the working directory")
+	end
+	mut root := cwd
+	if index < arguments.size()
+		root = path_normalize(cli_absolute(arguments[index], cwd))
+	end
+	mut go_module := flags["module"]
+	if go_module == ""
+		go_module = path_basename(root)
+	end
+	return init_project(root, mode, go_module, runtime, template == "web")
+end

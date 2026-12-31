@@ -1,3 +1,4 @@
+import { cli_init_command } from init_command
 import { cli_declaration_check } from declaration_adapters
 import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_changes } from script_publish
 import { go_checksums, go_module_text } from go_module
@@ -140,8 +141,9 @@ def cli_usage(): Integer
 	puts("  " + tool + " -v, --version           Show the compiler version")
 	puts("  " + tool + "                         Start a REPL in an interactive terminal")
 	puts("  " + tool + " FILE.trb [-- ARGS...]    Build and run a file")
+	puts("  " + tool + " init --mode MODE [--module PATH] [--runtime RUNTIME] [--template web] [DIRECTORY]")
 	puts("  " + tool + " check [SOURCE]          Check a file or project")
-	puts("  " + tool + " build [SOURCE]          Emit QBE or Go source for the selected mode")
+	puts("  " + tool + " build [SOURCE]          Emit QBE or project source for the selected mode")
 	puts("  " + tool + " build --copy=BOOL       Override project copyFiles for source output")
 	puts("  " + tool + " build --compile [SOURCE] Build an executable")
 	puts("  " + tool + " build --compile --debug  Build a Go executable for source debugging")
@@ -384,6 +386,9 @@ end
 
 def native_cli_main(): Integer
 	arguments := Process.argv()
+	if arguments.size() > 0 && arguments[0] == "init"
+		return cli_init_command(arguments)
+	end
 	if arguments.size() > 0 && arguments[0] == "lsp"
 		return cli_lsp_command(arguments)
 	end
