@@ -1,5 +1,7 @@
 import { typescript_omission_only } from frontend/checking/body/calls
 import { nullable_element } from frontend/types/nullable_types
+import { standard_cli } from frontend/resolution/cli_intrinsics
+import { mir_adapter_cli_fail } from mir/model/call_kinds
 import { terminal_color_enabled, terminal_error_color_enabled, terminal_paint, terminal_style_annotation, terminal_style_error } from terminal
 import { repl_input_accepted, repl_input_cancelled, repl_input_eof, repl_input_terminal_error } from repl/input_status
 import { repl_flow_kind_slot, repl_flow_normal } from repl/flow_kinds
@@ -856,6 +858,10 @@ def repl_function_detail(state: CompilerState, index: Integer): String
 			detail += " = ..."
 		end
 		parameter += 1
+	end
+	# The host declaration uses Void for its ABI. Callers see a terminal operation.
+	if standard_cli(state, index) == mir_adapter_cli_fail()
+		return detail + "): Never"
 	end
 	return detail + "): " + repl_type_name(state, load_string(state.declarations.function_result_types, index))
 end
