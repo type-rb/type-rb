@@ -24,7 +24,7 @@ and get `"ADA"`. Type `:quit` to exit.
 Try the same expression in a `.trb` file. Place the cursor immediately after
 `upc` below, then invoke completion in your editor.
 
-```ruby
+```trb
 def main()
   names := ["Ada", "Grace"]
   puts(names.map { |name| name.upc }.join(", "))
