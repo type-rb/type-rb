@@ -45,10 +45,6 @@ revision that contains it.
 
 Keep implementation drafts in the quick-feedback stage. After focused local
 proof and negative-case review, mark cohesive PRs ready for complete correctness.
-During basic-language completion, organize changes by complete language families:
-syntax, checking, MIR ownership, execution, REPL and shared conformance belong
-in the same integration candidate. Large PRs are appropriate when they close
-that coherent contract; keep their commits and acceptance evidence reviewable.
 Merge each coherent PR once its tiered acceptance passes rather than stacking
 dependent PRs behind a long validation run. Measure progress by completed
 language contracts and remaining gaps, not PR count.
