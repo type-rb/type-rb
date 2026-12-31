@@ -785,7 +785,9 @@
         "branch-plain-empty-0",
         "branch-plain-empty-1",
         "branch-untyped-empty-reversed",
-        "branch-expected-any-numbers"
+        "branch-expected-any-numbers",
+        "branch-any-array-mutators",
+        "branch-any-reassignment"
       ],
       "pending": [
         "Nullable/union common result types and broader expression nesting boundaries"
@@ -3479,10 +3481,9 @@
         "json-conversion-order"
       ],
       "pending": [
-        "Generic record schemas remain incomplete",
-        "Deterministic precedence for multiple invalid object members requires the decision in #1138"
+        "Generic record schemas remain incomplete"
       ],
-      "note": "Pinned JSON/JSONC declarations expose recursive values, strict and comment-aware parsing, deterministic serialization, typed accessors and field lookup through owned TypeRB adapters. Ordinary file/project and retained REPL paths preserve source ownership, nominal identities and managed values. Error precedence for multiple invalid object members differs in the pinned reference; #1138 records that ambiguity."
+      "note": "Pinned JSON/JSONC declarations expose recursive values, strict and comment-aware parsing, deterministic serialization, typed accessors and field lookup through owned TypeRB adapters. Ordinary file/project and retained REPL paths preserve source ownership, nominal identities and managed values. After syntax validation, conversion visits the last value of each distinct key in UTF-16 order and array elements in index order, depth first."
     },
     {
       "id": "web-bindings",
@@ -144510,6 +144511,108 @@
         "repl": {
           "code": 0,
           "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-any-array-mutators",
+      "title": "Pass each selected branch to Array<Any> mutators",
+      "declarations": "def probe()\n\tn := [1].size()\n\tyes := n == 1\n\tmut a: Array<Any> := []\n\ta.push(yes ? n : 0.5)\n\ta.unshift(yes ? 2 : 0.5)\n\ta.push(yes ? 0.5 : n)\n\tputs(a)\n\tmut f: Array<Float> := []\n\tf.push(yes ? n : 0.5)\n\tputs(f)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-any-reassignment",
+      "title": "Keep mutable Any bindings open to different value types",
+      "declarations": "def probe()\n\tn := [1].size()\n\tmut w: Any := 0\n\tputs(w)\n\tw = \"s\"\n\tputs(w)\n\tw = n == 1 ? n : 0.5\n\tputs(w)\n\tmut label: Any := \"word\"\n\tputs(label)\n\tlabel = true\n\tputs(label)\n\tmut values: Any := [3]\n\tputs(values)\n\tvalues = 1.5\n\tputs(values)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
           "stderr": ""
         }
       }
