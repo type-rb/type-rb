@@ -1,10 +1,11 @@
 import { completion_members, completion_receiver_dot } from completion
 import { completion_call_open, completion_labels } from completion_arguments
-import { completion_constructor_target } from completion_context
+import { completion_namespace, completion_namespace_receiver, completion_nested_types } from completion_declarations
+import { completion_constructor_target, completion_qualifier, completion_type_position } from completion_context
 import { completion_insertion } from completion_items
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { token_is } from frontend/syntax/syntax_tokens
-import { repl_style_callable, repl_style_plain } from repl/display_kinds
+import { repl_style_callable, repl_style_plain, repl_style_type } from repl/display_kinds
 import { repl_projected_types, repl_type_name } from repl/project
 import { repl_is_declaration, repl_lines } from repl/projection
 import { ReplSession, repl_check_submission } from repl/submission
@@ -89,6 +90,12 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 	while !stack.empty?()
 		input += stack.pop()
 	end
+	type_position := member_access && completion_type_position(tokens, target)
+	if type_position
+		# An unfinished annotation may contain no expression to query.
+		# Resolve its qualifier against the retained session declarations.
+		input = "nil"
+	end
 	declarations := repl_is_declaration(input)
 	prefix := session.text[0] + session.text[2] + "def main()\n" + session.text[1]
 	line := repl_lines(declarations ? session.text[0] : prefix) + load_integer(tokens.source_tokens.token_lines, origin)
@@ -104,7 +111,7 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 	mut authored := session.submissions.dup()
 	authored.push(input)
 	mut state := repl_check_submission(session, input, prefix, declarations, authored, projected, [query])
-	if member_access && receivers.empty?() && completion_constructor_target(tokens, target)
+	if member_access && !type_position && receivers.empty?() && completion_constructor_target(tokens, target)
 		input = text + "new" + compiler_source_slice(input, text.size() + probe.size(), input.size())
 		authored[authored.size() - 1] = input
 		state = repl_check_submission(session, input, prefix, declarations, authored, projected, [query])
@@ -129,9 +136,18 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 			end
 			slot -= 1
 		end
-	elsif !receivers.empty?()
-		completion_members(state, receivers[receivers.size() - 1], origin != target).each do |member|
-			repl_candidate(candidates, member.name, completion_insertion(member, true, false), member.detail, member.field ? repl_style_plain() : repl_style_callable())
+	else
+		qualifier := completion_qualifier(tokens, target)
+		receiver := receivers.empty?() ? completion_namespace_receiver(completion_namespace(state, state.module_graph.entry_module[0], qualifier)) : receivers[receivers.size() - 1]
+		if qualifier != ""
+			completion_nested_types(state, receiver.namespace_id).each do |item|
+				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_type())
+			end
+		end
+		if !type_position
+			completion_members(state, receiver, origin != target).each do |member|
+				repl_candidate(candidates, member.name, completion_insertion(member, true, false), member.detail, member.field ? repl_style_plain() : repl_style_callable())
+			end
 		end
 	end
 	return candidates

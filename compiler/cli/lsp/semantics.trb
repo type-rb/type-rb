@@ -1,10 +1,10 @@
-import { completion_declarations, completion_type_kind } from completion_declarations
+import { completion_declarations, completion_namespace, completion_namespace_receiver, completion_nested_types, completion_type_kind } from completion_declarations
 import { completion_members, completion_receiver_dot } from completion
 import { CompletionLabel, completion_call_open, completion_labels } from completion_arguments
 import { CompletionMember, completion_insertion } from completion_items
 import { completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
-import { completion_blank, completion_constructor_target, completion_context, completion_type_parameters, completion_type_position } from completion_context
+import { completion_blank, completion_constructor_target, completion_context, completion_qualifier, completion_type_parameters, completion_type_position } from completion_context
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display } from frontend/resolution/type_resolution
@@ -14,10 +14,9 @@ import { package_json_quote } from project/package_json
 import { repl_function_detail, repl_package_parameter } from repl/session
 import { repl_block_open, repl_keyword } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
-import { checked_category_value } from frontend/types/value_categories
 import { CheckedPresentation } from state/source_state
 import { CompilerState, compiler_new, has_diagnostic } from state/state
-import { token_kind_end_of_input, token_kind_identifier, token_kind_symbol } from state/token_kinds
+import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { integer_string } from support/literals
 import { string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
@@ -99,13 +98,20 @@ end
 def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, prefix: String, range: String, incomplete: Boolean, called: Boolean, cursor: LspCursor, labels: Array<CompletionLabel>): String
 	mut items: Hash<String, String> := {}
 	catalog := state.declarations
+	type_position := completion_type_position(cursor.tokens, cursor.previous)
 	if member
-		completion_members(state, receiver, indexed).each do |choice|
-			kind := choice.field ? 5 : 2
-			lsp_candidate(items, choice.name, receiver.variants ? 20 : kind, choice.detail, completion_insertion(choice, false, called), range, prefix)
+		if lsp_syntax_token(cursor, cursor.previous, "::")
+			completion_nested_types(state, receiver.namespace_id).each do |item|
+				lsp_candidate(items, item.name, lsp_declaration_kind(item.kind), item.detail, item.name, range, prefix)
+			end
+		end
+		if !type_position
+			completion_members(state, receiver, indexed).each do |choice|
+				kind := choice.field ? 5 : 2
+				lsp_candidate(items, choice.name, receiver.variants ? 20 : kind, choice.detail, completion_insertion(choice, false, called), range, prefix)
+			end
 		end
 	else
-		type_position := completion_type_position(cursor.tokens, cursor.previous)
 		if type_position
 			completion_type_parameters(cursor.tokens, cursor.previous).each do |name|
 				lsp_candidate(items, name, 25, "type parameter", name, range, prefix)
@@ -121,7 +127,17 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 		end
 		completion_declarations(state, owner).each do |item|
 			name := item.name
-			if (!type_position || completion_type_kind(item.kind)) && string_starts_with(name, prefix) && !items.key?(name)
+			if type_position && item.kind == "module" && prefix != "" && string_starts_with(name, prefix)
+				namespace_id := completion_namespace(state, owner, name)
+				completion_nested_types(state, namespace_id).each do |nested|
+					if lsp_syntax_token(cursor, cursor.word + 1, "::")
+						lsp_candidate(items, name, lsp_declaration_kind(item.kind), item.detail, name, range, prefix)
+					else
+						qualified := name + "::" + nested.name
+						lsp_candidate(items, qualified, lsp_declaration_kind(nested.kind), nested.detail, qualified, range, prefix)
+					end
+				end
+			elsif(!type_position || completion_type_kind(item.kind)) && string_starts_with(name, prefix) && !items.key?(name)
 				if item.function >= 0
 					insertion := !called && load_integer(catalog.function_parameter_counts, item.function) == 0 ? name + "()" : name
 					lsp_candidate(items, name, 3, repl_function_detail(state, item.function), insertion, range, prefix)
@@ -330,7 +346,31 @@ end
 # Construct one temporary, parseable expression from the live line. The
 # receiver and its lexical scope keep their authored positions. Only the
 # query uses this overlay, including when the original buffer is invalid.
-def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, completion: Boolean, member: Boolean, constructor: Boolean = false): String
+# An unfinished type can stop parsing before the compiler resolves the
+# imports. Limit recovery to a trailing annotation. A real initializer or
+# another parameter on this line must stay visible to the checker.
+def lsp_open_annotation(cursor: LspCursor, end_of_line: Integer): Integer
+	if !completion_type_position(cursor.tokens, cursor.previous)
+		return -1
+	end
+	mut i := cursor.word >= 0 ? cursor.word + 1 : cursor.previous + 1
+	while i < cursor.offsets.size() && cursor.offsets[i] < end_of_line
+		if !lsp_syntax_token(cursor, i, "?") && !lsp_syntax_token(cursor, i, ">") && !lsp_syntax_token(cursor, i, ">>")
+			return -1
+		end
+		i += 1
+	end
+	i = cursor.previous
+	while i >= 0 && load_integer(cursor.tokens.source_tokens.token_kinds, i) != token_kind_newline()
+		if lsp_syntax_token(cursor, i, ":") || lsp_syntax_token(cursor, i, "=") || lsp_syntax_token(cursor, i, "->")
+			return i
+		end
+		i -= 1
+	end
+	return -1
+end
+
+def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, completion: Boolean, member: Boolean, constructor: Boolean = false, annotation: Boolean = false): String
 	mut end_of_line := offset
 	while end_of_line < source.size() && source[end_of_line] != "\n"
 		end_of_line += 1
@@ -380,7 +420,21 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 	mut start := offset
 	mut finish := offset
 	mut replacement := ""
-	if completion && member
+	anchor := annotation ? lsp_open_annotation(cursor, end_of_line) : -1
+	if anchor >= 0
+		start = cursor.offsets[anchor] + lsp_spelling(cursor, anchor).size()
+		finish = end_of_line
+		replacement = " String"
+		# A local declaration also needs an initializer. Omit just this
+		# unfinished binding in the type query, retaining its source line.
+		if anchor > 0 && lsp_syntax_token(cursor, anchor, ":") && load_integer(cursor.tokens.source_tokens.token_kinds, anchor - 1) == token_kind_identifier()
+			first := lsp_spelling(cursor, anchor - 2) == "mut" ? anchor - 2 : anchor - 1
+			if first == 0 || load_integer(cursor.tokens.source_tokens.token_kinds, first - 1) == token_kind_newline()
+				start = cursor.offsets[first]
+				replacement = ""
+			end
+		end
+	elsif completion && member
 		start = cursor.start
 		finish = cursor.finish
 		replacement = lsp_syntax_token(cursor, cursor.previous, "::") ? "CompletionProbe" : (constructor ? "new" : "completion_probe")
@@ -523,7 +577,8 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut state := lsp_query_state(workspace, path, source, buffer, queries)
 	incomplete := has_diagnostic(state)
 	if incomplete && receivers.empty?() && (completion && count[0] == 0 || signature)
-		repaired_text := lsp_repair_expression(buffer, probe, offset, completion, member)
+		annotation := completion && load_string(state.diagnostics.codes, 0) == "TRBN4002"
+		repaired_text := lsp_repair_expression(buffer, probe, offset, completion, member, false, annotation)
 		if repaired_text != buffer
 			state = lsp_query_state(workspace, path, source, repaired_text, queries)
 		end
@@ -545,7 +600,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	if owner >= state.module_graph.module_count[0]
 		return empty
 	end
-	receiver := receivers.empty?() ? CheckedReceiver.new(type_name: "", category: checked_category_value(), namespace_id: -1, variants: false) : receivers[receivers.size() - 1]
+	receiver := receivers.empty?() ? completion_namespace_receiver(completion_namespace(state, owner, completion_qualifier(cursor.tokens, dot))) : receivers[receivers.size() - 1]
 	if signature
 		return lsp_call_help(state, owner, cursor, offset, open, receiver)
 	end
@@ -565,7 +620,14 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	if cursor.word < 0
 		return "null"
 	end
-	detail := lsp_hover_detail(state, owner, types, member, receiver, target != dot, lsp_spelling(cursor, cursor.word))
+	mut detail := lsp_hover_detail(state, owner, types, member, receiver, target != dot, lsp_spelling(cursor, cursor.word))
+	if detail == "" && lsp_syntax_token(cursor, dot, "::")
+		completion_nested_types(state, receiver.namespace_id).each do |item|
+			if item.name == lsp_spelling(cursor, cursor.word)
+				detail = item.detail
+			end
+		end
+	end
 	if detail == ""
 		return "null"
 	end

@@ -50,23 +50,33 @@ def completion_template(mut items: Array<CompletionMember>, state: CompilerState
 		actual.push(template.type_parameters[actual.size()])
 	end
 	mut parameters: Array<String> := []
+	mut first_named := -1
 	template.parameters.each do |parameter|
 		if parameter.name != "self"
+			if parameter.named_only != 0 && first_named < 0
+				first_named = parameters.size()
+			end
 			type_name := generic_substitute(parameter.type_name, template.type_parameters, actual)
 			detail := parameter.name + ": " + type_display(state, type_name)
 			parameters.push(parameter.default_start < 0 ? detail : detail + " = ...")
 		end
 	end
 	if constructor != ""
-		completion_method(items, "new", constructor, parameters)
+		completion_method(items, "new", constructor, parameters, "", first_named)
 	else
 		result := generic_substitute(template.result_type, template.type_parameters, actual)
-		completion_method(items, name, type_display(state, result), parameters)
+		completion_method(items, name, type_display(state, result), parameters, "", first_named)
 	end
 end
 
 def completion_object(mut items: Array<CompletionMember>, state: CompilerState, receiver: CheckedReceiver, owner: Integer)
 	static := receiver.category == checked_category_object()
+	resource := scoped_resource_name(state, receiver.type_name)
+	# The checker owns the scoped acquisition. It has no ordinary method
+	# declaration, and an unrelated class named File must not acquire one.
+	if static && resource == "File"
+		completion_method(items, "open", "Result<T, FileSystemError>", ["path: Path", "mode: FileMode = FileMode::Read"], "file| T", 1)
+	end
 	mut current := owner
 	mut remaining := state.nominal.object_instances.size()
 	while current >= 0 && remaining > 0
@@ -82,7 +92,7 @@ def completion_object(mut items: Array<CompletionMember>, state: CompilerState, 
 				end
 			end
 		end
-		constructible := current == owner && static && !definition.interface_type && scoped_resource_name(state, receiver.type_name) == "" && sparse_string_at(state.module_graph.typescript_modules, definition.source_id) == ""
+		constructible := current == owner && static && !definition.interface_type && resource == "" && sparse_string_at(state.module_graph.typescript_modules, definition.source_id) == ""
 		mut initializer := false
 		definition.methods.each do |method|
 			if method.name == "initialize" && !method.class_member
@@ -128,12 +138,16 @@ def completion_owned_functions(mut items: Array<CompletionMember>, state: Compil
 				start := load_integer(catalog.function_parameter_starts, function)
 				mut slot := receiver == "" ? start : start + 1
 				mut parameters: Array<String> := []
+				mut first_named := -1
 				while slot < start + load_integer(catalog.function_parameter_counts, function)
+					if sparse_integer_at(catalog.parameter_named_only, slot) != 0 && first_named < 0
+						first_named = parameters.size()
+					end
 					detail := load_string(catalog.parameter_names, slot) + ": " + type_display(state, load_string(catalog.parameter_types, slot))
 					parameters.push(sparse_integer_at(state.parsed.parameter_defaults, slot) > 0 ? detail + " = ..." : detail)
 					slot += 1
 				end
-				completion_method(items, name, type_display(state, load_string(catalog.function_result_types, function)), parameters)
+				completion_method(items, name, type_display(state, load_string(catalog.function_result_types, function)), parameters, "", first_named)
 			end
 		end
 		function += 1

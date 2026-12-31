@@ -582,6 +582,48 @@ def member_session(executable, configured):
                     signature = query(body, "signatureHelp", header)
                     assert signature and signature["activeParameter"] == active, (body, signature)
                     assert signature["signatures"][0]["label"].startswith(detail), (body, signature)
+                files = "import trb/std/file\nimport trb/std/path\n"
+                choices = query("_text := File.‸", declarations=files)["items"]
+                assert [item["label"] for item in choices] == ["open"], choices
+                assert "*, mode: FileMode" in choices[0]["detail"], choices
+                signature = query('_text := File.open(Path.new("sample"), ‸)', "signatureHelp", files)
+                assert signature and signature["activeParameter"] == 1, signature
+                assert len(signature["signatures"][0]["parameters"]) == 2, signature
+                choices = query('_text := File.open(Path.new("sample"), mo‸)', declarations=files)["items"]
+                assert any(item["textEdit"]["newText"] == 'mode: ' for item in choices), choices
+                choices = query('File.‸', declarations="class File\nend\n")["items"]
+                assert all(item["label"] != "open" for item in choices), choices
+                process_header = 'import trb/std/process\n'
+                for annotation in ['value: Process::‸? := nil', 'items: Array<Process::‸> := []',
+                                   'value: Process::‸', 'mut items: Array<Process::‸',
+                                   'value: Process::‸ # still editing']:
+                    choices = query(annotation, declarations=process_header)["items"]
+                    assert {item["label"] for item in choices} == {"Output", "Error"}, choices
+                    assert all(item["kind"] == 7 and item["textEdit"]["newText"] == item["label"]
+                               for item in choices), choices
+                choices = query("output: Proc‸", declarations=process_header)["items"]
+                assert {item["label"] for item in choices} == {"Process::Output", "Process::Error"}, choices
+                partial = process_header + "def use(values: Array<Process::O‸\nend\n"
+                choices = query("", declarations=partial)["items"]
+                assert [item["label"] for item in choices] == ["Output"], choices
+                choices = query("", declarations=process_header + "def use(value: Proc‸)\nend\n")["items"]
+                assert {item["label"] for item in choices} == {"Process::Output", "Process::Error"}, choices
+                choices = query("result: Pro‸::Output? := nil", declarations=process_header)["items"]
+                assert [(item["textEdit"]["newText"], item["kind"]) for item in choices] == [("Process", 9)], choices
+                alias = 'import { Process as Runner } from trb/std/process\n'
+                choices = query("value: Runner::O‸utput? := nil", declarations=alias)["items"]
+                assert len(choices) == 1 and choices[0]["textEdit"]["newText"] == "Output", choices
+                assert choices[0]["textEdit"]["range"]["end"]["character"] == 22, choices
+                hover = query("value: Runner::Ou‸tput? := nil\n\tputs(value == nil)", "hover", alias)
+                assert "record Process::Output" in hover["contents"]["value"], hover
+                choices = query("type_name: Run‸? := nil", declarations=alias)["items"]
+                assert {item["label"] for item in choices} == {"Runner::Output", "Runner::Error"}, choices
+                assert not query("value: Process.‸? := nil", declarations=process_header)["items"]
+                choices = query("Process::ar‸", declarations=process_header)["items"]
+                assert [item["textEdit"]["newText"] for item in choices] == ["argv()"], choices
+                local = "module Catalog\n record Entry\n  name: String\n end\nend\n"
+                choices = query("value: Catalog::‸? := nil", declarations=local)["items"]
+                assert [item["label"] for item in choices] == ["Entry"], choices
                 process = query('Process.‸', declarations='import trb/std/process\n')
                 members = {item['label'] for item in process['items']}
                 assert {'argv', 'environment', 'run', 'working_directory'} <= members, members

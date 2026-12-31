@@ -1,4 +1,4 @@
-import { completion_declarations, completion_type_kind } from completion_declarations
+import { completion_declarations, completion_namespace, completion_nested_types, completion_type_kind } from completion_declarations
 import { typescript_omission_only } from frontend/checking/body/calls
 import { nullable_element } from frontend/types/nullable_types
 import { terminal_color_enabled, terminal_error_color_enabled, terminal_paint, terminal_style_annotation, terminal_style_error } from terminal
@@ -477,6 +477,13 @@ def repl_complete(session: ReplSession): ReplCandidates
 				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_keyword())
 			else
 				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_plain())
+				if item.kind == "module"
+					namespace_id := completion_namespace(state, state.module_graph.entry_module[0], item.name)
+					completion_nested_types(state, namespace_id).each do |nested|
+						qualified := item.name + "::" + nested.name
+						repl_candidate(candidates, qualified, qualified, nested.detail, repl_style_type())
+					end
+				end
 			end
 		end
 	end

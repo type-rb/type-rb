@@ -442,18 +442,30 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 	end
 	mut parameters: Array<String> := []
 	type_position := start > 0 && completion_type_prefix(context.source, start, parameters)
-	if !parameters.empty?()
+	finish := repl_editor_completion_end(editor.text[0], editor.cursor[0])
+	if type_position && finish + 1 < source.size() && source[finish] == ":" && source[finish + 1] == ":"
+		# The nested type is already present. Offer its module just once
+		# even when several of its types share the same prefix.
+		mut modules := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [])
+		candidates.labels.each do |name|
+			if name.include?("::")
+				owner := name.split("::")[0]
+				repl_candidate(modules, owner, owner, "module " + owner, repl_style_type())
+			end
+		end
+		editing.suggestions[0] = modules
+	elsif !parameters.empty?()
 		mut typed := ReplCandidates.new(labels: candidates.labels.dup(), insertions: candidates.insertions.dup(), details: candidates.details.dup(), kinds: candidates.kinds.dup())
 		parameters.each { |name| repl_candidate(typed, name, name, "type parameter", repl_style_type()) }
 		editing.suggestions[0] = typed
 	elsif !type_position && word > 0 && word == start
-		finish := repl_editor_completion_end(editor.text[0], editor.cursor[0])
 		editing.suggestions[0] = repl_scope_candidates(session, compiler_source_slice(context.source, 0, word), compiler_source_slice(context.source, finish, context.source.size()), candidates)
 	end
 	suggestions := editing.suggestions[0]
 	mut index := 0
 	while index < suggestions.labels.size()
-		if string_starts_with(suggestions.labels[index], prefix) && (!type_position || suggestions.kinds[index] == repl_style_type())
+		qualified := suggestions.labels[index].include?("::")
+		if (!qualified || type_position && prefix != "") && string_starts_with(suggestions.labels[index], prefix) && (!type_position || suggestions.kinds[index] == repl_style_type())
 			matches.push(index)
 		end
 		index += 1

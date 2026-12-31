@@ -1,3 +1,7 @@
+import { compiler_source_slice } from frontend/syntax/lexer
+import { CheckedReceiver } from state/callable_state
+import { checked_category_value } from frontend/types/value_categories
+import { string_starts_with } from support/path
 import { find_visible_declaration, find_visible_function } from frontend/resolution/declaration_lookup
 import { type_display } from frontend/resolution/type_resolution
 import { declaration_alias, declaration_enum, declaration_generic_function, declaration_generic_type, declaration_global, declaration_namespace, declaration_newtype, declaration_object, declaration_record } from frontend/types/declaration_kinds
@@ -72,6 +76,75 @@ def completion_import(mut items: Array<CompletionDeclaration>, mut state: Compil
 	end
 end
 
+# Resolve the local spelling first. An import alias does not change the
+# canonical prefix used by the declarations in the providing module.
+def completion_namespace(mut state: CompilerState, owner: Integer, qualifier: String): Integer
+	if qualifier == "" || owner < 0 || owner >= state.module_graph.module_count[0]
+		return -1
+	end
+	return find_visible_declaration(state, owner, qualifier, declaration_namespace())
+end
+
+def completion_namespace_receiver(namespace_id: Integer): CheckedReceiver
+	return CheckedReceiver.new(type_name: "", category: checked_category_value(), namespace_id: namespace_id, variants: false)
+end
+
+def completion_nested_types(state: CompilerState, namespace_id: Integer): Array<CompletionDeclaration>
+	mut items: Array<CompletionDeclaration> := []
+	if namespace_id >= 0
+		row := state.global_bindings.namespaces[namespace_id]
+		completion_types(items, state, row.source_id, row.name + "::")
+	end
+	return items
+end
+
+def completion_declare_type(mut items: Array<CompletionDeclaration>, qualifier: String, name: String, kind: String)
+	if qualifier == ""
+		completion_declare(items, name, kind)
+	elsif string_starts_with(name, qualifier)
+		leaf := compiler_source_slice(name, qualifier.size(), name.size())
+		if leaf != "" && leaf[0] != "_"
+			completion_declare(items, leaf, kind, kind + " " + name)
+		end
+	end
+end
+
+def completion_types(mut items: Array<CompletionDeclaration>, state: CompilerState, owner: Integer, qualifier: String)
+	catalog := state.declarations
+	mut i := 0
+	while i < catalog.record_count[0]
+		if load_integer(catalog.record_modules, i) == owner
+			completion_declare_type(items, qualifier, load_string(catalog.record_names, i), "record")
+		end
+		i += 1
+	end
+	state.nominal.enums.each do |row|
+		if row.source_id == owner
+			completion_declare_type(items, qualifier, row.name, "enum")
+		end
+	end
+	state.nominal.objects.each do |row|
+		if row.source_id == owner
+			completion_declare_type(items, qualifier, row.name, row.interface_type ? "interface" : "class")
+		end
+	end
+	state.nominal.newtypes.each do |row|
+		if row.source_id == owner
+			completion_declare_type(items, qualifier, row.name, "newtype")
+		end
+	end
+	state.type_resolution.generic_definitions.each do |row|
+		if row.source_id == owner
+			completion_declare_type(items, qualifier, row.name, row.kind == generic_enum() ? "enum" : "record")
+		end
+	end
+	state.type_resolution.type_aliases.each do |row|
+		if row.source_id == owner
+			completion_declare_type(items, qualifier, row.name, "alias")
+		end
+	end
+end
+
 # Both editors use the current module's declaration table. The checked local
 # scope is added first by each client so an inner binding wins on collision.
 def completion_declarations(mut state: CompilerState, owner: Integer): Array<CompletionDeclaration>
@@ -87,41 +160,10 @@ def completion_declarations(mut state: CompilerState, owner: Integer): Array<Com
 		end
 		i += 1
 	end
-	i = 0
-	while i < catalog.record_count[0]
-		if load_integer(catalog.record_modules, i) == owner
-			completion_declare(items, load_string(catalog.record_names, i), "record")
-		end
-		i += 1
-	end
-	state.nominal.enums.each do |row|
-		if row.source_id == owner
-			completion_declare(items, row.name, "enum")
-		end
-	end
-	state.nominal.objects.each do |row|
-		if row.source_id == owner
-			completion_declare(items, row.name, row.interface_type ? "interface" : "class")
-		end
-	end
-	state.nominal.newtypes.each do |row|
-		if row.source_id == owner
-			completion_declare(items, row.name, "newtype")
-		end
-	end
-	state.type_resolution.generic_definitions.each do |row|
-		if row.source_id == owner
-			completion_declare(items, row.name, row.kind == generic_enum() ? "enum" : "record")
-		end
-	end
+	completion_types(items, state, owner, "")
 	state.type_resolution.generic_functions.each do |row|
 		if row.source_id == owner && row.receiver_type == ""
 			completion_declare(items, row.name, "function")
-		end
-	end
-	state.type_resolution.type_aliases.each do |row|
-		if row.source_id == owner
-			completion_declare(items, row.name, "alias")
 		end
 	end
 	state.global_bindings.namespaces.each do |row|

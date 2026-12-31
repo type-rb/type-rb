@@ -1431,6 +1431,9 @@ example, in `names.map { |name| name.upc }` with `names: Array<String>`,
 accepting `upcase` inserts `upcase()` and leaves the closing brace intact.
 It also works after an index or a call such as `names[0].strip().`.
 Use `State::` for enum variants and `State.` for enum class methods.
+With `import trb/std/process`, typing `out: Process::` offers `Output`
+and `Error`. The editor preserves an existing nullable suffix and uses
+the local name of an aliased import.
 
 The language server can still complete a member when a later call is
 unfinished or one unrelated line fails to check. It checks a temporary
@@ -1438,8 +1441,9 @@ copy of the current buffer and keeps the diagnostic on the original text.
 If it cannot determine the receiver type, it leaves the member list empty.
 
 In a call, completion suggests remaining record fields and named parameters
-once the required positional arguments are present. It leaves an existing
-colon or argument list in place.
+once the required positional arguments are present. For example, after the
+path in `File.open` it offers `mode: `. It leaves an existing colon or
+argument list in place.
 Hover shows types and method signatures. Signature help follows the active
 argument of a function, record constructor or supported method, including
 nested calls. These operations use unsaved buffers in the current project

@@ -18,10 +18,16 @@ def completion_insertion(member: CompletionMember, terminal: Boolean, called: Bo
 	return terminal ? member.name + "(" : member.name
 end
 
-def completion_method(mut items: Array<CompletionMember>, name: String, result: String, parameters: Array<String> = [], block: String = "")
+def completion_method(mut items: Array<CompletionMember>, name: String, result: String, parameters: Array<String> = [], block: String = "", first_named: Integer = -1)
 	mut detail := name
 	if block == "" || !parameters.empty?()
-		detail += "(" + parameters.join(", ") + ")"
+		# The separator belongs in the signature, never in the list of
+		# addressable arguments used for activeParameter.
+		mut labels := parameters.dup()
+		if first_named >= 0 && first_named < labels.size()
+			labels[first_named] = "*, " + labels[first_named]
+		end
+		detail += "(" + labels.join(", ") + ")"
 	end
 	if block != ""
 		detail += " { |" + block + " }"

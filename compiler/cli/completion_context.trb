@@ -45,9 +45,41 @@ def completion_parameter_list(tokens: CompilerState, opening: Integer): Boolean
 	return (name >= 1 && token_is(tokens, name - 1, "def")) || (name >= 3 && token_is(tokens, name - 1, ".") && token_is(tokens, name - 2, "self") && token_is(tokens, name - 3, "def"))
 end
 
+# A namespace path may qualify both a type and a callable. Find the start
+# of the path before deciding whether the surrounding syntax needs a type.
+def completion_qualifier_start(tokens: CompilerState, mut dot: Integer): Integer
+	if dot < 1 || load_integer(tokens.source_tokens.token_kinds, dot - 1) != token_kind_identifier()
+		return -1
+	end
+	dot -= 1
+	while dot >= 2 && token_is(tokens, dot - 1, "::") && load_integer(tokens.source_tokens.token_kinds, dot - 2) == token_kind_identifier()
+		dot -= 2
+	end
+	return dot
+end
+
+def completion_qualifier(tokens: CompilerState, dot: Integer): String
+	if dot < 1 || !token_is(tokens, dot, "::")
+		return ""
+	end
+	mut first := completion_qualifier_start(tokens, dot)
+	if first < 0 || first > 0 && (token_is(tokens, first - 1, ".") || token_is(tokens, first - 1, "&."))
+		return ""
+	end
+	mut name := ""
+	while first < dot
+		name += load_string(tokens.source_tokens.token_texts, first)
+		first += 1
+	end
+	return name
+end
+
 # A colon after a call label or hash key starts a value. A colon on a
 # parameter, variable or result starts a type. Ignore closed subexpressions.
-def completion_type_position(tokens: CompilerState, previous: Integer): Boolean
+def completion_type_position(tokens: CompilerState, mut previous: Integer): Boolean
+	if previous > 0 && (token_is(tokens, previous, "::") || token_is(tokens, previous, ".") || token_is(tokens, previous, "&."))
+		previous = completion_qualifier_start(tokens, previous) - 1
+	end
 	if previous < 0
 		return false
 	end
