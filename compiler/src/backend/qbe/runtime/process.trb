@@ -1,3 +1,4 @@
+import { mir_adapter_cli_fail, mir_adapter_cli_finish } from mir/model/call_kinds
 import { QbeOutput, qbe_output_line } from backend/qbe/output
 import { process_kind } from mir/model/process_contract
 import { mir_signature_host, mir_signature_standard } from mir/model/call_kinds
@@ -5,11 +6,15 @@ import { mir_deadlines_enabled } from mir/model/deadlines
 import { MirModule } from mir/model/module
 
 def emit_process_host_runtime(native_module: MirModule, mut output: QbeOutput)
+	mut application := false
 	mut cli := false
 	mut requested := false
 	mut capture := false
 	native_module.signatures.each do |signature|
 		if signature.kind == mir_signature_standard()
+			if signature.adapter == mir_adapter_cli_fail() || signature.adapter == mir_adapter_cli_finish()
+				application = true
+			end
 			operation := process_kind(signature.adapter)
 			if operation > 0
 				requested = true
@@ -22,6 +27,9 @@ def emit_process_host_runtime(native_module: MirModule, mut output: QbeOutput)
 			requested = true
 			capture = true
 		end
+	end
+	if application
+		emit_cli_application_runtime(output)
 	end
 	if !requested
 		return
@@ -82,4 +90,10 @@ def emit_process_spawn_runtime(mut output: QbeOutput)
 	qbe_output_line(output, "function w $trbn_process_spawn_at(l %pid, l %path, l %actions, l %argv) {\n@start\n %address =l loadl $trbn_process_env_pointer\n %environment =l loadl %address\n %status =w call $posix_spawn(l %pid, l %path, l %actions, l 0, l %argv, l %environment)\n ret %status\n}\n")
 	qbe_output_line(output, "# A filename is resolved through PATH. An explicit relative path with a slash\n# is accepted. Resolve one executable and then launch it; a launch failure\n# must not silently select a later executable. Reject relative PATH hits.\nfunction w $trbn_process_spawn_path(l %pid, l %command, l %actions, l %argv) {\n@start\n %slash =l call $strchr(l %command, w 47)\n %direct =w cnel %slash, 0\n jnz %direct, @explicit, @path\n@explicit\n %direct_error =w call $trbn_process_spawn_at(l %pid, l %command, l %actions, l %argv)\n ret %direct_error\n@path\n %path =l call $getenv(l $trbn_process_path_name)\n %found =w cnel %path, 0\n jnz %found, @nonempty, @missing\n@nonempty\n %total =l call $strlen(l %path)\n %nonempty =w cnel %total, 0\n jnz %nonempty, @allocate, @missing\n@allocate\n %name =l call $strlen(l %command)\n %namez =l add %name, 1\n %combined =l add %total, %namez\n %needed =l add %combined, 2\n %buffer =l call $malloc(l %needed)\n %allocated =w cnel %buffer, 0\n jnz %allocated, @scan, @memory\n@scan\n %piece =l phi @allocate %path, @advance %following\n %separator =l call $strchr(l %piece, w 58)\n %end =l add %path, %total\n %last =w ceql %separator, 0\n jnz %last, @tail, @segment\n@tail\n jmp @prefix\n@segment\n jmp @prefix\n@prefix\n %finish =l phi @tail %end, @segment %separator\n %length =l sub %finish, %piece\n %empty =w ceql %length, 0\n jnz %empty, @dot, @copy\n@dot\n storeb 46, %buffer\n jmp @join\n@copy\n call $memcpy(l %buffer, l %piece, l %length)\n jmp @join\n@join\n %prefix_length =l phi @dot 1, @copy %length\n %first =w loadub %buffer\n %slashp =l add %buffer, %prefix_length\n storeb 47, %slashp\n %namep =l add %slashp, 1\n call $memcpy(l %namep, l %command, l %namez)\n %access =w call $access(l %buffer, w 1)\n jnz %access, @skip, @directory_check\n@directory_check\n # A trailing slash requires a directory and needs no read permission.\n %terminator =l add %namep, %name\n %directory_end =l add %terminator, 1\n storeb 47, %terminator\n storeb 0, %directory_end\n %directory =w call $access(l %buffer, w 0)\n storeb 0, %terminator\n jnz %directory, @selected, @skip\n@selected\n %absolute =w ceqw %first, 47\n jnz %absolute, @start_child, @unsafe\n@unsafe\n call $free(l %buffer)\n ret 13\n@start_child\n %status =w call $trbn_process_spawn_at(l %pid, l %buffer, l %actions, l %argv)\n call $free(l %buffer)\n ret %status\n@skip\n jnz %last, @exhausted, @advance\n@advance\n %following =l add %separator, 1\n jmp @scan\n@exhausted\n call $free(l %buffer)\n ret 2\n@missing\n ret 2\n@memory\n ret 12\n}\n")
 	qbe_output_line(output, "# The initialized actions are opaque and owned locally. Both qualified LP64\n# layouts fit in this aligned slot. posix_spawn receives an explicit path.\nfunction w $trbn_process_spawn(l %pid, l %command, l %argv, w %stdout, w %stderr) {\n@start\n %actions =l alloc16 128\n %init =w call $posix_spawn_file_actions_init(l %actions)\n jnz %init, @init_failed, @input\n@input\n %open =w call $posix_spawn_file_actions_addopen(l %actions, w 0, l $trbn_process_null, w 0, w 0)\n jnz %open, @release, @output\n@output\n %out =w call $posix_spawn_file_actions_adddup2(l %actions, w %stdout, w 1)\n jnz %out, @release, @error\n@error\n %err =w call $posix_spawn_file_actions_adddup2(l %actions, w %stderr, w 2)\n jnz %err, @release, @exec\n@exec\n %spawn =w call $trbn_process_spawn_path(l %pid, l %command, l %actions, l %argv)\n jmp @release\n@release\n %result =w phi @input %open, @output %out, @error %err, @exec %spawn\n call $posix_spawn_file_actions_destroy(l %actions)\n ret %result\n@init_failed\n ret %init\n}\n")
+end
+
+# Application failures leave every lexical resource scope before reporting.
+# Help and usage errors terminate directly on the selected descriptor.
+def emit_cli_application_runtime(mut output: QbeOutput)
+	qbe_output_line(output, "function $trbn_app_fail(l %message) {\n@start\n call $trbn_gc_temp_push(l %message)\n call $trbn_resource_unwind(l 0)\n call $trbn_app_finish(l 1, l %message)\n hlt\n}\n\nfunction $trbn_app_finish(l %status, l %message) {\n@start\n %failure =w cnel %status, 0\n %stream =w add %failure, 1\n %length_address =l add %message, 8\n %length =l loadl %length_address\n %data =l add %message, 24\n jmp @remaining\n@remaining\n %offset =l phi @start 0, @advance %next\n %complete =w ceql %offset, %length\n jnz %complete, @newline, @output\n@output\n %part =l add %data, %offset\n %size =l sub %length, %offset\n %written =l call $write(w %stream, l %part, l %size)\n %success =w csgtl %written, 0\n jnz %success, @advance, @done\n@advance\n %next =l add %offset, %written\n jmp @remaining\n@newline\n call $write(w %stream, l $trbn_newline, l 1)\n@done\n call $exit(w %status)\n hlt\n}\n")
 end

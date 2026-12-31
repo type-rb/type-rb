@@ -168,6 +168,7 @@ jobs:
           python3 tools/native-web-logger-test.py bin/trbn
           python3 tools/native-go-sqlite-test.py bin/trbn
           python3 tools/native-go-application-test.py bin/trbn
+          python3 tools/native-cli-application-test.py bin/trbn
           python3 tools/native-go-test-runner-test.py bin/trbn
       - name: Set up Node for generated TypeScript
         if: matrix.platform == 'linux-arm64'

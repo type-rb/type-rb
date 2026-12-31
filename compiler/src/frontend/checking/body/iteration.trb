@@ -194,6 +194,12 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 	if !checked_transform_shape(state, syntax, origin)
 		return type_diagnostic(state, line, "invalid collection transform syntax")
 	end
+	if receiver.type_name == "Never"
+		# The receiver already terminated this path. There is no element
+		# type to bind and no reachable transform to lower.
+		position[0] = shape.finish
+		return receiver
+	end
 	element_type := iteration_element_type(receiver.type_name)
 	if element_type == "" || hash_key_type(receiver.type_name) != ""
 		return type_diagnostic(state, line, "collection transform requires a supported Array or Range receiver")
@@ -332,7 +338,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 	if has_diagnostic(state)
 		return yielded
 	end
-	if position[0] != shape.body_finish || yielded.type_name == "Void" || yielded.type_name == "Never"
+	if position[0] != shape.body_finish || yielded.type_name == "Void" || (yielded.type_name == "Never" && syntax.kind != transform_reduce())
 		return type_diagnostic(state, line, "collection block must end with a result expression")
 	end
 	if transform_mapping(syntax.kind)
@@ -356,7 +362,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		store_string(state.callables.checked[0].transform_key_types, origin, key_type)
 	elsif syntax.kind == transform_select() || syntax.kind >= transform_any()
 		check_expected(state, yielded.type_name, "Boolean", line)
-	else
+	elsif yielded.type_name != "Never"
 		check_expected(state, yielded.type_name, output, line)
 		yielded = mir_nullable_coerce(state, locals, yielded, output, origin)
 	end
@@ -373,7 +379,9 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		mir_checked_array_operation(state, locals, mir_op_array_push(), checked_mir_value(keys), checked_mir_value(yielded), 0, "Void", origin)
 	elsif syntax.kind == transform_find() || syntax.kind == transform_find_index()
 		mir_transform_search_yield(state, locals, transformation, outer, element, yielded)
-	else
+	elsif yielded.type_name != "Never"
+		# A failing reduction has no back edge. The empty input still
+		# reaches the loop exit with the original accumulator.
 		mir_transform_yield(state, locals, syntax.kind, outer, element, yielded, origin)
 	end
 	mir_checked_iteration_end(state, locals, plan, saved)

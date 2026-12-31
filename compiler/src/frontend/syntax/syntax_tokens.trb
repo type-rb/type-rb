@@ -153,27 +153,31 @@ def parse_type_atom(mut state: CompilerState, mut position: Array<Integer>): Str
 		state.source_tokens.internal_type_annotations.push(InternalTypeAnnotation.new(source_id: state.module_graph.active_module[0], origin: type_origin))
 	end
 	if token_is(state, position[0], "<")
-		advance(position)
-		skip_newlines(state, position)
-		mut argument := parse_type(state, position)
-		skip_newlines(state, position)
-		while token_is(state, position[0], ",")
-			advance(position)
-			skip_newlines(state, position)
-			argument += "," + parse_type(state, position)
-			skip_newlines(state, position)
-		end
-		expand_type_closer(state, position[0])
-		if !expect(state, position, ">")
-			return ""
-		end
-		name += "<" + argument + ">"
+		name += parse_type_arguments(state, position)
 	end
 	if token_is(state, position[0], "?")
 		advance(position)
 		name += "?"
 	end
 	return name
+end
+
+def parse_type_arguments(mut state: CompilerState, mut position: Array<Integer>): String
+	advance(position)
+	skip_newlines(state, position)
+	mut argument := parse_type(state, position)
+	skip_newlines(state, position)
+	while token_is(state, position[0], ",")
+		advance(position)
+		skip_newlines(state, position)
+		argument += "," + parse_type(state, position)
+		skip_newlines(state, position)
+	end
+	expand_type_closer(state, position[0])
+	if !expect(state, position, ">")
+		return ""
+	end
+	return "<" + argument + ">"
 end
 
 def finish_statement(mut state: CompilerState, mut position: Array<Integer>): Boolean

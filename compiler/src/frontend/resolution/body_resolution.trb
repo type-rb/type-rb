@@ -1,4 +1,5 @@
 import { react_state_function } from frontend/providers/react
+import { cli_generic_alias, cli_nested_root, cli_run_provider } from frontend/providers/cli_declarations
 import { test_provider_kind } from frontend/providers/test_declarations
 import { time_codec_arguments_valid } from frontend/providers/time_codecs
 import { declaration_namespace, declaration_object } from frontend/types/declaration_kinds
@@ -21,8 +22,8 @@ import { generic_application, generic_arguments, generic_base } from frontend/ty
 import { find_import_binding, find_result_pattern, find_visible_alias, find_visible_declaration, find_visible_enum, find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { namespace_member_access, parse_declaration_reference } from frontend/resolution/namespace_references
 import { resolve_type_name } from frontend/resolution/type_resolution
-import { parse_type, token_is } from frontend/syntax/syntax_tokens
-import { nominal_application_end, nominal_application_name } from frontend/syntax/generic_syntax
+import { parse_type, parse_type_arguments, token_is } from frontend/syntax/syntax_tokens
+import { nominal_application_end, nominal_application_name, type_application_end } from frontend/syntax/generic_syntax
 import { syntax_loop_transfer_kind } from frontend/syntax/syntax_forms
 import { CompilerState, diagnostic, has_diagnostic, terminal_token } from state/state
 import { ResolutionLocals, resolution_local_bind, resolution_local_find } from state/resolution_locals
@@ -245,7 +246,11 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 					reference_position[0] = index
 					reference_name = parse_declaration_reference(state, reference_position)
 				end
-				application_finish := nominal_application_end(state, index)
+				grouped := sparse_integer_at(state.parsed.grouped_callees, index)
+				mut application_finish := nominal_application_end(state, index)
+				if grouped > 0
+					application_finish = type_application_end(state, grouped)
+				end
 				if application_finish > index
 					# Receiver methods bind after expression typing. Their explicit type
 					# arguments must not be mistaken for a free generic function.
@@ -263,8 +268,14 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 						index = application_finish
 						next
 					end
-					mut application_position := [nominal_application_name(state, index)]
-					mut raw := parse_type(state, application_position)
+					mut raw := ""
+					if grouped > 0
+						mut arguments_position := [grouped]
+						raw = text + parse_type_arguments(state, arguments_position)
+					else
+						mut application_position := [nominal_application_name(state, index)]
+						raw = parse_type(state, application_position)
+					end
 					if reference_position[0] > index + 1
 						raw = generic_application(reference_name, generic_arguments(raw))
 					end
@@ -287,7 +298,21 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 						end
 						mut arguments: Array<String> := []
 						generic_arguments(raw).each do |argument|
-							arguments.push(resolve_type_name(state, module_index, argument, false))
+							mut resolved := resolve_type_name(state, module_index, argument, false)
+							if cli_run_provider(state, definition) && cli_generic_alias(state, module_index, state.global_bindings.declaration_owner[0], argument)
+								diagnostic(state, "TRBN4003", load_integer(state.source_tokens.token_lines, index), "trb/cli run root " + argument + " must be non-generic")
+							end
+							if resolved == "" && cli_run_provider(state, definition) && find_import_binding(state, module_index, argument) < 0
+								resolved = cli_nested_root(state, module_index, argument)
+							end
+							arguments.push(resolved)
+						end
+						if has_diagnostic(state)
+							return false
+						end
+						if (arguments.size() != 1 || arguments[0] == "") && cli_run_provider(state, definition)
+							diagnostic(state, "TRBN4003", load_integer(state.source_tokens.token_lines, index), "trb/cli run requires one unambiguous record type argument")
+							return false
 						end
 						depth := next_generic_depth(state)
 						function := instantiate_generic_function_at(state, definition, arguments, depth, index)
@@ -389,13 +414,12 @@ def resolve_body_names(mut state: CompilerState, body_start: Integer, body_finis
 										if implicit_method >= 0
 											store_integer(state.callables.checked[0].generic_calls, index + 1, implicit_method + 1)
 										end
-										if implicit_method < 0 && !(text == "value" && self_slot >= 0 && find_newtype_type(state, load_string(locals.types, self_slot)) >= 0) && find_visible_function(state, module_index, text) < 0 && !inferred_provider_call(state, module_index, text) && resolution_local_find(locals, text) < 0 && find_visible_global(state, module_index, text, index) < 0
-											diagnostic(
-												state,
-												"TRBN4003",
-												load_integer(state.source_tokens.token_lines, index),
-												"unresolved function " + text,
-											)
+										if implicit_method < 0 && resolution_local_find(locals, text) < 0 && !(text == "value" && self_slot >= 0 && find_newtype_type(state, load_string(locals.types, self_slot)) >= 0) && find_visible_function(state, module_index, text) < 0 && !inferred_provider_call(state, module_index, text) && find_visible_global(state, module_index, text, index) < 0
+											mut message := "unresolved function " + text
+											if cli_run_provider(state, find_visible_generic_function(state, module_index, text))
+												message = "cannot infer the trb/cli schema: supply a record type with " + text + "<Args>(name: ...)"
+											end
+											diagnostic(state, "TRBN4003", load_integer(state.source_tokens.token_lines, index), message)
 										end
 									end
 								else

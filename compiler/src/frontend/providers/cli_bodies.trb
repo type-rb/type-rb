@@ -1,0 +1,180 @@
+import { web_route_join } from project/web_route_paths
+import { CliArgument, CliArguments, CliCommand, CliSchema } from frontend/providers/cli_schema
+import { json_codec_quote } from frontend/providers/json_bodies
+import { default_function } from frontend/resolution/default_arguments
+import { TypeAlias } from frontend/types/alias_model
+import { CompilerState, diagnostic, function_index_key } from state/state
+import { integer_string } from support/literals
+import { load_integer, load_string } from support/storage
+
+def cli_boolean_source(value: Boolean): String
+	if value
+		return "true"
+	end
+	return "false"
+end
+
+# Only checked declaration names enter identifier positions. All metadata,
+# including literal interpolation markers, stays inside quoted data.
+def cli_group_source(group: CliArguments, name: String, about: String): String
+	mut fields: Array<String> := []
+	group.fields.each do |field|
+		meta := field.metadata
+		mut required := true
+		if field.nullable || field.initializer > 0
+			required = false
+		end
+		mut row := "CliField.new(name: " + json_codec_quote(field.name)
+		row += ", long: " + json_codec_quote(meta.name) + ", short: " + json_codec_quote(meta.short)
+		row += ", about: " + json_codec_quote(meta.about) + ", value_name: " + json_codec_quote(meta.value_name)
+		row += ", repeated: " + cli_boolean_source(field.repeated) + ", flag: " + cli_boolean_source(field.scalar == "Boolean")
+		fields.push(row + ", required: " + cli_boolean_source(required) + ")")
+	end
+	return "CliGroup.new(name: " + json_codec_quote(name) + ", about: " + json_codec_quote(about) + ", fields: [" + web_route_join(fields, ", ") + "])"
+end
+
+def cli_convert_source(field: CliArgument, raw: String): String
+	if field.scalar == "String"
+		return raw
+	end
+	mut method := "_cli_integer"
+	if field.scalar == "Float"
+		method = "_cli_float"
+	elsif field.scalar == "Boolean"
+		method = "_cli_boolean"
+	end
+	return method + "(" + json_codec_quote(field.name) + ", " + raw + ")"
+end
+
+# Convert explicit values before evaluating any defaults. Repeated options
+# consume every occurrence, whereas scalar conversion sees only the last one.
+def cli_values_source(group: CliArguments, start: Integer): String
+	mut body := ""
+	mut index := start
+	group.fields.each do |field|
+		id := integer_string(field.slot)
+		raw := "raw" + id
+		value := "converted" + id
+		body += raw + " := parsed.values[" + integer_string(index) + "]\n"
+		if field.repeated
+			pos := "position" + id
+			body += "mut " + value + ": Array<" + field.scalar + "> := []\nmut " + pos + " := 0\nwhile " + pos + " < " + raw + ".size()\n"
+			body += value + ".push(" + cli_convert_source(field, raw + "[" + pos + "]") + ")\n" + pos + " += 1\nend\n"
+		else
+			converted := cli_convert_source(field, raw + "[" + raw + ".size() - 1]")
+			if field.nullable || field.initializer > 0
+				mut absent := "nil"
+				mut type_name := field.scalar + "?"
+				if !field.nullable
+					type_name = field.scalar
+					absent = "0"
+					if field.scalar == "String"
+						absent = "\"\""
+					elsif field.scalar == "Float"
+						absent = "0.0"
+					elsif field.scalar == "Boolean"
+						absent = "false"
+					end
+				end
+				body += value + ": " + type_name + " := if " + raw + ".size() > 0\n" + converted + "\nelse\n" + absent + "\nend\n"
+			else
+				body += value + " := " + converted + "\n"
+			end
+		end
+		index += 1
+	end
+	return body
+end
+
+# Bind each default only inside this unspellable provider namespace. Calls
+# receive the same preceding values as ordinary record construction, without
+# re-parsing user expressions in the CLI module or eagerly running defaults.
+def cli_record_source(mut state: CompilerState, owner: Integer, namespace: String, group: CliArguments, alias_name: String, mut body: Array<String>): String
+	state.type_resolution.type_aliases.push(TypeAlias.new(name: namespace + "::" + alias_name, source_id: owner, line: 1, parameters: [], target: group.type_name))
+	mut values: Array<String> := []
+	mut labels: Array<String> := []
+	group.fields.each do |field|
+		if group.selector >= 0 && field.slot == group.selector + 1
+			values.push("selected")
+		end
+		id := integer_string(field.slot)
+		mut value := "converted" + id
+		if field.initializer > 0
+			callee := default_function(state, field.initializer)
+			if callee < 0 || load_integer(state.declarations.function_parameter_counts, callee) != values.size()
+				diagnostic(state, "TRBN4003", load_integer(state.declarations.field_lines, field.slot), "trb/cli cannot bind the default for " + field.name)
+				return ""
+			end
+			method := "initialize" + id
+			state.declarations.function_lookup[function_index_key(owner, namespace + "::" + method)] = callee
+			body.push("field" + id + " := if raw" + id + ".size() == 0\n" + method + "(" + web_route_join(values, ", ") + ")\nelse\n" + value + "\nend\n")
+			value = "field" + id
+		end
+		labels.push(field.name + ": " + value)
+		values.push(value)
+	end
+	if group.selector >= 0
+		labels.push(load_string(state.declarations.field_names, group.selector) + ": selected")
+	end
+	return alias_name + ".new(" + web_route_join(labels, ", ") + ")"
+end
+
+def cli_variant_source(mut state: CompilerState, owner: Integer, namespace: String, command: CliCommand, start: Integer, mut body: Array<String>): String
+	row := state.nominal.enum_variants[command.variant]
+	mut result := "Command::" + row.name
+	if row.field_count == 1
+		body.push(cli_values_source(command.payload, start))
+		payload := cli_record_source(state, owner, namespace, command.payload, "Payload" + integer_string(command.variant), body)
+		field := state.nominal.enum_fields[row.field_start]
+		if field.named_only
+			result += "(" + field.name + ": " + payload + ")"
+		else
+			result += "(" + payload + ")"
+		end
+	end
+	return result
+end
+
+def cli_body_source(mut state: CompilerState, owner: Integer, namespace: String, schema: CliSchema): String
+	mut groups := [cli_group_source(schema.root, "", "")]
+	schema.commands.each do |command|
+		groups.push(cli_group_source(command.payload, command.metadata.name, command.metadata.about))
+	end
+	mut parsed := "parsed"
+	if schema.root.fields.size() == 0 && schema.commands.size() < 2 && (schema.commands.size() == 0 || schema.commands[0].payload.fields.size() == 0)
+		parsed = "_parsed"
+	end
+	mut body := [parsed + " := _cli_parse(name, version, about, [" + web_route_join(groups, ", ") + "])\n", cli_values_source(schema.root, 0)]
+	if schema.commands.size() > 0
+		state.type_resolution.type_aliases.push(TypeAlias.new(name: namespace + "::Command", source_id: owner, line: 1, parameters: [], target: schema.command_type))
+		mut index := 0
+		if schema.commands.size() > 1
+			body.push("selected := ")
+		end
+		schema.commands.each do |command|
+			if schema.commands.size() > 1
+				if index == 0
+					body.push("if parsed.command == 1\n")
+				elsif index + 1 < schema.commands.size()
+					body.push("elsif parsed.command == " + integer_string(index + 1) + "\n")
+				else
+					body.push("else\n")
+				end
+			end
+			mut branch: Array<String> := []
+			value := cli_variant_source(state, owner, namespace, command, schema.root.fields.size(), branch)
+			if schema.commands.size() == 1
+				body.push(web_route_join(branch, "") + "selected := " + value + "\n")
+			else
+				body.push(web_route_join(branch, "") + value + "\n")
+			end
+			index += 1
+		end
+		if schema.commands.size() > 1
+			body.push("end\n")
+		end
+	end
+	root := cli_record_source(state, owner, namespace, schema.root, "Target", body)
+	body.push("return " + root + "\nend\n")
+	return web_route_join(body, "")
+end

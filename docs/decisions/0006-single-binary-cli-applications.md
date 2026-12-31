@@ -75,11 +75,10 @@ application operation, not a portable general process-termination API. Parser
 and usage failures remain status 2.
 
 Project analysis converts declarations into a closed, target-independent CLI
-schema. The current native executable backend generates the parser,
-conversions, payload-enum construction, and record construction using only the
-Go standard library internally. It does not use runtime reflection, dynamic
+schema. The compiler generates the parser, conversions, payload-enum
+construction, and record construction without runtime reflection, dynamic
 command registration, or an external CLI framework. `trb build --compile`
-therefore produces the intended single binary.
+produces a single binary.
 
 A transparent, non-generic type alias of the root record resolves to that
 record before schema analysis. Aliases do not create a second CLI schema
@@ -98,12 +97,10 @@ constraints, completion generation, nested subcommands, optional or default
 root commands, and options after a subcommand that target the root record.
 Each requires explicit metadata and deterministic conflict rules.
 
-The initial compiler implementation requires `mode: "go"` and the Go
-toolchain to produce the native executable. This is a build requirement, not a
-Go API exposed by `trb/cli`. Ruby and TypeScript launcher generation is
-deliberately outside this package's direction, not merely missing from the
-first implementation. A future native executable backend may implement the
-same schema without changing application imports.
+The initial implementation used the Go toolchain. Native now implements the
+same schema directly in `mode: "trb"` and also supports `mode: "go"` without
+changing application imports. Ruby and TypeScript launcher generation remains
+outside this package's direction.
 
 Dynamic plugins and runtime-discovered subcommands are excluded because they
 conflict with a closed schema and single executable. Applications needing
@@ -119,7 +116,7 @@ those models can use a target-specific interoperability boundary instead.
   capabilities can be added without changing the canonical data model.
 - Users select the CLI application capability with `trb/cli`; they do not
   select or program against Go APIs.
-- Building currently requires the Go target and toolchain, while the schema,
-  diagnostics, and application-facing API remain target-independent.
+- Only Go output requires the Go toolchain. The schema, diagnostics, and
+  application-facing API remain target-independent.
 - `trb/platform/go/cli`, published in 0.3.44, remains a compatibility import;
   new source and documentation use `trb/cli`.

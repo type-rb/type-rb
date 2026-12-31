@@ -1,0 +1,160 @@
+import { character_in } from frontend/syntax/lexer
+import { attribute_enum_variant } from frontend/types/attribute_kinds
+import { declaration_lower_character } from frontend/providers/declaration_names
+import { token_is } from frontend/syntax/syntax_tokens
+import { package_json_quote } from project/package_json
+import { CompilerState, diagnostic, has_diagnostic } from state/state
+import { token_kind_string } from state/token_kinds
+import { ascii_code } from support/literals
+import { load_integer, load_string, sparse_integer_at } from support/storage
+import { unicode_identifier_digit_data, unicode_identifier_lower_data } from support/unicode_identifier_data
+import { unicode_identifier_contains, unicode_identifier_point, unicode_identifier_upper } from support/unicode_identifiers
+
+def cli_upper(character: String): Boolean
+	code := ascii_code(character)
+	if code >= 65 && code <= 90
+		return true
+	end
+	return unicode_identifier_upper(character)
+end
+
+def cli_lower(character: String): Boolean
+	return unicode_identifier_contains(unicode_identifier_point(character), unicode_identifier_lower_data())
+end
+
+# Start a word at a lower/digit to upper boundary and at the final capital of
+# an acronym followed by lowercase letters, e.g. HTTPServer and URL2Path.
+def cli_kebab(mut state: CompilerState, name: String, line: Integer): String
+	mut result := ""
+	mut i := 0
+	while i < name.size()
+		c := name[i]
+		if c == "_"
+			result += "-"
+		else
+			if i > 0 && cli_upper(c)
+				previous := name[i - 1]
+				if cli_lower(previous) || unicode_identifier_contains(unicode_identifier_point(previous), unicode_identifier_digit_data()) || (cli_upper(previous) && i + 1 < name.size() && cli_lower(name[i + 1]))
+					result += "-"
+				end
+			end
+			result += declaration_lower_character(state, c, line)
+		end
+		i += 1
+	end
+	return result
+end
+
+record CliMetadata
+	kind: String
+	name: String
+	short: String
+	about: String
+	value_name: String
+end
+
+def cli_key(state: CompilerState, values: Hash<String, Integer>, key: String): String
+	if values.key?(key)
+		return load_string(state.source_tokens.token_texts, values[key])
+	end
+	return ""
+end
+
+def cli_literal_token(state: CompilerState, origin: Integer): Boolean
+	if load_integer(state.source_tokens.token_kinds, origin) != token_kind_string()
+		return false
+	end
+	return sparse_integer_at(state.source_tokens.token_fused_literals, origin) == 0
+end
+
+def cli_name_valid(mut state: CompilerState, line: Integer, kind: String, name: String): Boolean
+	mut index := 0
+	while index < name.size()
+		if unicode_identifier_point(name[index]) == 0
+			diagnostic(state, "TRBN4003", line, "trb/cli " + kind + " name " + package_json_quote(name) + " must not contain U+0000")
+			return false
+		end
+		index += 1
+	end
+	return true
+end
+
+# Metadata belongs to the declaration, including its source and namespace.
+# Normalize the two long-name spellings for collision detection, retaining the
+# original spelling to validate which keys are legal on each declaration.
+def cli_metadata(mut state: CompilerState, source: Integer, owner: String, member: String, kind: Integer, line: Integer): CliMetadata
+	state.module_graph.active_module[0] = source
+	mut role := ""
+	mut values: Hash<String, Integer> := {}
+	mut keys: Array<String> := []
+	state.parsed.attributes.each do |attribute|
+		if attribute.source_id == source && attribute.kind == kind && attribute.owner == owner && attribute.member == member && attribute.name == "@cli"
+			attribute.arguments.each do |argument|
+				start := argument.start
+				at := load_integer(state.source_tokens.token_lines, start)
+				mut key := argument.name
+				if key == ""
+					# The syntax parser retains the colon and stores the symbol
+					# name in a String token, including quoted symbol names.
+					mut symbol := ""
+					if argument.finish == start + 2 && token_is(state, start, ":") && cli_literal_token(state, start + 1)
+						symbol = load_string(state.source_tokens.token_texts, start + 1)
+					end
+					if role != "" || (symbol != "option" && symbol != "subcommand")
+						diagnostic(state, "TRBN4003", at, "@cli positional metadata must be one of :option or :subcommand")
+					else
+						role = symbol
+					end
+				else
+					if key == "long"
+						key = "name"
+					end
+					if values.key?(key)
+						diagnostic(state, "TRBN4003", at, "duplicate @cli metadata " + key)
+					elsif argument.finish != start + 1 || !cli_literal_token(state, start)
+						diagnostic(state, "TRBN4003", at, "@cli " + argument.name + " must be a string literal")
+					elsif key != "name" && key != "short" && key != "about" && key != "value_name"
+						diagnostic(state, "TRBN4003", at, "unknown @cli metadata " + key)
+					else
+						values[key] = start
+						keys.push(argument.name)
+					end
+				end
+			end
+		end
+	end
+	if kind == attribute_enum_variant() && role != ""
+		diagnostic(state, "TRBN4003", line, "enum member @cli accepts metadata but no positional kind")
+	end
+	keys.each do |key|
+		if kind == attribute_enum_variant()
+			if key != "name" && key != "about"
+				diagnostic(state, "TRBN4003", line, "enum member @cli does not support " + key + " metadata")
+			end
+		elsif role == "subcommand"
+			diagnostic(state, "TRBN4003", line, "@cli(:subcommand) does not support " + key + " metadata")
+		elsif role == "" && key != "about" && key != "value_name"
+			diagnostic(state, "TRBN4003", line, "positional record field " + member + " does not support @cli metadata " + key)
+		end
+	end
+	mut name := cli_key(state, values, "name")
+	short := cli_key(state, values, "short")
+	if name == "" && (kind == attribute_enum_variant() || role == "option")
+		name = cli_kebab(state, member, line)
+	end
+	if kind == attribute_enum_variant()
+		if cli_name_valid(state, line, "subcommand", name) && name.size() > 0 && name[0] == "-"
+			diagnostic(state, "TRBN4003", line, "trb/cli subcommand " + package_json_quote(name) + " must not start with '-'")
+		end
+	elsif role == "option" && !has_diagnostic(state)
+		if cli_name_valid(state, line, "long option", name) && character_in("=", name)
+			diagnostic(state, "TRBN4003", line, "trb/cli long option " + package_json_quote(name) + " for field " + member + " must not contain '='")
+		end
+		if values.key?("short") && short.size() != 1
+			diagnostic(state, "TRBN4003", line, "trb/cli short option for " + member + " must contain one character")
+		elsif cli_name_valid(state, line, "short option", short) && short == "-"
+			diagnostic(state, "TRBN4003", line, "trb/cli short option for " + member + " must not be '-'")
+		end
+	end
+	return CliMetadata.new(kind: role, name: name, short: short, about: cli_key(state, values, "about"), value_name: cli_key(state, values, "value_name"))
+end

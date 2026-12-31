@@ -1,3 +1,11 @@
+def mir_adapter_cli_fail(): Integer
+	return 114
+end
+
+def mir_adapter_cli_finish(): Integer
+	return 115
+end
+
 def mir_adapter_web_log_observe(): Integer
 	return 93
 end

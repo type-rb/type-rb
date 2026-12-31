@@ -184,6 +184,9 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 		return "typeRBRecord" + integer_string(id)
 	end
 	owner := mir_object_id(native_module, id)
+	if owner >= 0 && native_module.objects[owner].resource_kind == 1 && !public_api
+		return "*typeRBFile"
+	end
 	if owner < 0 || native_module.objects[owner].resource_kind != 0
 		return ""
 	end

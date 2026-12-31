@@ -1,0 +1,28 @@
+import { escape_scalar } from frontend/syntax/string_escapes
+import { project_config_lower_ascii } from project/config
+import { unicode_identifier_field, unicode_identifier_point } from support/unicode_identifiers
+import { unicode_lower_data } from support/unicode_lower_data
+import { CompilerState } from state/state
+import { ascii_code } from support/literals
+
+def declaration_lower_character(mut state: CompilerState, character: String, line: Integer): String
+	if ascii_code(character) >= 0
+		return project_config_lower_ascii(character)
+	end
+	point := unicode_identifier_point(character)
+	data := unicode_lower_data()
+	mut low := 0
+	mut high := data.size() / 12
+	while low < high
+		middle := low + (high - low) / 2
+		key := unicode_identifier_field(data, middle * 12)
+		if point == key
+			return escape_scalar(state, unicode_identifier_field(data, middle * 12 + 6), line)
+		elsif point < key
+			high = middle
+		else
+			low = middle + 1
+		end
+	end
+	return character
+end

@@ -1,14 +1,16 @@
 # Build a command-line application
 
-`trb/cli` generates a typed command-line parser and compiles the application as
-one native executable. Its records, payload enums, and metadata are TypeRB
-APIs; users do not program against Go APIs. The current native executable
-backend requires `mode: "go"` and the Go toolchain. Ruby and TypeScript launcher
-generation is not provided.
+`trb/cli` turns a TypeRB record into a typed command-line parser. The Native
+compiler can build a single executable directly in `mode: "trb"` or through the
+Go toolchain in `mode: "go"`. Both paths use the same records, payload enums,
+and metadata.
 
 ## Define the schema
 
-Use records for argument groups and a payload enum for subcommands:
+Use records for argument groups and a payload enum for subcommands.
+Import the names you need together, for example `import { run, fail } from trb/cli`.
+The import enables the CLI provider in that source file. A file that only
+needs the capability can use `activate trb/cli` without introducing either name.
 
 ```trb
 import { run } from trb/cli
@@ -33,10 +35,10 @@ end
 An unannotated field such as `directory` is positional. An option uses its
 kebab-cased field name by default, so `verbose` becomes `--verbose` and
 `output_path` becomes `--output-path`. `name` or `long` overrides the long
-name; `short` must contain one character. Defaults belong to the record and are
-also used by ordinary non-CLI construction. Subcommand names cannot begin with
-`-`, long option names cannot contain `=`, and `-` is reserved from use as a
-short option. U+0000 is also reserved in subcommand and option names because
+name. If supplied, `short` must contain exactly one character. The same record
+defaults apply to CLI parsing and ordinary construction. Subcommand names
+cannot begin with `-`, long option names cannot contain `=`, and `-` cannot
+serve as a short option. U+0000 is reserved in subcommand and option names because
 it cannot appear in an operating-system argument; other Unicode names are
 supported. `trb check` reports reserved names instead of generating help for
 an option or command that the parser cannot select.
@@ -116,29 +118,46 @@ def execute()
 end
 ```
 
-`fail` is terminal: it unwinds structured cleanup such as an active
+`fail` unwinds structured cleanup such as an active
 `File.open(...) do |file| ... end` block, then writes the supplied message and
 a newline to standard error and exits with status 1. The generated boundary
 also covers package-scope binding and constant initializers, including failures
 reached through a helper before `main`, plus field and parameter defaults when
-construction or a call evaluates them. Keep application work in `main`; this
-does not add executable raw top-level statements. Parser and usage failures
-continue to use status 2.
+construction or a call evaluates them. Keep application work in `main`.
+
+Call `run` and `fail` directly. To pass either operation as a callback, use a
+typed `fn` that makes the call.
+
+```trb
+stop := fn(message: String)
+	fail(message)
+end
+```
+
+| Outcome | Output | Exit status |
+| --- | --- | --- |
+| Help or version | Standard output | 0 |
+| Application failure via `fail` | Standard error | 1 |
+| Invalid arguments or conversion | Standard error | 2 |
 
 ## Compile one executable
 
-The current native executable backend uses the Go toolchain. Configure the
-project with `mode: "go"`, then compile the entrypoint:
+Set the project mode in `trbconfig.jsonc`. The Native compiler accepts
+`"trb"` for direct compilation and `"go"` for Go output. The Go compiler
+uses `"go"`. Run these commands from the project root.
 
 ```sh
 trb check
-trb build --compile
-./bin/fileserver --help
+trb run -- serve public -p 9000
+trb build --compile --outfile fileserver
+./fileserver --help
+./fileserver serve public --port=9000
 ```
 
-The generated parser uses only the Go standard library internally. The
-resulting program does not require a Go, Ruby, or JavaScript runtime, runtime
-reflection, or a separate schema file.
+The command schema is compiled into the executable. You can run it outside
+the project without the compiler or a schema file. Use `trb run` or the
+executable to exercise `run` and `fail`. The REPL type-checks these calls and
+reports that they have no runtime adapter.
 
 ## Initial contract
 

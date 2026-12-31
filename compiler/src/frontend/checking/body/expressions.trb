@@ -1,3 +1,5 @@
+import { standard_cli } from frontend/resolution/cli_intrinsics
+import { mir_adapter_cli_fail } from mir/model/call_kinds
 import { check_jsx, check_react_state } from frontend/checking/body/jsx
 import { token_jsx_open } from state/token_kinds
 import { react_state_function } from frontend/providers/react
@@ -159,6 +161,11 @@ def check_primary(
 		value := check_expression_value(state, position, locals, 1, expected)
 		skip_newlines(state, position)
 		expect(state, position, ")")
+		# A grouped generic name keeps its identifier origin. Only the
+		# outermost group owns the type arguments before the direct call.
+		if value.category == checked_category_function() && token_is(state, position[0], "<") && sparse_integer_at(state.parsed.grouped_callees, value.origin) == position[0]
+			position[0] = sparse_integer_at(state.callables.checked[0].generic_application_finishes, value.origin)
+		end
 		return value
 	end
 	if token_is(state, position[0], "!")
@@ -207,7 +214,11 @@ def check_primary(
 				if local_find(locals, load_string(state.source_tokens.token_texts, origin)) >= 0 || find_visible_global(state, state.module_graph.active_module[0], load_string(state.source_tokens.token_texts, origin), origin) >= 0
 					return type_diagnostic(state, line, "local value does not accept type arguments")
 				end
-				position[0] = application_finish
+				if sparse_integer_at(state.parsed.grouped_callees, origin) > 0
+					advance(position)
+				else
+					position[0] = application_finish
+				end
 				return checked_value("", checked_category_function(), origin, 0)
 			end
 			if find_object_type(state, sparse_string_at(state.callables.checked[0].generic_application_types, origin)) >= 0
@@ -314,6 +325,12 @@ def check_primary(
 			end
 			if token_is(state, position[0], "(")
 				return checked_value("", checked_category_function(), origin, 0)
+			end
+			if standard_cli(state, function) == mir_adapter_cli_fail()
+				if sparse_integer_at(state.parsed.grouped_callees, origin) != 0
+					return checked_value("", checked_category_function(), origin, 0)
+				end
+				return type_diagnostic(state, line, "function " + name + " requires an explicit fn wrapper to be used as a value")
 			end
 			if namespace_parent(load_string(state.declarations.function_names, function)) != ""
 				return type_diagnostic(state, line, "module method requires an explicit fn wrapper to be used as a value")

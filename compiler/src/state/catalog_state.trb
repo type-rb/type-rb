@@ -41,7 +41,7 @@ record CompilerModuleGraph
 	jsx_members: Array<JsxMember>
 	typescript_prop_errors: Array<TypeScriptPropError>
 	quoted_imports: IntegerStorage
-	typescript_target: Array<Boolean>
+	target_mode: Array<String>
 	react_source: Array<Integer>
 	orm_mysql: Array<Boolean>
 	jobs_mysql: Array<Boolean>
@@ -64,6 +64,8 @@ record CompilerModuleGraph
 	import_declarations: StringStorage
 	import_kinds: IntegerStorage
 	import_lines: IntegerStorage
+	# Group symbols from one named import, including multiline lists.
+	import_statements: IntegerStorage
 	import_targets: IntegerStorage
 	import_used: IntegerStorage
 	import_count: Array<Integer>
@@ -136,7 +138,7 @@ end
 def compiler_module_graph_new(capacity: Integer): CompilerModuleGraph
 	return CompilerModuleGraph.new(
 		typescript_modules: string_storage(capacity), jsx_members: [], typescript_prop_errors: [], quoted_imports: integer_storage(capacity),
-		typescript_target: [false], react_source: [-1], orm_mysql: [false], jobs_mysql: [false], orm_model_modules: [], web_routes: [], web_middlewares: [], web_endpoints: [],
+		target_mode: [""], react_source: [-1], orm_mysql: [false], jobs_mysql: [false], orm_model_modules: [], web_routes: [], web_middlewares: [], web_endpoints: [],
 		module_names: string_storage(capacity),
 		module_files: string_storage(capacity),
 		module_count: [0],
@@ -152,6 +154,7 @@ def compiler_module_graph_new(capacity: Integer): CompilerModuleGraph
 		import_declarations: string_storage(capacity),
 		import_kinds: integer_storage(capacity),
 		import_lines: integer_storage(capacity),
+		import_statements: integer_storage(capacity),
 		import_targets: integer_storage(capacity),
 		import_used: integer_storage(capacity),
 		import_count: [0],
@@ -161,7 +164,7 @@ end
 def compiler_module_graph_fork(graph: CompilerModuleGraph, active_module: Array<Integer>): CompilerModuleGraph
 	return CompilerModuleGraph.new(
 		typescript_modules: graph.typescript_modules, jsx_members: graph.jsx_members, typescript_prop_errors: graph.typescript_prop_errors, quoted_imports: graph.quoted_imports,
-		typescript_target: graph.typescript_target, react_source: graph.react_source, orm_mysql: graph.orm_mysql, jobs_mysql: graph.jobs_mysql, orm_model_modules: graph.orm_model_modules, web_routes: graph.web_routes, web_middlewares: graph.web_middlewares, web_endpoints: graph.web_endpoints,
+		target_mode: graph.target_mode, react_source: graph.react_source, orm_mysql: graph.orm_mysql, jobs_mysql: graph.jobs_mysql, orm_model_modules: graph.orm_model_modules, web_routes: graph.web_routes, web_middlewares: graph.web_middlewares, web_endpoints: graph.web_endpoints,
 		module_names: graph.module_names,
 		module_files: graph.module_files,
 		module_count: graph.module_count,
@@ -177,6 +180,7 @@ def compiler_module_graph_fork(graph: CompilerModuleGraph, active_module: Array<
 		import_declarations: graph.import_declarations,
 		import_kinds: graph.import_kinds,
 		import_lines: graph.import_lines,
+		import_statements: graph.import_statements,
 		import_targets: graph.import_targets,
 		import_used: integer_storage_copy(graph.import_used),
 		import_count: graph.import_count,
