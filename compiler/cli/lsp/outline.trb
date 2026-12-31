@@ -50,13 +50,17 @@ def outline(doc: LspDocument): Array<OutlineItem>
 			if kind != 0 && first + 1 < doc.starts.size()
 				last := line_end(doc, first)
 				mut detail := head
+				mut name := first + 1
 				if head == "def"
-					detail = authored_text(doc, first + 2, last)
+					if name + 2 <= last && word(doc, name) == "self" && word(doc, name + 1) == "."
+						name += 2
+					end
+					detail = authored_text(doc, name + 1, last)
 				elsif kind == 26
 					detail += " " + authored_text(doc, first + 3, last)
 				end
 				finish := doc.closing[first] >= 0 ? doc.closing[first] : last
-				result.push(OutlineItem.new(name: first + 1, kind: kind, detail: detail, start: i, finish: finish, parent: parent))
+				result.push(OutlineItem.new(name: name, kind: kind, detail: detail, start: i, finish: finish, parent: parent))
 			elsif first < doc.kinds.size() && (doc.kinds[first] == token_kind_identifier() || doc.kinds[first] == token_kind_attribute())
 				field := container == "record" || container == "class"
 				if container == "enum" || word(doc, first + 1) == ":" || word(doc, first + 1) == ":="

@@ -1,8 +1,9 @@
 import { lsp_cursor, lsp_spelling } from lsp/semantics
 import { lsp_width } from lsp/positions
-import { character_in, compiler_source_slice } from frontend/syntax/lexer
+import { character_in, compiler_source_slice, interpolation_end } from frontend/syntax/lexer
 import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string } from state/token_kinds
 import { unicode_identifier_upper } from support/unicode_identifiers
+import { compiler_string_bytes } from support/compiler_bytes
 import { load_integer } from support/storage
 import { integer_string } from support/literals
 
@@ -98,8 +99,69 @@ def quoted_end(source: String, start: Integer, limit: Integer): Integer
 	return finish
 end
 
-def index_document(path: String, source: String, owner: Integer): LspDocument
+# Only the reference index descends into interpolations. Reuse the language
+# lexer for expression boundaries, escapes, nested quotes and comments.
+def interpolation_tokens(mut doc: LspDocument, source: String, base: Integer, start: Integer, finish: Integer, column: Integer)
+	mut i := start + 1
+	while i + 1 < finish
+		if source[i] == "\\"
+			i += 1
+		elsif source[i] == "#" && source[i + 1] == "{"
+			close := interpolation_end(source, finish, i + 2)
+			if close < 0
+				return
+			end
+			# Start with the lexer's column for the quote. Only the text
+			# inside it advances by byte, including supplementary characters.
+			mut first := i + 2
+			while first > start && source[first - 1] != "\n"
+				first -= 1
+			end
+			prefix := (first == start ? column - 1 : 0) + compiler_string_bytes(compiler_source_slice(source, first, i + 2)).size()
+			document_tokens(doc, compiler_source_slice(source, i + 2, close), base + i + 2, prefix, true)
+			i = close
+		end
+		i += 1
+	end
+end
+
+def document_tokens(mut doc: LspDocument, source: String, base: Integer, prefix: Integer, expressions: Boolean)
 	cursor := lsp_cursor(source, -1, false)
+	mut i := 0
+	while i < cursor.offsets.size()
+		start := cursor.offsets[i]
+		limit := i + 1 < cursor.offsets.size() ? cursor.offsets[i + 1] : source.size()
+		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
+		mut text := lsp_spelling(cursor, i)
+		mut finish := start + text.size()
+		if kind == token_kind_string() || kind == token_kind_interpolation()
+			finish = quoted_end(source, start, limit)
+			text = ""
+		end
+		if finish > limit
+			finish = limit
+		end
+		mut column := load_integer(cursor.tokens.source_tokens.token_columns, i)
+		if base > 0 && doc.rows[base + start] == doc.rows[base]
+			column += prefix
+		end
+		if expressions && kind == token_kind_interpolation()
+			interpolation_tokens(doc, source, base, start, finish, column)
+			i += 1
+			next
+		end
+		doc.starts.push(base + start)
+		doc.ends.push(base + finish)
+		doc.words.push(text)
+		doc.kinds.push(kind)
+		doc.lexical_columns.push(column)
+		doc.parent.push(-1)
+		doc.closing.push(-1)
+		i += 1
+	end
+end
+
+def index_document(path: String, source: String, owner: Integer, expressions: Boolean = false): LspDocument
 	mut doc := LspDocument.new(path: path, source: source, owner: owner, starts: [], ends: [], rows: [], columns: [], kinds: [], words: [], lexical_columns: [], parent: [], closing: [])
 	mut row := 0
 	mut column := 0
@@ -117,29 +179,7 @@ def index_document(path: String, source: String, owner: Integer): LspDocument
 	end
 	doc.rows.push(row)
 	doc.columns.push(column)
-	i = 0
-	while i < cursor.offsets.size()
-		start := cursor.offsets[i]
-		limit := i + 1 < cursor.offsets.size() ? cursor.offsets[i + 1] : source.size()
-		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
-		mut text := lsp_spelling(cursor, i)
-		mut finish := start + text.size()
-		if kind == token_kind_string() || kind == token_kind_interpolation()
-			finish = quoted_end(source, start, limit)
-			text = ""
-		end
-		if finish > limit
-			finish = limit
-		end
-		doc.starts.push(start)
-		doc.ends.push(finish)
-		doc.words.push(text)
-		doc.kinds.push(kind)
-		doc.lexical_columns.push(load_integer(cursor.tokens.source_tokens.token_columns, i))
-		doc.parent.push(-1)
-		doc.closing.push(-1)
-		i += 1
-	end
+	document_tokens(doc, source, 0, 0, expressions)
 	mut top := -1
 	i = 0
 	while i < doc.words.size()

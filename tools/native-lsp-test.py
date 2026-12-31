@@ -423,6 +423,12 @@ def discovery_session(executable):
         print("configured editor test discovery, refresh and project isolation passed")
 
 
+def rejected_rename(client, params, name, prefix):
+    client.send("textDocument/rename", dict(params, newName=name), 70)
+    error = client.receive(lambda m: m.get("id") == 70)["error"]
+    assert error["code"] == -32803 and error["message"].startswith(prefix), error
+
+
 def navigation(executable, configured):
     with tempfile.TemporaryDirectory(prefix="navigation ") as tmp:
         root = Path(tmp).resolve()
@@ -461,7 +467,7 @@ def navigation(executable, configured):
             # The pinned server only validates spelling. Native also checks
             # the complete candidate program for name collisions.
             if initialized.get("serverInfo", {}).get("name") == "TypeRB Native":
-                assert ask("rename", position=call, newName="main") is None
+                rejected_rename(client, dict(textDocument=document, position=call), "main", "Rename rejected:")
             client.send("textDocument/rename", {"textDocument": document, "position": call,
                                                "newName": "if"}, 3)
             assert client.receive(lambda m: m.get("id") == 3)["error"]["code"] == -32602
@@ -567,6 +573,141 @@ def shadowing(executable):
         print("Shadowing, aliases and versioned edits passed")
 
 
+def checked_rename(executable):
+    with tempfile.TemporaryDirectory(prefix="checked rename ") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, True)
+        test = main.with_name("helper_test.trb")
+        other = main.with_name("other.trb")
+        helper.write_text('def greet(): String\n return "hello"\nend\n')
+        other.write_text('import { greet } from helper\ndef another(): String\n return greet()\nend\n')
+        test.write_text('import { greet } from helper\nimport { describe, test, expect } from trb/std/test\n'
+                        'describe("Greeting") do\n test("message") do\n  expect(greet()).to_equal("hello")\n end\nend\n')
+        main.write_text('''import { greet } from helper
+LIMIT := 3
+record Row; text: String; end; record Other; text: String; end
+def make(): Row
+ return Row.new(text: "ok")
+end
+class Reader
+ @number: Integer
+ def initialize(number: Integer)
+  @number = number
+ end
+ def read(): Integer
+  return @number
+ end
+ def self.bonus(*, extra: Integer): Integer
+  return extra
+ end
+ def again(): Integer
+  return self.read()
+ end
+end
+def read(): Integer
+ return 7
+end
+def add(a: Integer, *, extra: Integer): Integer
+ return a + extra
+end
+def main()
+ name := greet()
+ r := make()
+ rows := [r]
+ puts(Other.new(text: "other").text)
+ puts("🍋 #{name} #{r.text}")
+ puts(make().text)
+ puts(rows[0].text)
+ yes := [1].size() == 1
+ puts(yes ? LIMIT : 0)
+ puts(add(1, extra: 2))
+ c := Reader.new(4)
+ puts(c.read() + c.again() + read() + Reader.bonus(extra: 1))
+end
+''')
+        paths = [main, helper, other, test]
+        documents = {p.as_uri(): p.read_text() for p in paths}
+        edits = {uri: [] for uri in documents}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+
+            def open_file(path, text):
+                client.send("textDocument/didOpen", {"textDocument": {
+                    "uri": path.as_uri(), "version": 1, "text": text, "languageId": "trb"}})
+                assert not client.diagnostics(path.as_uri(), 1)
+
+            def params(needle, name):
+                prefix = documents[main.as_uri()].split(needle, 1)[0] + needle.split(name, 1)[0]
+                return {"textDocument": {"uri": main.as_uri()}, "position": {
+                    "line": prefix.count("\n"),
+                    "character": len(prefix.rsplit("\n", 1)[-1].encode("utf-16-le")) // 2}}
+
+            def references(at):
+                return client.request("textDocument/references",
+                                      dict(at, context={"includeDeclaration": True}), 2)
+
+            open_file(main, documents[main.as_uri()])
+            greet = params("name := greet", "greet")
+            assert len(references(greet)) == 7
+            documents[test.as_uri()] = "# unsaved\n" + test.read_text()
+            open_file(test, documents[test.as_uri()])
+            for needle, name, replacement, count in [
+                ("name := greet", "greet", "welcome", 7),
+                ("🍋 #{name", "name", "message", 2),
+                ("#{r.text", "text", "label", 5),
+                ("? LIMIT", "LIMIT", "BOUND", 2),
+                ("extra: 2", "extra", "more", 3),
+                ("extra: 1", "extra", "score", 3),
+                ("c.read", "read", "fetch", 3),
+                ("+ read()", "read", "single", 2),
+                ("Reader.bonus", "bonus", "point", 2),
+            ]:
+                at = params(needle, name)
+                found = references(at)
+                assert len(found) == count, (name, found)
+                result = client.request("textDocument/rename", dict(at, newName=replacement), 3)
+                assert result, name
+                changes = result["changes"]
+                assert sum(map(len, changes.values())) == count
+                for item in found:
+                    edit = {"range": item["range"], "newText": replacement}
+                    assert edit in changes[item["uri"]]
+                    edits[item["uri"]].append((name, edit))
+            # A collision that exists only in the unsaved test must stop the edit.
+            client.send("textDocument/didChange", {
+                "textDocument": {"uri": test.as_uri(), "version": 2},
+                "contentChanges": [{"text": test.read_text() + 'def welcome(): Integer\n return 1\nend\n'}]})
+            assert not client.diagnostics(test.as_uri(), 2)
+            rejected_rename(client, greet, "welcome", "Rename rejected:")
+            client.send("textDocument/didChange", {
+                "textDocument": {"uri": test.as_uri(), "version": 3},
+                "contentChanges": [{"text": "def broken("}]})
+            rejected_rename(client, greet, "welcome", "Fix the project before renaming:")
+
+        for path in paths:
+            lines = documents[path.as_uri()].splitlines(keepends=True)
+            def order(pair):
+                start = pair[1]["range"]["start"]
+                return start["line"], start["character"]
+            for old, item in sorted(edits[path.as_uri()], key=order, reverse=True):
+                start, end = (item["range"][k] for k in ("start", "end"))
+                i = start["line"]
+                raw = lines[i].encode("utf-16-le")
+                a, b = 2 * start["character"], 2 * end["character"]
+                assert raw[a:b].decode("utf-16-le") == old
+                lines[i] = raw[:a].decode("utf-16-le") + item["newText"] + raw[b:].decode("utf-16-le")
+            path.write_text("".join(lines))
+        for command in ("check", "run", "test"):
+            result = subprocess.run([executable, command], cwd=root, capture_output=True, text=True, timeout=90)
+            assert result.returncode == 0, (command, result.stderr, result.stdout)
+            if command == "run":
+                assert result.stdout == "other\n🍋 hello ok\nok\nok\n3\n3\n16\n", result.stdout
+        print("Checked rename across expressions and test modules passed")
+
+
 def extension_host(executable, vscode, extension):
     with tempfile.TemporaryDirectory(prefix="trb-editor-host-") as tmp:
         stage = Path(tmp).resolve()
@@ -602,6 +743,7 @@ if __name__ == "__main__":
         exercise(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
     shadowing(args.executable.resolve())
+    checked_rename(args.executable.resolve())
     discovery_session(args.executable.resolve())
     if args.vscode:
         extension_host(args.executable.resolve(), args.vscode.resolve(), args.extension.resolve())

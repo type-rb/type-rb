@@ -1414,9 +1414,16 @@ constructor and follows the active argument in a nested call. These operations
 use the current project and its unsaved buffers. Find References, Rename Symbol
 and document highlights use checked bindings and imports. For example,
 renaming a directly imported function updates its declaration, import and
-calls. The server checks the proposed edits against a copy of the current
-buffers before returning them. Resolve project diagnostics first. Clients
-that support versioned edits also receive the open document versions.
+calls. In configured projects the search includes `*_test.trb` files and
+unsaved test buffers. Standalone files use the entry file's import graph.
+References include expressions in string interpolation, named arguments,
+record fields on computed receivers and class method calls.
+
+The server checks the proposed edits against a copy of the current buffers.
+It refuses the rename if the project has errors, the new name conflicts
+with another declaration or the uses no longer resolve together. Resolve
+diagnostics in test files as well as application files before renaming.
+Clients that support versioned edits also receive the open document versions.
 
 Implementation lookup and quick fixes remain separate work. The Run code
 lens is available for an eligible Go entry point.

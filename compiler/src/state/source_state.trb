@@ -72,7 +72,7 @@ record CheckedIdentifier
 	source_id: Integer
 	origin: Integer
 	declaration: Integer
-	type_name: String
+	local: Boolean
 end
 
 record CheckedPresentation

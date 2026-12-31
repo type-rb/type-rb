@@ -63,7 +63,10 @@ def checked_scope_at(mut state: CompilerState, locals: CheckedLocals, origin: In
 	if query.path == ""
 		slot := local_find(locals, load_string(state.source_tokens.token_texts, origin))
 		if slot >= 0
-			query.identifiers.push(CheckedIdentifier.new(source_id: state.module_graph.active_module[0], origin: origin, declaration: local_declaration_origin(locals, slot), type_name: nullable_lookup(locals, slot, -1, load_string(locals.types, slot))))
+			query.identifiers.push(CheckedIdentifier.new(source_id: state.module_graph.active_module[0], origin: origin, declaration: local_declaration_origin(locals, slot), local: true))
+		elsif token_is(state, origin + 1, ":")
+			# A value before a ternary colon is an expression, not a label.
+			query.identifiers.push(CheckedIdentifier.new(source_id: state.module_graph.active_module[0], origin: origin, declaration: -1, local: false))
 		end
 		return
 	end

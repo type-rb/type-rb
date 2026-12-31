@@ -82,5 +82,10 @@ def navigate(mut workspace: LspWorkspace, method: String, id: String, params: JS
 		return lsp_error(id, -32602, "not a valid TypeRB identifier")
 	end
 	declaration := requested(lsp_field(lsp_field(params, "context"), "includeDeclaration"))
-	return lsp_result(id, find_references(workspace, method, path, line, column, declaration, new_name, versioned))
+	mut errors: Array<String> := []
+	result := find_references(workspace, method, path, line, column, declaration, new_name, versioned, errors)
+	if !errors.empty?()
+		return lsp_error(id, -32803, errors[0])
+	end
+	return lsp_result(id, result)
 end

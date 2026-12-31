@@ -1,5 +1,4 @@
-import { find_import_binding, find_visible_record } from frontend/resolution/declaration_lookup
-import { find_record_type, find_field } from frontend/resolution/type_resolution
+import { find_import_binding } from frontend/resolution/declaration_lookup
 import { compiler_source_slice } from frontend/syntax/lexer
 import { LspDocument, document_token, index_document, lsp_keyword, name_range, word } from lsp/document
 import { outline } from lsp/outline
@@ -17,7 +16,7 @@ record ReferenceIndex
 	documents: Array<LspDocument>
 	identities: Hash<String, String>
 	definitions: Hash<String, String>
-	types: Hash<String, String>
+	locals: Hash<String, Boolean>
 end
 
 def source_key(owner: Integer, line: Integer, column: Integer): String
@@ -36,8 +35,8 @@ def module_key(owner: Integer, name: String): String
 	return integer_string(owner) + "/" + name
 end
 
-def field_key(record_id: Integer, name: String): String
-	return "field/" + module_key(record_id, name)
+def member_key(owner: Integer, qualifier: String, name: String, parameter: Boolean): String
+	return (parameter ? "arg/" : "member/") + module_key(owner, qualifier) + "/" + name
 end
 
 def register_name(mut index: ReferenceIndex, doc: LspDocument, i: Integer, key: String)
@@ -54,20 +53,40 @@ def containing_function(doc: LspDocument, i: Integer): Integer
 	return parent
 end
 
-def parameter_key(doc: LspDocument, first: Integer, name: String): String
-	return "arg/" + token_key(doc, first) + "/" + name
+def declaration_scope(doc: LspDocument, first: Integer): String
+	mut parent := doc.parent[first]
+	mut scope := ""
+	while parent >= 0
+		scope = word(doc, parent + 1) + (scope == "" ? "" : "::" + scope)
+		parent = doc.parent[parent]
+	end
+	return scope
 end
 
-def declare_symbols(mut index: ReferenceIndex, doc: LspDocument, mut state: CompilerState)
+def parameter_key(doc: LspDocument, first: Integer, name: String): String
+	scope := declaration_scope(doc, first)
+	mut method := first
+	if word(doc, method) == "mut"
+		method += 1
+	end
+	mut function := word(doc, method + 1)
+	if function == "self" && word(doc, method + 2) == "."
+		function += "::" + word(doc, method + 3)
+	end
+	return member_key(doc.owner, (scope == "" ? "" : scope + "::") + function, name, true)
+end
+
+def declare_symbols(mut index: ReferenceIndex, doc: LspDocument)
 	outline(doc).each do |item|
 		name := word(doc, item.name)
 		if item.parent == -1
 			register_name(index, doc, item.name, module_key(doc.owner, name))
-		elsif word(doc, item.parent) == "record" && item.kind == 8
-			record_id := find_visible_record(state, doc.owner, word(doc, item.parent + 1))
-			if record_id >= 0
-				register_name(index, doc, item.name, field_key(record_id, name))
+		elsif item.kind == 6 || (word(doc, item.parent) == "record" && item.kind == 8)
+			mut scope := declaration_scope(doc, item.start)
+			if word(doc, item.name - 1) == "." && word(doc, item.name - 2) == "self"
+				scope += "::self"
 			end
+			register_name(index, doc, item.name, member_key(doc.owner, scope, name, false))
 		end
 		if item.kind == 12 || item.kind == 6
 			mut j := item.name + 1
@@ -89,29 +108,6 @@ def declare_symbols(mut index: ReferenceIndex, doc: LspDocument, mut state: Comp
 	end
 end
 
-def constructor_record(mut state: CompilerState, doc: LspDocument, i: Integer): Integer
-	mut j := i - 1
-	mut depth := 0
-	while j >= 0
-		token := word(doc, j)
-		if token == ")" || token == "}" || token == "]"
-			depth += 1
-		elsif token == "(" || token == "{" || token == "["
-			if depth == 0
-				if token == "(" && word(doc, j - 1) == "new" && word(doc, j - 2) == "."
-					return find_visible_record(state, doc.owner, word(doc, j - 3))
-				end
-				return -1
-			end
-			depth -= 1
-		elsif depth == 0 &&["def", "end", ":="].include?(token)
-			break
-		end
-		j -= 1
-	end
-	return -1
-end
-
 def resolve_token(index: ReferenceIndex, mut state: CompilerState, doc: LspDocument, i: Integer): String
 	key := token_key(doc, i)
 	if index.identities.key?(key)
@@ -121,7 +117,7 @@ def resolve_token(index: ReferenceIndex, mut state: CompilerState, doc: LspDocum
 	if doc.kinds[i] != token_kind_identifier() || lsp_keyword(name)
 		return ""
 	end
-	if index.types.key?(key)
+	if index.locals.key?(key) && index.locals[key]
 		first := containing_function(doc, i)
 		if first >= 0
 			return parameter_key(doc, first, name)
@@ -129,21 +125,7 @@ def resolve_token(index: ReferenceIndex, mut state: CompilerState, doc: LspDocum
 		return ""
 	end
 	previous := word(doc, i - 1)
-	if previous == "." || previous == "&." || word(doc, i + 1) == ":"
-		mut record_id := -1
-		if previous == "." || previous == "&."
-			if i >= 2
-				receiver := token_key(doc, i - 2)
-				if index.types.key?(receiver)
-					record_id = find_record_type(state, index.types[receiver])
-				end
-			end
-		else
-			record_id = constructor_record(state, doc, i)
-		end
-		if record_id >= 0 && find_field(state, record_id, name) >= 0
-			return field_key(record_id, name)
-		end
+	if previous == "." || previous == "&." || (word(doc, i + 1) == ":" && !index.locals.key?(key))
 		return ""
 	end
 	if previous == "::" || previous == "from" || previous == "def"
@@ -162,12 +144,19 @@ def resolve_token(index: ReferenceIndex, mut state: CompilerState, doc: LspDocum
 	return module_key(doc.owner, name)
 end
 
-def reference_index(mut workspace: LspWorkspace): ReferenceIndex
+def register_local(mut index: ReferenceIndex, target: String, key: String)
+	index.definitions[target] = target
+	index.identities[target] = target
+	index.identities[key] = target
+end
+
+def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>): ReferenceIndex
 	mut uses: Array<CheckedIdentifier> := []
-	query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: uses, count: [0])
-	mut state := lsp_analyze(workspace, [query])
-	mut index := ReferenceIndex.new(documents: [], identities: {}, definitions: {}, types: {})
+	query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: uses, members: [], count: [0])
+	mut state := lsp_analyze(workspace, [query], true)
+	mut index := ReferenceIndex.new(documents: [], identities: {}, definitions: {}, locals: {})
 	if has_diagnostic(state)
+		diagnostics.push(load_string(state.diagnostics.messages, 0))
 		return index
 	end
 	mut owners: Hash<String, Integer> := {}
@@ -180,21 +169,28 @@ def reference_index(mut workspace: LspWorkspace): ReferenceIndex
 		owner += 1
 	end
 	owners.keys().sort().each do |path|
-		doc := index_document(path, lsp_source(workspace, path), owners[path])
+		doc := index_document(path, lsp_source(workspace, path), owners[path], true)
 		index.documents.push(doc)
-		declare_symbols(index, doc, state)
+		declare_symbols(index, doc)
+	end
+	query.members.each do |use|
+		key := checked_key(state, use.source_id, use.origin)
+		name := load_string(state.source_tokens.token_texts, use.origin)
+		index.identities[key] = member_key(use.owner, use.qualifier, name, use.parameter)
 	end
 	uses.each do |use|
 		key := checked_key(state, use.source_id, use.origin)
-		index.types[key] = use.type_name
+		index.locals[key] = use.local
 		if use.declaration >= 0
 			mut target := checked_key(state, use.source_id, use.declaration)
 			if load_string(state.source_tokens.token_texts, use.declaration) == "mut"
 				target = checked_key(state, use.source_id, use.declaration + 1)
 			end
-			index.definitions[target] = target
-			index.identities[target] = target
-			index.identities[key] = target
+			if index.identities.key?(target) && index.definitions.key?(index.identities[target]) && index.definitions[index.identities[target]] == target
+				index.identities[key] = index.identities[target]
+			else
+				register_local(index, target, key)
+			end
 		end
 	end
 	index.documents.each do |doc|
@@ -269,11 +265,18 @@ end
 # Recheck a private overlay before offering edits. Requiring the same uses
 # at the same token indices catches a valid but capturing rename as well as
 # duplicate declarations and stale positions. No editor buffers are modified.
-def rename_safe(workspace: LspWorkspace, before: ReferenceIndex, target: String, overlay: Hash<String, String>): Boolean
+def rename_error(workspace: LspWorkspace, before: ReferenceIndex, target: String, overlay: Hash<String, String>): String
 	mut candidate := LspWorkspace.new(typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
-	after := reference_index(candidate)
+	mut diagnostics: Array<String> := []
+	after := reference_index(candidate, diagnostics)
+	if !diagnostics.empty?()
+		return "Rename rejected: " + diagnostics[0]
+	end
+	stale := "The source changed during rename. Retry with the current document."
+	missing := "Cannot resolve all uses of the renamed declaration."
+	collision := "The new name would change which declaration a use refers to."
 	if after.documents.size() != before.documents.size()
-		return false
+		return stale
 	end
 	mut replacement := ""
 	mut i := 0
@@ -281,13 +284,13 @@ def rename_safe(workspace: LspWorkspace, before: ReferenceIndex, target: String,
 		doc := before.documents[i]
 		updated := after.documents[i]
 		if doc.path != updated.path || doc.starts.size() != updated.starts.size()
-			return false
+			return stale
 		end
 		matches := matching_tokens(before, doc, target)
 		if !matches.empty?()
 			key := token_key(updated, matches[0])
 			if !after.identities.key?(key)
-				return false
+				return missing
 			end
 			replacement = after.identities[key]
 			break
@@ -295,33 +298,33 @@ def rename_safe(workspace: LspWorkspace, before: ReferenceIndex, target: String,
 		i += 1
 	end
 	if replacement == ""
-		return false
+		return missing
 	end
 	i = 0
 	while i < before.documents.size()
 		doc := before.documents[i]
 		updated := after.documents[i]
 		if doc.path != updated.path || doc.starts.size() != updated.starts.size() || lsp_source(workspace, doc.path) != doc.source
-			return false
+			return stale
 		end
 		expected := matching_tokens(before, doc, target)
 		actual := matching_tokens(after, updated, replacement)
 		if expected.size() != actual.size()
-			return false
+			return collision
 		end
 		mut j := 0
 		while j < expected.size()
 			if expected[j] != actual[j]
-				return false
+				return collision
 			end
 			j += 1
 		end
 		i += 1
 	end
-	return true
+	return ""
 end
 
-def find_references(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, include_declaration: Boolean, new_name: String, versioned: Boolean): String
+def find_references(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, include_declaration: Boolean, new_name: String, versioned: Boolean, mut errors: Array<String>): String
 	rename := method == "textDocument/rename"
 	prepare := method == "textDocument/prepareRename"
 	highlight := method == "textDocument/documentHighlight"
@@ -329,7 +332,12 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 	if !lsp_owns(workspace, path)
 		return empty
 	end
-	index := reference_index(workspace)
+	mut diagnostics: Array<String> := []
+	index := reference_index(workspace, diagnostics)
+	if (rename || prepare) && !diagnostics.empty?()
+		errors.push("Fix the project before renaming: " + diagnostics[0])
+		return empty
+	end
 	target := reference_target(index, path, line, column)
 	if target == "" || !index.definitions.key?(target)
 		return empty
@@ -373,7 +381,9 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 		i += 1
 	end
 	if rename
-		if !rename_safe(workspace, index, target, overlay)
+		reason := rename_error(workspace, index, target, overlay)
+		if reason != ""
+			errors.push(reason)
 			return "null"
 		end
 		if versioned
