@@ -280,7 +280,7 @@
       "status": "current",
       "scope": "Validation and source application runtime",
       "role": "Reference conformance and recovery, source application execution, and documentation and tooling checks.",
-      "configuration": "TypeRB 0.5.0-alpha.7 at type-rb/type-rb-go be3bb42927e28b95da2bee9691ff06d3c30a1629, built with Go 1.27.5. The application workload controls use the same Go toolchain. Reference source output is checked with Ruby 4.0.10, TypeScript 7.0.2, Node.js 26.14.0 and Bun 1.4.5. Node.js also runs the tooling and synthetic browser Fetch checks. For Native-generated source applications and tests, the CLI starts the selected Ruby, Node.js or Bun executable from PATH. These are external processes on the execution host. Source generation and browser builds do not launch an interpreter. The Native executable has no dynamic link to these tools. Ruby queue producers load the sqlite3 gem. TypeScript queue producers require Bun and its built-in SQLite module. Neither is required for generating the source.",
+      "configuration": "TypeRB 0.5.0-alpha.7 at type-rb/type-rb-go a2c07a37d9d09fea81ec393597ccd9e0f1265233, built with Go 1.27.5. The application workload controls use the same Go toolchain. Reference source output is checked with Ruby 4.0.10, TypeScript 7.0.2, Node.js 26.14.0 and Bun 1.4.5. Node.js also runs the tooling and synthetic browser Fetch checks. For Native-generated source applications and tests, the CLI starts the selected Ruby, Node.js or Bun executable from PATH. These are external processes on the execution host. Source generation and browser builds do not launch an interpreter. The Native executable has no dynamic link to these tools. Ruby queue producers load the sqlite3 gem. TypeScript queue producers require Bun and its built-in SQLite module. Neither is required for generating the source.",
       "evidence": [
         ".go-version",
         ".ruby-version",
@@ -467,7 +467,7 @@
         "tools/build-sqlite-dependencies.py",
         "tools/native-worker-lifecycle-test.py",
         "tools/native-orm-schema-test.py",
-        "vendor/type-rb/official/packages/trb/orm/trbpackage.json",
+        "vendor/type-rb/official/packages/trb/orm/trbpackage.jsonc",
         "compiler/cli/go_module.trb",
         "compiler/cli/go_sqlite.trb",
         "tools/native-go-sqlite-test.py",

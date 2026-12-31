@@ -78,6 +78,6 @@ snapshot v4. The implementing PR records hosted validation. The transport
 observations above retain their original reference identities.
 
 The current shared reference is TypeRB `0.5.0-alpha.7` at
-[`be3bb42927e28b95da2bee9691ff06d3c30a1629`](https://github.com/type-rb/type-rb-go/commit/be3bb42927e28b95da2bee9691ff06d3c30a1629).
-The reference AST and bundled official sources are unchanged. The transport
+[`a2c07a37d9d09fea81ec393597ccd9e0f1265233`](https://github.com/type-rb/type-rb-go/commit/a2c07a37d9d09fea81ec393597ccd9e0f1265233).
+The reference AST and bundled TypeRB source bodies are unchanged. The transport
 observations above retain their original reference identities.
