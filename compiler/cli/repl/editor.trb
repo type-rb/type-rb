@@ -16,6 +16,11 @@ import { native_cli_terminal_start, native_cli_terminal_end, native_cli_terminal
 import { repl_escape, repl_color, repl_syntax, repl_indent, repl_word, repl_glyph, repl_previous, repl_next, repl_incomplete } from repl/syntax
 import { format_source } from format/source
 
+record ReplDraft
+	text: String
+	cursor: Integer
+end
+
 # Mutable editor state uses array elements, preserving immutable record fields.
 record ReplEditor
 	text: Array<String>
@@ -30,8 +35,16 @@ record ReplEditor
 	kinds: Array<Integer>
 	message: Array<String>
 	undo_count: Array<Integer>
-	undo_text: Array<String>
-	undo_cursor: Array<Integer>
+	undo: Array<ReplDraft>
+end
+
+def repl_editor_draft(editor: ReplEditor): ReplDraft
+	return ReplDraft.new(text: editor.text[0], cursor: editor.cursor[0])
+end
+
+def repl_editor_restore(mut editor: ReplEditor, draft: ReplDraft)
+	editor.text[0] = draft.text
+	editor.cursor[0] = draft.cursor
 end
 
 record ReplInput
@@ -63,18 +76,16 @@ def repl_editor_replace(mut editor: ReplEditor, start: Integer, finish: Integer,
 	if editor.undo_count[0] == 64
 		mut index := 1
 		while index < 64
-			editor.undo_text[index - 1] = editor.undo_text[index]
-			editor.undo_cursor[index - 1] = editor.undo_cursor[index]
+			editor.undo[index - 1] = editor.undo[index]
 			index += 1
 		end
 		editor.undo_count[0] = 63
 	end
-	if editor.undo_count[0] < editor.undo_text.size()
-		editor.undo_text[editor.undo_count[0]] = editor.text[0]
-		editor.undo_cursor[editor.undo_count[0]] = editor.cursor[0]
+	draft := repl_editor_draft(editor)
+	if editor.undo_count[0] < editor.undo.size()
+		editor.undo[editor.undo_count[0]] = draft
 	else
-		editor.undo_text.push(editor.text[0])
-		editor.undo_cursor.push(editor.cursor[0])
+		editor.undo.push(draft)
 	end
 	editor.undo_count[0] += 1
 	editor.text[0] = compiler_source_slice(editor.text[0], 0, start) + replacement + compiler_source_slice(editor.text[0], finish, editor.text[0].size())
@@ -305,8 +316,13 @@ def repl_editor_vertical(mut editor: ReplEditor, direction: Integer): Boolean
 	return true
 end
 
-def repl_editor_key(): String
-	key := native_cli_key(100)
+def repl_editor_key(mut pending: Array<Integer>): String
+	mut key := 0
+	if pending.size() == 0
+		key = native_cli_key(100)
+	else
+		key = pending[0]
+	end
 	if key == -1
 		return "eof"
 	end
@@ -321,7 +337,13 @@ def repl_editor_key(): String
 		return "interrupt"
 	end
 	if key >= 128
-		return repl_editor_utf8_key(key)
+		if pending.size() == 0
+			pending.push(key)
+		end
+		return repl_editor_utf8_key(pending)
+	end
+	if pending.size() > 0
+		pending.pop()
 	end
 	if key != 27
 		return native_cli_character(key)
@@ -523,11 +545,11 @@ end
 record ReplEditing
 	catalog: Array<CompletionImport>
 	history_index: Array<Integer>
-	draft: Array<String>
+	draft: Array<ReplDraft>
 	searching: Array<Integer>
 	query: Array<String>
 	search_index: Array<Integer>
-	search_original: Array<String>
+	search_original: Array<ReplDraft>
 	clipboard: Array<String>
 	paste: Array<Integer>
 	pasted: Array<String>
@@ -603,8 +625,7 @@ def repl_editor_search(mut editor: ReplEditor, mut editing: ReplEditing, key: St
 	end
 	if code == 7
 		editing.searching[0] = 0
-		editor.text[0] = editing.search_original[0]
-		editor.cursor[0] = editor.text[0].size()
+		repl_editor_restore(editor, editing.search_original[0])
 		editor.message[0] = ""
 		return
 	end
@@ -818,7 +839,7 @@ def repl_editor_edit(mut editor: ReplEditor, mut editing: ReplEditing, key: Stri
 		if !repl_editor_vertical(editor, -1)
 			if editing.history_index[0] > 0
 				if editing.history_index[0] == history.size()
-					editing.draft[0] = editor.text[0]
+					editing.draft[0] = repl_editor_draft(editor)
 				end
 				editing.history_index[0] -= 1
 				repl_editor_replace(editor, 0, editor.text[0].size(), history[editing.history_index[0]])
@@ -830,18 +851,20 @@ def repl_editor_edit(mut editor: ReplEditor, mut editing: ReplEditing, key: Stri
 		if !repl_editor_vertical(editor, 1)
 			if editing.history_index[0] < history.size()
 				editing.history_index[0] += 1
-				mut text := editing.draft[0]
 				if editing.history_index[0] < history.size()
-					text = history[editing.history_index[0]]
+					repl_editor_replace(editor, 0, editor.text[0].size(), history[editing.history_index[0]])
+				else
+					draft := editing.draft[0]
+					repl_editor_replace(editor, 0, editor.text[0].size(), draft.text)
+					editor.cursor[0] = draft.cursor
 				end
-				repl_editor_replace(editor, 0, editor.text[0].size(), text)
 			end
 		end
 		return
 	end
 	if code == 18
 		editing.searching[0] = 1
-		editing.search_original[0] = editor.text[0]
+		editing.search_original[0] = repl_editor_draft(editor)
 		editing.query[0] = ""
 		editing.search_index[0] = history.size()
 		editor.message[0] = "reverse-search: "
@@ -871,8 +894,8 @@ def repl_editor_edit(mut editor: ReplEditor, mut editing: ReplEditing, key: Stri
 	if code == 31
 		if editor.undo_count[0] > 0
 			editor.undo_count[0] -= 1
-			editor.text[0] = editor.undo_text[editor.undo_count[0]]
-			editor.cursor[0] = editor.undo_cursor[editor.undo_count[0]]
+			draft := editor.undo[editor.undo_count[0]]
+			repl_editor_restore(editor, draft)
 		end
 		return
 	end
@@ -927,12 +950,14 @@ def repl_editor_read(history: Array<String>, candidates: ReplCandidates, session
 	if native_cli_terminal_start() != 0
 		return ReplInput.new(text: "cannot enter terminal editing mode", status: repl_input_terminal_error())
 	end
-	mut editor := ReplEditor.new(text: [""], cursor: [0], row: [0], rows: [1], height: [repl_editor_size(0)], columns: [repl_editor_size(1)], overflow: [0], color: terminal_color_enabled(), names: candidates.labels, kinds: candidates.kinds, message: [""], undo_count: [0], undo_text: [], undo_cursor: [])
-	mut editing := ReplEditing.new(catalog: catalog, history_index: [history.size()], draft: [""], searching: [0], query: [""], search_index: [history.size()], search_original: [""], clipboard: [""], paste: [0], pasted: [""], paste_cr: [0], menu: [[]], suggestions: [candidates], selected: [0], menu_finish: [0], status: [repl_editing_active()])
+	mut editor := ReplEditor.new(text: [""], cursor: [0], row: [0], rows: [1], height: [repl_editor_size(0)], columns: [repl_editor_size(1)], overflow: [0], color: terminal_color_enabled(), names: candidates.labels, kinds: candidates.kinds, message: [""], undo_count: [0], undo: [])
+	empty := repl_editor_draft(editor)
+	mut editing := ReplEditing.new(catalog: catalog, history_index: [history.size()], draft: [empty], searching: [0], query: [""], search_index: [history.size()], search_original: [empty], clipboard: [""], paste: [0], pasted: [""], paste_cr: [0], menu: [[]], suggestions: [candidates], selected: [0], menu_finish: [0], status: [repl_editing_active()])
 	native_cli_write(repl_escape() + "?2004h", 1)
 	repl_editor_render(editor)
+	mut pending: Array<Integer> := []
 	while editing.status[0] == repl_editing_active()
-		key := repl_editor_key()
+		key := repl_editor_key(pending)
 		if key == "idle"
 			if repl_editor_resized(editor)
 				repl_editor_render(editor)
@@ -1051,7 +1076,10 @@ end
 
 # Assemble terminal bytes before constructing a String. Partial UTF-8 byte
 # sequences must not enter the editor's code-point coordinate space.
-def repl_editor_utf8_key(first: Integer): String
+# Keep a partial scalar across idle polls. A read boundary does not
+# terminate the character, even when the terminal resizes in between.
+def repl_editor_utf8_key(mut pending: Array<Integer>): String
+	first := pending[0]
 	mut length := 0
 	mut point := 0
 	if first >= 194 && first <= 223
@@ -1064,24 +1092,36 @@ def repl_editor_utf8_key(first: Integer): String
 		length = 4
 		point = first - 240
 	else
+		pending.pop()
 		return native_cli_character(65533)
 	end
-	mut index := 1
-	while index < length
-		byte := native_cli_key(40)
+	while pending.size() < length
+		byte := native_cli_key(100)
 		if byte == -3 || byte == 3
 			return "interrupt"
 		elsif byte == -1
 			return "eof"
 		elsif byte == -2
-			return native_cli_character(65533)
+			return "idle"
 		elsif byte < 128 || byte > 191
-			return native_cli_character(byte)
+			# The next byte may start another character or an escape sequence.
+			while pending.size() > 0
+				pending.pop()
+			end
+			pending.push(byte)
+			return native_cli_character(65533)
 		end
-		point = point * 64 + byte - 128
+		pending.push(byte)
+	end
+	mut index := 1
+	while index < length
+		point = point * 64 + pending[index] - 128
 		index += 1
 	end
-	if (length == 3 && point < 2048) || (length == 4 && point < 65536)
+	while pending.size() > 0
+		pending.pop()
+	end
+	if (length == 3 && point < 2048) || (length == 4 && point < 65536) || (point >= 55296 && point <= 57343) || point > 1114111
 		return native_cli_character(65533)
 	end
 	return native_cli_character(point)

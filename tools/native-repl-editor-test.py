@@ -411,9 +411,30 @@ def native_scenarios(binary):
             terminal.send('\x7f')  # Delete a wide glyph without deleting half of its UTF-8.
             assert terminal.screen.cursor.x == 14
             terminal.send('\x03')
+            # Split inside code points across idle polls, including during
+            # bracketed paste. A malformed prefix must leave the next key intact.
+            for begin, end, text in [('', '', '漢'), ('\x1b[200~', '\x1b[201~', '💻')]:
+                terminal.send('"' + begin)
+                for byte in text.encode('utf-8'):
+                    os.write(terminal.master, bytes([byte]))
+                    terminal.pump(0.14)
+                terminal.evaluate(end + '"', f'"{text}" : String')
+            os.write(terminal.master, b'"\xe3' + '漢'.encode())
+            terminal.evaluate('"', '"�漢" : String')
+            os.write(terminal.master, b'"a\xe3\x1b[D')
+            terminal.evaluate('x\x1b[C"', '"ax�" : String')
+            os.write(terminal.master, b'"\xf0\x9f')
+            terminal.pump(0.14)
+            terminal.send('\x03')
+            terminal.evaluate('2 + 3', '5 : Integer')
+
             # Check the submitted value as well as the screen. A terminal
             # emulator can normalize combining marks or cell widths.
             left, right, delete = '\x1b[D', '\x1b[C', '\x1b[3~'
+            for revisit in ['\x1b[A\x1b[B', '\x10\x10\x0e\x0e', '\x12numbers\x07',
+                            '\x12not-in-history\x07']:
+                terminal.evaluate('"a🇯🇵b"' + left * 2 + revisit + 'x', '"a🇯🇵xb" : String')
+            terminal.evaluate('"x👩\u200d💻"' + left + '\x12numbers\x07\x7f', '"x" : String')
             for cluster in ['か\u3099', '👍🏽', '🇯🇵', '👩\u200d💻', '👨\u200d👩\u200d👧',
                             '1\ufe0f\u20e3', 'क्ष', '\u1112\u1161\u11ab']:
                 terminal.evaluate('"a' + cluster + '\x7f"', '"a" : String')

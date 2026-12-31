@@ -1550,22 +1550,24 @@ An interactive terminal provides:
 - A single editable multiline buffer, two-space indentation on Enter, and
   canonical spacing when the complete submission is accepted (for example,
   `s:=123` becomes `s := 123`). Up/Down move between
-  buffer lines and then through history at the first/last line.
+  buffer lines and then through history at the first/last line. Returning
+  to the draft restores the original insertion point.
 - Bracketed paste, retained as one submission until Enter. Pasted control
   sequences are not interpreted as editing commands.
 - Tab completion of session/project names, record fields and supported methods,
   filtered at type positions. Tab/Shift-Tab cycle ambiguous candidates with a
   type/signature description; Enter accepts a selected candidate before a
   subsequent Enter submits the buffer.
-- Ctrl-R reverse history search; another Ctrl-R finds an older match. Enter
-  accepts the match for editing, and Ctrl-G restores the draft.
+- Ctrl-R searches history in reverse. Press it again for an older match.
+  Enter accepts the match for editing. Ctrl-G restores the draft and cursor.
 - Left/Right, Home/End, Delete/Backspace, Ctrl-A/E/B/F/P/N, Ctrl-K/U/W to kill
   text, Ctrl-L to clear the screen, Ctrl-Y to yank it, and Ctrl-_ to undo up to 64 edits.
 - Left/Right, Backspace and Delete handle an extended grapheme cluster as
   a unit, including combining marks, flags and joined emoji. For example,
   Backspace removes all of `👩‍💻` at once. In the program itself,
   `"👩‍💻".size()` still counts three code points. The viewport follows
-  the cursor and accounts for wide characters.
+  the cursor and accounts for wide characters. The terminal retains incomplete
+  UTF-8 characters between reads, including during bracketed paste.
   Resize starts a fresh display region so old terminal reflow cannot corrupt
   cursor placement. Terminal settings are restored before evaluation and exit.
 
