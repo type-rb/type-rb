@@ -242,7 +242,7 @@ def cli_package_resolve(mut packages: ProjectPackages, requirement: ProjectPacka
 	end
 	manifest := package_manifest_parse(compiler_read_source(manifest_path))
 	if manifest.error != ""
-		project_packages_fail(packages, manifest.error)
+		project_packages_fail(packages, "TypeRB package " + requirement.name + ": " + manifest_path + ": " + manifest.error)
 		return ""
 	end
 	if string_starts_with(ref, "refs/tags/") && package_version_canonical(manifest.version) != compiler_source_slice(ref, 10, ref.size())
