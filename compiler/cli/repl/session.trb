@@ -19,7 +19,8 @@ import { CompilerState, has_diagnostic } from state/state
 import { find_enum_type } from frontend/types/enum_types
 import { CheckedFlowFact, CheckedPresentation, ProjectedType } from state/source_state
 import { sparse_integer_at, sparse_string_at, load_integer, load_string } from support/storage
-import { find_function_in_module } from frontend/resolution/declaration_lookup
+import { find_function_in_module, find_generic_function_in_module } from frontend/resolution/declaration_lookup
+import { import_kind_named } from state/import_kinds
 import { find_record_type } from frontend/resolution/type_resolution
 import { compiler_read_source, compiler_file_exists } from compiler
 import { compiler_source_slice } from frontend/syntax/lexer
@@ -568,13 +569,21 @@ def repl_complete(session: ReplSession): ReplCandidates
 	index = 0
 	while index < state.module_graph.import_count[0]
 		name := load_string(state.module_graph.import_symbols, index)
-		if name != ""
+		if name != "" && load_integer(state.module_graph.import_modules, index) == state.module_graph.entry_module[0]
 			mut imported_function := -1
-			if load_integer(state.module_graph.import_kinds, index) == 0
-				imported_function = find_function_in_module(state, load_integer(state.module_graph.import_targets, index), name)
+			mut generic := -1
+			target := load_integer(state.module_graph.import_targets, index)
+			if target >= 0 && load_integer(state.module_graph.import_kinds, index) == import_kind_named()
+				declaration := load_string(state.module_graph.import_declarations, index)
+				imported_function = find_function_in_module(state, target, declaration)
+				if imported_function < 0
+					generic = find_generic_function_in_module(state, target, declaration)
+				end
 			end
 			if imported_function >= 0
 				repl_candidate(candidates, name, repl_function_insertion(state, imported_function, name), repl_function_detail(state, imported_function), repl_style_callable())
+			elsif generic >= 0
+				repl_candidate(candidates, name, name, repl_generic_detail(state, generic), repl_style_callable())
 			else
 				repl_candidate(candidates, name, name, "project declaration", repl_style_plain())
 			end
@@ -832,6 +841,23 @@ def repl_package_parameter(state: CompilerState, function: Integer, slot: Intege
 		value = nullable_element(value)
 	end
 	return repl_type_name(state, value)
+end
+
+# Show the authored template even before a call has produced a specialization.
+def repl_generic_detail(state: CompilerState, index: Integer): String
+	template := state.type_resolution.generic_functions[index]
+	mut parts: Array<String> := []
+	mut named := false
+	template.parameters.each do |parameter|
+		if !named && parameter.named_only != 0
+			parts.push("*")
+			named = true
+		end
+		prefix := parameter.mutable != 0 ? "mut " : ""
+		suffix := parameter.default_start < 0 ? "" : " = ..."
+		parts.push(prefix + parameter.name + ": " + repl_type_name(state, parameter.type_name) + suffix)
+	end
+	return template.name + "<" + template.type_parameters.join(", ") + ">(" + parts.join(", ") + "): " + repl_type_name(state, template.result_type)
 end
 
 def repl_function_detail(state: CompilerState, index: Integer): String

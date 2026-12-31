@@ -337,6 +337,22 @@ def semantic_session(executable, configured):
                 for label in (hover["contents"]["value"], signature["signatures"][0]["label"],
                               completion["detail"]):
                     assert ("): Never" in label) == terminal, (name, label)
+            for version, package, binding, name in [
+                    (11, "trb/cli", "run", "run"),
+                    (12, "trb/platform/go/cli", "run as parse", "parse")]:
+                program = (f"import {{ {binding} }} from {package}\n"
+                           "record Options\n\tinput: String\nend\n"
+                           f'def main()\n\t_opts := {name}<Options>(name: "files")\nend\n')
+                change(program, version)
+                client.diagnostics(doc["uri"], version, nonempty=False)
+                call = program.rindex(name + "<")
+                hover = ask("hover", call + 1, program)
+                assert hover, name
+                completion = details(call + 2, program)[name]
+                assert completion["kind"] == 3, completion
+                for label in (hover["contents"]["value"], completion["detail"]):
+                    assert "run<T>(*, name: String, version: String?" in label, (name, label)
+                    assert "about: String?" in label and "): T" in label, (name, label)
             assert main.read_text() == source and "count:" not in helper.read_text()
             client.request("shutdown", None, 10000)
             client.send("exit", None)
