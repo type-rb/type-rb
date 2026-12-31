@@ -89,7 +89,8 @@ the reference-only quick checks, including the recovery snapshot subset, and
 stops at the first failure.
 Use hosted CI as the integration authority. Under the tiered gate, merge after
 PR acceptance; `Main validation` runs the deferred complete lanes, and a red
-main run takes priority over further feature merges. Run full local recovery
+main run takes priority over further feature merges, subject to the [runner
+availability limit](../../../docs/ci-validation.md#jobs-without-a-runner). Run full local recovery
 only to diagnose recovery or platform failures.
 While a run is in progress, inspect completed failures as well as unfinished
 jobs; an early CLI or target failure can coexist with a long-running Native job.
@@ -98,9 +99,6 @@ After changing checked binding or diagnostic behavior, run
 ordinary Native build for a quick conformance source scan. This script uses
 the core compiler's `--source-content` protocol; the `bin/trbn` CLI does not
 implement that protocol. Keep the full recovery run as the authority.
-For basic-language coverage, combine syntax, checking, MIR, execution and REPL
-into a coherent family rather than opening a PR for each internal step. A larger
-PR with reviewable commits and complete acceptance evidence is appropriate.
 When probing reference language semantics, run the exact `TYPE_RB_REVISION`
 compiler used by compatibility checks; an installed `trb` may be a different
 release and can disagree on check, generated code, or execution.

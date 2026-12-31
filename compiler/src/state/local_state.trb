@@ -193,6 +193,10 @@ def local_require_use(mut locals: CheckedLocals, slot: Integer, name: String, or
 	store_integer(locals.binding_use_obligations, slot, (origin + 1) * binding_use_stride() + kind)
 end
 
+def local_declaration_origin(locals: CheckedLocals, slot: Integer): Integer
+	return load_integer(locals.binding_use_obligations, slot) / binding_use_stride() - 1
+end
+
 def local_storage_type(locals: CheckedLocals, slot: Integer): String
 	cell := load_string(locals.mir_cell_types, slot)
 	if cell != ""

@@ -16,6 +16,23 @@
       "note": "Checked Process declarations cover fresh argv, nullable environment lookup, working directory and explicit subprocess execution. The same Bytes decoding applies to captured stdout and stderr. CLI tests independently exercise shebang and format rejection, both pipes, literal arguments, signal status, large capture, and actual child reaping after retained REPL interruption. Host policy and all release-host qualification remain subject to the shared contract."
     },
     {
+      "id": "cli-applications",
+      "title": "Typed command-line applications",
+      "scope": "packages",
+      "syntax": [],
+      "cases": [
+        "cli-record-defaults",
+        "cli-missing-command",
+        "cli-application-failure",
+        "cli-diverging-map",
+        "cli-reserved-option"
+      ],
+      "pending": [
+        "Complete paired release checks on all supported hosts"
+      ],
+      "note": "Typed CLI schemas support record defaults, help and command selection in compiled applications. The REPL checks schemas and reports unsupported execution while keeping the session usable."
+    },
+    {
       "id": "lexical",
       "title": "Source text and lexical forms",
       "scope": "basic",
@@ -4318,6 +4335,253 @@
           "code": 0,
           "stdout": "[] : Array<String> [mut]\ntrue\ntrue\ntrue\n127\n﻿��\nerr\nfalse\n",
           "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "cli-record-defaults",
+      "title": "Typed CLI arguments with dependent defaults",
+      "declarations": "import { run } from trb/cli\nrecord Options\n  limit: Integer = 10 @cli(:option, short: \"l\")\n  next_page: Integer = limit + 1 @cli(:option)\nend\n",
+      "body": "puts(run<Options>(name: \"catalog\").next_page)",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "11\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):6:6: error: intrinsic trb.cli.run is type-checked for mode go but has no REPL runtime adapter\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "11\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):6: error: intrinsic trb.cli.run has no REPL runtime adapter\n"
+        }
+      }
+    },
+    {
+      "id": "cli-missing-command",
+      "title": "Missing command reports usage and exits with status 2",
+      "declarations": "import { run } from trb/cli\nenum Action\n  ListAll\nend\nrecord Options\n  command: Action @cli(:subcommand)\nend\n",
+      "body": "_options := run<Options>(name: \"catalog\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 2,
+          "stdout": "",
+          "stderr": "error: a command is required\nTry 'catalog --help' for more information.\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):8:13: error: intrinsic trb.cli.run is type-checked for mode go but has no REPL runtime adapter\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 2,
+          "stdout": "",
+          "stderr": "error: a command is required\nTry 'catalog --help' for more information.\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):8: error: intrinsic trb.cli.run has no REPL runtime adapter\n"
+        }
+      }
+    },
+    {
+      "id": "cli-application-failure",
+      "title": "Application failure terminates the executable and preserves the REPL",
+      "declarations": "import { fail } from trb/cli\n",
+      "body": "fail(\"cannot load catalog\")\nputs(\"next submission\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "cannot load catalog\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "next submission\n",
+          "stderr": "(trb):2:1: error: intrinsic trb.cli.fail is type-checked for mode go but has no REPL runtime adapter\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "cannot load catalog\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "next submission\n",
+          "stderr": "(trb):2: error: intrinsic trb.cli.fail has no REPL runtime adapter\n"
+        }
+      }
+    },
+    {
+      "id": "cli-diverging-map",
+      "title": "A map that always calls fail returns an empty array for empty input",
+      "declarations": "import { fail } from trb/cli\ndef report(items: Array<String>)\nvalues := items.map do |item|\nfail(item)\nend\nputs(values)\nputs(values.size())\nend\n",
+      "body": "report([])\nreport([\"first\", \"second\"])\nputs(\"next submission\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 1,
+          "stdout": "[]\n0\n",
+          "stderr": "first\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[]\n0\nnext submission\n",
+          "stderr": "(trb):4:1: error: intrinsic trb.cli.fail is type-checked for mode go but has no REPL runtime adapter\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 1,
+          "stdout": "[]\n0\n",
+          "stderr": "first\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[]\n0\nnext submission\n",
+          "stderr": "(trb):10: error: intrinsic trb.cli.fail has no REPL runtime adapter\n"
+        }
+      }
+    },
+    {
+      "id": "cli-reserved-option",
+      "title": "Generated help reserves its short option",
+      "declarations": "import { run } from trb/cli\nrecord Options\n  home: String @cli(:option, short: \"h\")\nend\n",
+      "body": "_options := run<Options>(name: \"catalog\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:3: error[TRB4001]: trb/cli option -h conflicts with a generated option\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3:3: error[TRB4001]: trb/cli option -h conflicts with a generated option\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):3:3: error[TRB4001]: trb/cli option -h conflicts with a generated option\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4003]: trb/cli option -h conflicts with a generated option\n"
+        },
+        "build": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:3: error[TRBN4003]: trb/cli option -h conflicts with a generated option\n"
+        },
+        "execute": null,
+        "repl": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "(trb):2: error[TRBN4003]: trb/cli option -h conflicts with a generated option\n"
         }
       }
     },

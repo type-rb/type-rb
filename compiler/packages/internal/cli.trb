@@ -1,0 +1,422 @@
+import trb/std/process
+import trb/std/result
+
+# Only run and fail are exported. The compiler specializes run for the checked
+# record, including the calls to its ordinary default initializers.
+def run<T>(*, name: String, version: String? = nil, about: String? = nil): T
+end
+
+def fail(message: String)
+end
+
+def _cli_finish(status: Integer, message: String)
+end
+
+record CliField
+	name: String
+	long: String
+	short: String
+	about: String
+	value_name: String
+	repeated: Boolean
+	flag: Boolean
+	required: Boolean
+end
+
+record CliGroup
+	name: String
+	about: String
+	fields: Array<CliField>
+end
+
+record CliParsed
+	command: Integer
+	values: Array<Array<String>>
+end
+
+def _cli_row(label: String, about: String): String
+	mut cell := label
+	while cell.size() < 24
+		cell += " "
+	end
+	return "\n  " + cell + " " + about
+end
+
+def _cli_help(name: String, version: String?, about: String?, groups: Array<CliGroup>, command: Integer): String
+	group := groups[command]
+	mut text := "Usage: " + name
+	mut description := about
+	if command > 0
+		text += " " + group.name
+		if group.about != ""
+			description = group.about
+		end
+	end
+	mut usage := ""
+	mut arguments := ""
+	mut options := ""
+	group.fields.each do |field|
+		mut value_name := field.value_name
+		if value_name == ""
+			value_name = field.name.upcase()
+		end
+		if field.long == ""
+			mut label := "<" + value_name + ">"
+			if !field.required
+				label = "[" + value_name + "]"
+			end
+			usage += " " + label
+			arguments += _cli_row(label, field.about)
+		else
+			mut option := "    --" + field.long
+			if field.short != ""
+				option = "-" + field.short + ", --" + field.long
+			end
+			if !field.flag
+				option += " <" + value_name + ">"
+			end
+			if field.repeated
+				option += "..."
+			end
+			options += _cli_row(option, field.about)
+		end
+	end
+	if options != ""
+		text += " [OPTIONS]"
+	end
+	if command == 0 && groups.size() > 1
+		text += " <COMMAND>"
+	end
+	text += usage
+	if description != nil && description != ""
+		text += "\n\n" + description
+	end
+	if arguments != ""
+		text += "\n\nArguments:" + arguments
+	end
+	text += "\n\nOptions:" + options + "\n  -h, --help               Print help"
+	if version != nil
+		text += "\n  --version                Print version"
+	end
+	if command == 0 && groups.size() > 1
+		text += "\n\nCommands:"
+		mut index := 1
+		while index < groups.size()
+			text += _cli_row(groups[index].name, groups[index].about)
+			index += 1
+		end
+	end
+	return text
+end
+
+def _cli_quote(value: String): String
+	mut result := ["\""]
+	value.chars().each do |character|
+		result.push(_diagnostic_character(character, "\""))
+	end
+	result.push("\"")
+	return result.join("")
+end
+
+def _cli_usage(name: String, message: String)
+	_cli_finish(2, "error: " + message + "\nTry '" + name + " --help' for more information.")
+end
+
+def _cli_required(name: String, group: CliGroup, values: Array<Array<String>>, start: Integer)
+	mut index := 0
+	while index < group.fields.size()
+		field := group.fields[index]
+		if field.required && values[start + index].size() == 0
+			if field.long == ""
+				_cli_usage(name, "missing argument " + field.name)
+			else
+				_cli_usage(name, "missing option --" + field.long)
+			end
+		end
+		index += 1
+	end
+end
+
+def _cli_option(fields: Array<CliField>, key: String, long: Boolean): Integer
+	mut index := 0
+	while index < fields.size()
+		field := fields[index]
+		if field.long != "" && ((long && field.long == key) || (!long && field.short == key))
+			return index
+		end
+		index += 1
+	end
+	return -1
+end
+
+# Slot zero in groups is the root. The selected command's values follow all
+# root slots, so identically named fields in different scopes never overlap.
+def _cli_parse(name: String, version: String?, about: String?, groups: Array<CliGroup>): CliParsed
+	args := Process.argv()
+	mut values: Array<Array<String>> := []
+	mut command := 0
+	mut start := 0
+	mut position := 0
+	mut positional_only := false
+	mut index := 0
+	while values.size() < groups[0].fields.size()
+		values.push([])
+	end
+	while index < args.size()
+		arg := args[index]
+		index += 1
+		fields := groups[command].fields
+		if !positional_only && (arg == "--help" || arg == "-h")
+			_cli_finish(0, _cli_help(name, version, about, groups, command))
+		elsif !positional_only && arg == "--version" && version != nil
+			_cli_finish(0, name + " " + version)
+		elsif !positional_only && arg == "--"
+			positional_only = true
+		elsif !positional_only && command == 0 && groups.size() > 1 && !arg.start_with?("-")
+			command = 1
+			while command < groups.size() && groups[command].name != arg
+				command += 1
+			end
+			if command == groups.size()
+				_cli_usage(name, "unknown command " + _cli_quote(arg))
+			end
+			start = values.size()
+			position = 0
+			while values.size() < start + groups[command].fields.size()
+				values.push([])
+			end
+		elsif !positional_only && arg != "-" && arg.start_with?("-")
+			long := arg.start_with?("--")
+			mut prefix := 1
+			mut stop := arg.size()
+			if long
+				prefix = 2
+				stop = prefix
+				while stop < arg.size() && arg[stop] != "="
+					stop += 1
+				end
+			end
+			slot := _cli_option(fields, arg.slice(prefix...stop), long)
+			if slot < 0
+				_cli_usage(name, "unknown option " + arg.slice(0...stop))
+			end
+			mut value := "true"
+			if stop < arg.size()
+				value = arg.slice(stop + 1...arg.size())
+			elsif !fields[slot].flag
+				if index == args.size()
+					_cli_usage(name, "option " + arg + " requires a value")
+				end
+				value = args[index]
+				index += 1
+			end
+			values[start + slot].push(value)
+		else
+			while position < fields.size() && fields[position].long != ""
+				position += 1
+			end
+			if position == fields.size()
+				_cli_usage(name, "unexpected argument " + _cli_quote(arg))
+			end
+			values[start + position].push(arg)
+			position += 1
+		end
+	end
+	if groups.size() > 1 && command == 0
+		_cli_usage(name, "a command is required")
+	end
+	_cli_required(name, groups[0], values, 0)
+	if command > 0
+		_cli_required(name, groups[command], values, start)
+	end
+	return CliParsed.new(command: command, values: values)
+end
+
+def _cli_invalid(field: String, raw: String)
+	_cli_finish(2, "error: invalid value " + _cli_quote(raw) + " for " + field)
+end
+
+def _cli_integer(field: String, raw: String): Integer
+	case raw.try_to_i()
+	when Result::Ok(number)
+		return number
+	when Result::Err(_error)
+		_cli_invalid(field, raw)
+		return 0
+	end
+end
+
+# CLI Float options retain the input forms accepted by the Go application
+# parser. String.try_to_f remains the strict decimal conversion for programs.
+def _cli_separators(text: String, hex: Boolean): String
+	if !text.include?("_")
+		return text
+	end
+	mut alphabet := "0123456789"
+	if hex
+		alphabet += "abcdef"
+	end
+	mut index := 0
+	while index < text.size()
+		c := text[index]
+		if hex && c == "p"
+			alphabet = "0123456789"
+		elsif c == "_"
+			if index == 0 || index + 1 == text.size() || !alphabet.include?(text[index + 1])
+				return ""
+			end
+			if !alphabet.include?(text[index - 1]) && !(hex && index == 2)
+				return ""
+			end
+		end
+		index += 1
+	end
+	return text.replace_all("_", "")
+end
+
+def _cli_hex_float(text: String): Float?
+	marker := text.index("p")
+	if marker == nil || marker <= 2 || marker + 1 == text.size()
+		return nil
+	end
+	mut index := marker + 1
+	negative := text[index] == "-"
+	if negative || text[index] == "+"
+		index += 1
+	end
+	if index == text.size()
+		return nil
+	end
+	mut power := 0
+	while index < text.size()
+		digit := "0123456789".index(text[index])
+		if digit == nil
+			return nil
+		end
+		# Larger exponents cannot be offset by the mantissa.
+		if power < text.size() * 4 + 1075
+			power = power * 10 + digit
+		end
+		index += 1
+	end
+	if negative
+		power = -power
+	end
+	nibbles := ["0000", "0001", "0010", "0011", "0100", "0101", "0110", "0111", "1000", "1001", "1010", "1011", "1100", "1101", "1110", "1111"]
+	mut bits: Array<String> := []
+	mut fraction := false
+	index = 2
+	while index < marker
+		if !fraction && text[index] == "."
+			fraction = true
+		else
+			digit := "0123456789abcdef".index(text[index])
+			if digit == nil
+				return nil
+			end
+			bits.push(nibbles[digit])
+			if fraction
+				power -= 4
+			end
+		end
+		index += 1
+	end
+	if bits.empty?()
+		return nil
+	end
+	binary := bits.join("")
+	first := binary.index("1")
+	if first == nil
+		return 0.0
+	end
+	# Retain the 53 significant bits representable by binary64, stopping
+	# at its smallest subnormal. Round the discarded tail once, ties to even.
+	highest := power + binary.size() - first - 1
+	if highest > 1023
+		return nil
+	elsif highest < -1075
+		return 0.0
+	end
+	limit := (first + 53).min(binary.size()).min(first + highest + 1075)
+	mut significand := 0
+	index = first
+	while index < limit
+		significand *= 2
+		if binary[index] == "1"
+			significand += 1
+		end
+		index += 1
+	end
+	mut value := significand.to_f()
+	if limit < binary.size() && binary[limit] == "1" && (significand % 2 == 1 || binary.slice(limit + 1...binary.size()).include?("1"))
+		value += 1.0
+	end
+	power += binary.size() - limit
+	while power > 0
+		value *= 2.0
+		power -= 1
+	end
+	while power < 0
+		value /= 2.0
+		power += 1
+	end
+	if !value.finite?()
+		return nil
+	end
+	return value
+end
+
+def _cli_parse_float(raw: String): Float?
+	# The numeric grammar and special spellings use ASCII case folding.
+	# Unicode downcasing alone would also accept a dotted capital I in Inf.
+	if raw.to_bytes().size() != raw.size()
+		return nil
+	end
+	text := raw.downcase()
+	if text == "nan"
+		return 0.0 / 0.0
+	end
+	mut unsigned := text
+	negative := text.start_with?("-")
+	if negative || text.start_with?("+")
+		unsigned = text.slice(1...text.size())
+	end
+	if unsigned == "inf" || unsigned == "infinity"
+		if negative
+			return -1.0 / 0.0
+		end
+		return 1.0 / 0.0
+	end
+	if unsigned.start_with?("0x")
+		number := _cli_hex_float(_cli_separators(unsigned, true))
+		if number != nil && negative
+			return -number
+		end
+		return number
+	end
+	case _cli_separators(raw, false).try_to_f()
+	when Result::Ok(number)
+		return number
+	when Result::Err(_error)
+		return nil
+	end
+end
+
+def _cli_float(field: String, raw: String): Float
+	number := _cli_parse_float(raw)
+	if number == nil
+		_cli_invalid(field, raw)
+		return 0.0
+	end
+	return number
+end
+
+def _cli_boolean(field: String, raw: String): Boolean
+	if raw == "true" || raw == "True" || raw == "TRUE" || raw == "1" || raw == "T" || raw == "t"
+		return true
+	end
+	if raw != "false" && raw != "False" && raw != "FALSE" && raw != "0" && raw != "F" && raw != "f"
+		_cli_invalid(field, raw)
+	end
+	return false
+end

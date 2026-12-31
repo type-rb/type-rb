@@ -1,3 +1,5 @@
+import { mir_type_none } from mir/model/type_ids
+import { mir_function_control, mir_terminator_return, mir_terminator_trap } from mir/model/control
 import { concurrent_capture } from frontend/checking/body/concurrency
 import { checked_retained_presentation } from frontend/checking/program/submission
 import { checked_category_value } from frontend/types/value_categories
@@ -7,8 +9,8 @@ import { module_is_cyclic } from frontend/resolution/module_components
 import { mir_initializer_dependencies } from mir/analysis/initialization
 import { integer_string } from support/literals
 import { CheckedValue, checked_mir_value, checked_presentation, checked_value, mir_checked_value, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
-import { MirGlobal, MirInstruction, MirModule, mir_function_index, mir_origin_valid } from mir/model/module
-import { mir_control_active, mir_control_prepare } from mir/build/control
+import { MirGlobal, MirInstruction, MirModule, mir_function_index, mir_origin_valid, mir_table_span_valid } from mir/model/module
+import { mir_control_active, mir_control_finish, mir_control_prepare } from mir/build/control
 import { mir_managed_type, mir_semantic_type_id, mir_semantic_type_name, mir_semantic_value_type } from mir/model/types
 import { nullable_read } from frontend/checking/nominal/nullable_flow
 import { CompilerState, diagnostic } from state/state
@@ -57,6 +59,10 @@ def checked_global_read(mut state: CompilerState, mut locals: CheckedLocals, ide
 	store_integer(state.callables.checked[0].global_references, origin, identity + 1)
 	mut value := checked_value(type_name, checked_category_value(), origin, 0)
 	mir_control_prepare(state, locals)
+	if type_name == "Never"
+		mir_control_finish(state, locals, mir_terminator_trap(), -1, -1, -1, 0, 0, -1)
+		return value
+	end
 	if mir_control_active(locals)
 		result := scalar_mir_value(state, locals, mir_semantic_type_id(state.scalar_mir, type_name), origin)
 		scalar_mir_instruction(state, locals, mir_op_global_read(), result, -1, -1, identity, -1, load_integer(state.source_tokens.token_lines, origin))
@@ -83,6 +89,9 @@ def mir_global_instruction_error(native_module: MirModule, instruction: MirInstr
 	index := mir_global_index(native_module, instruction.payload)
 	if index < 0
 		return "MIR global declaration is missing"
+	end
+	if native_module.globals[index].type_id == mir_type_none()
+		return "MIR non-completing initializer has no global storage"
 	end
 	if instruction.kind == mir_op_global_write()
 		if instruction.result != -1 || instruction.second != -1 || instruction.failure != -1
@@ -123,7 +132,7 @@ def mir_globals_error(native_module: MirModule): String
 		if !mir_managed_type(native_module, row.type_id)
 			root_matches = !row.managed
 		end
-		if !mir_semantic_value_type(native_module, row.type_id) || !root_matches
+		if (row.type_id != mir_type_none() && !mir_semantic_value_type(native_module, row.type_id)) || !root_matches
 			return "MIR global type or persistent root differs"
 		end
 		if row.initializer < 0 || row.initializer >= native_module.signatures.size() || initializers.key?(integer_string(row.initializer))
@@ -133,6 +142,21 @@ def mir_globals_error(native_module: MirModule): String
 		signature := native_module.signatures[row.initializer]
 		if signature.kind != mir_signature_ordinary() || signature.parameter_types.size() != 0 || signature.result_type != mir_semantic_type_name(native_module, row.type_id) || signature.source_id != row.source_id || mir_function_index(native_module, signature.id) < 0
 			return "MIR global initializer signature or body differs"
+		end
+		if row.type_id == mir_type_none()
+			# No-value globals represent only non-completing initializers.
+			# Prove this before allowing the backend to omit their storage.
+			body := native_module.functions[mir_function_index(native_module, signature.id)]
+			if body.kind != mir_function_control() || body.block_count < 1 || !mir_table_span_valid(body.block_start, body.block_count, native_module.blocks.size())
+				return "MIR non-completing initializer requires a control-flow body"
+			end
+			mut block := body.block_start
+			while block < body.block_start + body.block_count
+				if native_module.blocks[block].terminator == mir_terminator_return()
+					return "MIR non-completing initializer must not return"
+				end
+				block += 1
+			end
 		end
 	end
 	mut ordered: Hash<String, Integer> := {}

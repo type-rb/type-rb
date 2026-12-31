@@ -46,11 +46,10 @@ Use focused local proof during development and hosted CI for integration.
 Before pushing code, run `tools/preflight.sh /path/to/pinned/trb` so quick CI
 failures that need only the reference compiler surface locally first.
 During alpha development the PR gate is tiered: merge once PR acceptance passes;
-`Main validation` then runs the deferred complete lanes. When it is red, fixing
-or reverting main comes before merging more feature PRs. Run full local recovery
-only to diagnose a recovery or platform failure. Until basic-language coverage is
-complete, prefer coherent language families in reviewable PRs over separate PRs
-for each implementation step; follow `CONTRIBUTING.md` for the cadence.
+`Main validation` then runs the deferred complete lanes. Fix or revert a red
+main before further feature merges, subject to the [runner availability
+limit](docs/ci-validation.md#jobs-without-a-runner). Run full local recovery
+only to diagnose a recovery or platform failure.
 
 ## Public repository boundary
 

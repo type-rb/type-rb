@@ -11,7 +11,7 @@ import { nullable_element } from frontend/types/nullable_types
 import { mir_checked_hash_index, mir_checked_hash_literal, mir_checked_hash_method } from mir/lowering/hashes
 import { mir_checked_array_literal, mir_checked_array_refine } from mir/lowering/arrays
 import { check_expected, type_diagnostic } from frontend/checking/body/types
-import { CheckedValue, checked_mir_value, checked_presentation, checked_value, checked_view, scalar_mir_disable } from frontend/checking/body/values
+import { CheckedValue, checked_flow, checked_mir_value, checked_presentation, checked_value, checked_view, scalar_mir_disable } from frontend/checking/body/values
 import { checked_hash_binding_target, checked_hash_method, checked_hash_publish } from frontend/checking/collections/hashes
 import { mir_hash_operation } from mir/model/hashes
 import { hash_key_type, hash_scalar_key, hash_type, hash_value_type } from frontend/types/hash_types
@@ -234,7 +234,7 @@ def checked_hash_call(mut state: CompilerState, mut position: Array<Integer>, mu
 	expect(state, position, ")")
 	checked_hash_publish(state, mir_hash_operation(kind, origin, finish, receiver.origin, receiver.type_name, receiver.mutable != 0, 0))
 	if diverged
-		return checked_value("Never", checked_category_value(), 9007199254740991, 0)
+		return checked_flow(checked_value("Never", checked_category_value(), 9007199254740991, 0), result_type)
 	end
 	value := mir_checked_hash_method(state, locals, receiver, argument, kind, result_type, origin)
 	return concurrent_value(state, checked_value(result_type, value.category, 9007199254740991, 0), concurrent_borrowed)

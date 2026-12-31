@@ -19,7 +19,7 @@ const staticDocumentationTools = new Set([
   'tools/benchmark-pages/stage.py',
   'tools/benchmark-pages/test_publish.py',
 ]);
-const documentation = path => staticDocumentationTools.has(path) || path.endsWith('.md') ||
+const documentation = path => path === 'llms.txt' || staticDocumentationTools.has(path) || path.endsWith('.md') ||
   ['.agents/', '.github/ISSUE_TEMPLATE/', 'docs/', 'results/'].some(prefix => path.startsWith(prefix));
 // These exact files are exercised by the unconditional planning job. They do
 // not build or execute the compiler. Execution workflows/controllers are not
@@ -124,6 +124,15 @@ export const cliInputs = new Set([
 // inputs, recovery sources, workflows and unknown paths still need the complete
 // lanes before merge because only those lanes execute them.
 const completeCliInputs = new Set(['trbn', 'tools/build-native.sh', 'tools/native-bootstrap-test.py']);
+// Linux verifies a success record for each of these exact scripts against
+// the current compiler and script bytes. The registry itself stays complete.
+const regressionGroups = JSON.parse(readFileSync(new URL('./ci-cli-regressions.json', import.meta.url)));
+export const regressionInputs = new Set(Object.values(regressionGroups).flat().map(name => 'tools/' + name));
+// Quick checks the embedded source bytes. Both database groups run in the
+// required Linux CLI job. Keep other adapters, including host code, complete.
+const ormCatalog = 'compiler/src/project/official/orm.trb';
+export const ormInputs = new Set(['orm_sql', 'orm_sqlite', 'orm_mysql', 'mysql_rows']
+  .map(name => 'compiler/packages/internal/' + name + '.trb'));
 const pullRequestLane = path =>
   ['compiler/src/', 'compiler/cli/', 'compiler/conformance/'].some(prefix => path.startsWith(prefix)) ||
   ['compiler/trbconfig.jsonc', 'recovery/src/compiler/layout.trb', 'recovery/src/compiler/mutations.trb',
@@ -162,13 +171,14 @@ function recoveryModuleNames() {
 
 export function classify(paths, draft, gate = 'complete', changes = []) {
   if (!gates.includes(gate)) throw new Error('Invalid CI gate');
+  const matched = Array.isArray(changes) && changes.length === paths.length && new Set(paths).size === paths.length &&
+    paths.every((path, i) => changes[i]?.path === path);
+  const modified = new Set(matched ? changes.filter(item => item.status === 'M').map(item => item.path) : []);
   // Only content edits to the existing registry and its exact generated views
   // may omit unrelated PR units. Name-only inventories cannot prove this.
   // With rename detection disabled, a rename includes a deletion/addition.
   const registryOnly = gate === 'tiered' && paths.includes(languageRegistry) &&
-    paths.every(path => registryInputs.has(path)) && Array.isArray(changes) &&
-    changes.length === paths.length && paths.every((path, index) =>
-      changes[index]?.path === path && changes[index].status === 'M');
+    paths.every(path => registryInputs.has(path) && modified.has(path));
   const executable = paths.filter(path => !documentation(path) && !planningTools.has(path));
   const toolingInput = path => toolingTests.has(path) || dailyMeasurementInputs.has(path);
   const codePaths = executable.filter(path => !toolingInput(path) && !cliInputs.has(path));
@@ -181,7 +191,12 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
     path.startsWith('tools/compiler-project') || path.startsWith('tools/compiler-cost'));
   const memory = code && (routing || compiler || policy || codePaths.some(path => path.startsWith('tools/runtime-worker-soak/')));
   const cli = code || executable.some(path => cliInputs.has(path));
-  const complete = cli && (gate === 'complete' || executable.some(path => !pullRequestLane(path)));
+  const preMerge = path => {
+    if (regressionInputs.has(path)) return modified.has(path);
+    if (ormInputs.has(path)) return modified.has(path) && modified.has(ormCatalog);
+    return pullRequestLane(path);
+  };
+  const complete = cli && (gate === 'complete' || !executable.every(preMerge));
   return {
     code, quick: code || executable.some(path => cliInputs.has(path) || quickToolingTests.has(path)),
     compiler_units: (code || cli) && !registryOnly,

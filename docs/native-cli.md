@@ -1393,16 +1393,31 @@ The server checks unsaved edits and publishes the Native checker's first
 diagnostic. Fixing an error or closing the document clears its diagnostic.
 Go to Definition resolves visible record names and direct function calls
 to their declarations in project source, including imported files. Editor
-positions and incremental edits use UTF-16 units. Syntax highlighting and
-snippets come from the extension.
+positions and incremental edits use UTF-16 units. Semantic tokens supplement the extension's
+syntax highlighting. Use the document outline, workspace symbol search,
+folding and selection expansion to navigate the current source.
 
 Hover over a local binding, a record field, or a visible record or function
 to see its checked type or declaration. Completion offers visible functions,
 records and local bindings, including the fields of a local record after a
 dot. Signature help shows the parameters of a direct function or record
 constructor and follows the active argument in a nested call. These operations
-use the current project and its unsaved buffers. References, rename, debugger
-integration and additional completion providers have separate acceptance work.
+use the current project and its unsaved buffers. Find References, Rename Symbol
+and document highlights use checked bindings and imports. For example,
+renaming a directly imported function updates its declaration, import and
+calls. In configured projects the search includes `*_test.trb` files and
+unsaved test buffers. Standalone files use the entry file's import graph.
+References include expressions in string interpolation, named arguments,
+record fields on computed receivers and class method calls.
+
+The server checks the proposed edits against a copy of the current buffers.
+It refuses the rename if the project has errors, the new name conflicts
+with another declaration or the uses no longer resolve together. Resolve
+diagnostics in test files as well as application files before renaming.
+Clients that support versioned edits also receive the open document versions.
+
+Implementation lookup and quick fixes remain separate work. The Run code
+lens is available for an eligible Go entry point.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project

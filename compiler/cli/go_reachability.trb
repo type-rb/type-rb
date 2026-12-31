@@ -1,7 +1,7 @@
 import { CompilerState } from state/state
 import { standard_source_test_runner, standard_source_unowned } from state/standard_source_kinds
 import { sparse_integer_at } from support/storage
-import { mir_op_callable_new, mir_op_direct_call, mir_op_object_convert } from mir/model/instructions
+import { mir_op_callable_new, mir_op_direct_call, mir_op_file_scope, mir_op_object_convert } from mir/model/instructions
 import { MirInstruction } from mir/model/module
 
 # The application and its public package keep their authored functions.
@@ -57,6 +57,10 @@ def go_source_functions(state: CompilerState, entry: Integer, all_globals: Boole
 				op := m.instructions[i]
 				if op.kind == mir_op_direct_call()
 					go_select_function(m.calls[op.payload].callee, plan.selected, pending)
+				elsif op.kind == mir_op_file_scope()
+					scope := m.file_scopes[op.payload]
+					go_select_function(scope.body, plan.selected, pending)
+					go_select_function(scope.error, plan.selected, pending)
 				elsif op.kind == mir_op_callable_new()
 					go_select_function(op.payload, plan.selected, pending)
 					if op.second > 0
