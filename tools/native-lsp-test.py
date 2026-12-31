@@ -514,7 +514,7 @@ def member_session(executable, configured):
             client.diagnostics(doc["uri"], 1, nonempty=False)
             version = 1
 
-            def query(body, method="completion", declarations="", expect_diagnostic=False):
+            def query(body, method="completion", declarations="", expect_diagnostic=False, trigger=None):
                 nonlocal version
                 version += 1
                 prefix, suffix = (declarations + "def main()\n\t" + body + "\nend\n").split("‸")
@@ -523,8 +523,10 @@ def member_session(executable, configured):
                     "contentChanges": [{"text": source}]})
                 if expect_diagnostic:
                     assert client.diagnostics(doc["uri"], version, nonempty=True)
-                return client.request("textDocument/" + method, {"textDocument": doc,
-                    "position": document_point(source, len(prefix))}, 100 + version)
+                params = {"textDocument": doc, "position": document_point(source, len(prefix))}
+                if trigger:
+                    params["context"] = {"triggerKind": 2, "triggerCharacter": trigger}
+                return client.request("textDocument/" + method, params, 100 + version)
 
             for body in ['name := "Ada"\n\tname.upc‸', '"Ada".upc‸']:
                 result = query(body)
@@ -534,6 +536,14 @@ def member_session(executable, configured):
 
             # The pinned CLI predates live iteration and index receivers.
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
+                triggers = info["capabilities"]["completionProvider"]["triggerCharacters"]
+                assert {".", ":", "/"} <= set(triggers), triggers
+                assert not query("puts(4 /‸2)", trigger="/")["items"]
+                assert not query('puts("trb/std/‸")', trigger="/")["items"]
+                for header, expected in [("import trb/std/‸", "trb/std/path"),
+                                         ("import { Date } from trb/std/‸", "trb/std/time")]:
+                    items = query("", declarations=header + "\n", trigger="/")["items"]
+                    assert expected in {item["label"] for item in items}, items
                 # While authoring an import, replace the existing name or
                 # path in place. No call or second import is appropriate.
                 import_cases = [
@@ -561,9 +571,14 @@ def member_session(executable, configured):
                 for text in ["import { Date as Da‸ } from trb/std/time", "import trb/std/process as R‸",
                              "import { Date } from trb/std/d‸", "import { IO‸ } from trb/std/io"]:
                     assert not query("", declarations=text + "\n")["items"], text
-                items = query("", declarations="import { Date, Da‸ } from trb/std/time\n")["items"]
-                assert "Date" not in {item["label"] for item in items}
-                assert "DateTime" in {item["label"] for item in items}
+                for text in [
+                        "import { Date, Da‸ } from trb/std/time\n",
+                        "import { Date as Day } from trb/std/time\nimport { Da‸ } from trb/std/time\n",
+                        "import { Da‸ } from trb/std/time\nimport {\n Date,\n} from trb/std/time\n"]:
+                    names = {item["label"] for item in query("", declarations=text)["items"]}
+                    assert "Date" not in names and "DateTime" in names, (text, names)
+                for header in ["import trb/std/path as Location", "import { Path } from trb/std/path"]:
+                    assert not query("", declarations=header + "\nimport trb/std/pa‸\n")["items"], header
                 # Only completion gets the temporary import. The additional
                 # edit and method edit both address the original document.
                 for body, label, insertion, statement in [
@@ -893,6 +908,16 @@ end
                     offset = header.index(declaration) + len(declaration.rstrip(","))
                     point = {"line": 0, "character": offset}
                     assert edit == {"range": {"start": point, "end": point}, "newText": ", Date"}, item
+                for newline, indent, name in [("\n", "  ", "TimeOfDay"), ("\r\n", "\t", "TimeOfDay as Clock")]:
+                    header = newline.join(["import {", indent + name + ",", "} from trb/std/time", ""])
+                    item = next(i for i in query("Date.ne‸", declarations=header)["items"] if i["label"] == "new")
+                    point = {"line": 1, "character": len(indent + name)}
+                    assert item["additionalTextEdits"] == [{"range": {"start": point, "end": point},
+                        "newText": "," + newline + indent + "Date"}], item
+                commented = "import {\n  TimeOfDay, # keep\n} from trb/std/time\n"
+                item = next(i for i in query("Date.ne‸", declarations=commented)["items"] if i["label"] == "new")
+                edit, = item["additionalTextEdits"]
+                assert edit["newText"] == "import { Date } from trb/std/time\n", item
                 crlf = "# example\r\n\r\nimport trb/std/path\r\n"
                 item = next(i for i in query("Digest.sha25‸", declarations=crlf)["items"]
                             if i["label"] == "sha256")

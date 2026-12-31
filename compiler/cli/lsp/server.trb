@@ -184,7 +184,7 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 		elsif method == "initialize" && !initialized
 			initialized = true
 			lens := runnable ? "\"codeLensProvider\":{\"resolveProvider\":false}," : ""
-			ok = lsp_result(id, "{\"capabilities\":{" + lens + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
+			ok = lsp_result(id, "{\"capabilities\":{" + lens + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
 		elsif !initialized
 			ok = lsp_error(id, -32002, "server is not initialized")
 		elsif shutdown || method == "initialize"
@@ -222,7 +222,9 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 				mut state := lsp_analyze(workspace)
 				ok = lsp_result(id, lsp_definition(workspace, state, path, line, column))
 			else
-				ok = lsp_result(id, lsp_semantic(workspace, method, path, line, column))
+				context := lsp_field(params, "context")
+				path_trigger := method == "textDocument/completion" && lsp_integer(lsp_field(context, "triggerKind")) == 2 && lsp_text(lsp_field(context, "triggerCharacter")) == "/"
+				ok = lsp_result(id, lsp_semantic(workspace, method, path, line, column, [], path_trigger))
 			end
 		else
 			ok = lsp_error(id, -32601, "method not found")

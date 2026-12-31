@@ -337,6 +337,9 @@ def import_scenarios(binary):
             terminal.send('\x0cDigest.sha25\t')
             terminal.wait(lambda: 'Digest.sha256(' in terminal.display, 'retained import')
             assert 'import trb/std/digest' not in terminal.display, terminal.display
+            for duplicate in ['import trb/std/diges', 'import { Diges']:
+                terminal.send('\x03\x0c' + duplicate + '\t')
+                terminal.wait(lambda: 'no completions' in terminal.display, 'skip already imported root')
             terminal.send('\x03')
             terminal.send('\x0cPath\t')
             terminal.wait(lambda: 'trb/std/path' in terminal.display, 'candidate path')

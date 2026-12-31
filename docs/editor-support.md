@@ -55,7 +55,9 @@ When you write the import yourself, try completing `import trb/std/pa`
 to `import trb/std/path`, or `import { Date } from trb/std/ti` to
 `import { Date } from trb/std/time`. Within the braces, completion offers
 the declarations exported by the given module and omits names already
-in the list. You can choose a local alias after `as`.
+imported. Type `/` in an import path to request the next suggestions in LSP
+clients that support automatic triggers. A division operator leaves that
+menu closed. You can choose a local alias after `as`.
 
 In a configured project, the Native server also considers public declarations
 in other project files, including open buffers with unsaved changes. If two

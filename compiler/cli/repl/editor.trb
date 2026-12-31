@@ -439,7 +439,9 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 			mut explicit := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [], imports: [])
 			matches[0] = site.start
 			editing.menu_finish[0] = site.finish
-			completion_import_choices(site, available).each do |item|
+			# Hidden project imports can still be written explicitly.
+			authored := compiler_source_slice(session.text[0], session.project.imports.size(), session.text[0].size())
+			completion_import_choices(site, available, source, authored).each do |item|
 				matches.push(explicit.labels.size())
 				repl_candidate(explicit, item.name, item.name, item.detail, repl_style_plain())
 			end

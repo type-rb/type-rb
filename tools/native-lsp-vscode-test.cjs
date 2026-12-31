@@ -117,6 +117,16 @@ exports.run = async function () {
 				vscode.languages.getDiagnostics(uri).length === 0;
 		});
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
+		const pathCursor = document.positionAt(document.getText().indexOf("trb/std/time") + "trb/std/".length);
+		await waitFor(folder + " automatic import path after a slash", async () => {
+			const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", uri, pathCursor, "/");
+			const item = result?.items.find((entry) => entry.label === "trb/std/time" && entry.range);
+			if (!item) return false;
+			assert.equal(item.insertText, "trb/std/time");
+			assert.equal(document.getText(item.range.replacing ?? item.range), "trb/std/time");
+			assert.equal(item.additionalTextEdits?.length ?? 0, 0);
+			return true;
+		});
 		const revert = new vscode.WorkspaceEdit();
 		revert.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
 		assert.ok(await vscode.workspace.applyEdit(revert));

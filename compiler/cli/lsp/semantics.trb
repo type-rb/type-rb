@@ -118,20 +118,27 @@ def lsp_import_edits(source: String): LspImportEdits
 			break
 		end
 		if string_starts_with(line, "import ") && line.include?("{")
-			# Extend a one-line list after its last declaration or alias,
-			# before any trailing comma. Leave multiline imports intact.
+			# Extend a list after its last declaration or alias, before a
+			# trailing comma. Keep a commented list intact in its own group.
 			mut close := offset
-			while close < finish && source[close] != "}" && source[close] != "#"
+			while close < source.size() && source[close] != "}" && source[close] != "#"
 				close += 1
 			end
-			if close == finish || source[close] != "}"
+			if close == source.size() || source[close] != "}"
+				break
+			end
+			finish = close + 1
+			while finish < source.size() && source[finish] != "\n"
+				finish += 1
+			end
+			if finish == source.size()
 				break
 			end
 			suffix := compiler_source_slice(source, close + 1, finish).strip()
 			if string_starts_with(suffix, "from ")
 				path := compiler_source_slice(suffix, 5, suffix.size()).split("#")[0].strip()
 				mut slot := close
-				while slot > offset && (source[slot - 1] == " " || source[slot - 1] == "\t" || source[slot - 1] == ",")
+				while slot > offset && (source[slot - 1] == " " || source[slot - 1] == "\t" || source[slot - 1] == "\n" || source[slot - 1] == "\r" || source[slot - 1] == ",")
 					slot -= 1
 				end
 				if slot > offset && source[slot - 1] != "{"
@@ -187,8 +194,18 @@ def lsp_import_edit(source: String, edits: LspImportEdits, item: CompletionImpor
 	mut text := item.statement + edits.ending
 	mut at := edits.anchor
 	if edits.named.key?(item.path)
-		text = ", " + item.owner
 		at = edits.named[item.path]
+		mut start := at
+		while start > 0 && source[start - 1] != "\n"
+			start -= 1
+		end
+		mut first := start
+		while first < at && (source[first] == " " || source[first] == "\t")
+			first += 1
+		end
+		previous := compiler_source_slice(source, first, at)
+		separator := string_starts_with(previous, "import ") ? " " : edits.ending + compiler_source_slice(source, start, first)
+		text = "," + separator + item.owner
 	end
 	return ",\"additionalTextEdits\":[{\"range\":" + lsp_range(source, at, at) + ",\"newText\":" + package_json_quote(text) + "}]"
 end
@@ -679,13 +696,13 @@ def lsp_import_candidates(mut workspace: LspWorkspace, path: String, source: Str
 		available = lsp_available_imports(workspace, state, owner)
 	end
 	range := lsp_range(source, site.start, site.finish)
-	completion_import_choices(site, available).each do |item|
+	completion_import_choices(site, available, source).each do |item|
 		lsp_candidate(items, item.name, lsp_declaration_kind(item.kind), item.detail, item.name, range, site.prefix)
 	end
 	return lsp_completion_list(items, false)
 end
 
-def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, required: Array<CompletionImport> = []): String
+def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, required: Array<CompletionImport> = [], path_trigger: Boolean = false): String
 	completion := method == "textDocument/completion"
 	empty := completion ? "{\"items\":[],\"isIncomplete\":false}" : "null"
 	if !lsp_owns(workspace, path)
@@ -708,6 +725,11 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	cursor := lsp_cursor(context.source, offset, completion)
 	if completion && required.empty?()
 		site := completion_import_site(source, offset, cursor.start, cursor.finish, cursor.tokens, cursor.offsets)
+		# A slash also means division. Automatic path completion applies
+		# only inside an import, while manual completion stays available.
+		if path_trigger && site.kind != "bare" && site.kind != "from"
+			return empty
+		end
 		if site.kind != ""
 			return lsp_import_candidates(workspace, path, source, site)
 		end
