@@ -7,6 +7,9 @@ inputs:
   platform_only:
     description: Keep filesystem, Float and time checks on focused Darwin PRs
     default: 'false'
+  crypto_digest:
+    description: Required digest of the same-run crypto bundle on Linux arm64
+    default: ''
 runs:
   using: composite
   steps:
@@ -72,6 +75,7 @@ runs:
       if: inputs.platform_only != 'true'
       env:
         PLATFORM: ${{ inputs.platform }}
+        CRYPTO_DIGEST: ${{ inputs.crypto_digest }}
       shell: bash
       run: |
         mkdir -p dist
@@ -89,15 +93,21 @@ runs:
         python3 tools/compression_artifacts.py pack "$RUNNER_TEMP/compression" "dist/compression-$PLATFORM.tar.gz"
         cp tools/compression-dependencies.json dist/compression-source-pins.json
         cp "$RUNNER_TEMP/compression-sources/"*.tar.gz dist/
-        python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/network-crypto-sources" \
-          --output "$RUNNER_TEMP/crypto"
+        if [ "$PLATFORM" = linux-arm64 ]; then
+          mkdir -p "$RUNNER_TEMP/network-crypto-sources"
+          python3 tools/crypto_artifacts.py install "$RUNNER_TEMP/cli-crypto/crypto.tar.gz" "$RUNNER_TEMP/crypto" \
+            --sha256 "$CRYPTO_DIGEST" --target "$PLATFORM"
+        else
+          python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/network-crypto-sources" \
+            --output "$RUNNER_TEMP/crypto"
+        fi
         python3 tools/crypto_artifacts.py verify "$RUNNER_TEMP/crypto" --target "$PLATFORM" > dist/crypto-build.json
         python3 tools/crypto_artifact_smoke.py "$RUNNER_TEMP/crypto" --receipt dist/crypto-static-link.json
         python3 tools/crypto_artifacts.py pack "$RUNNER_TEMP/crypto" "dist/crypto-$PLATFORM.tar.gz"
         cp tools/crypto-dependencies.json dist/crypto-source-pins.json
-        cp "$RUNNER_TEMP/network-crypto-sources/"*.tar.gz dist/
         python3 tools/build-oidc-dependencies.py --archives "$RUNNER_TEMP/oidc-sources" \
           --crypto-archives "$RUNNER_TEMP/network-crypto-sources" --crypto "$RUNNER_TEMP/crypto" --output "$RUNNER_TEMP/oidc"
+        cp "$RUNNER_TEMP/network-crypto-sources/"*.tar.gz dist/
         python3 tools/oidc_artifacts.py verify "$RUNNER_TEMP/oidc" --target "$PLATFORM" > dist/oidc-build.json
         python3 tools/oidc_artifact_smoke.py "$RUNNER_TEMP/oidc" --crypto "$RUNNER_TEMP/crypto" --receipt dist/oidc-static-link.json
         python3 tools/oidc_artifacts.py pack "$RUNNER_TEMP/oidc" "dist/oidc-$PLATFORM.tar.gz"
