@@ -145,7 +145,7 @@ jobs:
           body=$(printf 'Main validation failed at %s.\n\nRun: %s\nChanges since the last fully validated commit: %s/%s/compare/%s...%s\n\nFix or revert this on main before merging further feature PRs.\n' \
             "$GITHUB_SHA" "$RUN_URL" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "${BASE_SHA:-unknown}" "$GITHUB_SHA")
           if [ -n "$RUNNER_NOTE" ]; then
-            body=$(printf 'Main validation is incomplete at %s: GitHub provided no runner for some jobs, and no job that started has failed.\n\nRun: %s\n\n%s Main remains unvalidated until a run passes, so hold further feature PRs.\n' \
+            body=$(printf 'Main validation is incomplete at %s. GitHub provided no runner for some jobs and no job that started has failed.\n\nRun: %s\n\n%s Main remains unvalidated. Before a feature merge, run `node tools/ci-main-window.mjs PR_NUMBER` on updated main. Stop at five unvalidated merges or 120 minutes, whichever comes first. A test failure or missing evidence always stops feature merges.\n' \
               "$GITHUB_SHA" "$RUN_URL" "$RUNNER_NOTE")
           fi
           export body

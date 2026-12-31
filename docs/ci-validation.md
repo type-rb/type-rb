@@ -42,9 +42,9 @@ scripts, or any unknown path. Main always plans with the complete gate. Set
 `NATIVE_CI_GATE: complete` to restore complete pre-merge validation for every PR.
 
 A red `Main validation` opens or updates the `Main validation is failing` issue
-and closes it after a later run passes. Fix or revert main before merging more
-feature PRs; development on branches continues. Release, seed and milestone
-decisions use a main commit with a passing `Main validation` run.
+and closes it after a later run passes. Fix or revert a test failure before
+merging more feature PRs. Development on branches continues. Release, seed and
+milestone decisions use a main commit with a passing `Main validation` run.
 
 ### Jobs without a runner
 
@@ -63,9 +63,23 @@ never rerun automatically. The workflow runs the default branch's controller
 and does not check out the validated commit.
 
 When missing runners are the only cause on main, the issue reports main as
-incomplete, once per run. Main is still unvalidated, so the same hold on feature
-PRs applies until a run passes. If a newer push run exists, the older run is not
-rerun; the newer one validates every change since the last passing run.
+incomplete once per run. A newer push validates every change since the last
+passing run. The older run is then ineligible for automatic retries.
+
+Only a feature PR with all required checks passing can use a limited exception
+to the merge hold. On an updated, trusted checkout of main, run
+`node tools/ci-main-window.mjs PR_NUMBER` with GitHub CLI access immediately
+before each merge. It reads the main history, each affected validation attempt,
+the runner annotations and the acceptance inputs. A test failure, unknown
+cause, missing result or failed lookup stops the merge. An ordinary running
+validation alone does not require this exception.
+
+Count every first-parent commit after the last validated main, including
+the proposed merge. Allow at most five, and stop 120 minutes after the first
+unvalidated commit, whichever comes first. Retries do not reset either limit.
+Serialize merges and repeat the check if either reported SHA changes or the
+window expires. The result is advisory for that one merge. It never changes
+CI results, marks main validated or applies to releases, seeds or milestones.
 
 For an ordinary main push, the expensive per-module recovery mutations run for
 compiler modules changed since the last passing main validation. The canonical
