@@ -1527,6 +1527,14 @@ The complete public collection receiver API belongs to the
 - The canonical annotated spelling is
   `name: Type = expression @attribute(...)`.
 
+**JSON conversion order.** `JSON.parse`, `JSONC.parse` and `JSON.decode<T>`
+validate the complete document's syntax first. For duplicate object names,
+only the last value participates in conversion. Report the first conversion
+error in depth-first order, visiting array elements by increasing index and
+object members by ascending unsigned UTF-16 code units of the decoded name.
+Apply JSON Pointer escaping after ordering. For example, `/a/0/10` precedes
+`/a/0/2` and `/a/1`. This rule does not specify Hash iteration order.
+
 **JSON number decoding.** Wherever the checked schema for `JSON.decode<T>`
 expects a `Float`, a JSON number may exceed the portable `Integer` range
 even if it has no fractional part. The decoder rounds an inexact value to
@@ -1543,7 +1551,7 @@ the portable range remains a decode error. The same range check applies to
 and property ordering rules of [RFC 8785, section 3.2](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2).
 They emit compact JSON and recursively sort object members by the unsigned
 UTF-16 code units of the unescaped wire name after `@json` renaming. They
-preserve array order. This ordering applies only to JSON output.
+preserve array order.
 
 String keys and values escape quotation marks, backslashes and U+0000
 through U+001F. Other characters, including `<`, `>`, `&`, U+2028 and U+2029,

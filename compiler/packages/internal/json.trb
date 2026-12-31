@@ -842,7 +842,7 @@ def _value(parser: JsonParser, identity: Integer, float_root: Boolean, float_at:
 		when JsonNode::Object(members_index)
 			children := parser.objects[members_index]
 			if children.size() > 0
-				keys := children.keys().sort()
+				keys := _wire_keys(children.keys()).names
 				pending.push(node)
 				objects.push({})
 				object_keys.push(keys)

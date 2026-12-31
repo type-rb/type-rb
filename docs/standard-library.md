@@ -1007,6 +1007,9 @@ target objects.
 `JSON.parse` accepts strict JSON. `JSONC.parse` additionally accepts line and
 block comments. Both reject trailing commas. Parse, stringify, encode, decode,
 and accessors return typed errors with JSON Pointer paths where applicable.
+Syntax errors take precedence. For duplicate keys only the last value counts.
+Conversion visits children depth first in array index order and UTF-16 object
+key order, then escapes path segments for the first error.
 
 `JSON.decode<Float>` accepts both `100000000000000000000` and `1e20`.
 Inexact numbers round to the nearest binary64 value, with ties to even.

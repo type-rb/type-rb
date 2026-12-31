@@ -46,7 +46,11 @@ def main()
    puts("network")
   when RequestErrorKind::Contract
    if error.response != nil
-    puts("contract")
+    if error.message == "/0/10: JSON number is not finite"
+     puts(error.message)
+    else
+     puts("contract")
+    end
    end
   end
  end
@@ -74,6 +78,7 @@ globalThis.fetch = async (url, options) => {
     large:'[{"id":1,"title":"x","amount":1e20}]',
     unknown:'[{"id":1,"title":"x","amount":1e20,"extra":1e20}]',
     overflow:'[{"id":1,"title":"x","amount":1e400}]',
+    multi:'[{"2":1e400,"10":1e400}]',
     wrong:'[{"id":false,"title":"x"}]'};
   return new Response(data[mode], {status: 404, headers:{'x-response':'one'}});
 };
@@ -153,8 +158,8 @@ def bodies(root, binary):
 
 def exercise(root, binary, source):
     compile_app(root, binary, source)
-    for case in ("ok", "missing", "bytes", "invalid", "unsafe", "large", "unknown", "overflow", "wrong", "network", "abort", "timeout"):
-        expected = {"ok": "404:read", "large": "large Float", "network": "network", "abort": "abort", "timeout": "timeout"}
+    for case in ("ok", "missing", "bytes", "invalid", "unsafe", "large", "unknown", "overflow", "multi", "wrong", "network", "abort", "timeout"):
+        expected = {"multi": "/0/10: JSON number is not finite", "ok": "404:read", "large": "large Float", "network": "network", "abort": "abort", "timeout": "timeout"}
         output = run(root, "bun", "driver.mjs", case)
         assert output.strip() == expected.get(case, "contract"), (case, output)
 
