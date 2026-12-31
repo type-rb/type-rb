@@ -891,6 +891,25 @@ test('the planner CLI reads the PR gate, ignores it on main and reports deferred
     assert.equal(plan([emptyTree, head, 'false', 'push']).code, 'true', 'the empty tree plans every path');
     assert.throws(() => plan([base, head, 'false'], 'invalid'));
 
+    const portable = 'compiler/src/frontend/parse.trb';
+    mkdirSync(join(directory, 'compiler/src/frontend'), { recursive: true });
+    const change = content => {
+      writeFileSync(join(directory, portable), content);
+      git(['add', portable]);
+      git(['commit', '-m', 'Update synthetic parser']);
+      return git(['rev-parse', 'HEAD']);
+    };
+    const before = change('parse\n');
+    const normal = change('parse_expression\n');
+    const focused = (from, to) => plan([from, to, 'false'], 'tiered').focused_darwin;
+    assert.equal(focused(before, normal), 'true');
+    for (const source of ['if darwin_arm64\n', 'call $pow(d %left, d %right)\n', 'raw\0data\n',
+      'x'.repeat(1024 * 1024)]) {
+      const sensitive = change(source);
+      assert.equal(focused(normal, sensitive), 'false');
+      assert.equal(focused(sensitive, change('parse_expression\n')), 'false');
+    }
+
     const summary = join(directory, 'summary.md');
     const needs = results(classify(['compiler/src/compiler.trb'], false, 'tiered'));
     const output = execFileSync(process.execPath, [planner, 'accept'], {
@@ -920,11 +939,12 @@ test('only known portable edits may focus Darwin with no other change to the PR 
   for (const path of [source, 'compiler/src/frontend/syntax/syntax_forms_test.trb',
     'compiler/cli/format/printer.trb', 'compiler/cli/script_source.trb', 'tools/native-enum-test.py',
     'compiler/src/backend/qbe/runtime/hash_runtime.trb', 'compiler/src/backend/qbe/runtime/string_sequences.trb',
-    'compiler/src/backend/qbe/emit/constants_test.trb']) {
+    'compiler/src/backend/qbe/emit/constants_test.trb', 'compiler/src/backend/qbe/emit/numeric.trb']) {
     const paths = [path, 'README.md'];
     const focused = plan(paths);
     assert.equal(focused.focused_darwin, true, path);
-    assert.deepEqual({ ...focused, focused_darwin: false }, classify(paths, false, 'tiered'));
+    assert.deepEqual({ ...focused, focused_darwin: false },
+      { ...classify(paths, false, 'tiered'), complete: false });
     const needs = results(focused);
     assert.deepEqual(acceptance(needs), []);
     assert.match(needs.macos.outputs.checks, /platform,compiler_units$/);

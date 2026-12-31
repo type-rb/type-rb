@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -138,6 +138,7 @@ const portableDataInputs = new Set([
   'compiler/src/backend/qbe/runtime/hash_runtime.trb',
   'compiler/src/backend/qbe/runtime/string_sequences.trb',
   'compiler/src/backend/qbe/emit/constants_test.trb',
+  'compiler/src/backend/qbe/emit/numeric.trb',
 ]);
 const hostInput = /(^|[/_-])(abi|arm64|bootstrap|child|darwin|execution|ffi|file|filesystem|fork|gc|host|jobs|linux|network|oidc|path|posix|process|qbe|recovery|runtime|signal|socket|sqlite|terminal|time|worker)([./_-]|$)/;
 function portableDarwinInput(path) {
@@ -147,6 +148,21 @@ function portableDarwinInput(path) {
     /^compiler\/cli\/format\/[a-z_]+\.trb$/.test(path) ||
     /^compiler\/cli\/(cli_checksum|declaration_adapters|go_exports|script_exports|script_source|script_typescript)\.trb$/.test(path) ||
     /^tools\/native-(callable|diagnostics|enum|hash|hash-range|interpolation|jsx|script-project|string-transforms)-test\.py$/.test(path);
+}
+
+// A portable file may acquire a platform branch or change a native call.
+// Inspect both sides of edits. Unreadable and oversized patches stay detailed.
+function portablePatch(base, head, paths) {
+  const diff = spawnSync('git', [
+    'diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '-U0',
+    base + '...' + head, '--', ...paths.filter(portableDarwinInput),
+  ], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
+  if (diff.status !== 0 || diff.error || !diff.stdout.includes('\n@@ ') ||
+      /^(Binary files |old mode |new mode )/m.test(diff.stdout) || diff.stdout.includes('\uFFFD')) return false;
+  const system = /darwin|macos|linux|x86_64|amd64|aarch64|arm64|posix|pthread|sys\.platform|platform\.|os\.(uname|kill|stat)/i;
+  const boundary = /(^|[^a-z0-9])(abi|arch|host|platform|fork|errno|execve|ioctl|mmap|sigaction|socket|termios|tty|waitpid)([^a-z0-9]|$)/i;
+  return diff.stdout.split('\n').every(line => !/^[+-]/.test(line) ||
+    !(system.test(line) || boundary.test(line) || /call\s+\$(?!trbn_)/.test(line)));
 }
 
 // Only an unchanged recovery harness may narrow the expensive per-module
@@ -431,7 +447,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const paths = changes.map(change => change.path);
     // Main always plans the complete lanes; only PRs may use the tiered gate.
     const gate = mode === 'push' ? 'complete' : process.env.NATIVE_CI_GATE ?? 'complete';
-    for (const [key, value] of Object.entries(classify(paths, draft === 'true', gate, changes))) {
+    const plan = classify(paths, draft === 'true', gate, changes);
+    if (plan.focused_darwin) plan.focused_darwin = portablePatch(base, head, paths);
+    for (const [key, value] of Object.entries(plan)) {
       console.log(`${key}=${value}`);
     }
     if (mode === 'push') console.log(`recovery_modules=${recoveryModules(paths, recoveryModuleNames())}`);

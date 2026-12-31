@@ -140,7 +140,9 @@ adapter restores the core lanes.
 
 The planner sets `focused_darwin` only for ready tiered PRs that modify
 existing portable inputs identified by `portableDarwinInput`. Each executable
-path needs a matching Git modification. Platform contracts, process and worker
+path needs a matching Git modification. Edits to known platform markers or
+external QBE calls, binary changes and patches over 1 MiB keep the detailed
+checks even in an otherwise portable file. Platform contracts, process and worker
 code, CI, recovery, bootstrap, registry edits and unknown or mixed inputs keep
 detailed Darwin coverage. Main and standalone CLI validation always use it.
 
