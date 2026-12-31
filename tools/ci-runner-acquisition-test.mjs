@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attemptLimit, client, describe, inspect, refusal, rerun, runnerNote } from './ci-runner-acquisition.mjs';
+import { checkAttempt, checkWindow, readNeeds } from './ci-main-window.mjs';
 
 const lost = 'The job was not acquired by Runner of type hosted even after multiple attempts';
 const capacity = 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.';
@@ -197,6 +198,103 @@ test('acceptance decides before and independently of the runner report', async (
   }
 });
 
+function windowFixture(count = 1) {
+  const time = 1700000000;
+  const history = Array.from({ length: count + 1 }, (_, i) =>
+    ({ sha: String(i).padStart(40, '0'), time: time + (count - i - 1) * 20 }));
+  const runs = history.map(({ sha, time }, i) => ({
+    id: 300 - i, event: 'push', head_sha: sha, status: 'completed', run_attempt: 1,
+    updated_at: new Date(time * 1000).toISOString(), conclusion: i === count ? 'success' : 'failure',
+  }));
+  const pr = { state: 'open', draft: false, head: { sha: 'f'.repeat(40) }, base: { ref: 'main' } };
+  const jobs = [job(1, 'plan', 'success'), waiting(2, 'native / verify'),
+    job(3, 'targets / Verify', 'success'), job(4, 'Main validation acceptance', 'failure', {
+      steps: [{ name: 'Require every planned main authority', conclusion: 'failure' },
+        { name: 'Name the jobs that never received a runner', conclusion: 'success' }],
+    })];
+  const needs = {
+    plan: { result: 'success', outputs: {
+      code: 'true', cli: 'false', memory: 'false', documentation: 'false', tooling: 'false',
+    } },
+    native: { result: 'abandoned' }, targets: { result: 'success' },
+    macos: { result: 'skipped' }, cli: { result: 'skipped' },
+    memory: { result: 'skipped' }, documentation: { result: 'skipped' }, comparison: { result: 'skipped' },
+  };
+  const checks = [{ name: 'Native CI acceptance', state: 'SUCCESS', workflow: 'Pull request validation' }];
+  const github = {
+    pr: () => pr, main: () => history[0].sha, history: () => history,
+    runs: () => runs, jobs: () => jobs, checks: () => checks, annotations: messages({ 2: [capacity, lost] }),
+    log: () => '2026-01-01T00:00:00Z   NEEDS_JSON: ' + JSON.stringify(needs, null, 2) + '\n',
+  };
+  return { github, jobs, needs, runs, checks, pr, time };
+}
+
+test('runner-only window counts the proposed merge and never restarts the clock', async () => {
+  const { github, time, runs } = windowFixture(4);
+  const allowed = await checkWindow(github, '7', () => time + 7199);
+  assert.equal(allowed.unvalidated, 4);
+  assert.equal(allowed.afterMerge, 5);
+  assert.deepEqual(allowed.unacquired, ['native / verify']);
+  runs[0].run_attempt = 3;
+  await assert.rejects(checkWindow(github, '7', () => time + 7200), /120-minute/);
+  await assert.rejects(checkWindow(windowFixture(5).github, '7', () => time + 60), /five-commit/);
+  await assert.rejects(checkWindow(windowFixture(0).github, '7', () => time + 60), /No unvalidated/);
+  let timeRead = 0;
+  await assert.rejects(checkWindow(github, '7', () => time + 7199 + timeRead++), /120-minute/);
+});
+
+test('incomplete, unrelated or changing results cannot authorize a merge', async () => {
+  for (const change of [
+    f => { f.checks.length = 0; },
+    f => { f.checks.push({ state: 'PENDING' }); },
+    f => { f.pr.draft = true; },
+    f => { f.runs.pop(); },
+    f => { delete f.runs[0].updated_at; },
+    f => { f.runs[0].conclusion = 'cancelled'; },
+    f => { f.runs[0].event = 'schedule'; },
+    f => { f.github.annotations = messages({ 2: [superseded, capacity] }); },
+    f => { f.jobs[1].runner_id = 7; },
+    f => { delete f.jobs[1].runner_id; },
+    f => { f.jobs[2].status = 'queued'; },
+    f => { f.jobs[1].steps = [{ name: 'Set up job' }]; },
+    f => { f.jobs[2].conclusion = 'failure'; },
+    f => { f.jobs[3].steps[0].name = 'Checkout'; },
+    f => { f.jobs.pop(); },
+    f => { f.jobs.shift(); },
+    f => { delete f.needs.memory; },
+    f => { f.needs.targets.result = 'skipped'; },
+    f => { f.needs.native.result = 'failure'; },
+    f => { f.github.log = () => ''; },
+    f => { f.github.log = () => { throw new Error('log unavailable'); }; },
+    f => { f.github.checks = () => { f.pr.head.sha = 'a'.repeat(40); return f.checks; }; },
+    f => { f.github.checks = () => { f.github.main = () => 'new'; return f.checks; }; },
+    f => { f.github.checks = () => { f.github.runs = () => [{ ...f.runs[0], run_attempt: 2 }, f.runs[1]]; return f.checks; }; },
+  ]) {
+    const fixture = windowFixture();
+    change(fixture);
+    await assert.rejects(checkWindow(fixture.github, '7', () => fixture.time + 60), Error, String(change));
+  }
+  const { github, jobs } = windowFixture();
+  const log = github.log();
+  assert.throws(() => readNeeds(log + log), /ambiguous/);
+  assert.deepEqual(await checkAttempt([], false, github), []);
+  await assert.rejects(checkAttempt([], true, github), /Missing/);
+  await assert.rejects(checkAttempt([...jobs, job(9, 'other', 'failure')], false, github), /failure/);
+});
+
+test('a queued retry cannot hide a real failure in a prior attempt or another main run', async () => {
+  const { github, jobs, runs, time } = windowFixture();
+  runs[0] = { ...runs[0], run_attempt: 2, status: 'queued', conclusion: null };
+  github.jobs = (id, attempt) => attempt === 1 ? jobs : [job(10, 'native / verify', null, { status: 'queued' })];
+  assert.equal((await checkWindow(github, '7', () => time + 60)).afterMerge, 2);
+  runs.push({ ...runs[0], id: 400, head_sha: runs[1].head_sha, event: 'schedule' });
+  github.jobs = (id, attempt) => id === 400 ? [job(15, 'cli / build', 'failure')] : jobs;
+  await assert.rejects(checkWindow(github, '7', () => time + 60), /cli/);
+  runs.pop();
+  jobs.push(job(16, 'macos / verify', 'failure'));
+  await assert.rejects(checkWindow(github, '7', () => time + 60), /macos/);
+});
+
 test('the main issue reports an unvalidated commit once per run and keeps failures explicit', () => {
   const step = workflow('push-validation').match(
     /      - name: Open or update the main failure issue\n[^]*?        run: \|\n([^]*?)(?=      - name: )/)[1];
@@ -228,7 +326,7 @@ else appendFileSync(file, JSON.stringify({ action: args[1], body: args[args.inde
     const first = run(runnerNote(only, 1), 'run-1');
     assert.equal(first.length, 1);
     assert.equal(first[0].action, 'create');
-    assert.match(first[0].body, /incomplete at head[^]*run-1[^]*rerun automatically[^]*hold further feature PRs/);
+    assert.match(first[0].body, /incomplete at head[^]*run-1[^]*rerun automatically[^]*ci-main-window.mjs PR_NUMBER[^]*five unvalidated merges or 120 minutes/);
     assert.equal(run(runnerNote(only, 2), 'run-1').length, 1, 'one report per run');
     assert.equal(run(runnerNote(only, attemptLimit), 'run-1').length, 2, 'the limit needs a new report');
     assert.equal(run(runnerNote(only, 1), 'run-2').length, 3);

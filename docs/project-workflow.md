@@ -184,8 +184,10 @@ matches. Claim branches are coordination records and are never merged.
    the implementation branch and worktree.
    Task closure does not require a separate wait for `Main validation`.
 4. `Main validation` remains the repository integration authority. Monitor its
-   result, and fix or revert a failure before further feature merges. If a
-   revert removes a task's delivered result, reopen it and return it to Todo,
+   result, and fix or revert a failure before further feature merges. Only
+   [confirmed runner shortages](ci-validation.md#jobs-without-a-runner)
+   have a limited exception. If a revert removes a task's delivered result,
+   reopen it and return it to Todo,
    or In progress if its owner still holds a valid claim and is fixing it.
 
 Never use a closing keyword or a closing Development link for the parent

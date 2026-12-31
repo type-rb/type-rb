@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acceptance, cliCoverage, hostSteps, additionalSteps, changedFiles, changedPaths, classify, macReport, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs } from './ci-plan.mjs';
+import { acceptance, cliCoverage, hostSteps, additionalSteps, changedFiles, changedPaths, classify, macReport, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs, regressionInputs, ormInputs } from './ci-plan.mjs';
 
 test('main recovery selects only changed compiler modules and fails closed on unknown inputs', () => {
   const modules = new Set(['compiler', 'lexer', 'parser', 'mir']);
@@ -511,10 +511,6 @@ test('exact CLI inputs run quick and CLI authorities without core measurements',
     assert.equal(classify([file, 'compiler/src/compiler.trb'], false).memory, true);
   }
   const workflow = readFileSync(new URL('../.github/workflows/native-cli.yml', import.meta.url), 'utf8');
-  const cliTests = readFileSync(new URL('../tools/native-cli-test.py', import.meta.url), 'utf8');
-  for (const name of ['native-enum-test.py', 'native-repl-flow-test.py', 'native-callable-test.py']) {
-    assert(cliTests.includes(name), `the CLI authority must execute ${name}`);
-  }
   for (const name of ['check.trb', 'defaults.trb', 'callables.trb', 'types.trb']) {
     assert(cliInputs.has(`compiler/cli/repl/${name}`));
   }
@@ -749,6 +745,86 @@ test('controller-only test edits keep both Linux and macOS execution', () => {
     assert.equal(plan.quick, false);
     assert.equal(plan.tooling, true);
     assert.deepEqual(acceptance(results(plan)), []);
+  }
+});
+
+test('the required Linux CLI job runs and verifies every registered regression group', () => {
+  const groups = JSON.parse(readFileSync(new URL('./ci-cli-regressions.json', import.meta.url)));
+  const names = Object.values(groups).flat();
+  assert.equal(new Set(names).size, names.length);
+  for (const name of ['native-enum-test.py', 'native-repl-flow-test.py', 'native-callable-test.py',
+    'native-integer-parsing-test.py', 'native-hash-range-test.py']) assert(groups.language.includes(name));
+  assert.deepEqual(groups.selection, ['native-test-discovery-test.py', 'native-test-paths-test.py']);
+  const cli = readFileSync(new URL('./native-cli-test.py', import.meta.url), 'utf8');
+  assert(cli.includes('\nrun_group("language", binary, args.regression_receipts)\n'));
+  const workflow = readFileSync(new URL('../.github/workflows/native-cli.yml', import.meta.url), 'utf8');
+  const build = workflow.split('\n  build:\n')[1].split('\n  cache:\n')[0];
+  assert(build.includes('platform: linux-arm64'));
+  const verify = 'python3 tools/cli_regressions.py verify bin/trbn "$RUNNER_TEMP/cli-regressions"';
+  const steps = build.split('\n      - name: ');
+  const check = steps.find(step => step.includes(verify));
+  assert(check?.endsWith("        if: matrix.platform == 'linux-arm64'\n        run: " + verify));
+  for (const group of Object.keys(groups)) {
+    const prefix = group === 'language' ? 'native-cli-test.py bin/trbn --regression-receipts' :
+      `cli_regressions.py ${group} bin/trbn`;
+    const command = `python3 tools/${prefix} "$RUNNER_TEMP/cli-regressions"`;
+    assert(build.indexOf(command) >= 0 && build.indexOf(command) < build.indexOf(verify), group);
+  }
+  execFileSync('python3', ['-B', fileURLToPath(new URL('./cli_regressions_test.py', import.meta.url))],
+    { stdio: 'pipe' });
+});
+
+test('only known, modified regression scripts with a required Linux execution route use tiered CI', () => {
+  const plan = (paths, status = 'M', gate = 'tiered') =>
+    classify(paths, false, gate, paths.map(path => ({ path, status })));
+  for (const path of regressionInputs) {
+    const paths = [path, 'compiler/src/compiler.trb'];
+    const ordinary = plan(paths);
+    assert.deepEqual(ordinary, { ...plan(paths, 'M', 'complete'), complete: false }, path);
+    assert.equal(plan([path]).complete, false, path);
+    for (const key of ['cli', 'quick', 'compiler_units', 'code', 'memory']) assert(ordinary[key], path);
+    for (const state of ['skipped', 'failure', 'cancelled', undefined]) {
+      assert.notDeepEqual(acceptance({ ...results(ordinary), cli: { result: state } }), []);
+    }
+    for (const state of ['A', 'D', 'T', 'R100', '?']) assert(plan([path], state).complete, path);
+    assert(classify([path], false, 'tiered').complete);
+    assert(classify([path], false, 'tiered', [{ path: 'wrong', status: 'M' }]).complete);
+    assert(classify([path, path], false, 'tiered', [{ path, status: 'D' }, { path, status: 'M' }]).complete);
+  }
+  for (const path of ['tools/native-new-test.py', 'tools/ci-cli-regressions.json', 'tools/cli_regressions.py',
+    'tools/native-bootstrap-test.py', 'tools/fixtures/file.trb', 'compiler/packages/internal/time_host.trb',
+    '.github/workflows/native-cli.yml', 'tools/native-failure-recovery-test.py']) {
+    assert(plan([path, 'tools/native-hash-range-test.py']).complete, path);
+  }
+});
+
+test('verified ORM adapters require a matching catalog edit and both database test groups', () => {
+  const catalog = 'compiler/src/project/official/orm.trb';
+  const groups = JSON.parse(readFileSync(new URL('./ci-cli-regressions.json', import.meta.url)));
+  assert.deepEqual(groups.mysql, ['native-mysql-orm-test.py']);
+  assert.deepEqual(groups.sqlite, ['native-orm-schema-test.py']);
+  const quick = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
+  assert(quick.includes('python3 tools/official-sources.py --reference-checkout .type-rb --check'));
+  const source = readFileSync(new URL('../compiler/src/project/standard_library.trb', import.meta.url), 'utf8');
+  for (const path of ormInputs) {
+    const name = path.split('/').at(-1).split('.')[0];
+    const bytes = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+    const literal = JSON.stringify(bytes).replaceAll('#{', '\\#{');
+    const embedded = readFileSync(new URL('../' + catalog, import.meta.url), 'utf8');
+    assert(embedded.includes(`def native_${name}_source(): String\n\treturn ${literal}\n`), name);
+    assert(source.includes(`native_${name}_source()`), name);
+    const paths = [path, catalog, 'tools/native-mysql-orm-test.py'];
+    const changes = paths.map(path => ({ path, status: 'M' }));
+    const tiered = classify(paths, false, 'tiered', changes);
+    assert.deepEqual(tiered, { ...classify(paths, false, 'complete', changes), complete: false });
+    assert(tiered.quick && tiered.compiler_units && tiered.memory && tiered.cli && tiered.code);
+    assert(classify([path], false, 'tiered', changes.slice(0, 1)).complete);
+    for (const change of changes) {
+      change.status = 'A';
+      assert(classify(paths, false, 'tiered', changes).complete);
+      change.status = 'M';
+    }
+    assert.equal(recoveryModules(paths, new Set()), 'all');
   }
 });
 
