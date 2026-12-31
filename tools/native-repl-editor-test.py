@@ -194,6 +194,13 @@ def member_scenarios(binary):
             terminal.send('Profile.new("Ada")._\t')
             terminal.wait(lambda: 'no completions' in terminal.display, 'hide private members externally')
             terminal.send('\x03')
+            terminal.send('def label(value: Integer | String): String\rcase value\r'
+                          'when String(text)\rreturn text.upc\t')
+            terminal.wait(lambda: 'return text.upcase()' in terminal.display,
+                          'member in the first arm of an unfinished union case')
+            terminal.send('\rwhen Integer(count)\rreturn count.to_s()\rend\rend\r')
+            terminal.evaluate('label("Ada")', '"ADA" : String')
+            terminal.evaluate('label(42)', '"42" : String')
             terminal.send('def echo<Element>(value: Elem\t')
             terminal.wait(lambda: 'value: Element' in terminal.display, 'local type parameter')
             terminal.send('\x03')

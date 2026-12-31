@@ -2,7 +2,7 @@ import { completion_import_owner } from completion_imports
 import { completion_members, completion_receiver_dot } from completion
 import { completion_call_open, completion_labels } from completion_arguments
 import { completion_namespace, completion_namespace_receiver, completion_nested_types } from completion_declarations
-import { completion_constructor_target, completion_qualifier, completion_type_position, completion_visible_local } from completion_context
+import { completion_block, completion_constructor_target, completion_qualifier, completion_type_position, completion_visible_local } from completion_context
 import { completion_insertion } from completion_items
 import { completion_self_members } from completion_nominal
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
@@ -11,7 +11,6 @@ import { repl_style_callable, repl_style_plain, repl_style_type } from repl/disp
 import { repl_projected_types, repl_type_name } from repl/project
 import { repl_is_declaration, repl_lines } from repl/projection
 import { ReplSession, repl_check_submission, repl_input_imports, repl_with_imports } from repl/submission
-import { repl_block_open } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation, ProjectedType } from state/source_state
 import { compiler_new } from state/state
@@ -74,11 +73,7 @@ def repl_checked_candidates(retained: ReplSession, raw: String, member_access: B
 				stack.pop()
 			end
 		elsif kind == token_kind_identifier()
-			if word == "end" && !stack.empty?() && stack[stack.size() - 1] == "\nend"
-				stack.pop()
-			elsif(repl_block_open(word) || word == "catch") && !(i > 0 && token_is(tokens, i - 1, ":"))
-				stack.push("\nend")
-			end
+			completion_block(stack, tokens, i, true)
 		end
 		i += 1
 	end

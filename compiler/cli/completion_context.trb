@@ -12,6 +12,31 @@ record CompletionContext
 	blocked: Boolean
 end
 
+def completion_case_branch(closing: String = "end"): String
+	return "\nelse\nnil\n" + closing
+end
+
+# Complete a case in the query buffer only. The checker validates all
+# alternatives before visiting a branch, even when its binding is known.
+# Return true if an existing end needs a fallback before it.
+def completion_block(mut stack: Array<String>, tokens: CompilerState, index: Integer, before_cursor: Boolean): Boolean
+	if index > 0 && (token_is(tokens, index - 1, ":") || token_is(tokens, index - 1, ".") || token_is(tokens, index - 1, "::"))
+		return false
+	end
+	word := load_string(tokens.source_tokens.token_texts, index)
+	last := stack.size() - 1
+	if word == "end" && last >= 0 && stack[last].start_with?("\n")
+		return stack.pop() == completion_case_branch()
+	elsif word == "else" && last >= 0 && stack[last] == completion_case_branch()
+		stack[last] = "\nend"
+	elsif word == "case" && before_cursor
+		stack.push(completion_case_branch())
+	elsif repl_block_open(word) || word == "catch"
+		stack.push("\nend")
+	end
+	return false
+end
+
 # The checker also records discarded values and iteration temporaries.
 # Only source bindings can be read at the cursor.
 def completion_visible_local(name: String): Boolean

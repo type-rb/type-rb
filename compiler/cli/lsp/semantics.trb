@@ -6,7 +6,7 @@ import { CompletionLabel, completion_call_open, completion_labels } from complet
 import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
-import { completion_blank, completion_call_follows, completion_constructor_target, completion_context, completion_parameter_list, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
+import { completion_blank, completion_block, completion_call_follows, completion_case_branch, completion_constructor_target, completion_context, completion_parameter_list, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
@@ -17,7 +17,7 @@ import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/w
 import { package_json_quote } from project/package_json
 import { test_source_path } from project/test_selection
 import { repl_function_detail, repl_package_parameter } from repl/session
-import { repl_block_open, repl_keyword } from repl/syntax
+import { repl_keyword } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation } from state/source_state
 import { CompilerState, compiler_new, has_diagnostic } from state/state
@@ -597,17 +597,16 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 		end_of_line += 1
 	end
 	mut stack: Array<String> := []
-	mut depth := 0
+	mut blocks: Array<String> := []
+	mut cases: Array<Integer> := []
 	mut following := 0
 	mut i := 0
 	while i < cursor.offsets.size()
 		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
 		symbol := lsp_spelling(cursor, i)
-		if kind == token_kind_identifier() && !lsp_syntax_token(cursor, i - 1, ":")
-			if symbol == "end" && depth > 0
-				depth -= 1
-			elsif repl_block_open(symbol) || symbol == "catch"
-				depth += 1
+		if kind == token_kind_identifier()
+			if completion_block(blocks, cursor.tokens, i, cursor.offsets[i] < offset) && cursor.offsets[i] >= offset
+				cases.push(cursor.offsets[i])
 			end
 		elsif kind == token_kind_symbol()
 			if cursor.offsets[i] >= end_of_line
@@ -666,10 +665,27 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 		finish = cursor.finish
 		replacement = "nil"
 	end
-	mut repaired := compiler_source_slice(source, 0, start) + replacement + compiler_source_slice(source, finish, end_of_line) + closers + compiler_source_slice(source, end_of_line, source.size())
-	while depth > 0
-		repaired += "\nend"
-		depth -= 1
+	# Add delimiters at the end of the line and missing alternatives
+	# before their own end, including inline cases. The original document
+	# and the coordinates up to the requested word stay unchanged.
+	mut repaired := compiler_source_slice(source, 0, start) + replacement
+	mut tail := finish
+	cases.push(source.size())
+	cases.each do |at|
+		if at >= tail
+			if tail <= end_of_line && at >= end_of_line
+				repaired += compiler_source_slice(source, tail, end_of_line) + closers
+				tail = end_of_line
+			end
+			repaired += compiler_source_slice(source, tail, at)
+			if at < source.size()
+				repaired += completion_case_branch("")
+			end
+			tail = at
+		end
+	end
+	while !blocks.empty?()
+		repaired += blocks.pop()
 	end
 	return repaired
 end

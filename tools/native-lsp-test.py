@@ -842,6 +842,39 @@ def binding_hover_checks(query):
     assert not query("", "hover", "def show(te‸xt: )\nend\n", expect_diagnostic=True)
 
 
+def unfinished_case_checks(query):
+    for header, pattern in [
+        ("def show(entry: Integer | String): String\n", "String(label)"),
+        ("enum Entry\n Named(text: String)\n Empty\nend\n"
+         "def show(entry: Entry): String\n", "Entry::Named(label)"),
+    ]:
+        # Missing alternatives must still be diagnosed in the editor.
+        prefix = header + " case entry\n when " + pattern + "\n  return "
+        for expression, name in [("lab‸", "label"), ("label.upc‸", "upcase"),
+                                 ('"🍐 #{label.upc‸}"', "upcase")]:
+            source = prefix + expression + "\n end\nend\n"
+            answer = query("", declarations=source, expect_diagnostic=True)
+            item = next((i for i in answer["items"] if i["label"] == name), None)
+            assert item and "String" in item["detail"], (source, name, answer)
+            assert item["textEdit"]["newText"] == ("label" if name == "label" else "upcase()")
+        # An existing else hides the binding.
+        source = prefix + 'label\n else\n  return lab‸\n end\nend\n'
+        assert "label" not in {item["label"] for item in query("", declarations=source)["items"]}
+    prefix = 'choice: Integer | String := "a"\n case choice\n when String(label)\n  '
+    for suffix in ["", "\n end", "; end", '\n else\n  puts("default")\n end']:
+        result = query(prefix + 'puts(label.upc‸)' + suffix, expect_diagnostic=True)
+        assert any(item["label"] == "upcase" for item in result["items"]), result
+    for body in [
+        'role: "editor" | "reader" := "editor"\n case role\n when "editor"\n  puts(role.upc‸)\n end',
+        'lhs: Integer | String := "a"\n rhs: Integer | String := 2\n case lhs\n when String(label)\n'
+        '  case rhs\n  when Integer(count)\n   puts(label.upc‸)\n  end\n end',
+    ]:
+        result = query(body, expect_diagnostic=True)
+        assert any(item["label"] == "upcase" for item in result["items"]), result
+    mixed = query("choice: Integer | String := 1\n puts(choice.upc‸)")
+    assert "upcase" not in {item["label"] for item in mixed["items"]}
+
+
 def member_session(executable, configured):
     with tempfile.TemporaryDirectory(prefix="trb-members-") as tmp:
         root = Path(tmp).resolve()
@@ -879,6 +912,7 @@ def member_session(executable, configured):
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
                 instance_member_checks(query)
                 binding_hover_checks(query)
+                unfinished_case_checks(query)
                 # Keep an existing argument list and the spacing around it.
                 for access, gap in [(".", " "), (" .  ", "\t"), (" .\t", "  ")]:
                     expr = '"Ada"' + access
