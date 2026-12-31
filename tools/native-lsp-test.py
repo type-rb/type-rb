@@ -431,7 +431,8 @@ def navigation(executable, configured):
             (main.parent / "other.trb").write_text('def greeting_text(): String\nreturn "other"\nend\n')
         document = {"uri": main.as_uri()}
         with server([executable, "lsp", *args], root) as client:
-            caps = client.request("initialize", {"capabilities": {}}, 1)["capabilities"]
+            initialized = client.request("initialize", {"capabilities": {}}, 1)
+            caps = initialized["capabilities"]
             client.send("initialized", {})
             for path in (main, helper):
                 client.send("textDocument/didOpen", {"textDocument": dict(
@@ -457,7 +458,10 @@ def navigation(executable, configured):
             assert len(refs(4, 18)) == 4  # Field, constructor label and two reads.
             assert len(refs(3, 2)) == 3  # The parameter in helper is unrelated.
             assert not refs(4, 8)  # Inside the first emoji.
-            assert ask("rename", position=call, newName="main") is None
+            # The pinned server only validates spelling. Native also checks
+            # the complete candidate program for name collisions.
+            if initialized.get("serverInfo", {}).get("name") == "TypeRB Native":
+                assert ask("rename", position=call, newName="main") is None
             client.send("textDocument/rename", {"textDocument": document, "position": call,
                                                "newName": "if"}, 3)
             assert client.receive(lambda m: m.get("id") == 3)["error"]["code"] == -32602
@@ -483,7 +487,7 @@ def navigation(executable, configured):
             assert fields[-1]["containerName"] == "Greeting" and fields[-1]["name"] == "text"
             assert len(fields) == (3 if configured else 2), fields
 
-            # Closed-file edits apply to disk. Open edits use the latest buffer, even
+            # Open edits use the latest buffer, even
             # when an older version arrives after the most recent didChange.
             def change(path, version, text):
                 client.send("textDocument/didChange", {
@@ -520,8 +524,11 @@ def shadowing(executable):
         main, helper, args = fixture(root, False)
         document = {"uri": main.as_uri()}
         with server([executable, "lsp", *args], root) as client:
-            client.request("initialize", {"capabilities": {
+            initialized = client.request("initialize", {"capabilities": {
                 "workspace": {"workspaceEdit": {"documentChanges": True}}}}, 1)
+            # Only Native negotiates versioned edits with the client.
+            if initialized.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
             client.send("initialized", {})
             text = ('LIMIT := 3\ndef main()\n row := "x"\n ["y"].each do |row|\n'
                     '  puts(row)\n end\n puts(row)\n puts(LIMIT)\nend\n')

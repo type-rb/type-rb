@@ -47,7 +47,13 @@ exports.run = async function () {
 		const workspaceSymbols = await invoke("executeWorkspaceSymbolProvider", "greeting_text");
 		assert.ok(workspaceSymbols.some(item => item.location.uri.fsPath === helper.fsPath));
 		const selections = await invoke("executeSelectionRangeProvider", uri, [callPosition]);
-		assert.equal(document.getText(selections[0].range), "greeting_text");
+		// VS Code inserts word-part selections before the server's token.
+		const selected = [];
+		for (let item = selections[0]; item; item = item.parent) {
+			selected.push(document.getText(item.range));
+		}
+		assert.ok(selected.includes("greeting_text"), selected);
+		assert.ok(selected.some(text => text.startsWith("def main()") && text.endsWith("end")), selected);
 		const folds = await invoke("executeFoldingRangeProvider", uri);
 		assert.ok(folds.some(fold => fold.start === 2 && fold.end === 6));
 		const legend = await invoke("provideDocumentSemanticTokensLegend", uri);
@@ -97,6 +103,6 @@ exports.run = async function () {
 		});
 		assert.ok(document.getText().includes("row := Greeting.new"));
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
-		console.log(folder + " extension-host diagnostics, definitions, formatting, completion, hover and signature help passed");
+		console.log(folder + " extension-host navigation, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
 	}
 };
