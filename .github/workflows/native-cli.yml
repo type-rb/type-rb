@@ -96,6 +96,7 @@ jobs:
           retention-days: 14
       - name: Exercise Native project tests without a reference compiler
         run: |
+          python3 tools/cli_regressions.py selection bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-test-cli-test.py bin/trbn --report "$RUNNER_TEMP/test-cli.json"
           python3 tools/native-test-comparison-runtime-test.py --qbe bin/qbe
           python3 tools/native-test-values-test.py --native bin/trbn --report "$RUNNER_TEMP/test-values.json"
@@ -157,13 +158,7 @@ jobs:
           cache: false
       - name: Exercise Go project source output and test execution
         run: |
-          python3 tools/native-go-source-test.py bin/trbn
-          python3 tools/native-go-package-test.py bin/trbn
-          python3 tools/native-go-globals-test.py bin/trbn
-          python3 tools/native-go-callbacks-test.py bin/trbn
-          python3 tools/native-go-strings-test.py bin/trbn
-          python3 tools/native-go-float-test.py bin/trbn
-          python3 tools/native-go-routes-test.py bin/trbn
+          python3 tools/cli_regressions.py go bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-web-network-test.py bin/trbn --go
           python3 tools/native-web-logger-test.py bin/trbn
           python3 tools/native-go-sqlite-test.py bin/trbn
@@ -186,14 +181,7 @@ jobs:
         if: matrix.platform == 'linux-arm64'
         run: |
           npm install --global "typescript@$(cat .typescript-version)"
-          python3 tools/native-script-project-test.py bin/trbn
-          python3 tools/native-script-library-test.py bin/trbn
-          python3 tools/native-npm-package-test.py bin/trbn
-          python3 tools/native-npm-index-test.py bin/trbn
-          python3 tools/native-npm-boundary-test.py bin/trbn
-          python3 tools/native-npm-components-test.py bin/trbn
-          python3 tools/native-browser-test.py bin/trbn
-          python3 tools/native-jsx-test.py bin/trbn
+          python3 tools/cli_regressions.py scripts bin/trbn "$RUNNER_TEMP/cli-regressions"
 
       - name: Exercise OIDC HTTP/2 and HTTP/1.1 fallback
         run: |
@@ -241,7 +229,7 @@ jobs:
           retention-days: 30
       - name: Exercise CLI, REPL, terminal editing and project configuration
         run: |
-          python3 tools/native-cli-test.py bin/trbn
+          python3 tools/native-cli-test.py bin/trbn --regression-receipts "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-lsp-test.py bin/trbn
           python3 tools/native-hash-test.py bin/trbn
           python3 tools/native-string-builder-test.py bin/trbn
@@ -281,10 +269,13 @@ jobs:
       - name: Verify generated Go Jobs execution and joined shutdown
         run: python3 tools/native-worker-lifecycle-test.py --native bin/trbn --go --report "$RUNNER_TEMP/jobs-go-lifecycle.json"
       - name: Verify offline SQLite model builds and runtime CRUD
-        run: python3 tools/native-orm-schema-test.py --native bin/trbn
+        run: python3 tools/cli_regressions.py sqlite bin/trbn "$RUNNER_TEMP/cli-regressions"
       - name: Verify offline MySQL models in generated Go
         if: matrix.platform == 'linux-arm64'
-        run: python3 tools/native-mysql-orm-test.py --native bin/trbn
+        run: python3 tools/cli_regressions.py mysql bin/trbn "$RUNNER_TEMP/cli-regressions"
+      - name: Require all registered Linux CLI regression results
+        if: matrix.platform == 'linux-arm64'
+        run: python3 tools/cli_regressions.py verify bin/trbn "$RUNNER_TEMP/cli-regressions"
       - name: Verify MySQL Jobs in generated Go
         if: matrix.platform == 'linux-arm64'
         run: python3 tools/native-mysql-jobs-test.py --native bin/trbn

@@ -2,6 +2,7 @@
 """Exercise the built CLI through public commands and a real terminal."""
 import argparse
 from compiler_sources import stage_sources
+from cli_regressions import run_group
 import errno
 import json
 import os
@@ -17,6 +18,7 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument('binary', type=Path)
+parser.add_argument('--regression-receipts', type=Path)
 args = parser.parse_args()
 binary = args.binary.resolve()
 repository = Path(__file__).resolve().parent.parent
@@ -34,40 +36,7 @@ subprocess.run([sys.executable, str(repository / "tools/native-web-middleware-te
 subprocess.run([sys.executable, str(repository / "tools/native-web-openapi-test.py"), str(binary)], check=True)
 subprocess.run([sys.executable, str(repository / "tools/native-web-client-test.py"), str(binary)], check=True)
 subprocess.run([sys.executable, str(repository / "tools/native-failure-recovery-test.py"), "--qbe", str(binary.with_name("qbe"))], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-repl-flow-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-enum-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-raw-enum-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-generic-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-result-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-builtin-values-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-integer-parsing-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-float-parsing-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-alias-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-callable-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-constants-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-global-bindings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-repl-global-bindings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-namespace-bindings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-copy-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-mutation-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-query-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-sorting-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-keyed-array-sorting-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-safe-block-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-sliced-iteration-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-join-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-string-trimming-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-string-transforms-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-symbol-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-newtype-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-path-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-object-methods-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-literal-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-union-hash-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-scalar-strings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-repl-display-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-union-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-hash-range-test.py"), str(binary)], check=True)
+run_group("language", binary, args.regression_receipts)
 
 with tempfile.TemporaryDirectory(prefix='native cli ') as temporary:
     root = Path(temporary)
