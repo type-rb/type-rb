@@ -45,6 +45,11 @@ class CLIInputsTest(unittest.TestCase):
             file = self.source / path
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(path)
+        binary = self.source / "bin"
+        (binary / "qbe-backend.json").write_text(json.dumps(inputs.backend_identity()))
+        (binary / "build-info.txt").write_text(
+            f"profile={TARGET}-v0\nrevision=abc\n"
+            f"compiler_sha256={inputs.digest(binary / 'trbn')}\nqbe_sha256={inputs.digest(binary / 'qbe')}\n")
         (self.source / "dist").mkdir()
         self.crypto = fake_libraries(self.source / "bin/crypto", "crypto")
         for family in inputs.LIBRARIES:
@@ -60,7 +65,7 @@ class CLIInputsTest(unittest.TestCase):
     def test_complete_handoff_and_modes(self):
         self.restore()
         for name, path in inputs.TOOLS.items():
-            self.assertEqual((self.consumer / path).read_text(), path)
+            self.assertEqual((self.consumer / path).read_bytes(), (self.source / path).read_bytes())
             self.assertEqual(bool((self.consumer / path).stat().st_mode & 0o111),
                              name in ("trbn", "compiler", "qbe"))
         for family in (*inputs.LIBRARIES, "crypto"):
@@ -84,6 +89,17 @@ class CLIInputsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.restore()
         self.assertEqual(list(self.consumer.iterdir()), [])
+
+    def test_producer_rejects_outdated_sidecars_before_upload(self):
+        binary = self.source / "bin"
+        for name in ("trbn", "qbe", "build-info.txt", "qbe-backend.json"):
+            with self.subTest(name=name):
+                path = binary / name
+                previous = path.read_bytes()
+                path.write_text("{}" if name == "qbe-backend.json" else "stale=1")
+                with self.assertRaisesRegex(ValueError, "compiler (build metadata|backend) differs"):
+                    inputs.stage(self.source, self.bundles / name, "compiler", "abc", TARGET)
+                path.write_bytes(previous)
 
     def test_unexpected_bundle_and_invalid_install_leave_no_partial_consumer(self):
         path = self.bundles / "libraries"

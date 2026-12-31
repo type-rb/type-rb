@@ -219,14 +219,15 @@ compression, OIDC and SQLite archives with their existing ABI and link probes.
 
 Four jobs consume these outputs from the same run. Each checks the revision,
 target, inventory and hashes against the producer outputs before using the
-compiler. The installer rechecks dependency pins and embedded identities,
+compiler. The CLI and QBE must match the build receipt and the checked-out
+QBE backend definition. The installer rechecks dependency pins and embedded identities,
 including the crypto build used for TLS. A missing or expired input fails the
 job. Rerun the producers if the three-day intermediate artifacts have expired.
 
 | Linux job | Checks |
 | --- | --- |
-| Language | Every language case, conformance sources, module cycles and project scenarios |
-| Projects | Project tests, generated source, CLI and REPL, diagnostics and database models |
+| Language | Every language case, conformance sources, module cycles, package metadata and project scenarios |
+| Projects | Project tests, generated source, CLI and REPL, diagnostics, database models and all regression receipts |
 | Services | Filesystem, time, HTTP, OIDC, linking, child processes and representative smoke tests |
 | Workers | Native and generated worker lifecycles, submission, terminal editing and restoration |
 

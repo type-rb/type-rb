@@ -8,6 +8,7 @@ import shutil
 import tempfile
 
 from network_artifacts import install, pack, target_name
+from qbe_toolchain import backend_identity
 
 TOOLS = {
     "trbn": "bin/trbn", "qbe": "bin/qbe", "compiler": ".trb/bootstrap/core/compiler",
@@ -33,6 +34,16 @@ def inventory(directory, kind, revision, target):
     if {item.name for item in directory.iterdir()} != names:
         raise ValueError(f"unexpected {kind} file inventory")
     hashes = {name: digest(directory / name) for name in sorted(names)}
+    if kind == "compiler":
+        receipt = dict(line.split("=", 1) for line in (directory / "build-info.txt").read_text().splitlines())
+        expected = {
+            "revision": revision, "profile": target + "-v0",
+            "compiler_sha256": hashes["trbn"], "qbe_sha256": hashes["qbe"],
+        }
+        if any(receipt.get(key) != value for key, value in expected.items()):
+            raise ValueError("compiler build metadata differs from the selected inputs")
+        if json.loads((directory / "qbe-backend.json").read_text()) != backend_identity():
+            raise ValueError("compiler backend differs from the checked-out source")
     payload = json.dumps([kind, revision, target, hashes], sort_keys=True).encode()
     return hashlib.sha256(payload).hexdigest(), hashes
 
