@@ -1,0 +1,106 @@
+-- Run from the repository root with an isolated Neovim profile and a built server.
+local root = vim.fn.tempname() .. " editor"
+local repository = vim.fn.getcwd()
+local executable = arg[1]
+if executable then
+	vim.g.typerb_server_path = vim.fn.fnamemodify(executable, ":p")
+end
+vim.opt.runtimepath:prepend(repository)
+vim.cmd("filetype plugin on")
+vim.cmd("runtime plugin/typerb.lua")
+assert(vim.lsp.is_enabled("typerb"), "TypeRB must start without manual LSP configuration")
+
+local function attached(buf, name)
+	local client
+	assert(vim.wait(10000, function()
+		client = vim.lsp.get_clients({ bufnr = buf, name = name })[1]
+		return client and client.initialized
+	end, 25), "No initialized " .. name .. " client")
+	assert(#vim.lsp.get_clients({ bufnr = buf }) == 1, "unexpected second language server")
+	assert(client:supports_method("textDocument/completion", buf))
+	assert(client:supports_method("textDocument/formatting", buf))
+	return client
+end
+
+local function check_terminal(buf, file)
+	vim.env.TRBN_HISTORY = vim.fs.joinpath(root, "history.json")
+	vim.cmd("TypeRBRepl")
+	local term = vim.api.nvim_get_current_buf()
+	assert(vim.bo[term].buftype == "terminal")
+	local job = vim.bo[term].channel
+	local function output()
+		return table.concat(vim.api.nvim_buf_get_lines(term, 0, -1, false), "\n")
+	end
+	local function expect(text)
+		assert(vim.wait(10000, function()
+			return output():find(text, 1, true) ~= nil
+		end, 25), output())
+	end
+	expect("> ")
+	vim.api.nvim_chan_send(job, 'name := "Ada"\r')
+	expect('"Ada" : String')
+	vim.api.nvim_chan_send(job, "name.upc\t\r")
+	expect('"ADA" : String')
+	vim.api.nvim_chan_send(job, ":quit\r")
+	assert(vim.fn.jobwait({ job }, 5000)[1] == 0, "REPL did not exit normally")
+	vim.api.nvim_buf_delete(term, { force = true })
+	assert(vim.api.nvim_get_current_buf() == buf and vim.bo[buf].modified, "lost pending edits")
+	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
+end
+
+local function exercise(configured)
+	local project = vim.fs.joinpath(root, configured and "project" or "standalone")
+	local dir = configured and vim.fs.joinpath(project, "src") or project
+	vim.fn.mkdir(dir, "p")
+	if configured then
+		vim.fn.writefile({
+			'{"name":"editor","mode":"trb","sourceDir":"src"}',
+		}, vim.fs.joinpath(project, "trbconfig.jsonc"))
+	end
+	local file = vim.fs.joinpath(dir, "main.trb")
+	vim.fn.writefile({ "def main()", "end" }, file)
+	vim.cmd("edit " .. vim.fn.fnameescape(file))
+	local buf = vim.api.nvim_get_current_buf()
+	assert(vim.bo[buf].filetype == "trb")
+	local client = attached(buf, configured and "typerb" or "typerb-standalone")
+	local prefix = "puts(name.upc"
+	vim.api.nvim_buf_set_lines(buf, 1, 1, false, { 'name := "Ada"', prefix .. ")" })
+	local response, err = client:request_sync("textDocument/completion", {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		position = { line = 2, character = #prefix },
+	}, 10000, buf)
+	assert(response and not response.err, vim.inspect(err or response))
+	local edit
+	for _, item in ipairs(response.result.items or response.result) do
+		if item.label == "upcase" then
+			edit = item.textEdit
+		end
+	end
+	assert(edit and edit.newText == "upcase()", vim.inspect(response))
+	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
+	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	assert(#vim.fn.readfile(file) == 2, "completion wrote the file")
+	if configured then
+		check_terminal(buf, file)
+	end
+	vim.cmd("silent write")
+	local lines = vim.fn.readfile(file)
+	assert(lines[3]:match("^%s+puts%(name%.upcase%(%)%)$"), vim.inspect(lines))
+	vim.cmd("bwipeout!")
+	if not configured then
+		assert(vim.wait(5000, function()
+			return client:is_stopped()
+		end), "standalone client did not stop")
+	end
+end
+
+local ok, err = xpcall(function()
+	exercise(false)
+	exercise(true)
+end, debug.traceback)
+for _, client in ipairs(vim.lsp.get_clients()) do
+	client:stop(true)
+end
+vim.fn.delete(root, "rf")
+assert(ok, err)
+print("Neovim standalone and project completion, REPL and formatting passed")

@@ -8,7 +8,7 @@ const { TypeRBDebugSession, TypeRBProcess } = require("./debug-session");
 const { DlvDAPProcess } = require("./go-debug-adapter");
 const { containsPath, excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths } = require("./project-options");
 const { DebugArtifactSessions, DebugArtifactStore, reserveDebugArtifact } = require("./debug-artifacts");
-const { resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("./server-options");
+const { resolveReplOptions, resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("./server-options");
 const { transitionStandaloneClient } = require("./standalone-client-state");
 const { decodeTestEvent } = require("./test-events");
 
@@ -25,6 +25,7 @@ async function activate(context) {
 	debugAdapterFactory = new TypeRBDebugAdapterFactory(debugArtifacts);
 	const factory = debugAdapterFactory;
 	context.subscriptions.push(
+		vscode.commands.registerCommand("typerb.startRepl", startRepl),
 		vscode.commands.registerCommand("typerb.runProject", runProject),
 		vscode.commands.registerCommand("typerb.debugFile", debugFile),
 		vscode.commands.registerCommand("typerb.runTest", (uri, fullName) => typeRBTests?.runByName(uri, fullName)),
@@ -931,6 +932,42 @@ function testIdentity(name, filename) {
 	return `${name}\0${path.resolve(filename)}`;
 }
 
+async function startRepl() {
+	const uri = runURI();
+	let project = uri && projectManager?.projectForURI(uri);
+	if (!uri) {
+		const projects = projectManager?.allProjects() ?? [];
+		if (projects.length > 1) {
+			const selection = await vscode.window.showQuickPick(projects.map((item) => ({
+				label: item.label,
+				description: item.standalone ? item.filename : item.configPath,
+				project: item,
+			})), { placeHolder: "Choose a TypeRB REPL context" });
+			if (!selection) return;
+			project = selection.project;
+		} else {
+			project = projects[0];
+		}
+	}
+	const resource = project?.configUri ?? uri;
+	const folder = project?.workspaceFolder ?? (resource && vscode.workspace.getWorkspaceFolder(resource));
+	const settings = vscode.workspace.getConfiguration("typerb", resource);
+	// The default standalone editing mode and server path do not select a
+	// REPL. A configured project or explicit setting supplies that context.
+	function explicit(key) {
+		const value = settings.inspect(key);
+		return value?.workspaceFolderValue ?? value?.workspaceValue ?? value?.globalValue;
+	}
+	const options = resolveReplOptions({
+		path: explicit("server.path"),
+		replPath: settings.get("repl.path"),
+		config: project?.standalone ? undefined : project?.configPath,
+		file: project?.filename ?? (uri?.scheme === "file" ? uri.fsPath : undefined),
+		mode: project?.configPath ? project.mode : explicit("standalone.mode"),
+	}, folder?.uri.fsPath);
+	vscode.window.createTerminal(options).show();
+}
+
 async function runProject(uriValue) {
 	const uri = runURI(uriValue);
 	const project = uri === undefined
@@ -1066,7 +1103,7 @@ class TypeRBDebugConfigurationProvider {
 			.map((project) => debugConfigurationForProject(
 				project,
 				[],
-				project.standalone && project.mode !== "go"
+				project.mode !== "go"
 			));
 	}
 

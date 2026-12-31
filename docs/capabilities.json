@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-09-01",
+  "updatedAt": "2026-12-31",
   "target": "1.0",
   "scopes": [
     {
@@ -501,7 +501,7 @@
           "title": "Visual Studio Code integration",
           "status": "available",
           "scopes": ["workflow"],
-          "description": "A thin extension supplies syntax, snippets, language-server features, standalone files, Test Explorer integration, and Go debug artifact support without duplicating compiler semantics.",
+          "description": "Use syntax highlighting, indentation, snippets, compiler-backed completion, an integrated REPL, Run actions, Test Explorer and Go debugging in standalone files or projects as supported by the selected compiler.",
           "evidence": { "label": "Editor support", "source": "editor-support.md" }
         },
         {
@@ -522,7 +522,7 @@
           "title": "REPL, playground, and guided tour",
           "status": "available",
           "scopes": ["language", "workflow"],
-          "description": "Explore persistent typed state, completion, formatting, inspection, interrupts, and the same evaluator through local and hosted interactive surfaces.",
+          "description": "Explore persistent typed state, formatting, inspection and interrupts. In a local terminal, complete methods, block parameters and argument labels with Tab.",
           "evidence": { "label": "Current status", "source": "status.md" }
         },
         {
