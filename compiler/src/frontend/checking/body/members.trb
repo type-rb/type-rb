@@ -53,7 +53,7 @@ import { array_element_type, find_field, find_record_type, record_type, resolve_
 import { CompilerState, find_module, has_diagnostic, scope_query_matches } from state/state
 import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
-import { check_expression } from frontend/checking/body/expressions
+import { check_expression, checked_scope_at } from frontend/checking/body/expressions
 import { checked_hash_index } from frontend/checking/body/collections
 import { check_call, check_callable_call, check_method_call, check_record_new } from frontend/checking/body/calls
 import { check_transform } from frontend/checking/body/iteration
@@ -219,10 +219,13 @@ end
 
 # Capture the value before dispatch. The member may still be incomplete,
 # but the receiver has already been resolved and narrowed at this position.
-def checked_receiver_at(mut state: CompilerState, origin: Integer, value: CheckedValue)
+def checked_receiver_at(mut state: CompilerState, locals: CheckedLocals, origin: Integer, value: CheckedValue)
 	if !scope_query_matches(state, origin)
 		return
 	end
+	# In a chain the last receiver can have a different type from its
+	# root. Capture the bindings at the same position as that receiver.
+	checked_scope_at(state, locals, origin)
 	mut receivers := state.callables.scope_queries[0].receiver
 	mut type_name := value.type_name
 	optional := nullable_element(value.type_name)
@@ -254,7 +257,7 @@ def check_postfix(
 			return check_never_postfix(state, position, locals, value)
 		end
 		if state.callables.scope_queries.size() > 0 && (token_is(state, position[0], ".") || token_is(state, position[0], "&."))
-			checked_receiver_at(state, position[0], value)
+			checked_receiver_at(state, locals, position[0], value)
 		end
 		if syntax_iteration_suffix(state, position[0]) >= 0
 			break

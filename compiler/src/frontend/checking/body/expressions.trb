@@ -560,7 +560,7 @@ def check_enum_constructor(mut state: CompilerState, mut position: Array<Integer
 		return type_diagnostic(state, line, "enum constructor requires explicit type arguments")
 	end
 	if state.callables.scope_queries.size() > 0 && token_is(state, position[0], "::")
-		checked_receiver_at(state, position[0], checked_value(enum_type(owner), checked_category_enum(), origin, 0))
+		checked_receiver_at(state, locals, position[0], checked_value(enum_type(owner), checked_category_enum(), origin, 0))
 	end
 	if !expect(state, position, "::")
 		return checked_value("Invalid", checked_category_value(), origin, 0)

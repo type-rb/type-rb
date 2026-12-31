@@ -20,6 +20,11 @@ describe("Generic fork fresh owners") do
 		queried := check_scope_program(parent)
 		expect(queried.type_resolution.generic_template_mode[0]).to_be_true()
 		expect(has_diagnostic(queried)).to_be_true()
+		expect(query.count[0]).to_equal(2)
+		if query.count[0] == 2
+			expect(query.bindings[1].name).to_equal("name")
+			expect(query.bindings[1].type_name).to_equal("String")
+		end
 		expect(query.receiver.size()).to_equal(1)
 		if query.receiver.size() == 1
 			expect(query.receiver[0].type_name).to_equal("String")

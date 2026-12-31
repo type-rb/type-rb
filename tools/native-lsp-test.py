@@ -536,6 +536,51 @@ def import_action_session(executable, configured):
                 pos = document_point(text, at)
                 return {"start": pos, "end": pos}
 
+            # Applying a member and its inferred import must give the
+            # checker exactly the same bindings as the completion query.
+            def complete(example, label, insertion, statement):
+                before, after = example.split("‸")
+                source = before + after
+                update(source)
+                params = {"textDocument": doc, "position": document_point(source, len(before))}
+                result = client.request("textDocument/completion", params, 5000 + version)
+                matches = [item for item in result["items"] if item["label"] == label]
+                assert len(matches) == 1, (example, result)
+                item = matches[0]
+                edit = item["textEdit"]
+                assert edit["newText"] == insertion, item
+                if not statement:
+                    assert not item.get("additionalTextEdits"), item
+                    return
+                needed = {"range": point(source, 0), "newText": statement + "\n"}
+                assert item["additionalTextEdits"] == [needed], item
+                update({"range": edit["range"], "text": edit["newText"]})
+                assert not update({"range": needed["range"], "text": needed["newText"]}, False)
+                assert main.read_text() == VALID
+
+            calendar = "import { Date } from trb/std/time"
+            for example in (
+                    "def display(day: Date)\n\tputs(day.ye‸)\nend\n",
+                    "alias Birthday = Date\ndef display(day: Birthday)\n\tputs(day.ye‸)\nend\n",
+                    "def display(days: Array<Date>)\n\tputs(days[0].ye‸)\nend\n",
+                    "def display(days: Array<Date>)\n\tdays.map { |day| day.ye‸ }\nend\n",
+                    "def main()\n\td := Date.new(2025, 1, 2)\n\tday := d\n\tputs(day.ye‸)\nend\n"):
+                complete(example, "year", "year()", calendar)
+            complete("def display(day: Date)\n\tputs(day.year().to_s().upc‸)\nend\n",
+                     "upcase", "upcase()", calendar)
+            complete("def today(): Date\n\treturn Date.new(2025, 1, 2)\nend\n"
+                     "def main()\n\tputs(today().year().to_s().upc‸)\nend\n",
+                     "upcase", "upcase()", calendar)
+            complete("def display(out: Process::Output)\n\tputs(out.stdo‸)\nend\n",
+                     "stdout", "stdout", "import trb/std/process")
+            complete("def display(day: Date, name: String)\n\tputs(name.upc‸)\nend\n",
+                     "upcase", "upcase()", "")
+            complete('def display(day: Date)\n\t["Ada"].map { |day| day.upc‸ }\nend\n',
+                     "upcase", "upcase()", "")
+            if configured:
+                complete("def display(row: Greeting)\n\tputs(row.te‸)\nend\n",
+                         "text", "text", "import { Greeting } from helper")
+
             def repair(text, target, insertion, at=0, skip_literal=False):
                 errors = update(text)
                 start = text.rindex(target) if skip_literal else text.index(target)
@@ -748,6 +793,8 @@ def member_session(executable, configured):
                         ("module Math\nend\n", "Math.sq‸", "sqrt"),
                         ("record Process\n label: String\nend\n", "Process.ar‸", "argv"),
                         ("", "arg‸", "argv"), ("", "sha‸", "sha1"), ("", "DIG‸", "DIGIT_RANGES"),
+                        ("import { Date as Day } from trb/std/time\ndef f(d: Date)\n d.ye‸\nend\n", "", "year"),
+                        ("def f(d: Date)\n d := 42\n d.ye‸\nend\n", "", "year"),
                         ("", "Hash.sha‸", "sha256"), ("", "Missing.Process.ar‸", "argv")]:
                     items = query(body, declarations=header)["items"]
                     assert not any(item["label"] == reject for item in items), (body, items)

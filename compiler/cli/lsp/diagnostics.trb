@@ -5,7 +5,7 @@ import { CompletionImport, completion_missing_imports } from completion_imports
 import { compiler_source_slice } from frontend/syntax/lexer
 import { LspToken, lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { lsp_field, lsp_integer } from lsp/protocol
-import { lsp_available_imports, lsp_cursor, lsp_member_access, lsp_spelling, lsp_import_edits, lsp_import_insertion, lsp_import_text_edit, lsp_query_state } from lsp/semantics
+import { lsp_available_imports, lsp_import_type_root, lsp_missing_name, lsp_import_edits, lsp_import_insertion, lsp_import_text_edit, lsp_query_state } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { repl_syntax } from repl/syntax
@@ -24,23 +24,6 @@ def lsp_diagnostic_owner(state: CompilerState, path: String): Integer
 	return owner
 end
 
-# A diagnostic for Array<Date> can be caused by Date. Look through
-# nested arguments for a still-unbound import root.
-def lsp_import_type_root(subject: String, missing: Array<CompletionImport>): String
-	syntax := lsp_cursor(subject, 0, false)
-	mut names: Hash<String, Boolean> := {}
-	missing.each { |item| names[item.owner] = true }
-	mut i := 0
-	while i < syntax.offsets.size()
-		word := lsp_spelling(syntax, i)
-		if names.key?(word) && !lsp_member_access(syntax, i - 1)
-			return word
-		end
-		i += 1
-	end
-	return lsp_spelling(syntax, 0)
-end
-
 def lsp_selects_name(token: LspToken, first: Integer, last: Integer): Boolean
 	if token.start < 0
 		return false
@@ -49,30 +32,6 @@ def lsp_selects_name(token: LspToken, first: Integer, last: Integer): Boolean
 		return first >= token.start && first <= token.finish
 	end
 	return first < token.finish && last > token.start
-end
-
-# Some resolution diagnostics carry a line and a name but no column. Limit
-# the lookup to those messages and let the lexer locate an actual identifier.
-def lsp_missing_name(mut workspace: LspWorkspace, state: CompilerState, owner: Integer): String
-	if load_string(state.diagnostics.codes, 0) != "TRBN4003"
-		return ""
-	end
-	message := load_string(state.diagnostics.messages, 0)
-	prefixes := ["unresolved local ", "unresolved function ", "unresolved record ", "unresolved enum ", "unresolved generic function ", "invalid nominal type application ", "unknown parameter type ", "unknown result type ", "unknown field type ", "unknown local type ", "unknown constant type ", "unknown enum payload type ", "invalid type alias target "]
-	mut i := 0
-	while i < prefixes.size()
-		if string_starts_with(message, prefixes[i]) && message.size() > prefixes[i].size()
-			subject := compiler_source_slice(message, prefixes[i].size(), message.size())
-			if subject.include?("<")
-				available := lsp_available_imports(workspace, state, owner)
-				missing := completion_missing_imports(state, owner, completion_declarations(state, owner), available)
-				return lsp_import_type_root(subject, missing)
-			end
-			return lsp_spelling(lsp_cursor(subject, 0, false), 0)
-		end
-		i += 1
-	end
-	return ""
 end
 
 def lsp_reference_token(source: String, state: CompilerState, name: String, member: Boolean = false): LspToken

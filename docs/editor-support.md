@@ -51,6 +51,11 @@ def main()
 end
 ```
 
+You can also start from a type annotation. Inside `def display(day: Date)`,
+completing `day.ye` supplies `year()` and imports `Date`. The same works
+for an element of `Array<Date>` and for a local assigned `Date.new(...)`.
+Completing an unrelated `String` in that function leaves the imports alone.
+
 When you write the import yourself, try completing `import trb/std/pa`
 to `import trb/std/path`, or `import { Date } from trb/std/ti` to
 `import { Date } from trb/std/time`. Within the braces, completion offers

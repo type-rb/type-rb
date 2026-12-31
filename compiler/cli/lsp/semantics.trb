@@ -715,6 +715,71 @@ def lsp_import_candidates(mut workspace: LspWorkspace, path: String, source: Str
 	return lsp_completion_list(items, false)
 end
 
+# A diagnostic for Array<Date> can be caused by Date. Look through
+# nested arguments for a still-unbound import root.
+def lsp_import_type_root(subject: String, missing: Array<CompletionImport>): String
+	syntax := lsp_cursor(subject, 0, false)
+	mut names: Hash<String, Boolean> := {}
+	missing.each { |item| names[item.owner] = true }
+	mut i := 0
+	while i < syntax.offsets.size()
+		word := lsp_spelling(syntax, i)
+		if names.key?(word) && !lsp_member_access(syntax, i - 1)
+			return word
+		end
+		i += 1
+	end
+	return lsp_spelling(syntax, 0)
+end
+
+# Some resolution diagnostics carry a line and a name but no column. Limit
+# the lookup to those messages and let the lexer locate an actual identifier.
+def lsp_missing_name(mut workspace: LspWorkspace, state: CompilerState, owner: Integer): String
+	if load_string(state.diagnostics.codes, 0) != "TRBN4003"
+		return ""
+	end
+	message := load_string(state.diagnostics.messages, 0)
+	prefixes := ["unresolved local ", "unresolved function ", "unresolved record ", "unresolved enum ", "unresolved generic function ", "invalid nominal type application ", "unknown parameter type ", "unknown result type ", "unknown field type ", "unknown local type ", "unknown constant type ", "unknown enum payload type ", "invalid type alias target "]
+	mut i := 0
+	while i < prefixes.size()
+		if string_starts_with(message, prefixes[i]) && message.size() > prefixes[i].size()
+			subject := compiler_source_slice(message, prefixes[i].size(), message.size())
+			if subject.include?("<")
+				available := lsp_available_imports(workspace, state, owner)
+				missing := completion_missing_imports(state, owner, completion_declarations(state, owner), available)
+				return lsp_import_type_root(subject, missing)
+			end
+			return lsp_spelling(lsp_cursor(subject, 0, false), 0)
+		end
+		i += 1
+	end
+	return ""
+end
+
+# A missing annotation or constructor can stop checking before the
+# receiver. Retry once in the private overlay, and keep the import edit
+# only when the checked receiver (or the start of its chain) uses it.
+def lsp_receiver_import(mut state: CompilerState, owner: Integer, required: Array<CompletionImport>, receiver: CheckedReceiver, types: Hash<String, String>, root: String): Array<CompletionImport>
+	if required.empty?() || required[0].owner == root
+		return required
+	end
+	name := required[0].owner
+	if lsp_import_type_root(type_display(state, receiver.type_name), required) == name
+		return required
+	end
+	if types.key?(root)
+		if lsp_import_type_root(type_display(state, types[root]), required) == name
+			return required
+		end
+	elsif root != ""
+		function := find_visible_function(state, owner, root)
+		if function >= 0 && lsp_import_type_root(type_display(state, load_string(state.declarations.function_result_types, function)), required) == name
+			return required
+		end
+	end
+	return []
+end
+
 def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, required: Array<CompletionImport> = [], path_trigger: Boolean = false): String
 	completion := method == "textDocument/completion"
 	empty := completion ? "{\"items\":[],\"isIncomplete\":false}" : "null"
@@ -785,7 +850,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 			state = lsp_query_state(workspace, path, original, constructor_text, queries)
 		end
 		if completion && member && receivers.empty?()
-			isolated := lsp_isolated_member(state, path, buffer, probe, line, offset)
+			isolated := lsp_isolated_member(state, path, buffer, probe, line + (header == "" ? 0 : 1), offset)
 			if isolated != "" && isolated != repaired_text
 				state = lsp_query_state(workspace, path, original, isolated, queries)
 			end
@@ -820,18 +885,34 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 			missing = completion_missing_imports(state, owner, declarations, available)
 			if (member && receivers.empty?() || opening >= 0 && parameters.empty?())
 				root := completion_import_owner(cursor.tokens, member ? dot : opening)
-				if root != "" && !types.key?(root)
-					mut i := 0
-					while i < missing.size()
-						if missing[i].name == root
-							return lsp_semantic(workspace, method, path, line, column, [missing[i]])
+				mut blocked := ""
+				if member && has_diagnostic(state) && load_integer(state.diagnostics.modules, 0) == owner
+					blocked = lsp_missing_name(workspace, state, owner)
+					state.type_resolution.type_aliases.each do |row|
+						if row.source_id == owner && row.name == blocked
+							blocked = lsp_import_type_root(row.target, missing)
 						end
-						i += 1
 					end
+				end
+				mut retry := -1
+				mut i := 0
+				while i < missing.size()
+					name := missing[i].name
+					if name == root && !types.key?(root)
+						return lsp_semantic(workspace, method, path, line, column, [missing[i]])
+					end
+					if name == blocked
+						retry = i
+					end
+					i += 1
+				end
+				if retry >= 0
+					return lsp_semantic(workspace, method, path, line, column, [missing[retry]])
 				end
 			end
 		end
-		scope := LspCompletionScope.new(declarations: declarations, missing: missing, required: required, source: original)
+		edits := member && !required.empty?() ? lsp_receiver_import(state, owner, required, receiver, types, completion_import_owner(cursor.tokens, dot)) : required
+		scope := LspCompletionScope.new(declarations: declarations, missing: missing, required: edits, source: original)
 		return lsp_candidates(state, owner, types, member, receiver, target != dot, prefix, range, incomplete, called, cursor, labels, scope)
 	end
 	if cursor.word < 0
