@@ -726,6 +726,73 @@ def import_action_session(executable, configured):
         print(("project" if configured else "standalone") + " import quick fixes passed")
 
 
+def instance_member_checks(query):
+    header = """class Profile
+    @name: String
+    @_secret: String
+    def initialize(name: String)
+        @name = name
+        @_secret = "hidden"
+    end
+    def greeting(): String
+        return @name
+    end
+    def _join(prefix: String): String
+        return prefix + @_secret
+    end
+    def display(): String
+        return EXPRESSION
+    end
+end
+"""
+
+    def ask(expression, method="completion"):
+        return query("", method, header.replace("EXPRESSION", expression))
+
+    for expression, name, insertion in [
+        ("@na‸", "@name", "@name"),
+        ("@_se‸cret", "@_secret", "@_secret"),
+        ('"🍐 #{@na‸me}"', "@name", "@name"),
+        ("self._sec‸", "_secret", "_secret"),
+        ("self._jo‸", "_join", "_join"),
+        ("gree‸", "greeting", "greeting()"),
+        ("_jo‸in(\"hello\")", "_join", "_join"),
+        ("greeting().upc‸", "upcase", "upcase()"),
+    ]:
+        items = ask(expression)["items"]
+        item = next((item for item in items if item["label"] == name), None)
+        assert item and item["textEdit"]["newText"] == insertion, (expression, items)
+        if name.startswith("@"):
+            selection = item["textEdit"]["range"]
+            text = header.replace("EXPRESSION", expression.replace("‸", ""))
+            at = text.rindex("@")
+            assert selection["start"] == document_point(text, at), selection
+            original = "@na" if expression == "@na‸" else name
+            assert selection["end"] == document_point(text, at + len(original)), selection
+    assert {item["label"] for item in ask("@‸")["items"]} == {"@name", "@_secret"}
+    for expression, detail in [("@na‸me", "@name: String"), ("self._se‸cret", "_secret: String"),
+                               ("gre‸eting()", "greeting(): String"), ('_jo‸in("a")', "_join(prefix: String): String")]:
+        answer = ask(expression, "hover")
+        assert answer and detail in answer["contents"]["value"], (expression, answer)
+    for expression in ['_join(‸"a")', 'self._join(‸"a")']:
+        answer = ask(expression, "signatureHelp")
+        assert answer and answer["signatures"][0]["label"] == "_join(prefix: String): String", answer
+    # An instance of the same type does not confer self's access.
+    assert not ask('Profile.new("Ada")._‸')["items"]
+    collision = "def greeting(): Integer\n    return 42\nend\n\n" + header.replace("EXPRESSION", "gr‸eeting()")
+    target = query("", "definition", collision)
+    start = collision.index("greeting(): String")
+    assert target["range"]["start"] == document_point(collision, start), target
+    callback = "record Call\n    run: (String) -> String\nend\n" + (
+        'def show(c: Call): String\n    return c.ru‸n("hi")\nend\n')
+    assert "run" in {item["label"] for item in query("", declarations=callback)["items"]}
+    assert "run:" in query("", "hover", callback)["contents"]["value"]
+    outside = header.replace("EXPRESSION", "greeting()")
+    for expression in ['Profile.new("Ada")._‸', '@na‸', '_jo‸']:
+        items = query(expression, declarations=outside)["items"]
+        assert not any(item["label"] in {"@name", "_join", "_secret"} for item in items), items
+
+
 def member_session(executable, configured):
     with tempfile.TemporaryDirectory(prefix="trb-members-") as tmp:
         root = Path(tmp).resolve()
@@ -761,8 +828,9 @@ def member_session(executable, configured):
 
             # The pinned CLI predates live iteration and index receivers.
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
+                instance_member_checks(query)
                 triggers = info["capabilities"]["completionProvider"]["triggerCharacters"]
-                assert {".", ":", "/"} <= set(triggers), triggers
+                assert {".", ":", "/", "@"} <= set(triggers), triggers
                 assert not query("puts(4 /‸2)", trigger="/")["items"]
                 assert not query('puts("trb/std/‸")', trigger="/")["items"]
                 for header, expected in [("import trb/std/‸", "trb/std/path"),
@@ -1585,9 +1653,14 @@ def make(): Row
  return Row.new(text: "ok")
 end
 class Reader
- @number: Integer
+ readonly @number: Integer
+ @_offset: Integer
  def initialize(number: Integer)
   @number = number
+  @_offset = 2
+ end
+ def number(): Integer
+  return self.number + @_offset
  end
  def read(): Integer
   return @number
@@ -1596,7 +1669,7 @@ class Reader
   return extra
  end
  def again(): Integer
-  return self.read()
+  return self.read() + number()
  end
 end
 def read(): Integer
@@ -1617,6 +1690,7 @@ def main()
  puts(yes ? LIMIT : 0)
  puts(add(1, extra: 2))
  c := Reader.new(4)
+ puts("🍐 #{c.number.to_s()} #{c.number().to_s()}")
  puts(c.read() + c.again() + read() + Reader.bonus(extra: 1))
 end
 ''')
@@ -1632,7 +1706,8 @@ end
             def open_file(path, text):
                 client.send("textDocument/didOpen", {"textDocument": {
                     "uri": path.as_uri(), "version": 1, "text": text, "languageId": "trb"}})
-                assert not client.diagnostics(path.as_uri(), 1)
+                errors = client.diagnostics(path.as_uri(), 1)
+                assert not errors, errors
 
             def params(needle, name):
                 prefix = documents[main.as_uri()].split(needle, 1)[0] + needle.split(name, 1)[0]
@@ -1649,6 +1724,17 @@ end
             assert len(references(greet)) == 7
             documents[test.as_uri()] = "# unsaved\n" + test.read_text()
             open_file(test, documents[test.as_uri()])
+            # Instance markers belong to the syntax. The method number()
+            # and the initializer parameter number have separate identities.
+            field = params("@number:", "number")
+            declaration = {"uri": main.as_uri(), "range": {"start": field["position"],
+                "end": dict(field["position"], character=field["position"]["character"] + len("number"))}}
+            for needle in ("@number =", "return @number", "self.number +", "🍐 #{c.number.to_s"):
+                at = params(needle, "number")
+                assert client.request("textDocument/definition", at, 4) == declaration, needle
+                prepare = client.request("textDocument/prepareRename", at, 5)
+                assert prepare["placeholder"] == "number" and prepare["range"]["start"] == at["position"]
+                assert len(client.request("textDocument/documentHighlight", at, 6)) == 5
             for needle, name, replacement, count in [
                 ("name := greet", "greet", "welcome", 7),
                 ("🍋 #{name", "name", "message", 2),
@@ -1657,6 +1743,9 @@ end
                 ("extra: 2", "extra", "more", 3),
                 ("extra: 1", "extra", "score", 3),
                 ("c.read", "read", "fetch", 3),
+                ("@number =", "number", "value", 5),
+                ("@_offset:", "_offset", "_extra", 3),
+                ("+ number()", "number", "adjusted", 3),
                 ("+ read()", "read", "single", 2),
                 ("Reader.bonus", "bonus", "point", 2),
             ]:
@@ -1699,7 +1788,7 @@ end
             result = subprocess.run([executable, command], cwd=root, capture_output=True, text=True, timeout=90)
             assert result.returncode == 0, (command, result.stderr, result.stdout)
             if command == "run":
-                assert result.stdout == "other\n🍋 hello ok\nok\nok\n3\n3\n16\n", result.stdout
+                assert result.stdout == "other\n🍋 hello ok\nok\nok\n3\n3\n🍐 4 6\n22\n", result.stdout
         print("Checked rename across expressions and test modules passed")
 
 

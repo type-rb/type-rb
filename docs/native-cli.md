@@ -1470,7 +1470,12 @@ renaming a directly imported function updates its declaration, import and
 calls. In configured projects the search includes `*_test.trb` files and
 unsaved test buffers. Standalone files use the entry file's import graph.
 References include expressions in string interpolation, named arguments,
-record fields on computed receivers and class method calls.
+record fields on computed receivers and class method calls. A rename of
+`@name` updates `self.name` and `person.name` while preserving the `@` on
+the field. An initializer parameter named `name` keeps its own references.
+Field and method references follow the checked declaration. For portable
+accessors, use a private backing field such as `@_name` with `name()`
+while [field and method collisions](specification.md) remain unsettled.
 
 The server checks the proposed edits against a copy of the current buffers.
 It refuses the rename if the project has errors, the new name conflicts
@@ -1605,6 +1610,11 @@ match expands to `name.upcase()`. Press Enter to evaluate it. With
 `names.map { |name| name.upc`, then finish the block with ` }`. The editor
 checks the unfinished input without running it, so requesting completion
 after a call such as `items.pop().` does not remove an item.
+
+In an instance method, try Tab after
+`@na` to complete the declared field `@name`. You can complete calls
+with or without `self.`. Private members are available on `self` and
+stay out of the suggestions for other receivers.
 
 To try a standard package, type `Diges` in a fresh prompt and press Tab.
 The candidate shows `import trb/std/digest`. Escape, Backspace or Delete

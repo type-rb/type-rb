@@ -41,8 +41,9 @@ exports.run = async function () {
 
 		const protocol = [
 			"interface Labeler", "\tlabel(input: String): String", "end", "",
-			"class Plain implements Labeler", "\tdef label(input: String): String",
-			"\t\treturn input", "\tend", "end", "",
+			"class Plain implements Labeler", "\t@prefix: String",
+			"\tdef initialize(prefix: String)", "\t\t@prefix = prefix", "\tend",
+			"\tdef label(input: String): String", "\t\treturn @prefix + input", "\tend", "end", "",
 		].join("\n");
 		const append = new vscode.WorkspaceEdit();
 		append.insert(uri, document.positionAt(original.length), "\n" + protocol);
@@ -57,6 +58,18 @@ exports.run = async function () {
 			return document.offsetAt(target.start) === source.lastIndexOf("label(input") &&
 				document.getText(target) === "label";
 		});
+		const fieldAt = document.positionAt(document.getText().lastIndexOf("@prefix") + 4);
+		const fields = await invoke("executeCompletionItemProvider", uri, fieldAt);
+		const prefix = fields.items.find(item => item.label === "@prefix");
+		assert.equal(prefix?.textEdit?.newText, "@prefix");
+		const renameField = await invoke("executeDocumentRenameProvider", uri, fieldAt, "tag");
+		const edits = renameField.get(uri);
+		assert.equal(edits.length, 3);
+		for (const edit of edits) {
+			assert.equal(document.getText(edit.range), "prefix");
+			assert.equal(document.getText()[document.offsetAt(edit.range.start) - 1], "@");
+			assert.equal(edit.newText, "tag");
+		}
 		const remove = new vscode.WorkspaceEdit();
 		remove.delete(uri, new vscode.Range(document.positionAt(original.length), document.positionAt(document.getText().length)));
 		assert.ok(await vscode.workspace.applyEdit(remove));

@@ -4,7 +4,7 @@ import { CompletionDeclaration, completion_declarations, completion_namespace, c
 import { completion_members, completion_receiver_dot } from completion
 import { CompletionLabel, completion_call_open, completion_labels } from completion_arguments
 import { CompletionMember, completion_insertion } from completion_items
-import { completion_template } from completion_nominal
+import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
 import { completion_blank, completion_constructor_target, completion_context, completion_qualifier, completion_type_parameters, completion_type_position } from completion_context
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
@@ -20,7 +20,7 @@ import { repl_block_open, repl_keyword } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation } from state/source_state
 import { CompilerState, compiler_new, has_diagnostic } from state/state
-import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
@@ -47,7 +47,8 @@ def lsp_cursor(source: String, offset: Integer, completion: Boolean): LspCursor
 	while i < offsets.size() && offsets[i] <= offset
 		name := load_string(tokens.source_tokens.token_texts, i)
 		last := offsets[i] + name.size()
-		if load_integer(tokens.source_tokens.token_kinds, i) == token_kind_identifier() && (offset < last || completion && offset == last)
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		if (kind == token_kind_identifier() || kind == token_kind_attribute()) && (offset < last || completion && offset == last)
 			word = i
 			previous = i - 1
 			start = offsets[i]
@@ -232,6 +233,19 @@ record LspCompletionScope
 	source: String
 end
 
+# A field may itself hold a function. A following parenthesis prefers
+# a method only when the receiver really has one with the same spelling.
+def lsp_hidden_field(choices: Array<CompletionMember>, choice: CompletionMember, called: Boolean): Boolean
+	if called && choice.field
+		choices.each do |other|
+			if !other.field && other.name == choice.name
+				return true
+			end
+		end
+	end
+	return false
+end
+
 def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, prefix: String, range: String, incomplete: Boolean, called: Boolean, cursor: LspCursor, labels: Array<CompletionLabel>, scope: LspCompletionScope): String
 	mut items: Hash<String, String> := {}
 	edits := lsp_import_edits(scope.source)
@@ -247,7 +261,11 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			end
 		end
 		if !type_position
-			completion_members(state, receiver, indexed).each do |choice|
+			choices := completion_members(state, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
+			choices.each do |choice|
+				if lsp_hidden_field(choices, choice, called)
+					next
+				end
 				kind := choice.field ? 5 : 2
 				lsp_candidate(items, choice.name, receiver.variants ? 20 : kind, choice.detail, completion_insertion(choice, false, called), range, prefix, additional)
 			end
@@ -263,6 +281,11 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			end
 			bindings.keys().each do |name|
 				lsp_candidate(items, name, 6, type_display(state, bindings[name]), name, range, prefix)
+			end
+			if bindings.key?("self")
+				completion_self_members(state, bindings["self"]).each do |choice|
+					lsp_candidate(items, choice.name, choice.field ? 5 : 2, choice.detail, completion_insertion(choice, false, called), range, prefix)
+				end
 			end
 			lsp_candidate(items, "puts", 3, "puts(value: String | Integer | Boolean)", "puts", range, prefix)
 		end
@@ -312,13 +335,14 @@ def lsp_completion_list(items: Hash<String, String>, incomplete: Boolean): Strin
 	return "{\"isIncomplete\":" + (incomplete ? "true" : "false") + ",\"items\":[" + sorted.join(",") + "]}"
 end
 
-def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, name: String): String
+def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, name: String, cursor: LspCursor): String
+	called := lsp_syntax_token(cursor, cursor.word + 1, "(")
 	if member
-		choices := completion_members(state, receiver, indexed)
+		choices := completion_members(state, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
 		mut i := 0
 		while i < choices.size()
 			choice := choices[i]
-			if choice.name == name
+			if choice.name == name && !lsp_hidden_field(choices, choice, called)
 				return choice.field ? name + ": " + choice.detail : choice.detail
 			end
 			i += 1
@@ -327,6 +351,13 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 	end
 	if types.key?(name)
 		return name + ": " + type_display(state, types[name])
+	end
+	if types.key?("self")
+		completion_self_members(state, types["self"]).each do |item|
+			if item.name == name
+				return item.field ? name + ": " + item.detail : item.detail
+			end
+		end
 	end
 	if name == "puts"
 		return "puts(value: String | Integer | Boolean)"
@@ -405,7 +436,7 @@ def lsp_generic_help(mut state: CompilerState, owner: Integer, cursor: LspCursor
 	return "null"
 end
 
-def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, offset: Integer, i: Integer, receiver: CheckedReceiver): String
+def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, offset: Integer, i: Integer, receiver: CheckedReceiver, types: Hash<String, String>): String
 	if i <= 0
 		return "null"
 	end
@@ -441,7 +472,7 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 	mut constructor := -1
 	mut function := -1
 	if lsp_member_access(cursor, i - 2)
-		choices := completion_members(state, receiver)
+		choices := completion_members(state, receiver, false, lsp_spelling(cursor, i - 3) == "self")
 		mut choice := 0
 		while choice < choices.size()
 			if choices[choice].name == name && !choices[choice].field
@@ -454,6 +485,12 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 		end
 		if constructor < 0
 			return "null"
+		end
+	elsif types.key?("self")
+		completion_self_members(state, types["self"]).each do |choice|
+			if choice.name == name && !choice.field
+				return lsp_member_signature(choice, argument, keyword)
+			end
 		end
 	end
 	mut start := 0
@@ -865,6 +902,8 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut target := member ? completion_receiver_dot(cursor.tokens, dot) : cursor.word
 	if opening >= 0
 		target = opening
+	elsif signature && !member
+		target = open - 1
 	end
 	# A blank expression has no token to check. Introduce one in the query
 	# overlay only, retaining the original cursor for the zero-width edit.
@@ -879,7 +918,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut count := [0]
 	mut receivers: Array<CheckedReceiver> := []
 	mut parameters: Array<CheckedParameter> := []
-	if target >= 0 && (!signature || member)
+	if target >= 0
 		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, identifiers: [], members: [], count: count, receiver: receivers, parameters: parameters))
 	end
 	mut state := lsp_query_state(workspace, path, original, buffer, queries, completion)
@@ -909,14 +948,14 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 		return empty
 	end
 	receiver := receivers.empty?() ? completion_namespace_receiver(completion_namespace(state, owner, completion_qualifier(cursor.tokens, dot))) : receivers[receivers.size() - 1]
-	if signature
-		return lsp_call_help(state, owner, cursor, offset, open, receiver)
-	end
 	mut types: Hash<String, String> := {}
 	mut slot := 0
 	while slot < count[0]
 		types[bindings[slot].name] = bindings[slot].type_name
 		slot += 1
+	end
+	if signature
+		return lsp_call_help(state, owner, cursor, offset, open, receiver, types)
 	end
 	range := lsp_range(original, cursor.start - header.size(), cursor.finish - header.size())
 	if completion
@@ -963,7 +1002,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	if cursor.word < 0
 		return "null"
 	end
-	mut detail := lsp_hover_detail(state, owner, types, member, receiver, target != dot, lsp_spelling(cursor, cursor.word))
+	mut detail := lsp_hover_detail(state, owner, types, member, receiver, target != dot, lsp_spelling(cursor, cursor.word), cursor)
 	if detail == "" && receiver.namespace_id >= 0
 		completion_nested_types(state, receiver.namespace_id).each do |item|
 			if item.name == lsp_spelling(cursor, cursor.word)

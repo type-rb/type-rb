@@ -204,7 +204,7 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			definition_links = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "textDocument"), "definition"), "linkSupport"))
 			versioned = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "workspace"), "workspaceEdit"), "documentChanges"))
 			lens := runnable ? "\"codeLensProvider\":{\"resolveProvider\":false}," : ""
-			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"implementationProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
+			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\",\"@\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"implementationProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
 		elsif !initialized
 			ok = lsp_error(id, -32002, "server is not initialized")
 		elsif shutdown || method == "initialize"

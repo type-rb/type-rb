@@ -262,10 +262,6 @@ def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer,
 		if module_target != "null"
 			return module_target
 		end
-		direct := lsp_definition(workspace, state, path, line, column)
-		if direct != "null"
-			return direct
-		end
 	end
 	mut diagnostics: Array<String> := []
 	mut index := checked_index(workspace, state, query, diagnostics)
@@ -276,6 +272,11 @@ def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer,
 	end
 	target := navigation_target(index, state, path, line, column)
 	if target == "" || !index.definitions.key?(target)
+		# Fall back to compiler locations only when no authored binding
+		# matched. An implicit method may shadow a file-level function.
+		if !implementation
+			return lsp_definition(workspace, state, path, line, column)
+		end
 		return empty
 	end
 	mut sites: Hash<String, Boolean> := {}

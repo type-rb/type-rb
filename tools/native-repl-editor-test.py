@@ -183,6 +183,17 @@ def member_scenarios(binary):
     with tempfile.TemporaryDirectory(prefix='native-repl-members-') as directory:
         terminal = Terminal(binary, Path(directory))
         try:
+            terminal.send('class Profile\r@name: String\r@_suffix: String\r'
+                          'def initialize(name: String)\r@na\t = name\r@_su\t = "!"\rend\r'
+                          'def _ending(): String\rreturn self._su\t\rend\r'
+                          'def display(): String\rreturn "#{@na\t}" + _en\t\r')
+            terminal.wait(lambda: 'return "#{@name}" + _ending()' in terminal.display,
+                          'field and implicit method in an unfinished class')
+            terminal.send('end\rend\r')
+            terminal.evaluate('Profile.new("Ada").dis\t', '"Ada!" : String')
+            terminal.send('Profile.new("Ada")._\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'hide private members externally')
+            terminal.send('\x03')
             terminal.send('def echo<Element>(value: Elem\t')
             terminal.wait(lambda: 'value: Element' in terminal.display, 'local type parameter')
             terminal.send('\x03')

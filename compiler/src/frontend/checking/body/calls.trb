@@ -13,7 +13,7 @@ import { mir_op_array_mutate, mir_op_array_push, mir_op_array_size, mir_op_scala
 import { bytes_method_argument_type, bytes_method_arity, bytes_method_kind, mir_bytes_method } from mir/lowering/bytes
 import { checked_array_numeric_candidate, checked_array_numeric_record, checked_array_numeric_region, checked_array_refine } from frontend/checking/collections/inference
 import { pending_collection_declaration } from frontend/checking/collections/context_analysis
-import { object_instance_type } from frontend/types/object_types
+import { object_function_owner, object_instance_type } from frontend/types/object_types
 import { mir_checked_object_new } from mir/lowering/objects
 import { builtin_result_method } from frontend/checking/builtins/results
 import { mir_builtin_number_parse } from frontend/checking/builtins/number_parsing
@@ -43,7 +43,7 @@ import { ArgumentBindings, argument_binding_slot, argument_bindings, function_ar
 import { mir_checked_record_new } from mir/lowering/records
 import { mir_checked_array_operation } from mir/lowering/arrays
 import { check_expected, type_diagnostic } from frontend/checking/body/types
-import { CheckedValue, checked_mir_value, checked_value, scalar_mir_disable } from frontend/checking/body/values
+import { CheckedValue, checked_member_use, checked_mir_value, checked_value, scalar_mir_disable } from frontend/checking/body/values
 import { hash_key_type } from frontend/types/hash_types
 import { mir_checked_call, mir_checked_constructor_call, mir_checked_standard_call, mir_complete_arguments } from mir/lowering/calls
 import { mir_checked_puts, mir_checked_string_operation } from mir/lowering/strings
@@ -51,7 +51,6 @@ import { parse_argument_label } from frontend/syntax/syntax_forms
 import { find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { array_element_type, find_record_type, record_type, type_display } from frontend/resolution/type_resolution
 import { generic_base } from frontend/types/generic_arguments
-import { CheckedMemberUse } from state/callable_state
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { CheckedLocals, local_find } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at } from support/storage
@@ -126,16 +125,9 @@ def typescript_omission_only(state: CompilerState, function: Integer, parameter:
 	return string_starts_with(load_string(state.declarations.parameter_names, parameter), "_opt")
 end
 
-def checked_member_use(mut state: CompilerState, origin: Integer, owner: Integer, qualifier: String, parameter: Boolean)
-	if state.callables.scope_queries.size() > 0 && state.callables.scope_queries[0].path == "" && state.callables.scope_queries[0].line == 0
-		mut query := state.callables.scope_queries[0]
-		query.members.push(CheckedMemberUse.new(source_id: state.module_graph.active_module[0], origin: origin, owner: owner, qualifier: qualifier, parameter: parameter))
-	end
-end
-
 def checked_field_use(mut state: CompilerState, origin: Integer, record_id: Integer)
 	if state.callables.scope_queries.size() > 0
-		checked_member_use(state, origin, load_integer(state.declarations.record_modules, record_id), generic_base(load_string(state.declarations.record_names, record_id)), false)
+		checked_member_use(state, origin, load_integer(state.declarations.record_modules, record_id), generic_base(load_string(state.declarations.record_names, record_id)), load_string(state.source_tokens.token_texts, origin), false)
 	end
 end
 
@@ -151,7 +143,7 @@ def checked_function_name(state: CompilerState, function: Integer): String
 	return name
 end
 
-def check_call(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, callee_category: Integer, callee_name: String, target: Integer, mut receiver: Integer, bound: Boolean): CheckedValue
+def check_call(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, callee_category: Integer, callee_name: String, target: Integer, mut receiver: Integer, bound: Boolean, callee_origin: Integer): CheckedValue
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
 	advance(position)
@@ -181,6 +173,16 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 			self_slot := local_find(locals, "self")
 			if self_slot < 0 || load_string(locals.types, self_slot) != sparse_string_at(state.nominal.function_receivers, function)
 				return type_diagnostic(state, line, "instance method requires its nominal receiver")
+			end
+			# An implicit receiver still selects a particular method. Use
+			# the checked target and the original identifier before any
+			# explicit type arguments, not the opening parenthesis.
+			if callee_origin >= 0 && state.callables.scope_queries.size() > 0
+				declaring := object_function_owner(state, function)
+				if declaring >= 0
+					owner := state.nominal.objects[declaring]
+					checked_member_use(state, callee_origin, owner.source_id, owner.name, load_string(state.source_tokens.token_texts, callee_origin), false)
+				end
 			end
 			lambda_use_binding(locals, self_slot)
 			receiver = checked_mir_value(mir_binding_read(state, locals, self_slot, origin))
@@ -218,7 +220,7 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 			elsif function >= 0
 				expected = load_string(state.declarations.parameter_types, parameter_start + slot)
 				if label != "" && state.callables.scope_queries.size() > 0
-					checked_member_use(state, position[0] - 2, load_integer(state.declarations.function_modules, function), checked_function_name(state, function), true)
+					checked_member_use(state, position[0] - 2, load_integer(state.declarations.function_modules, function), checked_function_name(state, function), load_string(state.source_tokens.token_texts, position[0] - 2), true)
 				end
 			end
 			borrowed := checked_resource_parameter(state, function, slot)
@@ -369,7 +371,7 @@ def check_method_call(
 		if !namespace_member_access(state, load_integer(state.declarations.function_modules, function), enum_method_declaration_name(state, receiver.type_name, method), position[0])
 			return checked_value("Invalid", checked_category_value(), position[0], 0)
 		end
-		return check_call(state, position, locals, checked_category_function(), "", function, checked_mir_value(receiver), true)
+		return check_call(state, position, locals, checked_category_function(), "", function, checked_mir_value(receiver), true, -1)
 	end
 	if builtin_result_method(receiver.type_name, method) > 0
 		return check_builtin_lookup(state, position, locals, receiver, method)

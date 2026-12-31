@@ -6,6 +6,7 @@ import { mir_op_integer_to_float, mir_op_scalar_binary, mir_op_scalar_literal, m
 import { small_nonnegative_integer_operand } from support/literals
 import { MirInstruction, MirValue, mir_type_id } from mir/model/module
 import { binary_operator_id } from frontend/syntax/syntax_forms
+import { CheckedMemberUse } from state/callable_state
 import { CompilerState } from state/state
 import { CheckedLocals } from state/local_state
 import { load_integer } from support/storage
@@ -30,6 +31,13 @@ record CheckedValue
 	truth: Integer
 	falsity: Integer
 	flow_type: String
+end
+
+def checked_member_use(mut state: CompilerState, origin: Integer, owner: Integer, qualifier: String, name: String, parameter: Boolean)
+	if state.callables.scope_queries.size() > 0 && state.callables.scope_queries[0].path == "" && state.callables.scope_queries[0].line == 0
+		mut query := state.callables.scope_queries[0]
+		query.members.push(CheckedMemberUse.new(source_id: state.module_graph.active_module[0], origin: origin, owner: owner, qualifier: qualifier, name: name, parameter: parameter))
+	end
 end
 
 def checked_value(

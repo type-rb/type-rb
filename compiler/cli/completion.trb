@@ -135,7 +135,7 @@ def completion_receiver_dot(tokens: CompilerState, dot: Integer): Integer
 	return dot
 end
 
-def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed: Boolean = false): Array<CompletionMember>
+def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed: Boolean = false, internal: Boolean = false): Array<CompletionMember>
 	mut items: Array<CompletionMember> := []
 	base := literal_type_base(receiver.type_name)
 	type_name := base == "" ? receiver.type_name : base
@@ -195,7 +195,7 @@ def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed:
 	elsif hash_key_type(type_name) != ""
 		completion_hash(items, type_display(state, hash_key_type(type_name)), type_display(state, hash_value_type(type_name)))
 	else
-		completion_nominal(items, state, receiver)
+		completion_nominal(items, state, receiver, internal)
 	end
 	return items
 end

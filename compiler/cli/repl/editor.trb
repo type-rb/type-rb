@@ -440,6 +440,9 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 	while word > 0 && (repl_word(editor.text[0][word - 1]) || editor.text[0][word - 1] == "?" || editor.text[0][word - 1] == "!")
 		word -= 1
 	end
+	if word > 0 && editor.text[0][word - 1] == "@"
+		word -= 1
+	end
 	mut start := word
 	if start == 1
 		if editor.text[0][0] == ":"

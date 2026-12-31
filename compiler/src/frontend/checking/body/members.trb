@@ -44,7 +44,7 @@ import { mir_value_complete, mir_value_exit, mir_value_join } from mir/build/val
 import { mir_checked_record_field } from mir/lowering/records
 import { mir_checked_array_index } from mir/lowering/arrays
 import { type_diagnostic } from frontend/checking/body/types
-import { CheckedValue, checked_bound_value, checked_mir_value, checked_nullable_target, checked_value, checked_view, scalar_mir_disable } from frontend/checking/body/values
+import { CheckedValue, checked_bound_value, checked_member_use, checked_mir_value, checked_nullable_target, checked_value, checked_view, scalar_mir_disable } from frontend/checking/body/values
 import { hash_key_type } from frontend/types/hash_types
 import { mir_checked_string_operation } from mir/lowering/strings
 import { mir_control_branch, mir_control_enter, mir_control_jump } from mir/build/control
@@ -55,7 +55,7 @@ import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression, checked_scope_at } from frontend/checking/body/expressions
 import { checked_hash_index } from frontend/checking/body/collections
-import { check_call, check_callable_call, check_method_call, check_record_new, checked_field_use, checked_member_use } from frontend/checking/body/calls
+import { check_call, check_callable_call, check_method_call, check_record_new, checked_field_use } from frontend/checking/body/calls
 import { check_transform } from frontend/checking/body/iteration
 
 def check_never_postfix(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, value: CheckedValue): CheckedValue
@@ -147,7 +147,7 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 		# Checked dispatch owns receiver admission and diagnostics. Concrete
 		# bodies still require independently verified MIR before emission.
 		if value.category == checked_category_io() && member == "puts"
-			return check_call(state, position, locals, checked_category_function(), member, -1, -1, false)
+			return check_call(state, position, locals, checked_category_function(), member, -1, -1, false, -1)
 		end
 		if value.category == checked_category_math() || value.category == checked_category_io()
 			if value.category == checked_category_io() || math_adapter(member) == mir_adapter_none()
@@ -157,7 +157,7 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 					"unsupported standard package member",
 				)
 			else
-				return check_call(state, position, locals, value.category, member, -1, -1, false)
+				return check_call(state, position, locals, value.category, member, -1, -1, false, -1)
 			end
 		else
 			if value.category == checked_category_record()
@@ -308,7 +308,7 @@ def check_postfix(
 					locals,
 					value.category,
 					checked_reference_name(state, value.origin),
-					-1, -1, false,
+					-1, -1, false, value.origin,
 				)
 			end
 		else
@@ -505,7 +505,7 @@ def check_newtype_member(mut state: CompilerState, mut position: Array<Integer>,
 		return checked_value("Invalid", checked_category_value(), origin, 0)
 	end
 	store_integer(state.callables.checked[0].generic_calls, position[0], function + 1)
-	return check_call(state, position, locals, checked_category_function(), "", function, checked_mir_value(receiver), !class_method)
+	return check_call(state, position, locals, checked_category_function(), "", function, checked_mir_value(receiver), !class_method, -1)
 end
 
 # Browser operations on concrete platform types are not methods on
@@ -658,7 +658,7 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 				return type_diagnostic(state, line, "class initializer must return Void")
 			end
 			store_integer(state.callables.checked[0].generic_calls, position[0], initializer + 1)
-			return check_call(state, position, locals, checked_category_initializer(), "initialize", initializer, owner, true)
+			return check_call(state, position, locals, checked_category_initializer(), "initialize", initializer, owner, true, -1)
 		else
 			advance(position)
 			skip_newlines(state, position)
@@ -692,11 +692,11 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 		if class_member
 			qualifier += "::self"
 		end
-		checked_member_use(state, origin - 1, declaring.source_id, qualifier, false)
+		checked_member_use(state, origin - 1, declaring.source_id, qualifier, member, false)
 	end
 	if !namespace_member_access(state, declaring.source_id, declaring.name + "::" + member, origin)
 		return checked_value("Invalid", checked_category_value(), origin, 0)
 	end
 	store_integer(state.callables.checked[0].generic_calls, position[0], function + 1)
-	return check_call(state, position, locals, checked_category_function(), "", function, checked_mir_value(receiver), true)
+	return check_call(state, position, locals, checked_category_function(), "", function, checked_mir_value(receiver), true, -1)
 end
