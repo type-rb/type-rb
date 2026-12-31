@@ -1,3 +1,5 @@
+import { mir_representation_type } from mir/model/newtypes
+import { mir_tagged_output, mir_nullable_element, mir_element_type } from mir/model/types
 import { MirModule } from mir/model/module
 import { integer_string, number_without_underscores } from support/literals
 import { compiler_source_slice } from frontend/syntax/lexer
@@ -61,4 +63,16 @@ end
 def source_output_error(mut state: CompilerState, source: Integer, line: Integer, message: String)
 	state.module_graph.active_module[0] = source
 	diagnostic(state, "TRBN4004", line, message)
+end
+
+def source_dynamic_array_output(m: MirModule, id: Integer): Boolean
+	mut t := id
+	while mir_element_type(m, t) > 0
+		t = mir_representation_type(m, mir_element_type(m, t))
+		optional := mir_nullable_element(m, t)
+		if optional > 0
+			t = mir_representation_type(m, optional)
+		end
+	end
+	return mir_tagged_output(m, t)
 end

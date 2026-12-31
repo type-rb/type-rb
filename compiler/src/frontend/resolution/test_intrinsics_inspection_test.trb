@@ -42,7 +42,7 @@ describe("Portable typed test inspection") do
 		if qbe != nil
 			case logical_run_qbe_arguments(qbe, runtime, [])
 			when Result::Ok(actual)
-				expect(actual).to_equal("42\ntrue\n\"a\\n\\u0000\"\n1\n-0\nInfinity\n[3, 1, 2]\nBytes[97, 98]\nPoint(x: 1, y: 2)\nBox(value: Point(x: 3, y: 4))\nShape::Empty\nShape::Circle(2)\n{-1 => \"one\", 2 => \"two\", 3 => \"three\"}\n{\"a\" => 1, \"z\" => 2}\nnil\n7\n2...5\nLink(value: 1, next: <cycle>)\n[Link(value: 1, next: <cycle>), Link(value: 1, next: <cycle>)]\n\"tagged\"\n\"North\"\n\"READY\"\n-1\n1\n2\n3\n3\n0\n1\n2\n0\n3\n1\n3\n1\n")
+				expect(actual).to_equal("42\ntrue\n\"a\\n\\u0000\"\n1\n-0\nInfinity\n[3, 1, 2]\nBytes[97, 98]\nPoint(x: 1, y: 2)\nBox(value: Point(x: 3, y: 4))\nShape::Empty\nShape::Circle(2)\n{-1 => \"one\", 2 => \"two\", 3 => \"three\"}\n{\"a\" => 1, \"z\" => 2}\nnil\n7\n2...5\nLink(value: 1, next: <cycle>)\n[Link(value: 1, next: <cycle>), Link(value: 1, next: <cycle>)]\n\"tagged\"\n\"North\"\n\"READY\"\n-1\n1\n2\n3\n1\n0\n1\n2\n0\n3\n1\n3\n1\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()

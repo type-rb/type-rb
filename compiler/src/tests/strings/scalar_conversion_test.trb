@@ -48,7 +48,7 @@ describe("Scalar String conversion MIR") do
 			expect(generated.include?("export function w $main")).to_be_true()
 			case logical_run_qbe(qbe, generated)
 			when Result::Ok(actual)
-				expect(actual).to_equal("1\nword\ntrue\nnil\n1.5\n2\n")
+				expect(actual).to_equal("1\nword\ntrue\nnil\n1.5\n2.0\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -64,7 +64,7 @@ describe("Scalar String conversion MIR") do
 		if qbe != nil
 			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
 			when Result::Ok(actual)
-				expect(actual).to_equal("&[1 2]\nmap[key:3]\n&[a b]\n")
+				expect(actual).to_equal("[1, 2]\nmap[key:3]\n[\"a\", \"b\"]\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -82,7 +82,7 @@ describe("Scalar String conversion MIR") do
 			expect(generated.include?("export function w $main")).to_be_true()
 			case logical_run_qbe(qbe, generated)
 			when Result::Ok(actual)
-				expect(actual).to_equal("&[]\nmap[]\n&[text]\n")
+				expect(actual).to_equal("[]\nmap[]\n[\"text\"]\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -130,7 +130,7 @@ describe("Scalar String conversion MIR") do
 		if qbe != nil
 			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
 			when Result::Ok(actual)
-				expect(actual).to_equal("&[1.5 2]\nmap[a:2.25 b:1.5]\n&[1 x nil]\n")
+				expect(actual).to_equal("[1.5, 2.0]\nmap[a:2.25 b:1.5]\n[1, \"x\", nil]\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -145,11 +145,11 @@ describe("Scalar String conversion MIR") do
 		qbe := Process.environment("TYPE_RB_NATIVE_QBE")
 		if qbe != nil
 			before := control_test_output(emit_qbe(state))
-			forced := before.replace_all(" %string =l call $trbn_float_to_string(d %number)", " call $trbn_gc_collect(w 0)\n %string =l call $trbn_float_to_string(d %number)")
+			forced := before.replace_all(" %text =l call $trbn_float_to_string(d %number)", " call $trbn_gc_collect(w 0)\n %text =l call $trbn_float_to_string(d %number)")
 			expect(forced == before).to_be_false()
 			case logical_run_qbe(qbe, forced)
 			when Result::Ok(actual)
-				expect(actual).to_equal("&[1.5 2]\n2\n")
+				expect(actual).to_equal("[1.5, 2.0]\n2.0\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -157,7 +157,7 @@ describe("Scalar String conversion MIR") do
 		end
 	end
 
-	test("uses general Float presentation for dynamically boxed values") do
+	test("uses portable Float presentation for dynamically boxed values") do
 		mut state := logical_checked_source("def main()\nvalues: Array<Any> := [0.0, -0.0, 999999.0, 1000000.0, 0.0001, 0.00001, 1234560.0]\nmut i := 0\nwhile i < values.size()\nputs(values[i])\ni += 1\nend\nend\n")
 		expect(check(state)).to_be_true()
 		expect(verify_mir(state.scalar_mir, true)).to_equal("")
@@ -165,7 +165,7 @@ describe("Scalar String conversion MIR") do
 		if qbe != nil
 			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
 			when Result::Ok(actual)
-				expect(actual).to_equal("0\n-0\n999999\n1e+06\n0.0001\n1e-05\n1.23456e+06\n")
+				expect(actual).to_equal("0.0\n0.0\n999999.0\n1000000.0\n0.0001\n0.00001\n1234560.0\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()
@@ -181,7 +181,7 @@ describe("Scalar String conversion MIR") do
 		if qbe != nil
 			case logical_run_qbe(qbe, control_test_output(emit_qbe(state)))
 			when Result::Ok(actual)
-				expect(actual).to_equal("+Inf\n-Inf\nNaN\n")
+				expect(actual).to_equal("Infinity\n-Infinity\nNaN\n")
 			when Result::Err(error)
 				puts(error)
 				expect(false).to_be_true()

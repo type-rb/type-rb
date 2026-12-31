@@ -59,8 +59,9 @@ or a stale needle. Review generated mutations, then run the focused
 `Compiler recovery source closure` root test before pushing.
 Run `tools/check-bootstrap-snapshot.sh /path/to/pinned/trb` on the canonical
 compiler closure before publishing each compiler-source batch. It checks
-snapshot-v4 compatibility and the byte, source, type and function bounds read
-from the recovery decoder; it does not replace recovery-enabled suites. If a
+snapshot-v4 compatibility and reads the limits for bytes, sources, types,
+functions, block parameters and jump or branch arguments from the recovery
+decoder. It does not replace recovery-enabled suites. If a
 larger compiler snapshot reaches a bound, measure the affected size or count
 and retain exact-limit tests when adjusting the compiler-only limit. Derive the
 new bound from measured growth with room for the remaining release work, and

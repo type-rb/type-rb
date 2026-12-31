@@ -7,17 +7,17 @@ none
 false
 kept
 label
-&[kept array]
+["kept", "array"]
 true
 retained
 3
 true
-&[kept array]
+["kept", "array"]
 true
 first
 none
-&[last]
+["last"]
 1
-&[live value tail]
-false
+["live value", "tail"]
+true
 false

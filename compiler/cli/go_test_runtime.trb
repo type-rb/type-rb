@@ -1,4 +1,4 @@
-import { mir_element_type, mir_nullable_element, mir_record_id } from mir/model/types
+import { mir_element_type, mir_record_id } from mir/model/types
 import { MirModule, MirSignature } from mir/model/module
 import { mir_test_value_id, test_adapter_capture, test_adapter_equal, test_adapter_fail, test_adapter_finish, test_adapter_inspect, test_adapter_scalar_kind } from mir/model/test_contract
 import { integer_string } from support/literals
@@ -31,14 +31,7 @@ def go_test_call(m: MirModule, sig: MirSignature, args: Array<String>, mut layou
 	elsif sig.adapter == test_adapter_inspect()
 		return "typeRBTestInspect(" + values + ")"
 	elsif sig.adapter == test_adapter_scalar_kind()
-		if target == "Boolean"
-			return "typeRBTestBool(" + values + ")"
-		elsif target == "Nil"
-			return "typeRBInt(0)"
-		elsif mir_nullable_element(m, mir_test_value_id(m, target)) > 0
-			return "typeRBTestOptionalKind(" + values + ")"
-		end
-		return "typeRBInt(3)"
+		return "typeRBTestKind(" + values + ")"
 	end
 	return ""
 end
@@ -56,14 +49,13 @@ def go_test_runtime(): String
 		"",
 		"func typeRBTestFinish(code typeRBInt) { os.Exit(int(code)) }",
 		"",
-		"func typeRBTestBool(value bool) typeRBInt {",
-		"    if value { return 1 }",
+		"func typeRBTestKind(value any) typeRBInt {",
+		"    v := reflect.ValueOf(value)",
+		"    for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface { v = v.Elem() }",
+		"    if !v.IsValid() { return 0 }",
+		"    if v.Kind() != reflect.Bool { return 3 }",
+		"    if v.Bool() { return 1 }",
 		"    return 2",
-		"}",
-		"",
-		"func typeRBTestOptionalKind[T any](value *T) typeRBInt {",
-		"    if value == nil { return 0 }",
-		"    return 3",
 		"}",
 		"",
 		"func typeRBTestQuote(value string) string {",

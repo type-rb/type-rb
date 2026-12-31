@@ -191,6 +191,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 	mut control := false
 	mut lambda := false
 	mut hash_literal := false
+	mut literal_origin := -1
 	if !symbol
 		control = token_is(state, position[0], "if")
 		if !control
@@ -206,6 +207,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 		return false
 	end
 	if hash_literal
+		literal_origin = position[0]
 		advance(position)
 		skip_newlines(state, position)
 		while !token_is(state, position[0], "}")
@@ -269,6 +271,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 				advance(position)
 			else
 				if token_is(state, position[0], "(")
+					literal_origin = position[0]
 					advance(position)
 					skip_newlines(state, position)
 					if !parse_expression_syntax(state, position, 1)
@@ -279,6 +282,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 					end
 				else
 					if token_is(state, position[0], "[")
+						literal_origin = position[0]
 						advance(position)
 						skip_newlines(state, position)
 						if !token_is(state, position[0], "]")
@@ -321,6 +325,13 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 					end
 				end
 			end
+		end
+	end
+	# Record the boundary while the parser already knows where the literal
+	# or parenthesized expression ends. Its receiver has its own context.
+	if literal_origin >= 0
+		if token_is(state, position[0], ".") || token_is(state, position[0], "&.") || token_is(state, position[0], "[")
+			store_integer(state.parsed.literal_receivers, literal_origin, 1)
 		end
 	end
 	mut postfix := true

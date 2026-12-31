@@ -1,21 +1,45 @@
+from io import StringIO
 from pathlib import Path
 import json
 import tempfile
 import unittest
 
-from bootstrap_snapshot_size import catalog_object, check_counts, check_size, compiler_input_limit, decoder_limit
+from bootstrap_snapshot_size import check_counts, check_size, compiler_input_limit, decoder_limit, read_catalog
 
 
 class SnapshotSizeTest(unittest.TestCase):
     def test_discarded_members_preserve_catalog_lengths(self):
         source = dict(format="type-rb-bootstrap-snapshot", version=4,
                       sources=[{"id": "main"}], types=[],
-                      functions=[{"blocks": [{"instructions": [{"op": "literal"}]}]}, {}])
-        decoded = json.loads(json.dumps(source), object_pairs_hook=catalog_object)
+                      functions=[{"name": "example", "blocks": [
+                          {"id": "b1", "parameters": [], "instructions": [{"op": "literal"}],
+                           "terminator": {"op": "return"}}]}, {}])
+        decoder = Path(__file__).resolve().parent.parent / "recovery/src/managed/snapshot.trb"
+        decoded = read_catalog(StringIO(json.dumps(source)), decoder)
         self.assertEqual(decoded["functions"], [None, None])
         self.assertEqual(decoded["sources"], [None])
-        decoder = Path(__file__).resolve().parent.parent / "recovery/src/managed/snapshot.trb"
         self.assertEqual(check_counts(decoded, decoder)["functions"][0], 2)
+
+    def test_block_widths_use_independent_decoder_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            decoder = Path(directory) / "snapshot.trb"
+            decoder.write_text("MANAGED_RECOVERY_MAX_PARAMETERS := 3\nMANAGED_RECOVERY_MAX_ARGUMENTS := 2\n")
+            for field in ("parameters", "arguments", "trueArguments", "falseArguments"):
+                with self.subTest(field=field):
+                    edge = {"op": "branch", "trueArguments": ["x", "y"], "falseArguments": ["x", "y"]}
+                    if field == "arguments":
+                        edge = {"op": "jump", "arguments": ["x", "y"]}
+                    block = {"id": "b2", "parameters": [{}, {}, {}], "terminator": edge,
+                             "instructions": [{"op": "array_construct", "arguments": ["x", "y", "z"]}]}
+                    source = {"functions": [{"name": "example", "blocks": [block]}],
+                              "format": "type-rb-bootstrap-snapshot", "version": 4}
+                    decoded = read_catalog(StringIO(json.dumps(source)), decoder)
+                    self.assertEqual(decoded["functions"], [None])
+                    values = block[field] if field == "parameters" else edge[field]
+                    limit = len(values)
+                    values.append(values[0])
+                    with self.assertRaisesRegex(ValueError, f"example.*b2.*{field}.*{limit + 1}.*{limit}"):
+                        read_catalog(StringIO(json.dumps(source)), decoder)
 
     def test_catalog_limits_are_read_from_the_actual_decoder(self):
         decoder = Path(__file__).resolve().parent.parent / "recovery/src/managed/snapshot.trb"

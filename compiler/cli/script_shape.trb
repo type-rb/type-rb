@@ -159,6 +159,10 @@ end
 # Values that cannot be distinguished may still be stored or forwarded.
 # Require an unambiguous runtime discriminator only at a pattern test.
 def script_union_match(m: MirModule, id: Integer, alternative: Integer, value: String): String
+	# Any has no union layout. Its Nil alternative is represented directly.
+	if mir_semantic_type_name(m, id) == "Any" && mir_semantic_type_name(m, alternative) == "Nil"
+		return value + " === null"
+	end
 	owner := mir_union_id(m, id)
 	if owner < 0
 		return ""

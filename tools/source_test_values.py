@@ -18,6 +18,8 @@ def events(binary, project, selection, code):
 def probe_value_assertions(binary, project):
     (project / "src/first_test.trb").write_text("""import { describe, expect, test } from trb/std/test
 
+newtype Flag = Boolean
+
 enum State
     Ready
     Done
@@ -68,6 +70,16 @@ describe("Typed values") do
     end
     test("present Boolean") do
         truth(true)
+        flag: Flag? := Flag.new(false)
+        choice: Boolean? | String := true
+        optional: Boolean? := false
+        dynamic: Any := optional
+        expect(flag).to_be_false()
+        expect(choice).to_be_true()
+        expect(dynamic).to_be_false()
+    end
+    test("absent Boolean") do
+        truth(nil)
     end
     test("variant arguments") do
         expect(Window::Empty).to_equal(Window::Span(3, 10))
@@ -78,10 +90,10 @@ describe("Typed values") do
 end
 """)
     rows = events(binary, project, ["src/first_test.trb"], 1)
-    assert rows[-1] == {"type": "test_summary", "total": 7, "failed": 4}, rows
+    assert rows[-1] == {"type": "test_summary", "total": 8, "failed": 4}, rows
     failures = [row["message"] for row in rows if row["type"] == "test_failed"]
     assert failures == [
-        'expected nil to equal "世界"', "expected true to be true",
+        'expected nil to equal "世界"', "expected nil to be true",
         "expected Window::Empty to equal Window::Span(3, 10)",
         'expected "Ready" to equal "Done"',
     ], failures

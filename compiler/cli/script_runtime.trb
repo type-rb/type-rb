@@ -20,6 +20,8 @@ def script_type(m: MirModule, name: String, mut layouts: Array<Integer>, awaited
 		return "string"
 	elsif name == "Void"
 		return "void"
+	elsif name == "Any"
+		return "unknown"
 	elsif name == "Nil"
 		return "null"
 	elsif name == "Range<Integer>"

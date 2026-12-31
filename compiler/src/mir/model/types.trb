@@ -1,3 +1,4 @@
+import { mir_op_union_inject } from mir/model/instructions
 import { mir_type_integer } from mir/model/type_ids
 import { ascii_code, integer_literal_in_range } from support/literals
 import { MirEnumScalar } from mir/model/module
@@ -720,6 +721,65 @@ def mir_union_contains(native_module: MirModule, type_id: Integer, alternative: 
 		end
 	end
 	return found
+end
+
+# Output erases nominal and literal identities but preserves the concrete
+# payload of a tagged value. Bound recursion even for malformed MIR.
+def mir_printable_element(m: MirModule, id: Integer, depth: Integer): Boolean
+	if depth > m.types.size() + 2
+		return false
+	end
+	t := mir_representation_type(m, id)
+	item := mir_element_type(m, t)
+	if item > 0
+		return mir_printable_element(m, item, depth + 1)
+	end
+	optional := mir_nullable_element(m, t)
+	if optional > 0
+		return mir_printable_element(m, optional, depth + 1)
+	end
+	union := mir_union_id(m, t)
+	if union >= 0 && union < m.unions.size()
+		m.unions[union].alternatives.each do |part|
+			if !mir_printable_element(m, part, depth + 1)
+				return false
+			end
+		end
+		return true
+	end
+	name := mir_semantic_type_name(m, t)
+	if name == "Integer" || name == "Float" || name == "String" || name == "Boolean" || name == "Any" || name == "Nil"
+		return true
+	end
+	return false
+end
+
+def mir_output_has_type(ids: Array<Integer>, target: Integer): Boolean
+	ids.each do |id|
+		if id == target
+			return true
+		end
+	end
+	return false
+end
+
+# Only a reachable injection can supply a tag at runtime. Keep the original
+# type ID for dispatch, even when several tags have the same storage.
+def mir_output_tags(m: MirModule): Array<Integer>
+	mut tags: Array<Integer> := []
+	m.instructions.each do |op|
+		if op.kind == mir_op_union_inject() && !mir_output_has_type(tags, op.payload) && mir_printable_element(m, op.payload, 0)
+			tags.push(op.payload)
+		end
+	end
+	return tags
+end
+
+def mir_tagged_output(m: MirModule, id: Integer): Boolean
+	if mir_union_id(m, id) >= 0 || mir_semantic_type_name(m, id) == "Any"
+		return true
+	end
+	return false
 end
 
 def mir_storage_type_name(native_module: MirModule, type_id: Integer): String

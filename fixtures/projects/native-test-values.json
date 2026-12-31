@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "typeRBRevision": "49d62b8d7678dd12f440df3c5b4c12ae6feb4f49",
+  "typeRBRevision": "be3bb42927e28b95da2bee9691ff06d3c30a1629",
   "scope": "Portable assertion value and origin observations; unresolved authored Nil Result forms are tracked separately in #1297. No source or expected observation is inferred from Native output.",
   "groups": {
     "values": {
@@ -1515,23 +1515,22 @@
           "column": 2,
           "file": "<project>/src/sample_test.trb",
           "line": 38,
-          "name": "Predicates / optional Boolean retains its wrapper",
+          "name": "Predicates / optional Boolean uses its value",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
         },
         {
-          "column": 3,
+          "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 40,
-          "message": "expected true to be true",
-          "name": "Predicates / optional Boolean retains its wrapper",
+          "line": 38,
+          "name": "Predicates / optional Boolean uses its value",
           "test_file": "<project>/src/sample_test.trb",
-          "type": "test_failed"
+          "type": "test_passed"
         },
         {
           "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 42,
+          "line": 44,
           "name": "Predicates / newtype uses its scalar representation",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -1539,7 +1538,7 @@
         {
           "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 42,
+          "line": 44,
           "name": "Predicates / newtype uses its scalar representation",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
@@ -1547,40 +1546,122 @@
         {
           "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 45,
-          "name": "Predicates / dynamic optional retains its wrapper",
+          "line": 47,
+          "name": "Predicates / dynamic optional uses its value",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_started"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 47,
+          "name": "Predicates / dynamic optional uses its value",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_passed"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 52,
+          "name": "Predicates / dynamic newtype uses its scalar representation",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_started"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 52,
+          "name": "Predicates / dynamic newtype uses its scalar representation",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_passed"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 56,
+          "name": "Predicates / optional newtype and union values",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_started"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 56,
+          "name": "Predicates / optional newtype and union values",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_passed"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 64,
+          "name": "Predicates / absent optional is not false",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
         },
         {
           "column": 3,
           "file": "<project>/src/sample_test.trb",
-          "line": 48,
-          "message": "expected true to be true",
-          "name": "Predicates / dynamic optional retains its wrapper",
+          "line": 66,
+          "message": "expected nil to be false",
+          "name": "Predicates / absent optional is not false",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_failed"
         },
         {
           "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 50,
-          "name": "Predicates / dynamic newtype uses its scalar representation",
+          "line": 68,
+          "name": "Predicates / absent alternative is not true",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_started"
+        },
+        {
+          "column": 3,
+          "file": "<project>/src/sample_test.trb",
+          "line": 70,
+          "message": "expected nil to be true",
+          "name": "Predicates / absent alternative is not true",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_failed"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 72,
+          "name": "Predicates / dynamic absence is nil",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
         },
         {
           "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 50,
-          "name": "Predicates / dynamic newtype uses its scalar representation",
+          "line": 72,
+          "name": "Predicates / dynamic absence is nil",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
         },
         {
           "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 54,
+          "line": 76,
+          "name": "Predicates / present false is not true",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_started"
+        },
+        {
+          "column": 3,
+          "file": "<project>/src/sample_test.trb",
+          "line": 78,
+          "message": "expected false to be true",
+          "name": "Predicates / present false is not true",
+          "test_file": "<project>/src/sample_test.trb",
+          "type": "test_failed"
+        },
+        {
+          "column": 2,
+          "file": "<project>/src/sample_test.trb",
+          "line": 80,
           "name": "Predicates / continued",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
@@ -1588,19 +1669,19 @@
         {
           "column": 2,
           "file": "<project>/src/sample_test.trb",
-          "line": 54,
+          "line": 80,
           "name": "Predicates / continued",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_passed"
         },
         {
-          "failed": 4,
-          "total": 11,
+          "failed": 5,
+          "total": 16,
           "type": "test_summary"
         }
       ],
       "stderr": "exit status 1\n",
-      "sourceSha256": "e059ed25675e11f549067834b2ebdf7cf249d283a1a32afb07490994a44adce6"
+      "sourceSha256": "a41d3ceda04e00e40529603815803e6f014349b7c03f281a113ecd4fe40b1f55"
     },
     "boundaries": {
       "code": 1,

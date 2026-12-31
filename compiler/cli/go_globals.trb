@@ -1,7 +1,7 @@
 import { type_display } from frontend/resolution/type_resolution
 import { go_source_type } from go_types
 import { mir_global_index } from mir/lowering/globals
-import { mir_storage_type_name } from mir/model/types
+import { mir_printable_element, mir_storage_type_name, mir_union_id } from mir/model/types
 import { source_output_error } from source_operands
 import { CompilerState } from state/state
 import { integer_string } from support/literals
@@ -27,7 +27,8 @@ def go_source_globals(mut state: CompilerState, mut layouts: Array<Integer>, all
 	m.globals.each do |global|
 		name := mir_storage_type_name(m, global.type_id)
 		target := go_source_type(m, name, layouts)
-		if target == ""
+		# Printable unions are supported in local expressions only, as in script output.
+		if target == "" || (mir_union_id(m, global.type_id) >= 0 && mir_printable_element(m, global.type_id, 0))
 			source_output_error(state, global.source_id, global.line, "Go source output does not support global declaration " + global.name + " of type " + type_display(state, name))
 			return ""
 		end
