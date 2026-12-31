@@ -206,7 +206,10 @@ end
 
 def local_declaration_origin(locals: CheckedLocals, slot: Integer): Integer
 	encoded := load_integer(locals.binding_use_obligations, slot)
-	return encoded < 0 ? -1 - encoded : encoded / binding_use_stride() - 1
+	if encoded < 0
+		return -1 - encoded
+	end
+	return encoded / binding_use_stride() - 1
 end
 
 def local_storage_type(locals: CheckedLocals, slot: Integer): String

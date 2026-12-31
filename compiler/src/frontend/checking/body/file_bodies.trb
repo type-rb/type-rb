@@ -20,10 +20,10 @@ import { mir_nullable_coerce } from mir/lowering/nullable
 import { load_standard_source } from project/standard_library
 import { binding_use_parameter } from state/binding_kinds
 import { checked_body_new } from state/checked_body
-import { CheckedLocals, local_require_use } from state/local_state
+import { CheckedLocals } from state/local_state
 import { mir_state_return_value_slot } from state/local_slots
 import { standard_source_unit } from state/standard_source_kinds
-import { CompilerState, diagnostic, has_diagnostic, local_add } from state/state
+import { CompilerState, diagnostic, has_diagnostic, local_add, local_block_binding } from state/state
 import { load_integer, sparse_integer_at, store_integer } from support/storage
 
 # Statement boundaries are parser-owned; do not mistake a preceding value for
@@ -86,7 +86,7 @@ def analyze_scoped_body(mut state: CompilerState, mut parent: CheckedLocals, syn
 		return -1
 	end
 	if local_add(state, locals, parameter.name, resource_type, 0, load_integer(state.source_tokens.token_lines, parameter.origin))
-		local_require_use(locals, locals.count[0] - 1, parameter.name, parameter.origin, binding_use_parameter())
+		local_block_binding(state, locals, locals.count[0] - 1, parameter.name, parameter.origin, binding_use_parameter())
 	end
 	previous := state.callables.checked[0]
 	body := state.callables.checked_bodies.size()

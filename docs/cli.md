@@ -606,7 +606,10 @@ overrides are rejected.
 
 The language server provides project-wide live diagnostics, completion, checked
 hover information, signature help, document formatting, and quick fixes backed
-by structured compiler suggestions. It applies ordered incremental edits using
+by structured compiler suggestions. Hover over a function parameter to see its
+written type, or over a block, pattern, or catch binding to see its inferred
+type before its first use. The discard `_` has no hover entry.
+The server applies ordered incremental edits using
 UTF-16 LSP positions at the protocol boundary, then gives the compiler a
 complete UTF-8 source snapshot. Dependency-level recompilation remains a
 performance follow-up. Definition, reference, document highlight, and rename

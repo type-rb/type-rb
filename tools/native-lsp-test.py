@@ -793,6 +793,55 @@ end
         assert not any(item["label"] in {"@name", "_join", "_secret"} for item in items), items
 
 
+def binding_hover_checks(query):
+    for body, declaration, expected in [
+        ('["🍐"].each { |na‸me| puts(name) }', "", "name: String"),
+        ('["A"].map { |na‸me| name.upcase() }', "", "name: String"),
+        ('["A"].each.with_index { |_, ro‸w| puts(row) }', "", "row: Integer"),
+        ('{"a" => 2}.each { |key, va‸lue| puts(key + value.to_s()) }', "", "value: Integer"),
+        ('puts([1, 2].reduce(0) { |su‸m, n| sum + n })', "", "sum: Integer"),
+        ('name := 1\n ["A"].each { |na‸me| puts(name) }\n puts(name)', "", "name: String"),
+        ('["A"].each { |_na‸me| puts("done") }', "", "_name: String"),
+        ('label := fn(na‸me: String): String\n return name\n end\n puts(label("Ada"))',
+         "", "name: String"),
+        ('outcome := Result<Integer, String>::Ok(7)\n value := outcome catch |pr‸oblem|\n'
+         '  puts(problem)\n  9\n end\n puts(value)', "import trb/std/result\n", "problem: String"),
+        ("", 'def show(value: Integer | String): String\n case value\n when String(te‸xt)\n'
+             '  return text.upcase()\n when Integer(n)\n  return n.to_s()\n end\nend\n', "text: String"),
+        ("", 'enum Entry\n Named(text: String)\n Number(n: Integer)\nend\n'
+             'def show(value: Entry): String\n case value\n when Entry::Named(te‸xt)\n'
+             '  return text.upcase()\n when Entry::Number(n)\n  return n.to_s()\n end\nend\n', "text: String"),
+        ("", "import trb/std/file\nimport trb/std/path\nimport trb/std/result\n"
+             "import { FileSystemError } from trb/std/errors\n"
+             "def read(path: Path): Result<String, FileSystemError>\n return File.open(path) do |fi‸le|\n"
+             "  try file.read_text(max_bytes: 32)\n end\nend\n", "file: File"),
+        ("", "def show(na‸me: String? = nil)\nend\n", "name: String?"),
+        ("", "alias Label = String\ndef show(na‸me: Label)\n puts(name)\nend\n", "name: Label"),
+        ("", 'def collect(mut it‸ems: Array<String>)\n items.push("a")\nend\n', "items: Array<String>"),
+        ("", "def identity<T>(va‸lue: T): T\n return value\nend\n", "value: T"),
+        ("", "def run(tr‸ansform: (Integer) -> String): String\n return transform(1)\nend\n",
+         "transform: (Integer) -> String"),
+        ("", "def show(\n *,\n va‸lue: Array<Hash<String, Array<Integer>>>,\n)\n puts(value.size())\nend\n",
+         "value: Array<Hash<String, Array<Integer>>>"),
+        ("", "class Label\n def show(na‸me: String): String\n  return name\n end\nend\n", "name: String"),
+    ]:
+        answer = query(body, "hover", declaration)
+        assert answer and expected in answer["contents"]["value"], (expected, answer)
+        source = declaration + "def main()\n\t" + body + "\nend\n"
+        name = expected.split(":")[0]
+        start = source.index("‸")
+        while start and (source[start - 1].isalnum() or source[start - 1] == "_"):
+            start -= 1
+        source = source.replace("‸", "")
+        assert source[start:start + len(name)] == name
+        assert answer["range"] == {"start": document_point(source, start),
+                                   "end": document_point(source, start + len(name))}, answer
+    assert not query('["Ada"].each { |‸_| puts("ignored") }', "hover")
+    assert not query("", "hover", "def show(‸_: String)\nend\n")
+    assert not query('show(te‸xt: "Ada")', "hover", "def show(*, text: String)\n puts(text)\nend\n")
+    assert not query("", "hover", "def show(te‸xt: )\nend\n", expect_diagnostic=True)
+
+
 def member_session(executable, configured):
     with tempfile.TemporaryDirectory(prefix="trb-members-") as tmp:
         root = Path(tmp).resolve()
@@ -829,6 +878,7 @@ def member_session(executable, configured):
             # The pinned CLI predates live iteration and index receivers.
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
                 instance_member_checks(query)
+                binding_hover_checks(query)
                 # Keep an existing argument list and the spacing around it.
                 for access, gap in [(".", " "), (" .  ", "\t"), (" .\t", "  ")]:
                     expr = '"Ada"' + access

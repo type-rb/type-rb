@@ -6,8 +6,9 @@ import { CompletionLabel, completion_call_open, completion_labels } from complet
 import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
-import { completion_blank, completion_call_follows, completion_constructor_target, completion_context, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
+import { completion_blank, completion_call_follows, completion_constructor_target, completion_context, completion_parameter_list, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
+import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display } from frontend/resolution/type_resolution
 import { index_document } from lsp/document
@@ -335,6 +336,23 @@ def lsp_completion_list(items: Hash<String, String>, incomplete: Boolean): Strin
 	return "{\"isIncomplete\":" + (incomplete ? "true" : "false") + ",\"items\":[" + sorted.join(",") + "]}"
 end
 
+# Function headers precede body checking. Parse the written type on the
+# cursor's lexer snapshot, keeping aliases and uninstantiated type parameters.
+def lsp_parameter_type(state: CompilerState, cursor: LspCursor): String
+	if !lsp_syntax_token(cursor, cursor.word + 1, ":") || cursor.word + 2 >= cursor.offsets.size()
+		return ""
+	end
+	start := lsp_spelling(cursor, cursor.word - 1) == "mut" ? cursor.offsets[cursor.word - 1] : cursor.start
+	opening := completion_call_open(cursor.tokens, cursor.offsets, start, true)
+	if opening < 0 || !completion_parameter_list(cursor.tokens, opening)
+		return ""
+	end
+	mut tokens := cursor.tokens
+	mut position := [cursor.word + 2]
+	declared := parse_type(tokens, position)
+	return has_diagnostic(tokens) ? "" : type_display(state, declared)
+end
+
 def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, name: String, cursor: LspCursor): String
 	called := lsp_syntax_token(cursor, cursor.word + 1, "(")
 	if member
@@ -351,6 +369,12 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 	end
 	if types.key?(name)
 		return name + ": " + type_display(state, types[name])
+	end
+	if completion_visible_local(name)
+		annotation := lsp_parameter_type(state, cursor)
+		if annotation != ""
+			return name + ": " + annotation
+		end
 	end
 	if types.key?("self")
 		completion_self_members(state, types["self"]).each do |item|

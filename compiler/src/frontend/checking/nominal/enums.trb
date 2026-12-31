@@ -21,9 +21,9 @@ import { enum_type } from frontend/types/enum_types
 import { find_result_pattern, find_visible_alias, find_visible_enum } from frontend/resolution/declaration_lookup
 import { nullable_replace } from frontend/checking/nominal/nullable_flow
 import { parse_argument_label } from frontend/syntax/syntax_forms
-import { CompilerState, diagnostic, has_diagnostic } from state/state
+import { CompilerState, diagnostic, has_diagnostic, local_block_binding } from state/state
 import { ControlSyntax } from state/source_state
-import { CheckedLocals, local_bind, local_require_use } from state/local_state
+import { CheckedLocals, local_bind } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer } from support/storage
 
 # Check the complete closed family before choosing the exhaustive final edge.
@@ -148,7 +148,7 @@ def check_enum_bindings(mut state: CompilerState, mut locals: CheckedLocals, sel
 		type_name := state.nominal.enum_fields[row.field_start + slot].type_name
 		value := mir_enum_operation(state, locals, mir_op_enum_field(), selector, -1, row.field_start + slot, type_name, binding)
 		index := local_bind(locals, load_string(state.source_tokens.token_texts, binding), type_name, 0)
-		local_require_use(locals, index, load_string(state.source_tokens.token_texts, binding), binding, binding_use_pattern())
+		local_block_binding(state, locals, index, load_string(state.source_tokens.token_texts, binding), binding, binding_use_pattern())
 		store_integer(locals.mir_values, index, checked_mir_value(value) + 1)
 		nullable_replace(locals, index, type_name)
 		slot += 1
