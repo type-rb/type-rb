@@ -1,6 +1,6 @@
 import { package_checksum, package_checksum_bytes } from project/package_checksum
 import { package_manifest_parse, package_version_valid } from project/package_manifest
-import { package_json_canonical, package_json_parse } from project/package_json
+import { package_json_canonical, package_json_parse, package_metadata_parse } from project/package_json
 import { describe, expect, test } from trb/std/test
 
 describe("Local package metadata") do
@@ -16,20 +16,28 @@ describe("Local package metadata") do
 	end
 
 	test("normalizes JSON object order while preserving arrays and rejecting malformed input") do
-		document := package_json_parse("{\"b\":[true,null,-12.5e+2],\"a\":\"value\",\"b\":[2,1]}")
+		document := package_json_parse("{\"c\":[true,null,-12.5e+2],\"a\":\"value\",\"b\":[2,1]}")
 		expect(document.error[0]).to_equal("")
-		expect(package_json_canonical(document, 0)).to_equal("{\"a\":\"value\",\"b\":[2,1]}")
+		expect(package_json_canonical(document, 0)).to_equal("{\"a\":\"value\",\"b\":[2,1],\"c\":[true,null,-12.5e+2]}")
 		["{} {}", "{\"a\":1,}", "[1,]", "/* comment */ {}", "[01]", "[.1]", "[1.]", "[1e]", "{\"a\":}", "{", "\"unterminated"].each do |source|
 			expect(package_json_parse(source).error[0].empty?()).to_be_false()
 		end
 	end
 
-	test("hashes declaration paths and structured adapter tests in manifest order") do
+	test("checks metadata after decoding names and preserves token boundaries") do
+		["{\"a\":1,\"\\u0061\":2}", "{\"x\":1/**/2}", "\"\\ud800\"", "\"\\udc00\"", "/*", "{\"k\":1,}"].each do |source|
+			expect(package_metadata_parse(source, true).error[0].empty?()).to_be_false()
+		end
+		expect(package_metadata_parse("/* a */{}// b", true).error[0]).to_equal("")
+		expect(package_metadata_parse("/* a */{}", false).error[0].empty?()).to_be_false()
+	end
+
+	test("hashes declaration paths and structured adapter tests by canonical field name") do
 		manifest := package_manifest_parse("{\"adapterTests\":{\"typescript\":{\"command\":[\"node\",\"test.js\"],\"config\":\"tests/app.json\"}},\"declarationAdapters\":{\"typescript\":\"catalog.json\"},\"formatVersion\":1,\"modes\":[\"typescript\"],\"name\":\"example/format\",\"nativeDependencies\":{\"typescript\":{\"sample-format\":\"1\"}},\"version\":\"1.0.0\"}")
 		expect(manifest.error).to_equal("")
 		expect(manifest.declaration_catalog).to_equal("catalog.json")
 		expect(manifest.adapter_test_config).to_equal("tests/app.json")
-		expect(manifest.checksum).to_equal("sha256:f70089c37172a4d1fe324901c5341874e762e8b2a4cc26de78fe9a7dc3b76f30")
+		expect(manifest.checksum).to_equal("sha256:327eb032b008ebfb148a0b4281f203d3fa8259604ac95272016530bc302af7fa")
 		["\"declarationAdapters\":{\"typescript\":\"../unsafe.json\"}", "\"declarationAdapters\":{\"typescript\":false}", "\"adapterTests\":{\"typescript\":{\"command\":[\"never\"],\"config\":\"a.json\"}}", "\"declarationAdapters\":{\"typescript\":\"a.json\"},\"adapterTests\":{\"typescript\":{\"command\":[],\"config\":\"a.json\"}}", "\"declarationAdapters\":{\"typescript\":\"a.json\"},\"adapterTests\":{\"typescript\":{\"command\":[\"node\",\"x\\ny\"],\"config\":\"a.json\"}}"].each do |fields|
 			result := package_manifest_parse("{\"formatVersion\":1,\"name\":\"example/format\",\"version\":\"1.0.0\"," + fields + "}")
 			expect(result.error.empty?()).to_be_false()

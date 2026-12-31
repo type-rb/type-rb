@@ -16,6 +16,10 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 	assert.equal(manifest.version, "0.4.1");
 	assert.deepEqual(manifest.activationEvents, ["onLanguage:trb", "onDebug:typerb", "workspaceContains:trbconfig.jsonc"]);
 	assert.deepEqual(manifest.contributes.languages[0].extensions, [".trb"]);
+	assert.deepEqual(manifest.contributes.languages.slice(1), [
+		{ id: "jsonc", filenames: ["trbconfig.jsonc", "trbpackage.jsonc"] },
+		{ id: "json", filenames: ["trb.lock"] }
+	]);
 	assert.equal(manifest.contributes.grammars[0].scopeName, "source.trb");
 	assert.deepEqual(
 		manifest.contributes.commands.map((command) => command.command),

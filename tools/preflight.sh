@@ -84,6 +84,9 @@ step "recovery import boundaries" sh -c '
 step "reference identity" sh -c '
 	python3 -m unittest tools/compatibility_manifest_test.py &&
 	python3 tools/compatibility_manifest.py --reference-trb "$1"' preflight "$reference"
+step "pinned package metadata corpus" sh -c '
+	git -C "$1" show "$(cat TYPE_RB_REVISION):internal/packages/testdata/metadata/contract.json" |
+		cmp - fixtures/projects/package-metadata.json' preflight "${TYPE_RB_CHECKOUT:-$root/.type-rb}"
 step "official source controls" python3 tools/official-sources-test.py
 step "pinned official source bytes" python3 tools/official-sources.py \
 	--reference-checkout "${TYPE_RB_CHECKOUT:-$root/.type-rb}" --check

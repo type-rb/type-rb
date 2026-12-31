@@ -270,15 +270,15 @@
           "title": "Distributed package resolution and canonical identity",
           "status": "available",
           "scopes": ["applications", "workflow"],
-          "description": "Resolve TypeRB source from Git or local paths with canonical manifests, scoped dependency aliases, and one checked package graph.",
+          "description": "Resolve Git and local packages with strict trbpackage.jsonc manifests, scoped dependency aliases, and one checked package graph.",
           "evidence": { "label": "Package guide", "source": "guides/packages.md" }
         },
         {
           "title": "Lockfile, checksums, offline, and frozen installation",
           "status": "available",
           "scopes": ["applications", "workflow"],
-          "description": "Pin commits and content hashes, verify cached source, and install deterministically without network access or lockfile drift.",
-          "evidence": { "label": "Package guide", "source": "guides/packages.md" }
+          "description": "Normalize requirements and manifests, write deterministic JSON locks, and verify pinned Git content during frozen or offline installs.",
+          "evidence": { "label": "Package metadata contract", "source": "guides/package-metadata.md" }
         },
         {
           "title": "Selective updates and semantic version selection",

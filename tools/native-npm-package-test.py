@@ -62,8 +62,8 @@ def exercise(root, compiler, compare_reference):
              "nativeDependencies": {"typescript": {"acme-direct": direct, "@types/acme-example": types,
                                                     "acme-nested": nested}}}
     save(app / "trbconfig.jsonc", config)
-    save(words / "trbpackage.json", parent)
-    save(numbers / "trbpackage.json", child)
+    save(words / "trbpackage.jsonc", parent)
+    save(numbers / "trbpackage.jsonc", child)
     env = dict(os.environ, NO_COLOR="1", TERM="dumb", npm_config_fund="false",
                npm_config_audit="false", npm_config_offline=str(not compare_reference).lower())
 
@@ -95,13 +95,13 @@ def exercise(root, compiler, compare_reference):
     assert subprocess.check_output(["node", entry], cwd=app, text=True) == "42\n"
 
     altered = dict(child, nativeDependencies={"typescript": {"acme-direct": "2"}})
-    save(numbers / "trbpackage.json", altered)
+    save(numbers / "trbpackage.jsonc", altered)
     stale = run("install", "--frozen", error=True)
     assert "manifest changed" in stale.stderr, stale
     assert lock.read_bytes() == saved
     conflict = run("install", error=True)
     assert "conflicting versions of acme-direct" in conflict.stderr, conflict
-    save(numbers / "trbpackage.json", child)
+    save(numbers / "trbpackage.jsonc", child)
     save(app / "trbconfig.jsonc", dict(config, devDependencies={"acme-direct": "2"}))
     conflict = run("install", error=True)
     assert "dependency acme-direct is configured as 2" in conflict.stderr, conflict
@@ -109,9 +109,9 @@ def exercise(root, compiler, compare_reference):
     for invalid in ([], {"typescript": []}, {"javascript": {}}, {"typescript": {"acme": 1}},
                     {"typescript": {"": "1"}}, {"typescript": {"acme": " "}},
                     {"typescript": {"acme": "\u3000\u00a0"}}):
-        save(words / "trbpackage.json", dict(parent, nativeDependencies=invalid))
+        save(words / "trbpackage.jsonc", dict(parent, nativeDependencies=invalid))
         run("install", error=True)
-    save(words / "trbpackage.json", parent)
+    save(words / "trbpackage.jsonc", parent)
     save(app / "trbconfig.jsonc", dict(config, packageManagement="external"))
     host_manifest = app / "package.json"
     host_text = host_manifest.read_text().replace('"private": true', '"private": false')
@@ -125,8 +125,8 @@ def exercise(root, compiler, compare_reference):
 
     # Removing the final requirements refreshes both managed manifests.
     save(app / "trbconfig.jsonc", dict(config, devDependencies={}))
-    save(words / "trbpackage.json", dict(parent, nativeDependencies={}))
-    save(numbers / "trbpackage.json", {k: v for k, v in child.items() if k != "nativeDependencies"})
+    save(words / "trbpackage.jsonc", dict(parent, nativeDependencies={}))
+    save(numbers / "trbpackage.jsonc", {k: v for k, v in child.items() if k != "nativeDependencies"})
     run("install")
     run("build")
     for path in (app / "package.json", app / "dist/package.json"):
@@ -162,7 +162,7 @@ def declarations(root, compiler):
                 "adapterTests": {"typescript": {"config": "test.json", "command": [
                     "node", "-e", "require('fs').writeFileSync(" + json.dumps(str(marker)) + ", 'bad')"]}}}
     save(package / "test.json", config)
-    save(package / "trbpackage.json", manifest)
+    save(package / "trbpackage.jsonc", manifest)
     save(app / "trbconfig.jsonc", config)
     save(app / "package.json", {"type": "module", "dependencies": {"sample-text": "1"}})
     save(module / "package.json", {"name": "sample-text", "version": "1.0.0", "type": "module",
@@ -274,17 +274,17 @@ def declarations(root, compiler):
     (package / "linked").symlink_to(root, target_is_directory=True)
     save(catalog, original)
     for path in ("../outside.json", str(outside), "src", "linked/outside.json", "absent.json", ""):
-        save(package / "trbpackage.json", dict(manifest, declarationAdapters={"typescript": path}))
+        save(package / "trbpackage.jsonc", dict(manifest, declarationAdapters={"typescript": path}))
         run(*install, error=True)
         assert (app / "trb.lock").read_bytes() == lock
-    save(package / "trbpackage.json", manifest)
+    save(package / "trbpackage.jsonc", manifest)
     run(*frozen)
     assert (app / "trb.lock").read_bytes() == lock
     other = root / "other"
     (other / "src").mkdir(parents=True)
     (other / "src/index.trb").write_text("# Another contribution\n")
     save(other / "test.json", config)
-    save(other / "trbpackage.json", dict(manifest, name="example/other"))
+    save(other / "trbpackage.jsonc", dict(manifest, name="example/other"))
     config["packages"]["example/other"] = {"path": "../other"}
     save(app / "trbconfig.jsonc", config)
     save(other / "catalog.json", original)
