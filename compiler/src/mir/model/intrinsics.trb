@@ -1,3 +1,4 @@
+import { mir_adapter_cli_fail, mir_adapter_cli_finish } from mir/model/call_kinds
 import { math_member, math_parameters } from mir/model/math_contract
 import { mir_adapter_set_sqlite_link, mir_adapter_web_log_observe, mir_signature_typescript } from mir/model/call_kinds
 import { database_kind, database_signature, sqlite_mutable, sqlite_names, sqlite_parameters, sqlite_result } from mir/model/sqlite_contract
@@ -123,6 +124,12 @@ def mir_call_symbol(signature: MirSignature): String
 			return "trbn_mysql_transaction"
 		elsif sqlite >= 0
 			return "trbn_sqlite_" + sqlite_names()[sqlite]
+		end
+		if signature.adapter == mir_adapter_cli_fail()
+			return "trbn_app_fail"
+		end
+		if signature.adapter == mir_adapter_cli_finish()
+			return "trbn_app_finish"
 		end
 		if signature.adapter == mir_adapter_runtime_fail()
 			return "trbn_runtime_fail"
@@ -321,6 +328,14 @@ def mir_intrinsic_signature_error(native_module: MirModule, signature: MirSignat
 			if !valid || result == "Void" || result == "Address" || result == "Invalid"
 				return "MIR runtime failure result type is invalid"
 			end
+		elsif signature.adapter == mir_adapter_cli_fail()
+			name = "trb/cli.fail"
+			parameters = ["String"]
+			result = "Void"
+		elsif signature.adapter == mir_adapter_cli_finish()
+			name = "trb/cli._cli_finish"
+			parameters = ["Integer", "String"]
+			result = "Void"
 		elsif signature.adapter == mir_adapter_web_log_observe()
 			name = "trb/internal/web/logger._observe"
 			parameters = [callable_type([], "Integer"), "String", "Boolean"]

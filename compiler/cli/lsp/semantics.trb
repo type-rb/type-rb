@@ -1,10 +1,10 @@
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
-import { find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
+import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { find_field, find_record_type, type_display } from frontend/resolution/type_resolution
 import { lsp_offset, lsp_range } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
-import { repl_function_detail, repl_package_parameter } from repl/session
+import { repl_function_detail, repl_generic_detail, repl_package_parameter } from repl/session
 import { CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation } from state/source_state
 import { CompilerState, compiler_new, has_diagnostic } from state/state
@@ -112,6 +112,11 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 					lsp_candidate(items, name, 3, repl_function_detail(state, function), insertion, range, prefix)
 				elsif find_visible_record(state, owner, name) >= 0
 					lsp_candidate(items, name, 7, "record " + name, name, range, prefix)
+				else
+					generic := find_visible_generic_function(state, owner, name)
+					if generic >= 0
+						lsp_candidate(items, name, 3, repl_generic_detail(state, generic), name, range, prefix)
+					end
 				end
 			end
 		end
@@ -141,7 +146,11 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 		return "record " + name
 	end
 	function := find_visible_function(state, owner, name)
-	return function >= 0 ? repl_function_detail(state, function) : ""
+	if function >= 0
+		return repl_function_detail(state, function)
+	end
+	generic := find_visible_generic_function(state, owner, name)
+	return generic >= 0 ? repl_generic_detail(state, generic) : ""
 end
 
 # Walk lexer delimiters backwards so nested argument lists, array/hash

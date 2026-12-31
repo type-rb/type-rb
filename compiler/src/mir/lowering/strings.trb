@@ -59,9 +59,9 @@ end
 
 # Printing optional and union scalars uses ordinary verified branches and
 # payload operations. The backend receives only existing conversions and I/O.
-def mir_puts_nil(mut state: CompilerState, mut locals: CheckedLocals, origin: Integer): CheckedValue
+def mir_puts_literal(mut state: CompilerState, mut locals: CheckedLocals, text: String, origin: Integer): CheckedValue
 	literal := locals.mir_literal_texts.size()
-	locals.mir_literal_texts.push("nil")
+	locals.mir_literal_texts.push(text)
 	value := mir_checked_string_operation(state, locals, mir_op_string_literal(), -1, -1, literal, "String", origin)
 	return mir_checked_string_operation(state, locals, mir_op_puts(), checked_mir_value(value), -1, mir_puts_scalar_mode(), "Void", origin)
 end
@@ -87,7 +87,10 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		return mir_checked_puts(state, locals, [checked_mir_value(boxed)], origin)
 	end
 	if type_name == "Nil"
-		return mir_puts_nil(state, locals, origin)
+		return mir_puts_literal(state, locals, "nil", origin)
+	end
+	if type_name == "Array<Never>"
+		return mir_puts_literal(state, locals, "[]", origin)
 	end
 	if type_name == "Any"
 		return mir_checked_string_operation(state, locals, mir_op_puts(), value, -1, mir_puts_any_mode(), "Void", origin)
@@ -104,7 +107,7 @@ def mir_checked_puts(mut state: CompilerState, mut locals: CheckedLocals, argume
 		join := mir_control_allocate(locals)
 		mir_control_jump(state, locals, join, locals.count[0])
 		mir_control_enter(state, locals, alternate, line)
-		mir_puts_nil(state, locals, origin)
+		mir_puts_literal(state, locals, "nil", origin)
 		mir_control_jump(state, locals, join, locals.count[0])
 		mir_control_enter(state, locals, join, line)
 		return checked_value("Void", checked_category_value(), 9007199254740991, 0)

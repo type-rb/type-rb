@@ -71,6 +71,9 @@ def mir_sliced_iteration_begin(mut state: CompilerState, mut locals: CheckedLoca
 	zero := scalar_mir_literal(state, locals, "Integer", origin, "0")
 	valid := scalar_mir_binary(state, locals, ">", size, zero, "Boolean", plan.syntax.slice_start)
 	scalar_mir_instruction(state, locals, mir_op_guard(), -1, checked_mir_value(valid), -1, mir_guard_slice_size(), locals.mir_state[mir_state_failure_block_slot()], line)
+	if plan.element_type == "Never"
+		return checked_value(batch_type, checked_category_value(), plan.syntax.element_origin, 1)
+	end
 	owner := checked_mir_value(receiver)
 	store_integer(locals.mir_values, saved, owner + 1)
 	mut cursor := scalar_mir_literal(state, locals, "Integer", origin, "0")

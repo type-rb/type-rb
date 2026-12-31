@@ -15,11 +15,15 @@ end
 
 def nominal_application_end(state: CompilerState, origin: Integer): Integer
 	name_origin := nominal_application_name(state, origin)
-	if !token_is(state, name_origin + 1, "<")
+	return type_application_end(state, name_origin + 1)
+end
+
+def type_application_end(state: CompilerState, start: Integer): Integer
+	if !token_is(state, start, "<")
 		return -1
 	end
 	mut depth := 1
-	mut token := name_origin + 2
+	mut token := start + 1
 	while token < state.source_tokens.token_count[0] && depth > 0
 		if token_is(state, token, "<")
 			depth += 1

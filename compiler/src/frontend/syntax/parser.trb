@@ -1,4 +1,4 @@
-import { import_kind_module, import_kind_named } from state/import_kinds
+import { import_kind_activation, import_kind_module, import_kind_named } from state/import_kinds
 import { token_kind_attribute, token_kind_identifier, token_kind_newline, token_kind_string } from state/token_kinds
 import { ObjectDefinition, ObjectDirective, ObjectField, ObjectMethod } from frontend/types/object_model
 import { object_default_constructor, parse_object_header } from frontend/syntax/object_syntax
@@ -64,7 +64,8 @@ def parse_named_import(mut state: CompilerState, mut position: Array<Integer>, l
 				end
 				skip_newlines(state, position)
 			end
-			append_import(state, "", declaration, binding, import_kind_named(), symbol_line)
+			index := append_import(state, "", declaration, binding, import_kind_named(), symbol_line)
+			store_integer(state.module_graph.import_statements, index, import_start + 1)
 			if token_is(state, position[0], ",")
 				advance(position)
 				skip_newlines(state, position)
@@ -124,7 +125,31 @@ def parse_named_import(mut state: CompilerState, mut position: Array<Integer>, l
 	return finish_statement(state, position)
 end
 
-def parse_bare_import(mut state: CompilerState, mut position: Array<Integer>, line: Integer): Boolean
+def starts_import_statement(state: CompilerState, index: Integer): Boolean
+	if !token_is(state, index, "activate")
+		return token_is(state, index, "import")
+	end
+	# At the top level only the path form is a declaration. In particular,
+	# activate(value) is an ordinary call and activate := value is a binding.
+	kind := load_integer(state.source_tokens.token_kinds, index + 1)
+	if kind == token_kind_identifier()
+		return true
+	end
+	return kind == token_kind_string()
+end
+
+def parse_import_statement(mut state: CompilerState, mut position: Array<Integer>): Boolean
+	line := load_integer(state.source_tokens.token_lines, position[0])
+	activation := token_is(state, position[0], "activate")
+	advance(position)
+	skip_newlines(state, position)
+	if token_is(state, position[0], "{")
+		if activation
+			diagnostic(state, "TRBN4002", line, "activate requires a package path without named imports")
+			return false
+		end
+		return parse_named_import(state, position, line)
+	end
 	mut path := ""
 	mut scanning := true
 	while scanning
@@ -144,8 +169,22 @@ def parse_bare_import(mut state: CompilerState, mut position: Array<Integer>, li
 		end
 	end
 	if path == ""
-		diagnostic(state, "TRBN4002", line, "bare import path is required")
+		if activation
+			diagnostic(state, "TRBN4002", line, "activation path is required")
+		else
+			diagnostic(state, "TRBN4002", line, "bare import path is required")
+		end
 		return false
+	end
+	if activation
+		if token_is(state, position[0], "as")
+			diagnostic(state, "TRBN4002", line, "activate does not bind an alias")
+			return false
+		end
+		index := append_import(state, path, "", "", import_kind_activation(), line)
+		store_integer(state.module_graph.import_statements, index, index + 1)
+		store_integer(state.module_graph.import_used, index, 1)
+		return finish_statement(state, position)
 	end
 	mut binding := ""
 	if token_is(state, position[0], "as")
@@ -383,15 +422,8 @@ def parse_module_with_tests(mut state: CompilerState, start: Integer, module_ind
 	test_start := state.parsed.tests.size()
 	skip_newlines(state, position)
 	while !terminal_token(state, position[0])
-		if token_is(state, position[0], "import")
-			line := load_integer(state.source_tokens.token_lines, position[0])
-			advance(position)
-			skip_newlines(state, position)
-			if token_is(state, position[0], "{")
-				parse_named_import(state, position, line)
-			else
-				parse_bare_import(state, position, line)
-			end
+		if starts_import_statement(state, position[0])
+			parse_import_statement(state, position)
 		elsif tests && test_declaration_name(state, position[0]) != ""
 			parse_test_declaration(state, position, -1, "")
 		elsif tests && test_namespace_import(state) && test_import(state, "describe") < 0 && test_import(state, "test") < 0
