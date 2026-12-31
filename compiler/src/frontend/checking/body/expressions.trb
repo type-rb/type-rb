@@ -1,7 +1,7 @@
 import { check_jsx, check_react_state } from frontend/checking/body/jsx
 import { token_jsx_open } from state/token_kinds
 import { react_state_function } from frontend/providers/react
-import { CheckedPresentation } from state/source_state
+import { CheckedIdentifier, CheckedPresentation } from state/source_state
 import { concurrent_read_binding, concurrent_value } from frontend/checking/body/concurrency
 import { test_dsl_function, test_provider_kind } from frontend/providers/test_declarations
 import { check_inferred_test_expectation } from frontend/checking/builtins/test_expectations
@@ -50,7 +50,7 @@ import { binary_operator_id, parse_argument_label, syntax_expression_precedence 
 import { standard_package_import, standard_package_io, standard_package_root } from frontend/resolution/import_resolution
 import { find_record_type, resolve_type_name } from frontend/resolution/type_resolution
 import { CompilerState, has_diagnostic } from state/state
-import { CheckedLocals, local_find } from state/local_state
+import { CheckedLocals, local_declaration_origin, local_find } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer } from support/storage
 import { check_array_literal, checked_hash_literal } from frontend/checking/body/collections
 import { check_newtype_member, check_postfix } from frontend/checking/body/members
@@ -58,6 +58,15 @@ import { check_control_value } from frontend/checking/body/control
 
 def checked_scope_at(mut state: CompilerState, locals: CheckedLocals, origin: Integer)
 	mut query := state.callables.scope_queries[0]
+	# A project-wide request collects only the binding actually used at each
+	# token. Hover and completion still request all bindings at one position.
+	if query.path == ""
+		slot := local_find(locals, load_string(state.source_tokens.token_texts, origin))
+		if slot >= 0
+			query.identifiers.push(CheckedIdentifier.new(source_id: state.module_graph.active_module[0], origin: origin, declaration: local_declaration_origin(locals, slot), type_name: nullable_lookup(locals, slot, -1, load_string(locals.types, slot))))
+		end
+		return
+	end
 	if load_integer(state.source_tokens.token_lines, origin) != query.line || load_integer(state.source_tokens.token_columns, origin) != query.column || load_string(state.module_graph.module_files, state.module_graph.active_module[0]) != query.path
 		return
 	end

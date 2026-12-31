@@ -423,6 +423,143 @@ def discovery_session(executable):
         print("configured editor test discovery, refresh and project isolation passed")
 
 
+def navigation(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="navigation ") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, configured)
+        if configured:
+            (main.parent / "other.trb").write_text('def greeting_text(): String\nreturn "other"\nend\n')
+        document = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            caps = client.request("initialize", {"capabilities": {}}, 1)["capabilities"]
+            client.send("initialized", {})
+            for path in (main, helper):
+                client.send("textDocument/didOpen", {"textDocument": dict(
+                    uri=path.as_uri(), version=1, languageId="trb", text=path.read_text())})
+                assert not client.diagnostics(path.as_uri(), 1)
+            def pos(line, character):
+                return {"line": line, "character": character}
+            def span(line, first, last):
+                return {"start": pos(line, first), "end": pos(line, last)}
+            def ask(name, path=main, **params):
+                return client.request("textDocument/" + name, dict(
+                    textDocument={"uri": path.as_uri()}, **params), 2)
+            def refs(line, col, declaration=True):
+                return ask("references", position=pos(line, col), context={"includeDeclaration": declaration})
+            call = pos(5, 20)
+            found = [{"uri": path.as_uri(), "range": span(*bounds)} for path, bounds in (
+                (helper, (4, 4, 17)), (main, (0, 19, 32)), (main, (5, 17, 30)))]
+            assert refs(5, 20) == found
+            assert refs(0, 21, False) == found[1:]
+            assert ask("prepareRename", position=call) == {"range": span(5, 17, 30), "placeholder": "greeting_text"}
+            assert ask("documentHighlight", position=call) == [
+                {"range": r["range"], "kind": 1} for r in found[1:]]
+            assert len(refs(4, 18)) == 4  # Field, constructor label and two reads.
+            assert len(refs(3, 2)) == 3  # The parameter in helper is unrelated.
+            assert not refs(4, 8)  # Inside the first emoji.
+            assert ask("rename", position=call, newName="main") is None
+            client.send("textDocument/rename", {"textDocument": document, "position": call,
+                                               "newName": "if"}, 3)
+            assert client.receive(lambda m: m.get("id") == 3)["error"]["code"] == -32602
+            assert caps["semanticTokensProvider"]["legend"] == {
+                "tokenTypes": ["type", "variable", "string", "number", "comment", "function", "method", "keyword"],
+                "tokenModifiers": ["readonly"]}
+            assert ask("semanticTokens/full")["data"] == [
+                0,0,6,7,0, 0,9,8,0,0, 0,10,13,5,0, 2,0,3,7,0, 0,4,4,5,0,
+                1,8,8,0,0, 0,9,3,6,0, 0,10,4,2,0, 1,1,4,5,0, 0,5,4,2,0,
+                0,11,4,6,0, 1,1,4,5,0, 0,5,8,2,0, 0,11,13,5,0, 1,0,3,7,0]
+            outline = ask("documentSymbol", helper)
+            assert [(item["name"], item["kind"], item["detail"]) for item in outline] == [
+                ("Greeting", 23, "record"), ("greeting_text", 12, "(row: Greeting): String")]
+            assert outline[0]["children"][0]["selectionRange"] == span(1, 1, 5)
+            assert ask("foldingRange") == [{"startLine": 2, "startCharacter": 0, "endLine": 6, "endCharacter": 3}]
+            selection, = ask("selectionRange", positions=[call])
+            for expected in (span(5, 17, 30), span(5, 0, 36),
+                             {"start": pos(2, 0), "end": pos(6, 3)}, {"start": pos(0, 0), "end": pos(7, 0)}):
+                assert selection["range"] == expected, selection
+                selection = selection.get("parent")
+            assert selection is None
+            fields = client.request("workspace/symbol", {"query": "TeXt"}, 4)
+            assert fields[-1]["containerName"] == "Greeting" and fields[-1]["name"] == "text"
+            assert len(fields) == (3 if configured else 2), fields
+
+            # Closed-file edits apply to disk. Open edits use the latest buffer, even
+            # when an older version arrives after the most recent didChange.
+            def change(path, version, text):
+                client.send("textDocument/didChange", {
+                    "textDocument": {"uri": path.as_uri(), "version": version},
+                    "contentChanges": [{"text": text}]})
+            change(helper, 2, "# unsaved\n" + helper.read_text())
+            assert not client.diagnostics(helper.as_uri(), 2)
+            change(helper, 1, "def broken(")
+            change(main, 3, "# shifted\n\n" + VALID)
+            assert not client.diagnostics(main.as_uri(), 3)
+            assert ask("rename", position=call, newName="changed") is None
+            edit = ask("rename", position=pos(7, 20), newName="changed")
+            assert set(edit["changes"]) == {main.as_uri(), helper.as_uri()}
+            for path, skipped in ((main, 0), (helper, 1)):
+                text = ("# shifted\n\n" + VALID) if path == main else ("# unsaved\n" + helper.read_text())
+                lines = text.splitlines(True)
+                for item in reversed(edit["changes"][path.as_uri()]):
+                    start, end = (item["range"][k] for k in ("start", "end"))
+                    line = start["line"]
+                    assert line in ([5] if skipped else [2, 7])
+                    raw = lines[line].encode("utf-16-le")
+                    lhs, rhs = start["character"] * 2, end["character"] * 2
+                    assert raw[lhs:rhs].decode("utf-16-le") == "greeting_text"
+                    lines[line] = raw[:lhs].decode("utf-16-le") + item["newText"] + raw[rhs:].decode("utf-16-le")
+                path.write_text("".join(lines))
+            assert (main.read_text().count("changed"), helper.read_text().count("changed")) == (2, 1)
+        subprocess.run([executable, "check", *args], cwd=root, check=True)
+        print("Navigation and checked workspace edits passed", configured)
+
+
+def shadowing(executable):
+    with tempfile.TemporaryDirectory(prefix="lsp shadow ") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, False)
+        document = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            client.request("initialize", {"capabilities": {
+                "workspace": {"workspaceEdit": {"documentChanges": True}}}}, 1)
+            client.send("initialized", {})
+            text = ('LIMIT := 3\ndef main()\n row := "x"\n ["y"].each do |row|\n'
+                    '  puts(row)\n end\n puts(row)\n puts(LIMIT)\nend\n')
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                document, version=3, languageId="trb", text=text)})
+            assert not client.diagnostics(main.as_uri(), 3)
+
+            def edit(line, col, name):
+                return client.request("textDocument/rename", {
+                    "textDocument": document, "position": {"line": line, "character": col},
+                    "newName": name}, 2)
+
+            def lines(change):
+                return [item["range"]["start"]["line"] for item in change["edits"]]
+
+            for selected, column, expected in [(2, 2, [2, 6]), (4, 8, [3, 4])]:
+                change, = edit(selected, column, "changed")["documentChanges"]
+                assert change["textDocument"] == dict(document, version=3)
+                assert lines(change) == expected, change
+
+            symbols = client.request("textDocument/documentSymbol", {"textDocument": document}, 3)
+            assert (symbols[0]["name"], symbols[0]["kind"]) == ("LIMIT", 14)
+            # A closed helper has no editor version. The alias belongs to main.
+            alias = VALID.replace("greeting_text }", "greeting_text as render }").replace(
+                "greeting_text(row)", "render(row)")
+            client.send("textDocument/didChange", {"textDocument": dict(document, version=4),
+                                                   "contentChanges": [{"text": alias}]})
+            assert not client.diagnostics(main.as_uri(), 4)
+            exported, imported = edit(0, 21, "renamed")["documentChanges"]
+            assert exported["textDocument"] == {"uri": helper.as_uri(), "version": None}
+            assert lines(exported) == [4] and lines(imported) == [0]
+            local, = edit(5, 18, "display")["documentChanges"]
+            assert local["textDocument"] == dict(document, version=4)
+            assert lines(local) == [0, 5]
+            assert main.read_text() == VALID
+        print("Shadowing, aliases and versioned edits passed")
+
+
 def extension_host(executable, vscode, extension):
     with tempfile.TemporaryDirectory(prefix="trb-editor-host-") as tmp:
         stage = Path(tmp).resolve()
@@ -454,8 +591,10 @@ if __name__ == "__main__":
     if bool(args.vscode) != bool(args.extension):
         parser.error("--vscode and --extension must be supplied together")
     for configured in (True, False):
+        navigation(args.executable.resolve(), configured)
         exercise(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
+    shadowing(args.executable.resolve())
     discovery_session(args.executable.resolve())
     if args.vscode:
         extension_host(args.executable.resolve(), args.vscode.resolve(), args.extension.resolve())

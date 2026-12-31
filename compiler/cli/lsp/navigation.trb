@@ -1,0 +1,86 @@
+import trb/std/json
+import { semantic_tokens, token_capability } from lsp/color
+import { index_document } from lsp/document
+import { document_symbols, fold_ranges, outline, search_symbols, selection_ranges } from lsp/outline
+import { lsp_field, lsp_integer, lsp_text, lsp_result, lsp_error } from lsp/protocol
+import { find_references, valid_identifier } from lsp/references
+import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { lsp_uri_path } from lsp/positions
+import { load_string } from support/storage
+
+def navigation_capabilities(): String
+	return "\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentHighlightProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"foldingRangeProvider\":true,\"selectionRangeProvider\":true," + token_capability() + ","
+end
+
+def navigation_method(method: String): Boolean
+	return ["textDocument/references", "textDocument/prepareRename", "textDocument/rename", "textDocument/documentHighlight", "textDocument/documentSymbol", "textDocument/foldingRange", "textDocument/selectionRange", "textDocument/semanticTokens/full", "workspace/symbol"].include?(method)
+end
+
+def requested(value: JSON::Value): Boolean
+	case value
+	when JSON::Value::Boolean(flag)
+		return flag
+	else
+		return false
+	end
+end
+
+def workspace_symbols(mut workspace: LspWorkspace, query: String): String
+	state := lsp_analyze(workspace)
+	mut rows: Hash<String, String> := {}
+	mut owner := 0
+	while owner < state.module_graph.module_count[0]
+		path := load_string(state.module_graph.module_files, owner)
+		if lsp_owns(workspace, path)
+			doc := index_document(path, lsp_source(workspace, path), owner)
+			search_symbols(doc, lsp_document_uri(workspace, path), query, rows)
+		end
+		owner += 1
+	end
+	mut result: Array<String> := []
+	rows.keys().sort().each { |key| result.push(rows[key]) }
+	return "[" + result.join(",") + "]"
+end
+
+def navigate(mut workspace: LspWorkspace, method: String, id: String, params: JSON::Value, versioned: Boolean): Boolean
+	if method == "workspace/symbol"
+		return lsp_result(id, workspace_symbols(workspace, lsp_text(lsp_field(params, "query")).downcase()))
+	end
+	path := lsp_uri_path(lsp_text(lsp_field(lsp_field(params, "textDocument"), "uri")))
+	if path == ""
+		return lsp_error(id, -32602, "expected a local file URI")
+	end
+	if["textDocument/documentSymbol", "textDocument/foldingRange", "textDocument/selectionRange", "textDocument/semanticTokens/full"].include?(method)
+		if !lsp_owns(workspace, path)
+			return lsp_result(id, method == "textDocument/semanticTokens/full" ? "{\"data\":[]}" : "[]")
+		end
+		source := lsp_source(workspace, path)
+		if method == "textDocument/semanticTokens/full"
+			mut state := lsp_analyze(workspace)
+			mut owner := 0
+			while owner < state.module_graph.module_count[0] && load_string(state.module_graph.module_files, owner) != path
+				owner += 1
+			end
+			doc := index_document(path, source, owner < state.module_graph.module_count[0] ? owner : -1)
+			return lsp_result(id, semantic_tokens(state, doc))
+		end
+		doc := index_document(path, source, -1)
+		if method == "textDocument/documentSymbol"
+			return lsp_result(id, document_symbols(doc, outline(doc), -1))
+		elsif method == "textDocument/foldingRange"
+			return lsp_result(id, fold_ranges(doc))
+		end
+		return lsp_result(id, selection_ranges(doc, lsp_field(params, "positions")))
+	end
+	position := lsp_field(params, "position")
+	line := lsp_integer(lsp_field(position, "line"))
+	column := lsp_integer(lsp_field(position, "character"))
+	new_name := lsp_text(lsp_field(params, "newName"))
+	if line < 0 || column < 0
+		return lsp_error(id, -32602, "expected a document position")
+	elsif method == "textDocument/rename" && !valid_identifier(new_name)
+		return lsp_error(id, -32602, "not a valid TypeRB identifier")
+	end
+	declaration := requested(lsp_field(lsp_field(params, "context"), "includeDeclaration"))
+	return lsp_result(id, find_references(workspace, method, path, line, column, declaration, new_name, versioned))
+end

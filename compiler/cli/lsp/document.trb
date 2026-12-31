@@ -1,0 +1,170 @@
+import { lsp_cursor, lsp_spelling } from lsp/semantics
+import { lsp_width } from lsp/positions
+import { character_in, compiler_source_slice } from frontend/syntax/lexer
+import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string } from state/token_kinds
+import { unicode_identifier_upper } from support/unicode_identifiers
+import { load_integer } from support/storage
+import { integer_string } from support/literals
+
+# Offsets used by the compiler count scalars. Compute protocol positions once
+# for the exact buffer being indexed, including unsaved changes.
+record LspDocument
+	path: String
+	source: String
+	owner: Integer
+	starts: Array<Integer>
+	ends: Array<Integer>
+	rows: Array<Integer>
+	columns: Array<Integer>
+	kinds: Array<Integer>
+	words: Array<String>
+	lexical_columns: Array<Integer>
+	parent: Array<Integer>
+	closing: Array<Integer>
+end
+
+def word(doc: LspDocument, index: Integer): String
+	if index < 0 || index >= doc.words.size()
+		return ""
+	end
+	return doc.words[index]
+end
+
+def document_position(doc: LspDocument, offset: Integer): String
+	return "{\"line\":" + integer_string(doc.rows[offset]) + ",\"character\":" + integer_string(doc.columns[offset]) + "}"
+end
+
+def document_range(doc: LspDocument, start: Integer, finish: Integer): String
+	return "{\"start\":" + document_position(doc, start) + ",\"end\":" + document_position(doc, finish) + "}"
+end
+
+def name_range(doc: LspDocument, index: Integer): String
+	return document_range(doc, doc.starts[index], doc.ends[index])
+end
+
+def upper_name(name: String): Boolean
+	return name != "" && (character_in(name[0], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") || unicode_identifier_upper(name[0]))
+end
+
+def lsp_keyword(name: String): Boolean
+	return ["alias", "break", "case", "catch", "class", "def", "do", "else", "elsif", "end", "enum", "false", "fn", "if", "implements", "import", "interface", "module", "mut", "newtype", "next", "nil", "readonly", "record", "return", "self", "then", "true", "try", "when", "while"].include?(name)
+end
+
+def line_end(doc: LspDocument, first: Integer): Integer
+	mut i := first
+	while i + 1 < doc.starts.size() && doc.kinds[i + 1] != token_kind_newline()
+		i += 1
+	end
+	return i
+end
+
+def document_token(doc: LspDocument, offset: Integer): Integer
+	mut i := 0
+	mut previous := -1
+	while i < doc.starts.size() && doc.starts[i] <= offset
+		if doc.kinds[i] != token_kind_newline()
+			if offset < doc.ends[i]
+				return i
+			end
+			if offset == doc.ends[i]
+				previous = i
+			end
+		end
+		i += 1
+	end
+	return previous
+end
+
+# A quoted token can contain escapes, interpolation and line breaks. Its
+# decoded spelling is neither its width nor a structural keyword.
+def quoted_end(source: String, start: Integer, limit: Integer): Integer
+	mut i := start + 1
+	mut finish := limit
+	while i < limit
+		if source[i] == "\\"
+			i += 1
+		elsif source[i] == source[start]
+			finish = i + 1
+			mut next_char := finish
+			while next_char < limit &&[" ", "\t", "\r"].include?(source[next_char])
+				next_char += 1
+			end
+			if next_char == limit || source[next_char] == "#"
+				return finish
+			end
+		end
+		i += 1
+	end
+	return finish
+end
+
+def index_document(path: String, source: String, owner: Integer): LspDocument
+	cursor := lsp_cursor(source, -1, false)
+	mut doc := LspDocument.new(path: path, source: source, owner: owner, starts: [], ends: [], rows: [], columns: [], kinds: [], words: [], lexical_columns: [], parent: [], closing: [])
+	mut row := 0
+	mut column := 0
+	mut i := 0
+	while i < source.size()
+		doc.rows.push(row)
+		doc.columns.push(column)
+		if source[i] == "\n"
+			row += 1
+			column = 0
+		else
+			column += lsp_width(source[i])
+		end
+		i += 1
+	end
+	doc.rows.push(row)
+	doc.columns.push(column)
+	i = 0
+	while i < cursor.offsets.size()
+		start := cursor.offsets[i]
+		limit := i + 1 < cursor.offsets.size() ? cursor.offsets[i + 1] : source.size()
+		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
+		mut text := lsp_spelling(cursor, i)
+		mut finish := start + text.size()
+		if kind == token_kind_string() || kind == token_kind_interpolation()
+			finish = quoted_end(source, start, limit)
+			text = ""
+		end
+		if finish > limit
+			finish = limit
+		end
+		doc.starts.push(start)
+		doc.ends.push(finish)
+		doc.words.push(text)
+		doc.kinds.push(kind)
+		doc.lexical_columns.push(load_integer(cursor.tokens.source_tokens.token_columns, i))
+		doc.parent.push(-1)
+		doc.closing.push(-1)
+		i += 1
+	end
+	mut top := -1
+	i = 0
+	while i < doc.words.size()
+		name := doc.words[i]
+		doc.parent[i] = top
+		if name == "end" && top >= 0
+			doc.closing[top] = i
+			top = doc.parent[top]
+		elsif doc.kinds[i] == token_kind_identifier() && word(doc, i - 1) != "."
+			mut opens := ["class", "interface", "record", "enum", "module", "if", "case", "while", "do"].include?(name)
+			if name == "def" && word(doc, top) != "interface"
+				opens = true
+			end
+			if opens
+				top = i
+			end
+		end
+		i += 1
+	end
+	return doc
+end
+
+def authored_text(doc: LspDocument, first: Integer, last: Integer): String
+	if first > last
+		return ""
+	end
+	return compiler_source_slice(doc.source, doc.starts[first], doc.ends[last])
+end

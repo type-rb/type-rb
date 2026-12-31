@@ -1,6 +1,6 @@
 import { checking_discovery, checking_single_pass } from state/checking_phases
 import { CallBlockSyntax, CheckedFileBody, CheckedLambda, LambdaSyntax } from frontend/types/callable_types
-import { CheckedPresentation } from state/source_state
+import { CheckedIdentifier, CheckedPresentation } from state/source_state
 import { CheckedBody, checked_body_new } from state/checked_body
 import { IntegerStorage, integer_storage } from support/storage
 
@@ -11,6 +11,7 @@ record CheckedScopeQuery
 	line: Integer
 	column: Integer
 	bindings: Array<CheckedPresentation>
+	identifiers: Array<CheckedIdentifier>
 	count: Array<Integer>
 end
 

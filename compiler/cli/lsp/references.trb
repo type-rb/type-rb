@@ -1,0 +1,385 @@
+import { find_import_binding, find_visible_record } from frontend/resolution/declaration_lookup
+import { find_record_type, find_field } from frontend/resolution/type_resolution
+import { compiler_source_slice } from frontend/syntax/lexer
+import { LspDocument, document_token, index_document, lsp_keyword, name_range, word } from lsp/document
+import { outline } from lsp/outline
+import { lsp_offset } from lsp/positions
+import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { package_json_quote } from project/package_json
+import { CheckedScopeQuery } from state/callable_state
+import { CheckedIdentifier } from state/source_state
+import { CompilerState, has_diagnostic } from state/state
+import { token_kind_identifier } from state/token_kinds
+import { integer_string } from support/literals
+import { load_integer, load_string } from support/storage
+
+record ReferenceIndex
+	documents: Array<LspDocument>
+	identities: Hash<String, String>
+	definitions: Hash<String, String>
+	types: Hash<String, String>
+end
+
+def source_key(owner: Integer, line: Integer, column: Integer): String
+	return integer_string(owner) + ":" + integer_string(line) + ":" + integer_string(column)
+end
+
+def token_key(doc: LspDocument, i: Integer): String
+	return source_key(doc.owner, doc.rows[doc.starts[i]] + 1, doc.lexical_columns[i])
+end
+
+def checked_key(state: CompilerState, owner: Integer, origin: Integer): String
+	return source_key(owner, load_integer(state.source_tokens.token_lines, origin), load_integer(state.source_tokens.token_columns, origin))
+end
+
+def module_key(owner: Integer, name: String): String
+	return integer_string(owner) + "/" + name
+end
+
+def field_key(record_id: Integer, name: String): String
+	return "field/" + module_key(record_id, name)
+end
+
+def register_name(mut index: ReferenceIndex, doc: LspDocument, i: Integer, key: String)
+	location := token_key(doc, i)
+	index.identities[location] = key
+	index.definitions[key] = location
+end
+
+def containing_function(doc: LspDocument, i: Integer): Integer
+	mut parent := doc.parent[i]
+	while parent >= 0 && word(doc, parent) != "def"
+		parent = doc.parent[parent]
+	end
+	return parent
+end
+
+def parameter_key(doc: LspDocument, first: Integer, name: String): String
+	return "arg/" + token_key(doc, first) + "/" + name
+end
+
+def declare_symbols(mut index: ReferenceIndex, doc: LspDocument, mut state: CompilerState)
+	outline(doc).each do |item|
+		name := word(doc, item.name)
+		if item.parent == -1
+			register_name(index, doc, item.name, module_key(doc.owner, name))
+		elsif word(doc, item.parent) == "record" && item.kind == 8
+			record_id := find_visible_record(state, doc.owner, word(doc, item.parent + 1))
+			if record_id >= 0
+				register_name(index, doc, item.name, field_key(record_id, name))
+			end
+		end
+		if item.kind == 12 || item.kind == 6
+			mut j := item.name + 1
+			mut depth := 0
+			while j <= item.finish
+				if word(doc, j) == "("
+					depth += 1
+				elsif word(doc, j) == ")"
+					depth -= 1
+					if depth == 0
+						break
+					end
+				elsif depth == 1 && word(doc, j + 1) == ":" && doc.kinds[j] == token_kind_identifier()
+					register_name(index, doc, j, parameter_key(doc, item.start, word(doc, j)))
+				end
+				j += 1
+			end
+		end
+	end
+end
+
+def constructor_record(mut state: CompilerState, doc: LspDocument, i: Integer): Integer
+	mut j := i - 1
+	mut depth := 0
+	while j >= 0
+		token := word(doc, j)
+		if token == ")" || token == "}" || token == "]"
+			depth += 1
+		elsif token == "(" || token == "{" || token == "["
+			if depth == 0
+				if token == "(" && word(doc, j - 1) == "new" && word(doc, j - 2) == "."
+					return find_visible_record(state, doc.owner, word(doc, j - 3))
+				end
+				return -1
+			end
+			depth -= 1
+		elsif depth == 0 &&["def", "end", ":="].include?(token)
+			break
+		end
+		j -= 1
+	end
+	return -1
+end
+
+def resolve_token(index: ReferenceIndex, mut state: CompilerState, doc: LspDocument, i: Integer): String
+	key := token_key(doc, i)
+	if index.identities.key?(key)
+		return index.identities[key]
+	end
+	name := word(doc, i)
+	if doc.kinds[i] != token_kind_identifier() || lsp_keyword(name)
+		return ""
+	end
+	if index.types.key?(key)
+		first := containing_function(doc, i)
+		if first >= 0
+			return parameter_key(doc, first, name)
+		end
+		return ""
+	end
+	previous := word(doc, i - 1)
+	if previous == "." || previous == "&." || word(doc, i + 1) == ":"
+		mut record_id := -1
+		if previous == "." || previous == "&."
+			if i >= 2
+				receiver := token_key(doc, i - 2)
+				if index.types.key?(receiver)
+					record_id = find_record_type(state, index.types[receiver])
+				end
+			end
+		else
+			record_id = constructor_record(state, doc, i)
+		end
+		if record_id >= 0 && find_field(state, record_id, name) >= 0
+			return field_key(record_id, name)
+		end
+		return ""
+	end
+	if previous == "::" || previous == "from" || previous == "def"
+		return ""
+	end
+	# An import alias owns its local spelling. Only the exported side of
+	# "name as alias" follows a rename of the declaration in another module.
+	renamed := word(doc, i + 1) == "as"
+	binding := find_import_binding(state, doc.owner, renamed ? word(doc, i + 2) : name)
+	if binding >= 0
+		exported := load_string(state.module_graph.import_declarations, binding)
+		if exported == name
+			return module_key(load_integer(state.module_graph.import_targets, binding), name)
+		end
+	end
+	return module_key(doc.owner, name)
+end
+
+def reference_index(mut workspace: LspWorkspace): ReferenceIndex
+	mut uses: Array<CheckedIdentifier> := []
+	query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: uses, count: [0])
+	mut state := lsp_analyze(workspace, [query])
+	mut index := ReferenceIndex.new(documents: [], identities: {}, definitions: {}, types: {})
+	if has_diagnostic(state)
+		return index
+	end
+	mut owners: Hash<String, Integer> := {}
+	mut owner := 0
+	while owner < state.module_graph.module_count[0]
+		path := load_string(state.module_graph.module_files, owner)
+		if lsp_owns(workspace, path)
+			owners[path] = owner
+		end
+		owner += 1
+	end
+	owners.keys().sort().each do |path|
+		doc := index_document(path, lsp_source(workspace, path), owners[path])
+		index.documents.push(doc)
+		declare_symbols(index, doc, state)
+	end
+	uses.each do |use|
+		key := checked_key(state, use.source_id, use.origin)
+		index.types[key] = use.type_name
+		if use.declaration >= 0
+			mut target := checked_key(state, use.source_id, use.declaration)
+			if load_string(state.source_tokens.token_texts, use.declaration) == "mut"
+				target = checked_key(state, use.source_id, use.declaration + 1)
+			end
+			index.definitions[target] = target
+			index.identities[target] = target
+			index.identities[key] = target
+		end
+	end
+	index.documents.each do |doc|
+		mut i := 0
+		while i < doc.starts.size()
+			if word(doc, i) == "as" && word(doc, i + 1) != "" && find_import_binding(state, doc.owner, word(doc, i + 1)) >= 0
+				register_name(index, doc, i + 1, module_key(doc.owner, word(doc, i + 1)))
+			end
+			i += 1
+		end
+		i = 0
+		while i < doc.starts.size()
+			if doc.kinds[i] == token_kind_identifier()
+				id := resolve_token(index, state, doc, i)
+				if index.definitions.key?(id)
+					index.identities[token_key(doc, i)] = id
+				end
+			end
+			i += 1
+		end
+	end
+	return index
+end
+
+def identifier_at(doc: LspDocument, offset: Integer): Integer
+	mut token := document_token(doc, offset)
+	if token > 0 && doc.starts[token] == offset && doc.ends[token - 1] == offset && doc.kinds[token - 1] == token_kind_identifier()
+		token -= 1
+	end
+	return token
+end
+
+def reference_target(index: ReferenceIndex, path: String, line: Integer, column: Integer): String
+	mut i := 0
+	while i < index.documents.size()
+		doc := index.documents[i]
+		if doc.path == path
+			token := identifier_at(doc, lsp_offset(doc.source, line, column))
+			if token >= 0
+				key := token_key(doc, token)
+				if index.identities.key?(key)
+					return index.identities[key]
+				end
+			end
+		end
+		i += 1
+	end
+	return ""
+end
+
+def valid_identifier(name: String): Boolean
+	if name == "" || lsp_keyword(name) ||["and", "begin", "defer", "for", "not", "or", "type", "unless", "until"].include?(name)
+		return false
+	end
+	doc := index_document("", name, -1)
+	return doc.words.size() == 1 && doc.kinds[0] == token_kind_identifier() && doc.words[0] == name
+end
+
+def matching_tokens(index: ReferenceIndex, doc: LspDocument, target: String): Array<Integer>
+	mut matches: Array<Integer> := []
+	mut i := 0
+	while i < doc.starts.size()
+		key := token_key(doc, i)
+		if index.identities.key?(key) && index.identities[key] == target
+			matches.push(i)
+		end
+		i += 1
+	end
+	return matches
+end
+
+# Recheck a private overlay before offering edits. Requiring the same uses
+# at the same token indices catches a valid but capturing rename as well as
+# duplicate declarations and stale positions. No editor buffers are modified.
+def rename_safe(workspace: LspWorkspace, before: ReferenceIndex, target: String, overlay: Hash<String, String>): Boolean
+	mut candidate := LspWorkspace.new(typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
+	after := reference_index(candidate)
+	if after.documents.size() != before.documents.size()
+		return false
+	end
+	mut replacement := ""
+	mut i := 0
+	while i < before.documents.size()
+		doc := before.documents[i]
+		updated := after.documents[i]
+		if doc.path != updated.path || doc.starts.size() != updated.starts.size()
+			return false
+		end
+		matches := matching_tokens(before, doc, target)
+		if !matches.empty?()
+			key := token_key(updated, matches[0])
+			if !after.identities.key?(key)
+				return false
+			end
+			replacement = after.identities[key]
+			break
+		end
+		i += 1
+	end
+	if replacement == ""
+		return false
+	end
+	i = 0
+	while i < before.documents.size()
+		doc := before.documents[i]
+		updated := after.documents[i]
+		if doc.path != updated.path || doc.starts.size() != updated.starts.size() || lsp_source(workspace, doc.path) != doc.source
+			return false
+		end
+		expected := matching_tokens(before, doc, target)
+		actual := matching_tokens(after, updated, replacement)
+		if expected.size() != actual.size()
+			return false
+		end
+		mut j := 0
+		while j < expected.size()
+			if expected[j] != actual[j]
+				return false
+			end
+			j += 1
+		end
+		i += 1
+	end
+	return true
+end
+
+def find_references(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, include_declaration: Boolean, new_name: String, versioned: Boolean): String
+	rename := method == "textDocument/rename"
+	prepare := method == "textDocument/prepareRename"
+	highlight := method == "textDocument/documentHighlight"
+	empty := rename || prepare ? "null" : "[]"
+	if !lsp_owns(workspace, path)
+		return empty
+	end
+	index := reference_index(workspace)
+	target := reference_target(index, path, line, column)
+	if target == "" || !index.definitions.key?(target)
+		return empty
+	end
+	mut edits: Array<String> := []
+	mut overlay := workspace.text.dup()
+	mut i := 0
+	while i < index.documents.size()
+		doc := index.documents[i]
+		uri := package_json_quote(lsp_document_uri(workspace, doc.path))
+		if prepare && doc.path == path
+			token := identifier_at(doc, lsp_offset(doc.source, line, column))
+			return "{\"range\":" + name_range(doc, token) + ",\"placeholder\":" + package_json_quote(word(doc, token)) + "}"
+		end
+		mut changes: Array<String> := []
+		mut text := ""
+		mut previous := 0
+		matching_tokens(index, doc, target).each do |token|
+			span := name_range(doc, token)
+			if rename
+				changes.push("{\"range\":" + span + ",\"newText\":" + package_json_quote(new_name) + "}")
+				text += compiler_source_slice(doc.source, previous, doc.starts[token]) + new_name
+				previous = doc.ends[token]
+			elsif highlight
+				if doc.path == path
+					edits.push("{\"range\":" + span + ",\"kind\":1}")
+				end
+			elsif include_declaration || token_key(doc, token) != index.definitions[target]
+				edits.push("{\"uri\":" + uri + ",\"range\":" + span + "}")
+			end
+		end
+		if !changes.empty?()
+			overlay[doc.path] = text + compiler_source_slice(doc.source, previous, doc.source.size())
+			if versioned
+				version := workspace.versions.key?(doc.path) ? integer_string(workspace.versions[doc.path]) : "null"
+				edits.push("{\"textDocument\":{\"uri\":" + uri + ",\"version\":" + version + "},\"edits\":[" + changes.join(",") + "]}")
+			else
+				edits.push(uri + ":[" + changes.join(",") + "]")
+			end
+		end
+		i += 1
+	end
+	if rename
+		if !rename_safe(workspace, index, target, overlay)
+			return "null"
+		end
+		if versioned
+			return "{\"documentChanges\":[" + edits.join(",") + "]}"
+		end
+		return "{\"changes\":{" + edits.join(",") + "}}"
+	end
+	return "[" + edits.join(",") + "]"
+end
