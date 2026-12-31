@@ -138,8 +138,10 @@ reference compiler:
 TYPE_RB_CHECKOUT=/path/to/type-rb tools/preflight.sh /path/to/pinned/trb
 ```
 
-It repeats the quick checks that need only that compiler, cheapest first, and
-stops at the first failure: whitespace, generated coverage views, reference
+It repeats the quick checks that need only that compiler and stops at the
+first failed stage. The CLI closure runs alongside the compiler type and
+snapshot checks. Both paths finish before later checks start.
+The stages cover whitespace, generated coverage views, reference
 identity, recovery layout, planner tests, Unicode data, formatting, root and
 compiler types, the CLI and core closure, the recovery snapshot subset and the
 project scenarios. A documentation-only change set stops after the generated
