@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { profile, coreKey, localPaths } from './preflight.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
@@ -1608,6 +1609,89 @@ test('the macOS summary names every failure and still records later successes', 
   }
 });
 
+test('scoped preflight requires the hosted checks for every deferred command', () => {
+  const core = 'compiler/src/compiler.trb';
+  const registry = 'tools/native-language-cases.json';
+  const cli = 'compiler/cli/main.trb';
+  assert.equal(profile(['docs/status.md']), 'documentation');
+  assert.equal(profile(['tools/ci-plan.mjs']), 'planner');
+  assert.equal(profile([cli]), 'cli');
+  const layout = 'recovery/src/compiler/layout.trb';
+  assert.equal(profile([layout]), 'code');
+  assert.equal(profile([core, layout]), 'source');
+  assert.equal(profile([core, 'fixtures/projects/example/main.trb']), 'projects');
+  assert.equal(profile([core, cli, registry, 'docs/status.md']), 'source');
+  assert.equal(profile([core], true), 'code');
+  assert.equal(profile([registry, 'docs/capabilities/ordinary-language.js']), 'code');
+  for (const path of ['.github/workflows/pull-request.yml', 'tools/preflight.sh',
+    'tools/native-web-client-test.py', 'tools/native-test-values-test.py',
+    'recovery/src/managed/snapshot.trb', 'TYPE_RB_REVISION', 'unknown']) {
+    assert.equal(profile([core, path]), 'code', path);
+  }
+  const pr = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
+  assert.match(pr.split('\n  quick:')[0], /node --test tools\/ci-plan-test\.mjs .*tools\/ci-runner-acquisition-test\.mjs/);
+  const quick = pr.split('\n  quick:')[1].split('\n  macos:')[0].replace(/ *\\\n\s+/g, ' ');
+  const guard = "needs.plan.outputs.code == 'true' || needs.plan.outputs.cli == 'true'";
+  const steps = quick.split('\n      - name: ');
+  for (const command of [
+    'python3 tools/official-sources-test.py', 'tools/check-native-cli.sh "$RUNNER_TEMP/trb"',
+    'python3 tools/native-web-client-test.py "$RUNNER_TEMP/trb" --reference --browser-check --browser-runtime',
+    'python3 tools/native-web-network-test.py "$RUNNER_TEMP/trb" --reference',
+    'python3 tools/native-web-network-repl-test.py "$RUNNER_TEMP/trb" --reference',
+    'python3 tools/native-web-logger-test.py "$RUNNER_TEMP/trb" --reference "$RUNNER_TEMP/trb" --reference-only',
+    'python3 tools/native-test-runner-harness-test.py', 'python3 tools/release-scenarios-test.py',
+    'python3 tools/native-test-runner-test.py --reference "$RUNNER_TEMP/trb"',
+    'python3 tools/native-test-values-test.py --reference "$RUNNER_TEMP/trb"',
+    'python3 tools/project-scenarios-test.py',
+    'python3 tools/project-scenarios.py --current-reference --reference "$RUNNER_TEMP/trb"',
+  ]) {
+    const step = steps.find(s => s.includes(command));
+    assert(step, command);
+    const condition = step.split('\n').find(line => line.trim().startsWith('if:')).trim();
+    assert.equal(condition, 'if: ' + (command.includes('official-sources') ?
+      guard : '(' + guard + ") && needs.plan.outputs.registry_only != 'true'"), command);
+  }
+  assert(action('tooling').includes('python3 tools/ci-linux-prerequisites-test.py'));
+});
+
+test('local selection sees both sides of moves and untracked inputs', t => {
+  const root = mkdtempSync(join(tmpdir(), 'local-inputs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init', '-q');
+  writeFileSync(join(root, 'controller'), 'unchanged\n');
+  git('add', 'controller');
+  const base = git('write-tree').toString().trim();
+  renameSync(join(root, 'controller'), join(root, 'guide.md'));
+  git('add', '-A');
+  writeFileSync(join(root, 'extra\nfile'), 'new\n');
+  const paths = localPaths(base, root);
+  assert.deepEqual(paths.sort(), ['controller', 'extra\nfile', 'guide.md']);
+  assert.equal(profile(paths), 'code');
+});
+
+test('preflight identity covers working files, snapshot limits, scripts and pinned executable', t => {
+  const root = mkdtempSync(join(tmpdir(), 'core-inputs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ref = join(root, 'reference');
+  for (const dir of ['compiler/src', 'recovery/src/managed', 'tools']) mkdirSync(join(root, dir), { recursive: true });
+  const inputs = ['reference', 'TYPE_RB_REVISION', 'compiler/trbconfig.jsonc', 'compiler/go.mod', 'compiler/src/unit.trb',
+    'recovery/src/managed/snapshot.trb', 'tools/compiler_sources.py',
+    'tools/check-bootstrap-snapshot.sh', 'tools/bootstrap_snapshot_size.py'];
+  for (const path of inputs) writeFileSync(join(root, path), 'one');
+  const saved = coreKey(ref, root);
+  for (const path of inputs) {
+    writeFileSync(join(root, path), 'two');
+    assert.notEqual(coreKey(ref, root), saved, path);
+    writeFileSync(join(root, path), 'one');
+  }
+  assert.equal(coreKey(ref, root), saved);
+  writeFileSync(join(root, 'compiler/src/new_test.trb'), 'new');
+  assert.notEqual(coreKey(ref, root), saved);
+  symlinkSync(ref, join(root, 'compiler/src/link.trb'));
+  assert.throws(() => coreKey(ref, root));
+});
+
 test('compiler preflight joins both paths and stops on either failure', t => {
   const root = mkdtempSync(join(tmpdir(), 'preflight-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -1623,11 +1707,14 @@ test('compiler preflight joins both paths and stops on either failure', t => {
       if [ "$FAIL" = metadata ]; then echo '[]'; else echo '{}'; fi ;;
     *) echo synthetic ;;
   esac`);
-  stub('node', 'echo code');
-  stub('python3', 'exit 0');
+  stub('node', `case "$2" in
+    plan) echo "\${LANE:-code}" ;;
+    key) if [ "$FAIL" = changed ] && [ -f checked ]; then echo changed; else echo original; fi ;;
+  esac`);
+  stub('python3', 'if [ "$1" = tools/native-web-compression-test.py ]; then echo gzip; test "$FAIL" != gzip; fi');
   stub('reference', 'if [ "$3" = compiler/trbconfig.jsonc ]; then echo types; test "$FAIL" != types; fi');
   stub('tools/check-native-cli.sh', 'echo cli; test "$FAIL" != cli');
-  stub('tools/check-bootstrap-snapshot.sh', 'echo snapshot; test "$FAIL" != snapshot');
+  stub('tools/check-bootstrap-snapshot.sh', 'echo snapshot; if [ "$FAIL" = changed ]; then touch checked; fi; test "$FAIL" != snapshot');
   for (const failure of ['', 'metadata', 'types', 'cli', 'snapshot']) {
     const env = { ...process.env, PATH: root + ':' + process.env.PATH, FAIL: failure };
     const run = () => execFileSync('sh', ['tools/preflight.sh', './reference'],
@@ -1653,4 +1740,38 @@ test('compiler preflight joins both paths and stops on either failure', t => {
       });
     }
   }
+  const scoped = (failure, lane = 'source') => execFileSync('sh', ['tools/preflight.sh', './reference'],
+    { cwd: root, env: { ...process.env, PATH: root + ':' + process.env.PATH, FAIL: failure, LANE: lane },
+      stdio: 'pipe', encoding: 'utf8', timeout: 10000 });
+  stub('tools/project-scenarios.py', 'exit 0');
+  const receipt = join(root, '.trb/preflight-core');
+  for (const failure of ['types', 'snapshot', 'gzip', 'changed']) {
+    assert.throws(() => scoped(failure), error => {
+      assert.equal(error.status, 1);
+      assert.match(error.stderr, failure === 'changed' ? /inputs changed/ : new RegExp('^' + failure + '$', 'm'));
+      assert.doesNotMatch(error.stdout, /preflight: passed|reused/);
+      if (failure === 'gzip') {
+        assert.match(error.stderr, /^fail  gzip response reference contracts +[0-9]+s$/m);
+        assert.doesNotMatch(error.stdout, /OIDC reference contracts/);
+      }
+      return true;
+    });
+    assert.throws(() => readFileSync(receipt), { code: 'ENOENT' });
+  }
+  const ordinary = scoped('');
+  assert.match(ordinary, /ok  compiler types/);
+  assert.match(ordinary, /ok  bootstrap snapshot v4 closure/);
+  assert.doesNotMatch(ordinary, /Linux prerequisite controls|CI planner|official source controls|CLI and core closure|browser client reference|project test reference/);
+  assert.match(ordinary, /preflight: passed/);
+  assert.doesNotMatch(ordinary, /project scenarios against the reference/);
+  assert.match(scoped('', 'projects'), /project scenarios against the reference/);
+  const reused = scoped('types', 'cli');
+  assert.match(reused, /Linux prerequisite controls/);
+  assert.match(reused, /reused  compiler types/);
+  assert.doesNotMatch(reused, /ok  compiler types|ok  bootstrap snapshot v4/);
+  for (const name of ['formatter', 'language server', 'gzip response', 'digest and HMAC', 'OIDC',
+    'application time', 'filesystem reference contracts', 'filesystem reference rejection']) {
+    assert(ordinary.includes(name) && reused.includes(name), name);
+  }
+  assert.throws(() => scoped('gzip'), error => error.status === 1 && /failed: gzip/.test(error.stderr));
 });
