@@ -293,6 +293,12 @@ and typed IR signatures, and must not create mode-dependent source semantics.
   including `\{` and `\q`, are compile-time errors in every mode, both in plain
   Strings and in literal segments surrounding interpolation. REPL evaluation
   follows the same rule.
+- In printed arrays, including nested arrays, `puts` and `IO.puts` display
+  each String as a double-quoted TypeRB literal. Use `\"`, `\\`, `\n`, `\t`,
+  `\r` and `\#{`. Use four-digit `\uXXXX` escapes with lowercase hexadecimal
+  digits for all remaining C0 and C1 controls, DEL, U+00A0, U+200B, U+FEFF,
+  U+2028 and U+2029. Other characters, including Japanese text, emoji, `#$`
+  and `#@`, remain literal. Direct String output and JSON use their own rules.
 - Portable Symbol spellings such as `:ready`, `:"a b"`, and `:'a b'` produce `String`
   values. Keyword names stay literal: `:if` is the String `"if"` and does not
   open a conditional or extend REPL input. A double-quoted Symbol uses the same
@@ -1250,8 +1256,13 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   a parameter) applies to the final value of each branch of a conditional,
   `if`, or `case`. This gives `nil` a nullable context and `[]` its element
   type. An explicit `Any` accepts branches of different types, as in
-  `item: Any := ready ? 1 : "pending"`. Without an expected type,
-  incompatible branches remain an error.
+  `item: Any := ready ? 1 : "pending"`. With an expected `Any`, a conditional
+  operator, `if` or `case` expression preserves the selected branch's type.
+  This includes elements in an `Array<Any>` literal and values in a
+  `Hash<String, Any>` literal. For example, when `ready` is true,
+  `item: Any := ready ? 1 : 0.5` holds the Integer `1`. With an expected
+  `Float` or an inferred type, the same expression gives the Float `1.0`.
+  Without an expected type, incompatible branches remain an error.
 - Its branch types use the same safe common-type rule as a value-producing
   `if`. The compiler does not choose `Any` or synthesize a union merely to
   combine incompatible alternatives.

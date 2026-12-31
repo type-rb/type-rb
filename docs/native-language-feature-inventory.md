@@ -12,7 +12,7 @@ Each count describes registered probes, not language coverage percentages.
 | Bindings, constants and mutation | basic | 5 / 163 | Remaining collection-inference combinations; qualified namespace binding members (TypeRB #787) | VariableStatement, AssignmentStatement |
 | Function declarations and calls | basic | 0 / 51 | none registered | MethodStatement, ReturnStatement, CallExpression, ExpressionStatement |
 | Defaults and named arguments | basic | 0 / 63 | Imported method-default shadowing across execution modes (reference issue #1134) |  |
-| Conditions and value-producing branches | basic | 0 / 27 | Nullable/union common result types and broader expression nesting boundaries | IfStatement |
+| Conditions and value-producing branches | basic | 0 / 28 | Nullable/union common result types and broader expression nesting boundaries | IfStatement |
 | Loop control and transfers | basic | 0 / 10 | Additional nested transfer and diagnostic-origin differential probes | WhileStatement, BreakStatement, NextStatement |
 | Case statements and expressions | basic | 0 / 16 | none registered | CaseStatement |
 | Records and field bindings | basic | 0 / 42 | Nominal cycles and defaults involving remaining unsupported value types | RecordStatement, RecordFieldStatement |
@@ -24,7 +24,7 @@ Each count describes registered probes, not language coverage percentages.
 | Generic declarations and applications | basic | 1 / 200 | Remaining method-specific generic combinations and deferred generic class methods; enum ordinary/REPL contract decision (#1160); Wider constraints and type applications; Generic output of concrete aggregate values; Nullable type-argument output differs from the reference Go representation (#691) | GenericExpression |
 | Union values, literal types and discriminated unions | basic | 10 / 227 | Reference grouped annotation and nullable-alternative boundaries (TypeRB #764 and #765); composite type patterns remain staged in the reference |  |
 | Function values and lexical capture | basic | 0 / 116 | Method references and remaining parameter-capability/narrowing combinations | LambdaExpression |
-| Arrays and checked indexes | basic | 13 / 353 | Remaining receiver and inference combinations; Wider invalid element/mutation combinations | ArrayLiteral, IndexExpression |
+| Arrays and checked indexes | basic | 13 / 354 | Remaining receiver and inference combinations; Wider invalid element/mutation combinations | ArrayLiteral, IndexExpression |
 | Hash values and operations | basic | 11 / 79 | Wider key/value representations, dynamic Any operations, remaining inference combinations and managed lifetimes; nullable Hash reference Go lowering (issue #1120) | HashLiteral |
 | Structured and value-producing iteration | basic | 0 / 176 | Remaining receiver APIs that shorten or reorder an Array during traversal | IterationExpression, BlockExpression |
 | Range values and boundaries | basic | 0 / 19 | none registered | RangeExpression |
@@ -40,7 +40,7 @@ Each count describes registered probes, not language coverage percentages.
 | JSX and web bindings | packages | 0 / 0 | External component adapters, declaration indexing and complete language.jsx qualification | JSXElement |
 | Package capability activation | packages | 0 / 0 | Package-owned activation and resolution | ActivateStatement |
 | Retired authored attempt syntax | retired | 0 / 0 | none registered | AttemptExpression |
-| JSON values and comments | packages | 0 / 33 | Generic record schemas remain incomplete; Deterministic precedence for multiple invalid object members requires the decision in #1138 |  |
+| JSON values and comments | packages | 0 / 34 | Generic record schemas remain incomplete; Deterministic precedence for multiple invalid object members requires the decision in #1138 |  |
 | Typed Web path and query records | packages | 3 / 59 | Integer-backed raw enums and multiple non-nullable Array fields await a cross-mode reference decision (#1175); Time range, parsing and codec-import restrictions remain tracked in the time-services family |  |
 | Typed JSON codecs and Web JSON | packages | 1 / 73 | Generic record schemas remain incomplete; recursive schemas and closed inbound newtypes retain the reference rejection; Response.json REPL invocation awaits the adapter decision in #1178; Non-finite JSON error message differs between compiled and REPL reference paths; #1179 owns the unresolved parity gap |  |
 | Combined Web endpoint inputs | packages | 1 / 56 | Renamed imported envelope records remain rejected pending canonical-identity decision #1183; Calling bind without a type argument is rejected; reference check-only acceptance differs and awaits #1184; HTTP server lifecycle remains incomplete; typed Context storage is tracked by the web-context family |  |

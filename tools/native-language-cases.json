@@ -784,7 +784,8 @@
         "branch-untyped-nil-reversed",
         "branch-plain-empty-0",
         "branch-plain-empty-1",
-        "branch-untyped-empty-reversed"
+        "branch-untyped-empty-reversed",
+        "branch-expected-any-numbers"
       ],
       "pending": [
         "Nullable/union common result types and broader expression nesting boundaries"
@@ -2470,7 +2471,8 @@
         "nullable-any-presence",
         "nullable-any-union",
         "generic-nullable-any",
-        "output-nullable-union"
+        "output-nullable-union",
+        "puts-string-literals"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -3473,7 +3475,8 @@
         "json-values-escaped-control-diagnostics",
         "json-values-depth-limit",
         "json-values-unicode-diagnostics",
-        "json-values-byte-syntax"
+        "json-values-byte-syntax",
+        "json-conversion-order"
       ],
       "pending": [
         "Generic record schemas remain incomplete",
@@ -47545,7 +47548,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
           "stderr": ""
         }
       },
@@ -47567,7 +47570,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
           "stderr": ""
         }
       }
@@ -48681,7 +48684,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
           "stderr": ""
         }
       },
@@ -48703,7 +48706,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
           "stderr": ""
         }
       }
@@ -60439,7 +60442,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日本語\\x00\" : \"日本語\\x00\"\n日本語\u0000\n",
+          "stdout": "\"日本語\\u0000\" : \"日本語\\x00\"\n日本語\u0000\n",
           "stderr": ""
         }
       },
@@ -60461,7 +60464,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日本語\\x00\" : \"\\xe6\\x97\\xa5\\xe6\\x9c\\xac\\xe8\\xaa\\x9e\\x00\"\n日本語\u0000\n",
+          "stdout": "\"日本語\\u0000\" : \"\\xe6\\x97\\xa5\\xe6\\x9c\\xac\\xe8\\xaa\\x9e\\x00\"\n日本語\u0000\n",
           "stderr": ""
         }
       }
@@ -63975,7 +63978,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日\\x00本\" : \"\" | \"日\\x00本\"\n\"\" : \"\" | \"日\\x00本\"\n{\"日\\x00本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"日\\x00本\", String> [mut]\nheld\nempty\n",
+          "stdout": "\"日\\u0000本\" : \"\" | \"日\\x00本\"\n\"\" : \"\" | \"日\\x00本\"\n{\"日\\u0000本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"日\\x00本\", String> [mut]\nheld\nempty\n",
           "stderr": ""
         }
       },
@@ -63997,7 +64000,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日\\x00本\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n\"\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n{\"日\\x00本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\", String> [mut]\nheld\nempty\n",
+          "stdout": "\"日\\u0000本\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n\"\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n{\"日\\u0000本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\", String> [mut]\nheld\nempty\n",
           "stderr": ""
         }
       }
@@ -67261,7 +67264,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"a日本😀\\x00z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
+          "stdout": "\"a日本😀\\u0000z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
           "stderr": ""
         }
       },
@@ -67283,7 +67286,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"a日本😀\\x00z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
+          "stdout": "\"a日本😀\\u0000z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
           "stderr": ""
         }
       }
@@ -144355,6 +144358,159 @@
           "code": 0,
           "stdout": "",
           "stderr": "(trb):2: error[TRBN4004]: newtype member requires an explicit call\n"
+        }
+      }
+    },
+    {
+      "id": "branch-expected-any-numbers",
+      "title": "Preserve branch values in explicit Any contexts",
+      "declarations": "def show(value: Any)\n\tputs(value)\nend\ndef choose(yes: Boolean): Any\n\treturn yes ? 1 : 0.5\nend\ndef probe()\n\tyes := [1].size() == 1\n\tx: Any := yes ? 1 : 0.5\n\ty: Any := if yes\n\t\t1\n\telse\n\t\t0.5\n\tend\n\tz: Any := case 1\n\twhen 1\n\t\t1\n\telse\n\t\t0.5\n\tend\n\ta: Array<Any> := [yes ? 1 : 0.5, yes ? 0.5 : 1]\n\th: Hash<String, Any> := {\"a\" => yes ? 1 : 0.5}\n\tputs(x)\n\tputs(y)\n\tputs(z)\n\tputs(a)\n\tputs(h[\"a\"])\n\tshow(yes ? 1 : 0.5)\n\tputs(choose(yes))\n\tputs(choose(false))\n\tf: Float := yes ? 1 : 0.5\n\tg := yes ? 1 : 0.5\n\tputs(f)\n\tputs(g)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "puts-string-literals",
+      "title": "Print nested Strings as readable double-quoted literals",
+      "declarations": "def probe()\n\ttext := \"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\"\n\tmark := \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"\n\tputs([text, mark])\n\tnested: Array<Any> := [[mark]]\n\tputs(nested)\n\tputs(mark)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "json-conversion-order",
+      "title": "Convert unique JSON members in depth-first UTF-16 key order",
+      "declarations": "import trb/std/json\nimport trb/std/jsonc\ndef path(source: String)\n\t_value := JSON.parse(source) catch |error|\n\t\tputs(error.path)\n\t\treturn\n\tend\n\tputs(\"ok\")\nend\ndef typed(source: String)\n\t_value := JSON.decode<Hash<String, Integer>>(source) catch |error|\n\t\tputs(error.path)\n\t\treturn\n\tend\nend\ndef probe()\n\ttyped(\"{\\\"2\\\":1e400,\\\"10\\\":9007199254740992}\")\n\tpath(\"{\\\"z\\\":1e400,\\\"a\\\":[0,{\\\"2\\\":1e400,\\\"10\\\":9007199254740992},1e400]}\")\n\tpath(\"{\\\"～\\\":1e400,\\\"😀\\\":1e400}\")\n\tpath(\"{\\\"0\\\":1e400,\\\"/~\\\":1e400}\")\n\tpath(\"{\\\"a\\\":1e400,\\\"a\\\":1}\")\n\tpath(\"{\\\"a\\\":1e400,\\\"a\\\":1,\\\"b\\\":1e400}\")\n\t_item := JSONC.parse(\"{/* comment */\\\"z\\\":1e400,\\\"a\\\":1e400}\") catch |error|\n\t\tputs(error.path)\n\t\treturn\n\tend\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
         }
       }
     }
