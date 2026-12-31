@@ -624,6 +624,14 @@ written type, or over a block, pattern, or catch binding to see its inferred
 type before its first use. The discard `_` has no hover entry. Completion also
 works in the first arm of an unfinished `case`, as in the [REPL](#repl).
 Missing alternatives still produce diagnostics.
+
+For an enum with a variant `Named(id: Integer, *, text: T)`, type
+`when Entry::Named(id, te` and complete the field as `text: `. If the
+selector has type `Entry<String>`, the editor shows `text: String`.
+In `when Entry::Named(id, text: text)`, renaming the first `text`
+updates that field in the enum, its constructors and matching patterns.
+Renaming the second updates the binding and its uses in this branch.
+
 The server applies ordered incremental edits using
 UTF-16 LSP positions at the protocol boundary, then gives the compiler a
 complete UTF-8 source snapshot. Dependency-level recompilation remains a

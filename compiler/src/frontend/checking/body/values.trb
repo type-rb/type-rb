@@ -1,3 +1,4 @@
+import { generic_base } from frontend/types/generic_arguments
 import { checked_category_readonly, checked_category_value } from frontend/types/value_categories
 import { mir_state_enabled_slot, mir_state_failure_block_slot, mir_state_function_slot, mir_state_next_value_slot } from state/local_slots
 import { binary_invalid, binary_power, binary_remainder, unary_invalid, unary_negate, unary_not, unary_positive } from frontend/types/operators
@@ -37,6 +38,22 @@ def checked_member_use(mut state: CompilerState, origin: Integer, owner: Integer
 	if state.callables.scope_queries.size() > 0 && state.callables.scope_queries[0].path == "" && state.callables.scope_queries[0].line == 0
 		mut query := state.callables.scope_queries[0]
 		query.members.push(CheckedMemberUse.new(source_id: state.module_graph.active_module[0], origin: origin, owner: owner, qualifier: qualifier, name: name, parameter: parameter))
+	end
+end
+
+# A specialization keeps the declaration's module and qualified name.
+# A label belongs to one variant, independently of the local it binds.
+def checked_enum_use(mut state: CompilerState, origin: Integer, variant: Integer, label: String)
+	if state.callables.scope_queries.size() == 0 || state.callables.scope_queries[0].line != 0
+		return
+	end
+	member := state.nominal.enum_variants[variant]
+	owner := state.nominal.enums[member.owner]
+	qualifier := generic_base(owner.name)
+	if label == ""
+		checked_member_use(state, origin, owner.source_id, qualifier, member.name, false)
+	else
+		checked_member_use(state, origin, owner.source_id, qualifier + "::" + member.name, label, true)
 	end
 end
 

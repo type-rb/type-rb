@@ -81,14 +81,14 @@ def declare_symbols(mut index: ReferenceIndex, doc: LspDocument)
 		name := word(doc, item.name)
 		if item.parent == -1
 			register_name(index, doc, item.name, module_key(doc.owner, name))
-		elsif item.kind == 6 || item.kind == 8
+		elsif item.kind == 6 || item.kind == 8 || item.kind == 22
 			mut scope := declaration_scope(doc, item.start)
 			if word(doc, item.name - 1) == "." && word(doc, item.name - 2) == "self"
 				scope += "::self"
 			end
 			register_name(index, doc, item.name, member_key(doc.owner, scope, name, false))
 		end
-		if item.kind == 12 || item.kind == 6
+		if item.kind == 12 || item.kind == 6 || item.kind == 22
 			mut j := item.name + 1
 			mut depth := 0
 			while j <= item.finish

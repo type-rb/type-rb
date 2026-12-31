@@ -188,13 +188,17 @@ def completion_variants(mut items: Array<CompletionMember>, state: CompilerState
 			completion_field(items, row.name, type_name + "::" + row.name)
 		else
 			mut parameters: Array<String> := []
+			mut first_named := -1
 			mut slot := row.field_start
 			while slot < row.field_start + row.field_count
 				field := state.nominal.enum_fields[slot]
+				if field.named_only && first_named < 0
+					first_named = parameters.size()
+				end
 				parameters.push(field.name + ": " + type_display(state, field.type_name))
 				slot += 1
 			end
-			completion_method(items, row.name, type_name, parameters)
+			completion_method(items, row.name, type_name, parameters, "", first_named)
 		end
 		i += 1
 	end

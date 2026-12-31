@@ -836,9 +836,20 @@ def binding_hover_checks(query):
         assert source[start:start + len(name)] == name
         assert answer["range"] == {"start": document_point(source, start),
                                    "end": document_point(source, start + len(name))}, answer
+    for body, decl, detail in [
+            ('item := {a: 1}\n puts(it‸em.unknown())', "", "item: Hash<String, Integer>"),
+            ('item := Row.new(text: "hi")\n puts(it‸em.unknown())',
+             "record Row\n text: String\nend\n", "item: Row"),
+            ("", "def size(name: String): Integer\n return na‸me.siz\nend\n", "name: String"),
+            ("", "def show(n: Integer): String\n return ‸n.to_\nend\n", "n: Integer")]:
+        result = query(body, "hover", decl, expect_diagnostic=True)
+        assert result and detail in result["contents"]["value"], (body, decl, result)
     assert not query('["Ada"].each { |‸_| puts("ignored") }', "hover")
     assert not query("", "hover", "def show(‸_: String)\nend\n")
-    assert not query('show(te‸xt: "Ada")', "hover", "def show(*, text: String)\n puts(text)\nend\n")
+    keyword = "def show(*, text: String)\n puts(text)\nend\n"
+    hovered = query('text := 1\n show(te‸xt: "Ada")', "hover", keyword)
+    assert hovered and "text: String" in hovered["contents"]["value"], hovered
+    assert not query('show(unkn‸own: "Ada")', "hover", keyword, expect_diagnostic=True)
     assert not query("", "hover", "def show(te‸xt: )\nend\n", expect_diagnostic=True)
 
 
@@ -873,6 +884,76 @@ def unfinished_case_checks(query):
         assert any(item["label"] == "upcase" for item in result["items"]), result
     mixed = query("choice: Integer | String := 1\n puts(choice.upc‸)")
     assert "upcase" not in {item["label"] for item in mixed["items"]}
+
+
+def argument_position_checks(query):
+    header = ("def first<A, B>(one: A, two: B): A\n return one\nend\n"
+              "def take(id: Integer, value: String, *, text: String, last: String): String\n"
+              " puts(id)\n return value + text + last\nend\n")
+    for expr in ['first<Integer, String>(1, "Ada")', 'first<Integer, Array<String>>(1, ["Ada"])']:
+        head = 'puts(take(' + expr + ', '
+        premature = query(head + 'te‸))', declarations=header, expect_diagnostic=True)
+        assert not any(item["label"] == "text:" for item in premature["items"]), premature
+        labels = query(head + '"Ok", te‸))', declarations=header, expect_diagnostic=True)
+        assert any(item["label"] == "text:" for item in labels["items"]), labels
+        for tail, index in [('‸"A", text: "B", last: "C"', 1),
+                            ('"A, (:‸)", text: "B", last: "C"', 1),
+                            ('"A", la‸st: "B", text: "C"', 3),
+                            ('"A", last: 1 < 2 ? "B" : "C‸", text: "D"', 3),
+                            ('"A", last: "B", text‸: "C"', 2)]:
+            reply = query(head + tail + '))', "signatureHelp", header)
+            assert reply and reply["activeParameter"] == index, (expr, tail, reply)
+    comparison = ("Limit := 5\n"
+                  "def accept(flag: Boolean, *, label: String)\n puts(label)\nend\n")
+    for expr in ["Limit < 6", "Limit < n", "(Limit < n)", "n < Limit"]:
+        labels = query("n := 8\n accept(" + expr + ", la‸)", declarations=comparison)
+        assert any(item["label"] == "label:" for item in labels["items"]), (expr, labels)
+    call = 'puts(take(1, "A", # text: ‸\n last: "B", text: "C"))'
+    assert not query(call, "signatureHelp", header)
+    assert not query('puts("text: te‸")', "hover", header)
+    assert not query('puts("text: te‸")', declarations=header)["items"]
+
+
+def payload_pattern_checks(query):
+    header = ("enum Entry<T>\n Named(id: Integer, *, text: T, old: String)\n"
+              " Missing(*, text: String)\nend\n"
+              "def show(row: Entry<String>, text: Integer): String\n case row\n")
+    first = " when Entry::Named(id, old: prev, text: label)\n  return label.upcase() + prev + id.to_s()\n"
+    rest = " when Entry::Missing(text: label)\n  return label + text.to_s()\n end\nend\n"
+    for fragment, insertion in [("te‸", "text: "), ("te‸xt: label", "text")]:
+        source = header + first.replace("text: label", fragment) + rest
+        items = query("", declarations=source)["items"]
+        assert len(items) == 1, items
+        item = items[0]
+        assert item["label"] == "text:" and item["detail"] == "text: String", item
+        assert item["textEdit"]["newText"] == insertion, item
+    for fragment in ["text: la‸", "text: label, te‸"]:
+        source = header + first.replace("text: label", fragment) + rest
+        assert not query("", declarations=source)["items"]
+    variants = query("", declarations=header + first.replace("Named", "Na‸") + rest)["items"]
+    assert any(item["label"] == "Named" and "text: String" in item["detail"]
+               for item in variants), variants
+    call = "puts(show(Entry<String>::Named(1, old: \"!\", text: \"Ada\"), 2))"
+    for at, detail in [("text: T", "text: T"), ("text: label", "text: String"),
+                       ("text: \"Ada\"", "text: String"), ("label.upcase", "label: String")]:
+        body, decl = call, header + first + rest
+        marked = at[:2] + "‸" + at[2:]
+        if at in body:
+            body = body.replace(at, marked, 1)
+        else:
+            decl = decl.replace(at, marked, 1)
+        result = query(body, "hover", declarations=decl)
+        assert result and detail in result["contents"]["value"], (at, result)
+    signature = query(call, "signatureHelp", declarations=(
+        header + first.replace("text: label", "text: ‸label") + rest))
+    assert signature and signature["activeParameter"] == 1, signature
+    assert "id: Integer, *, text: String" in signature["signatures"][0]["label"], signature
+    for pos in ("‸text", "te‸xt", "text‸"):
+        for inside in [True, False]:
+            pattern = first.replace("text: label", pos + ": label") if inside else first
+            body = call if inside else call.replace("text:", pos + ":")
+            reply = query(body, "signatureHelp", declarations=header + pattern + rest)
+            assert reply and reply["activeParameter"] == 1, (pos, inside, reply)
 
 
 def member_session(executable, configured):
@@ -913,6 +994,8 @@ def member_session(executable, configured):
                 instance_member_checks(query)
                 binding_hover_checks(query)
                 unfinished_case_checks(query)
+                payload_pattern_checks(query)
+                argument_position_checks(query)
                 # Keep an existing argument list and the spacing around it.
                 for access, gap in [(".", " "), (" .  ", "\t"), (" .\t", "  ")]:
                     expr = '"Ada"' + access
@@ -1688,6 +1771,55 @@ def unfinished_navigation(executable, configured):
             assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
             client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
 
+            # Leave the entire receiver in place while the rightmost
+            # member is unfinished. Names removed by the projection and
+            # unverified edits must stay unavailable.
+            method = "def display(person: String): String\n return person.upc\nend\n"
+            for body, declaration, use in [
+                    (method, "person:", "person.upc"),
+                    (method.replace("display(", "display<T>("), "person:", "person.upc"),
+                    ("class Speaker\n" + method.replace("display", "self.display") + "end\n",
+                     "person:", "person.upc"),
+                    (method.replace(".upc", "."), "person:", "person."),
+                    (method.split("end")[0], "person:", "person.upc"),
+                    ("def display(person: String)\n puts(person.upc)\nend\n", "person:", "person.upc"),
+                    ("def display(person: String)\n puts(person.upc\nend\n", "person:", "person.upc"),
+                    ("def display(person: String)\n puts(person.upcase().missing())\nend\n",
+                     "person:", "person.upcase"),
+                    ("def display(person: String)\n puts(person + unknown)\nend\n", "person:", "person +"),
+                    ("def display(item: Integer | String, person: Integer)\n case item\n"
+                     " when String(person)\n  puts(person.unknown())\n when Integer(_n)\n"
+                     "  puts(person)\n end\nend\n", "person)", "person.unknown")]:
+                src = VALID + "\n" + body.replace("\n", "\r\n")
+                edit(src)
+                local = location(main, src, declaration, "person")
+                assert request("definition", use) == local, body
+                refs = request("references", use, context={"includeDeclaration": True})
+                assert len(refs) == 2 and local in refs, (body, refs)
+                assert len(request("documentHighlight", use)) == 2
+                result = request("hover", use)
+                assert result and "String" in result["contents"]["value"], (body, result)
+                if "person.upc\r" in src:
+                    assert request("definition", "person.upc", 8) is None
+                rejected_rename(client, at(use), "other", "Fix the project before renaming:")
+
+            # An unused generic body is checked on the template fork.
+            # Its authored references are the same after specialization.
+            template = ("def choose<T>(person: T): T\n local := person\n return local\nend\n")
+            calls = 'def demo()\n puts(choose<String>("Ada"))\n puts(choose<Integer>(1))\nend\n'
+            for uses in ["", calls]:
+                src = VALID + "\n" + template + uses
+                edit(src, False)
+                for name, first, second in [("person", "person:", "person\n return"),
+                                            ("local", "local :=", "local\nend")]:
+                    expected = [location(main, src, m, name) for m in (first, second)]
+                    assert request("definition", second) == expected[0]
+                    assert request("references", second, context={"includeDeclaration": True}) == expected
+                    change = request("rename", first, newName="revised")
+                    edits = change["changes"][main.as_uri()]
+                    assert [op["range"] for op in edits] == [e["range"] for e in expected]
+                    assert all(op["newText"] == "revised" for op in edits)
+
             # Never reuse an older binding or omit a conflicting declaration.
             # Two independent errors still prevent navigation.
             for damaged in ["row := 42", "row = 42", "unknown()\n\trow.", "if true", "missing(); row := 1"]:
@@ -1806,6 +1938,56 @@ def navigation(executable, configured):
             assert (main.read_text().count("changed"), helper.read_text().count("changed")) == (2, 1)
         subprocess.run([executable, "check", *args], cwd=root, check=True)
         print("Navigation and checked workspace edits passed", configured)
+
+
+def payload_navigation(executable):
+    with tempfile.TemporaryDirectory(prefix="trb-pattern-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, True)
+        helper.write_text("enum Entry<T>\n Named(id: Integer, *, text: T, old: String)\n"
+                          " Missing(*, text: String)\nend\n")
+        source = ("import { Entry as Item } from helper\n"
+                  "def show(row: Item<String>): String\n case row\n"
+                  " when Item::Named(id, old: prev, text: text)\n"
+                  "  return text.upcase() + prev + id.to_s()\n"
+                  " when Item::Missing(text: text)\n  return text\n end\nend\n"
+                  "def main()\n puts(show(Item<String>::Named(1, old: \"!\", text: \"Ada\")))\nend\n")
+        main.write_text(source)
+        doc = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, languageId="trb", version=1, text=source)})
+            assert not client.diagnostics(doc["uri"], 1)
+            for needle, new_name, markers, definition in [
+                    ("Named(id", "Titled", ["Named(id", "Named(1"], "Named(id"),
+                    ("text: text", "title", ["text: text", 'text: "Ada"'], "text: T"),
+                    ('text: "Ada"', "caption", ["text: text", 'text: "Ada"'], "text: T"),
+                    ("text.upcase", "value", ["text)\n  return text.upcase", "text.upcase"], ""),
+                    ("text)\n  return text\n", "value", ["text)\n  return text\n", "text\n end"], "")]:
+                at = {"textDocument": doc, "position": document_point(source, source.index(needle) + 1)}
+                expected = {main.as_uri(): [source.index(s) for s in markers]}
+                if definition:
+                    expected[helper.as_uri()] = [helper.read_text().index(definition)]
+                target = client.request("textDocument/definition", at, 2)
+                path = helper if definition else main
+                first = expected[path.as_uri()][0]
+                assert target and target["uri"] == path.as_uri(), (needle, target)
+                assert target["range"]["start"] == document_point(path.read_text(), first), target
+                refs = client.request("textDocument/references", dict(
+                    at, context={"includeDeclaration": True}), 3)
+                change = client.request("textDocument/rename", dict(at, newName=new_name), 4)
+                assert change and set(change["changes"]) == set(expected), (needle, change)
+                assert len(refs) == sum(map(len, expected.values())), refs
+                for uri, offsets in expected.items():
+                    content = source if uri == main.as_uri() else helper.read_text()
+                    edits = change["changes"][uri]
+                    assert [e["range"]["start"] for e in edits] == [
+                        document_point(content, offset) for offset in offsets], (needle, edits)
+                    assert all(e["newText"] == new_name for e in edits)
 
 
 def shadowing(executable):
@@ -2097,6 +2279,7 @@ if __name__ == "__main__":
         member_session(args.executable.resolve(), configured)
         import_action_session(args.executable.resolve(), configured)
     shadowing(args.executable.resolve())
+    payload_navigation(args.executable.resolve())
     checked_rename(args.executable.resolve())
     test_document_session(args.executable.resolve())
     implementation_session(args.executable.resolve())

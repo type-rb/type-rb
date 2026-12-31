@@ -93,7 +93,7 @@ def check_control_value(mut state: CompilerState, mut position: Array<Integer>, 
 		if union_selector && !check_union_patterns(state, control, selector.type_name)
 			return checked_value("Invalid", checked_category_value(), origin, 0)
 		end
-		if enum_owner >= 0 && !check_enum_patterns(state, control, enum_owner)
+		if enum_owner >= 0 && !check_enum_patterns(state, locals, control, enum_owner)
 			return checked_value("Invalid", checked_category_value(), origin, 0)
 		end
 		if enum_owner < 0 && !union_selector && !literal_selector && selector.type_name != "Never" && selector.type_name != "Integer" && selector.type_name != "String"

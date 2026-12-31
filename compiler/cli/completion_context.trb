@@ -63,6 +63,16 @@ def completion_constructor_target(tokens: CompilerState, dot: Integer): Boolean
 	return load_integer(tokens.source_tokens.token_kinds, dot - 1) == token_kind_identifier() && enum_uppercase(load_string(tokens.source_tokens.token_texts, dot - 1))
 end
 
+# A pattern introduces locals. Its argument slots only take new names
+# and the named fields of the selected variant.
+def completion_pattern_list(tokens: CompilerState, opening: Integer): Boolean
+	if opening < 2
+		return false
+	end
+	first := completion_qualifier_start(tokens, opening)
+	return first > 0 && token_is(tokens, first - 1, "when")
+end
+
 def completion_parameter_list(tokens: CompilerState, opening: Integer): Boolean
 	mut name := opening - 1
 	if name < 0
@@ -70,6 +80,17 @@ def completion_parameter_list(tokens: CompilerState, opening: Integer): Boolean
 	end
 	if token_is(tokens, name, "fn")
 		return true
+	end
+	if name > 0 && load_integer(tokens.source_tokens.token_kinds, name - 1) == token_kind_newline() && enum_uppercase(load_string(tokens.source_tokens.token_texts, name))
+		mut i := name - 1
+		while i >= 0
+			if token_is(tokens, i, "enum")
+				return true
+			elsif token_is(tokens, i, "def") || token_is(tokens, i, "end")
+				break
+			end
+			i -= 1
+		end
 	end
 	if token_is(tokens, name, ">")
 		name -= 1
@@ -140,6 +161,7 @@ def completion_type_position(tokens: CompilerState, mut previous: Integer): Bool
 	end
 	mut i := previous
 	mut depth := 0
+	mut angles := 0
 	while i >= 0
 		kind := load_integer(tokens.source_tokens.token_kinds, i)
 		if last == "="
@@ -163,11 +185,20 @@ def completion_type_position(tokens: CompilerState, mut previous: Integer): Bool
 				else
 					return false
 				end
-			elsif last != ":" && depth == 0 && word == "<" && i > 0 && load_integer(tokens.source_tokens.token_kinds, i - 1) == token_kind_identifier()
-				name := load_string(tokens.source_tokens.token_texts, i - 1)
-				return name != "" && name[0].upcase() == name[0]
-			elsif last != ":" && depth == 0 && word == ">"
-				return false
+			elsif last != ":" && depth == 0 && (word == ">" || word == ">>")
+				angles += word.size()
+			elsif last != ":" && depth == 0 && word == "<"
+				if angles > 0
+					angles -= 1
+				elsif i > 0 && load_integer(tokens.source_tokens.token_kinds, i - 1) == token_kind_identifier()
+					name := load_string(tokens.source_tokens.token_texts, i - 1)
+					# In a call, a spaced comparison such as Limit < n
+					# must not turn the following argument into a type.
+					if i > 1 && (token_is(tokens, i - 2, "(") || token_is(tokens, i - 2, ",")) && load_integer(tokens.source_tokens.token_columns, i - 1) + name.size() < load_integer(tokens.source_tokens.token_columns, i)
+						return false
+					end
+					return name != "" && name[0].upcase() == name[0]
+				end
 			end
 		elsif last != ":" && depth == 0 && kind == token_kind_newline()
 			return false
@@ -239,14 +270,16 @@ end
 # Expose the expression under the cursor to the ordinary checker, including
 # when the user has not typed the closing quote yet. Keep all scalar offsets
 # stable so edits and hover ranges still refer to the original buffer.
-def completion_context(source: String, offset: Integer): CompletionContext
+def completion_context(source: String, offset: Integer, signature: Boolean = false): CompletionContext
 	prefix := compiler_source_slice(source, 0, offset)
 	spans := repl_syntax(prefix)
 	last := spans.kinds.size() - 1
 	if last >= 0
 		kind := spans.kinds[last]
 		opening := !spans.pending.empty?() && spans.pending[spans.pending.size() - 1].expression == offset
-		if kind == repl_style_comment() || kind == repl_style_string() || kind == repl_style_incomplete() && !opening
+		# A string literal is an argument. Show its enclosing signature
+		# while keeping completion and hover out of literal text.
+		if kind == repl_style_comment() || !signature && (kind == repl_style_string() || kind == repl_style_incomplete() && !opening)
 			return CompletionContext.new(source: source, blocked: true)
 		end
 	end

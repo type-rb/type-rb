@@ -4,7 +4,7 @@ import { compiler_new } from state/state
 import { token_kind_end_of_input } from state/token_kinds
 import { completion_call_follows, completion_context, completion_type_prefix } from completion_context
 import { enum_uppercase } from frontend/types/enum_types
-import { ReplCandidates, repl_candidate, repl_checked_candidates, repl_scope_candidates } from repl/completion
+import { ReplCandidates, repl_candidate, repl_checked_candidates } from repl/completion
 import { ReplSession, repl_input_imports } from repl/submission
 import { terminal_color_enabled, terminal_style_title } from terminal
 import { repl_editing_active, repl_editing_submitted, repl_input_accepted, repl_input_cancelled, repl_input_eof, repl_input_terminal_error } from repl/input_status
@@ -535,7 +535,7 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 		parameters.each { |name| repl_candidate(typed, name, name, "type parameter", repl_style_type()) }
 		editing.suggestions[0] = typed
 	elsif !type_position && word > 0 && word == start
-		editing.suggestions[0] = repl_scope_candidates(session, compiler_source_slice(context.source, 0, word), compiler_source_slice(context.source, finish, context.source.size()), candidates, allow_imports)
+		editing.suggestions[0] = repl_checked_candidates(session, compiler_source_slice(context.source, 0, word), false, candidates, allow_imports, compiler_source_slice(context.source, finish, context.source.size()))
 	end
 	suggestions := editing.suggestions[0]
 	mut index := 0
