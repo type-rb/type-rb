@@ -33,6 +33,33 @@ exports.run = async function () {
 			return items?.some((item) => (item.uri ?? item.targetUri).fsPath === helper.fsPath);
 		};
 		await waitFor(folder + " imported record", findTarget);
+		const callPosition = document.positionAt(original.indexOf("greeting_text(row)"));
+		const invoke = (command, ...args) => vscode.commands.executeCommand("vscode." + command, ...args);
+		const references = await invoke("executeReferenceProvider", uri, callPosition);
+		assert.equal(references.filter(item => item.uri.fsPath === helper.fsPath).length, 1);
+		assert.equal(references.filter(item => item.uri.fsPath === uri.fsPath).length, 2);
+		const rename = await invoke("executeDocumentRenameProvider", uri, callPosition, "render_text");
+		assert.equal(rename.get(helper).length, 1);
+		assert.equal(rename.get(uri).length, 2);
+		assert.equal((await invoke("executeDocumentHighlights", uri, callPosition)).length, 2);
+		const symbols = await invoke("executeDocumentSymbolProvider", uri);
+		assert.ok(symbols.some(item => item.name === "main"));
+		const workspaceSymbols = await invoke("executeWorkspaceSymbolProvider", "greeting_text");
+		assert.ok(workspaceSymbols.some(item => item.location.uri.fsPath === helper.fsPath));
+		const selections = await invoke("executeSelectionRangeProvider", uri, [callPosition]);
+		// VS Code inserts word-part selections before the server's token.
+		const selected = [];
+		for (let item = selections[0]; item; item = item.parent) {
+			selected.push(document.getText(item.range));
+		}
+		assert.ok(selected.includes("greeting_text"), selected);
+		assert.ok(selected.some(text => text.startsWith("def main()") && text.endsWith("end")), selected);
+		const folds = await invoke("executeFoldingRangeProvider", uri);
+		assert.ok(folds.some(fold => fold.start === 2 && fold.end === 6));
+		const legend = await invoke("provideDocumentSemanticTokensLegend", uri);
+		assert.equal(legend.tokenTypes[5], "function");
+		const tokens = await invoke("provideDocumentSemanticTokens", uri);
+		assert.ok(tokens.data.length > 0 && tokens.data.length % 5 === 0);
 		const member = original.indexOf("row.text") + "row.".length;
 		await waitFor(folder + " typed member completion", async () => {
 			const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider",
@@ -102,7 +129,7 @@ exports.run = async function () {
 		});
 		assert.ok(document.getText().includes("row := Greeting.new"));
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
-		console.log(folder + " extension-host diagnostics, definitions, formatting, completion, hover and signature help passed");
+		console.log(folder + " extension-host navigation, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
 	}
 	const project = path.join(root, "repl project");
 	const source = vscode.Uri.file(path.join(project, "src", "main.trb"));

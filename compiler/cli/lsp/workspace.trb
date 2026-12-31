@@ -1,6 +1,7 @@
 import { TypeScriptIndex, typescript_imports } from project/typescript_imports
 import { cli_typescript_inputs } from declaration_adapters
-import { check, check_scope_program, compiler_collect_project_sources, compiler_file_exists, compiler_read_source, CompilerProjectSources, load_project_packages, load_configured_package_sources, load_file_root_with_overlays, project_error_state } from compiler
+import { test_source_path } from project/test_selection
+import { check, check_scope_program, compiler_collect_project_sources, compiler_collect_test_paths, compiler_file_exists, compiler_read_source, CompilerProjectSources, load_project_packages, load_configured_package_sources, load_file_root_with_overlays, project_error_state } from compiler
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
 import { cli_has_entry } from main
 import { find_function_in_module, find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
@@ -48,7 +49,7 @@ def lsp_owns(workspace: LspWorkspace, path: String): Boolean
 	return !path.include?("/.trb/") && !path.include?("/.git/") && !path.include?("/node_modules/")
 end
 
-def lsp_configured(mut workspace: LspWorkspace): CompilerState
+def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean): CompilerState
 	config := parse_project_config(compiler_read_source(workspace.config))
 	if config.error != ""
 		return project_error_state(workspace.config, config.error_line, config.error)
@@ -59,6 +60,20 @@ def lsp_configured(mut workspace: LspWorkspace): CompilerState
 	end
 	mut paths := bundle.paths.dup()
 	mut sources := bundle.sources.dup()
+	mut tests: Array<String> := []
+	if include_tests
+		inventory := compiler_collect_test_paths(workspace.root, workspace.output)
+		if inventory.error != ""
+			return project_error_state(workspace.config, 1, "cannot collect test sources " + inventory.error)
+		end
+		inventory.paths.each do |path|
+			if test_source_path(path)
+				tests.push(path)
+				paths.push(path)
+				sources.push(lsp_source(workspace, path))
+			end
+		end
+	end
 	workspace.text.keys().each do |path|
 		mut i := 0
 		while i < paths.size() && paths[i] != path
@@ -66,7 +81,10 @@ def lsp_configured(mut workspace: LspWorkspace): CompilerState
 		end
 		if i < paths.size()
 			sources[i] = workspace.text[path]
-		elsif lsp_owns(workspace, path) && !string_ends_with(path, "_test.trb")
+		elsif lsp_owns(workspace, path) && (include_tests || !test_source_path(path))
+			if test_source_path(path)
+				tests.push(path)
+			end
 			paths.push(path)
 			sources.push(workspace.text[path])
 		end
@@ -74,14 +92,14 @@ def lsp_configured(mut workspace: LspWorkspace): CompilerState
 	packages := load_project_packages(config, workspace.config)
 	mut imports := typescript_imports(workspace.typescript_cache)
 	cli_typescript_inputs(imports, config, packages, path_directory(workspace.config))
-	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), false, false, [], packages, imports)
+	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), false, false, tests, packages, imports)
 end
 
-def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = []): CompilerState
+def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false): CompilerState
 	mut paths := workspace.text.keys()
 	mut sources: Array<String> := []
 	paths.each { |path| sources.push(workspace.text[path]) }
-	mut state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace)
+	mut state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests)
 	if !has_diagnostic(state)
 		if workspace.config == ""
 			while !workspace.files.empty?()

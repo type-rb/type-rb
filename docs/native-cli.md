@@ -1415,8 +1415,9 @@ The server checks unsaved edits and publishes the Native checker's first
 diagnostic. Fixing an error or closing the document clears its diagnostic.
 Go to Definition resolves visible record names and direct function calls
 to their declarations in project source, including imported files. Editor
-positions and incremental edits use UTF-16 units. Syntax highlighting and
-snippets come from the extension.
+positions and incremental edits use UTF-16 units. Semantic tokens supplement the extension's
+syntax highlighting. Use the document outline, workspace symbol search,
+folding and selection expansion to navigate the current source.
 
 The checkout extension provides **TypeRB: Start REPL**. It starts a new
 terminal in the active project or standalone file's directory. It selects
@@ -1448,6 +1449,22 @@ Hover shows types and method signatures. Signature help follows the active
 argument of a function, record constructor or supported method, including
 nested calls. These operations use unsaved buffers in the current project
 or standalone file.
+
+Find References, Rename Symbol
+and document highlights use checked bindings and imports. For example,
+renaming a directly imported function updates its declaration, import and
+calls. In configured projects the search includes `*_test.trb` files and
+unsaved test buffers. Standalone files use the entry file's import graph.
+References include expressions in string interpolation, named arguments,
+record fields on computed receivers and class method calls.
+
+The server checks the proposed edits against a copy of the current buffers.
+It refuses the rename if the project has errors, the new name conflicts
+with another declaration or the uses no longer resolve together. Resolve
+diagnostics in test files as well as application files before renaming.
+Clients that support versioned edits also receive the open document versions.
+
+Implementation lookup and quick fixes remain separate work.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project
