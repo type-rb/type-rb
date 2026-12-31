@@ -154,6 +154,7 @@ describe("Project configuration") do
 			["{\"name\":\"x\",\"mode\":\"trb\",\"go\":{\"sqldef\":{\"command\":\"x\"}}}", "go.sqldef requires command, database, and schema"],
 			["{\"name\":\"x\",\"mode\":\"trb\",\"packages\":{\"local/widgets\":{\"path\":\"../w\",\"version\":\"v1\"}}}", "TypeRB package local/widgets path cannot be combined with source or version"],
 			["{\"name\":\"x\",\"mode\":\"trb\",\"packages\":{\"acme/x\":{\"source\":\"gitlab.com/x\"}}}", "TypeRB package acme/x requires a version or path"],
+			["{\"name\":\"x\",\"mode\":\"trb\",\"packages\":{\"acme/x\":{\"path\":\"\\t\"}}}", "TypeRB package acme/x requires a version or path"],
 			["{\"name\":\"x\",\"mode\":\"trb\",\"packages\":{\"trb/web\":\"v1\"}}", "invalid TypeRB package name trb/web"],
 			["{\"name\":\"x\",\"mode\":\"trb\",\"packages\":{\"acme/x\":null}}", "package requirement cannot be null"],
 			["{\"name\":\"x\",\"mode\":\"trb\",\"localPackages\":{\"bad name\":\"../x\"}}", "invalid local package name bad name"],
