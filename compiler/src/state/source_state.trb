@@ -66,6 +66,15 @@ record CheckedFlowFact
 	presence: Integer
 end
 
+# A use in a checked body. The source token identifies the declaration even
+# when a later local reuses the slot. Some bindings have no use obligation.
+record CheckedIdentifier
+	source_id: Integer
+	origin: Integer
+	declaration: Integer
+	local: Boolean
+end
+
 record CheckedPresentation
 	name: String
 	type_name: String
