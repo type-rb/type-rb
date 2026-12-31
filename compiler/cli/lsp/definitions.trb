@@ -3,11 +3,12 @@ import { find_import_binding, find_visible_alias, find_visible_declaration } fro
 import { declaration_object } from frontend/types/declaration_kinds
 import { generic_arguments, generic_base } from frontend/types/generic_arguments
 import { namespace_parent } from frontend/types/namespace_model
+import { compiler_source_slice } from frontend/syntax/lexer
 import { LspDocument, name_range, quoted_end, upper_name, word } from lsp/document
 import { lsp_offset, lsp_range } from lsp/positions
 import { ReferenceIndex, checked_index, checked_key, identifier_at, member_key, module_key, reference_query, reference_target, token_key } from lsp/references
-import { lsp_cursor, lsp_spelling } from lsp/semantics
-import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { lsp_cursor, lsp_recover_read, lsp_spelling } from lsp/semantics
+import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_draft, lsp_load, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CompilerState, has_diagnostic } from state/state
 import { token_kind_identifier, token_kind_string } from state/token_kinds
@@ -44,6 +45,22 @@ def import_definition(workspace: LspWorkspace, state: CompilerState, path: Strin
 	end
 	if raw == "" || offset < first || offset > last
 		return "null"
+	end
+	if has_diagnostic(state)
+		# The loader resolves module paths before checking uses. A newly
+		# imported name may still be unused or a later declaration unfinished.
+		# Reload only through the complete import line, never a guessed file.
+		mut draft := lsp_draft(workspace)
+		mut finish := last
+		while finish < source.size() && source[finish] != "\n"
+			finish += 1
+		end
+		draft.text[path] = compiler_source_slice(source, 0, finish) + "\n"
+		loaded := lsp_load(draft, false, path, false)
+		if has_diagnostic(loaded)
+			return "null"
+		end
+		return import_definition(draft, loaded, path, line, column, links)
 	end
 	graph := state.module_graph
 	mut owner := 0
@@ -247,21 +264,27 @@ def implementation_targets(mut state: CompilerState, index: ReferenceIndex, targ
 	return sites
 end
 
-def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean, implementation: Boolean): String
+def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean, implementation: Boolean, recover: Boolean = true): String
 	empty := implementation ? "[]" : "null"
 	if !lsp_owns(workspace, path)
 		return empty
 	end
 	query := reference_query()
 	mut state := lsp_analyze(workspace, [query], false, path)
-	if has_diagnostic(state)
-		return empty
-	end
 	if !implementation
 		module_target := import_definition(workspace, state, path, line, column, links)
 		if module_target != "null"
 			return module_target
 		end
+	end
+	if has_diagnostic(state)
+		if recover
+			mut draft := lsp_draft(workspace)
+			if lsp_recover_read(draft, state, path, line, column)
+				return checked_navigation(draft, path, line, column, links, implementation, false)
+			end
+		end
+		return empty
 	end
 	mut diagnostics: Array<String> := []
 	mut index := checked_index(workspace, state, query, diagnostics)

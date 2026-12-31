@@ -122,6 +122,11 @@ exports.run = async function () {
 		assert.ok(await vscode.workspace.applyEdit(edit));
 		await waitFor(folder + " unsaved diagnostic", () => vscode.languages.getDiagnostics(uri)
 			.some((d) => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line === 4));
+		await waitFor(folder + " definition during an unsaved error", findTarget);
+		const refAt = document.positionAt(document.getText().lastIndexOf("row)") + 1);
+		const local = await invoke("executeDefinitionProvider", uri, refAt);
+		assert.ok(local.some(item => document.getText(item.range ?? item.targetSelectionRange) === "row"));
+		assert.ok(vscode.languages.getDiagnostics(uri).some(d => d.range.start.line === 4));
 		const repair = new vscode.WorkspaceEdit();
 		repair.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 1)), "row.text");
 		assert.ok(await vscode.workspace.applyEdit(repair));

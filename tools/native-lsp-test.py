@@ -1307,6 +1307,13 @@ def import_definition_session(executable, links):
                     where = client.request("textDocument/definition", {"textDocument": doc,
                         "position": document_point(source, at)}, 100 * n + at)
                     assert where == (expected if at <= end else None), (spec, at, where)
+            source = source.splitlines()[0] + "\n\ndef unfinished("
+            client.send("textDocument/didChange", {"textDocument": dict(doc, version=n + 1),
+                "contentChanges": [{"text": source}]})
+            client.diagnostics(doc["uri"], n + 1, nonempty=True)
+            target = client.request("textDocument/definition", {"textDocument": doc,
+                "position": document_point(source, start + 1)}, 700)
+            assert target == expected, target
             assert main.read_text() == content
         print("Checked project import definitions passed", links)
 
@@ -1524,6 +1531,102 @@ def rejected_rename(client, params, name, prefix):
     client.send("textDocument/rename", dict(params, newName=name), 70)
     error = client.receive(lambda m: m.get("id") == 70)["error"]
     assert error["code"] == -32803 and error["message"].startswith(prefix), error
+
+
+def unfinished_navigation(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="navigation-edit-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, configured)
+        doc = {"uri": main.as_uri()}
+        original = helper.read_text()
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            version = 0
+
+            def edit(text, invalid=True):
+                nonlocal version
+                version += 1
+                if version == 1:
+                    client.send("textDocument/didOpen", {"textDocument": dict(
+                        doc, version=version, languageId="trb", text=text)})
+                else:
+                    client.send("textDocument/didChange", {"textDocument": dict(
+                        doc, version=version), "contentChanges": [{"text": text}]})
+                client.diagnostics(doc["uri"], version, nonempty=invalid)
+
+            def location(file, text, marker, name):
+                at = text.index(marker)
+                return {"uri": file.as_uri(), "range": {
+                    "start": document_point(text, at), "end": document_point(text, at + len(name))}}
+
+            def at(marker, delta=1):
+                return {"textDocument": doc, "position": document_point(src, src.index(marker) + delta)}
+
+            def request(method, marker, delta=1, **options):
+                return client.request("textDocument/" + method, dict(at(marker, delta), **options), 108)
+
+            for prefix, tail in [("", "row."), ("", "row.te"), ("", "row.text.upc"),
+                                 ("", "puts(row.text.)"), ("", "unknown()"),
+                                 ('puts(1 + true)\n\t', ""), ('missing("🍋")\n\t', "")]:
+                src = VALID.replace('\tputs("🍋"', "\t" + prefix + 'puts("🍋"').replace(
+                    "\nend\n", "\n\t" + tail + "\nend\n").replace("\n", "\r\n")
+                edit(src)
+                local = location(main, src, "row :=", "row")
+                assert request("definition", "row.text") == local, (prefix, tail)
+                assert request("definition", "helper")["uri"] == helper.as_uri()
+                assert request("definition", "Greeting.new") == location(helper, original, "Greeting", "Greeting")
+                assert request("definition", "row.text", 5) == location(helper, original, "text:", "text")
+                assert request("definition", "greeting_text(row)") == location(helper, original, "greeting_text(", "greeting_text")
+                detail = request("hover", "row.text")
+                assert detail and "Greeting" in detail["contents"]["value"], detail
+                refs = request("references", "row.text", context={"includeDeclaration": True})
+                expected = 4 if "row." in tail else 3
+                assert len(refs) == expected and local in refs, (prefix, tail, refs)
+                assert len(request("documentHighlight", "row.text")) == expected
+                if tail.startswith("row."):
+                    assert request("definition", "\t" + tail + "\r\n", 2) == local
+                if "row.text" in tail:
+                    field = request("definition", "\t" + tail + "\r\n", tail.index("text") + 2)
+                    assert field == location(helper, original, "text:", "text"), (tail, field)
+                if tail == "row.te":
+                    assert request("definition", "row.te\r\n", 5) is None
+                rejected_rename(client, at("row.text"), "message", "Fix the project before renaming:")
+
+            # A second open buffer can move a target during recovery.
+            shifted = "# unsaved\n\n" + original
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                uri=helper.as_uri(), version=1, languageId="trb", text=shifted)})
+            src = VALID.replace("\nend\n", "\n\trow.\nend\n")
+            edit(src)
+            assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
+            client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
+
+            # Never reuse an older binding or omit a conflicting declaration.
+            # Two independent errors still prevent navigation.
+            for damaged in ["row := 42", "row = 42", "unknown()\n\trow.", "if true", "missing(); row := 1"]:
+                src = VALID.replace('\tputs("🍋"', "\t" + damaged + '\n\tputs("🍋"')
+                edit(src)
+                assert request("definition", "row.text") is None, damaged
+                assert not request("references", "row.text", context={"includeDeclaration": True}), damaged
+            # Import paths are resolved during loading. The symbol can still
+            # be unused or followed by a declaration that does not parse.
+            for suffix in ["", "\ndef broken(", '\ndef unfinished()\n\tputs("']:
+                src = VALID.splitlines()[0] + "\n" + suffix
+                edit(src)
+                target = request("definition", "helper")
+                assert target and target["uri"] == helper.as_uri(), (suffix, target)
+            src = VALID.replace("from helper", "from absent")
+            edit(src)
+            assert request("definition", "absent") is None
+            src = VALID
+            edit(src, False)
+            assert request("definition", "row.text") == location(main, src, "row :=", "row")
+            assert client.request("textDocument/prepareRename", at("row.text"), 301)
+            assert main.read_text() == VALID and helper.read_text() == original
+        print("Read-only navigation during an incomplete edit passed", configured)
 
 
 def navigation(executable, configured):
@@ -1865,6 +1968,7 @@ if __name__ == "__main__":
         parser.error("--vscode and --extension must be supplied together")
     for configured in (True, False):
         navigation(args.executable.resolve(), configured)
+        unfinished_navigation(args.executable.resolve(), configured)
         exercise(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
         member_session(args.executable.resolve(), configured)

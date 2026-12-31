@@ -12,7 +12,7 @@ import { find_visible_function, find_visible_generic_function, find_visible_reco
 import { type_display } from frontend/resolution/type_resolution
 import { index_document } from lsp/document
 import { lsp_offset, lsp_range } from lsp/positions
-import { LspWorkspace, lsp_analyze, lsp_owns, lsp_source } from lsp/workspace
+import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { test_source_path } from project/test_selection
 import { repl_function_detail, repl_package_parameter } from repl/session
@@ -761,13 +761,96 @@ def lsp_recover_sibling(mut temporary: LspWorkspace, state: CompilerState, path:
 	return true
 end
 
+# A read can retry once on a private copy of this version of the document.
+# Keep declarations, assignments, block structure and the requested token
+# intact. The entire projected program must then pass checking. Rename,
+# code actions and published diagnostics always use the original sources.
+def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer): Boolean
+	if !has_diagnostic(state) || !draft.text.key?(path)
+		return false
+	end
+	owner := load_integer(state.diagnostics.modules, 0)
+	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
+		return false
+	end
+	source := draft.text[path]
+	row := load_integer(state.diagnostics.lines, 0) - 1
+	start := lsp_offset(source, row, 0)
+	if row < 0 || start < 0
+		return false
+	end
+	mut finish := start
+	while finish < source.size() && source[finish] != "\n"
+		finish += 1
+	end
+	cursor := lsp_cursor(source, start, false)
+	mut first := -1
+	mut member := -1
+	mut depth := 0
+	mut i := 0
+	while i < cursor.offsets.size() && cursor.offsets[i] < finish
+		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
+		word := lsp_spelling(cursor, i)
+		if cursor.offsets[i] >= start && kind != token_kind_newline()
+			if first < 0
+				if depth != 0 || kind != token_kind_identifier()
+					return false
+				end
+				first = i
+			end
+			if kind == token_kind_identifier() && repl_keyword(word) && word != "self"
+				return false
+			end
+			if kind == token_kind_symbol() && (word == ";" || word.end_with?("=") || word == "|")
+				return false
+			end
+			if kind == token_kind_symbol() && (word == "." || word == "&.")
+				if depth == 0 || lsp_syntax_token(cursor, i + 1, ")") || lsp_syntax_token(cursor, i + 1, "]") || lsp_syntax_token(cursor, i + 1, ",")
+					member = i
+				end
+			end
+		end
+		if kind == token_kind_symbol()
+			if word == "(" || word == "[" || word == "{"
+				depth += 1
+			elsif word == ")" || word == "]" || word == "}"
+				depth -= 1
+			end
+		end
+		i += 1
+	end
+	if first < 0 || depth != 0
+		return false
+	end
+	mut cut := start
+	if first + 1 < i
+		if member > first
+			# Keep the longest complete receiver in a chain, including
+			# its earlier member references and any closing delimiters.
+			cut = cursor.offsets[member]
+			if lsp_syntax_token(cursor, member + 1, ")") || lsp_syntax_token(cursor, member + 1, "]") || lsp_syntax_token(cursor, member + 1, ",")
+				finish = cursor.offsets[member + 1]
+			end
+		elsif !lsp_syntax_token(cursor, first + 1, "(")
+			return false
+		end
+	end
+	if line == row
+		at := lsp_offset(source, line, column)
+		if at < 0 || (at >= cut && at < finish)
+			return false
+		end
+	end
+	draft.text[path] = compiler_source_slice(source, 0, cut) + completion_blank(source, cut, finish) + compiler_source_slice(source, finish, source.size())
+	return true
+end
+
 def lsp_query_state(mut workspace: LspWorkspace, path: String, original: String, text: String, queries: Array<CheckedScopeQuery>, completion: Boolean = false): CompilerState
 	if text == original && (!completion || workspace.config == "")
 		return lsp_analyze(workspace, queries, false, path)
 	end
-	mut overlay := workspace.text.dup()
-	overlay[path] = text
-	mut temporary := LspWorkspace.new(imports: workspace.imports, typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
+	mut temporary := lsp_draft(workspace)
+	temporary.text[path] = text
 	state := lsp_analyze(temporary, queries, false, path, completion)
 	if completion && workspace.config != "" && lsp_recover_sibling(temporary, state, path)
 		return lsp_analyze(temporary, queries, false, path, true)
@@ -864,7 +947,7 @@ def lsp_receiver_import(mut state: CompilerState, owner: Integer, required: Arra
 	return []
 end
 
-def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, required: Array<CompletionImport> = [], path_trigger: Boolean = false): String
+def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, required: Array<CompletionImport> = [], path_trigger: Boolean = false, recover_hover: Boolean = true): String
 	completion := method == "textDocument/completion"
 	empty := completion ? "{\"items\":[],\"isIncomplete\":false}" : "null"
 	if !lsp_owns(workspace, path)
@@ -925,6 +1008,15 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	end
 	mut state := lsp_query_state(workspace, path, original, buffer, queries, completion)
 	incomplete := has_diagnostic(state)
+	if incomplete && method == "textDocument/hover"
+		if !recover_hover
+			return empty
+		end
+		mut draft := lsp_draft(workspace)
+		if lsp_recover_read(draft, state, path, line, column)
+			return lsp_semantic(draft, method, path, line, column, [], false, false)
+		end
+	end
 	if incomplete && receivers.empty?() && (completion && count[0] == 0 || signature)
 		annotation := completion && load_string(state.diagnostics.codes, 0) == "TRBN4002"
 		repaired_text := lsp_repair_expression(buffer, probe, offset, completion, member, false, annotation)

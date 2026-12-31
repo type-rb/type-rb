@@ -48,6 +48,23 @@ local function check_terminal(buf, file)
 	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
 end
 
+local function check_incomplete_navigation(buf, client)
+	vim.api.nvim_buf_set_lines(buf, 3, 3, false, { "name." })
+	local params = {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		position = { line = 3, character = 1 },
+	}
+	local reply, err = client:request_sync("textDocument/definition", params, 10000, buf)
+	assert(reply and not reply.err, vim.inspect(err or reply))
+	local target = reply.result
+	assert(target and target.uri == params.textDocument.uri, vim.inspect(reply))
+	assert(target.range.start.line == 1 and target.range.start.character == 0, vim.inspect(target))
+	reply, err = client:request_sync("textDocument/documentHighlight", params, 10000, buf)
+	assert(reply and not reply.err and #reply.result == 3, vim.inspect(err or reply))
+	assert(vim.api.nvim_buf_get_lines(buf, 3, 4, false)[1] == "name.")
+	vim.api.nvim_buf_set_lines(buf, 3, 4, false, {})
+end
+
 local function check_import_completion(buf, client)
 	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 	local prefix = "puts(Date.new(2025, 1, 2).ye"
@@ -150,6 +167,7 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_incomplete_navigation(buf, client)
 	check_import_completion(buf, client)
 	check_import_action(buf, client)
 	check_implementation(buf, client)

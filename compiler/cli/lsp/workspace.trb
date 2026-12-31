@@ -32,6 +32,10 @@ record LspWorkspace
 	files: Array<String>
 end
 
+def lsp_draft(workspace: LspWorkspace): LspWorkspace
+	return LspWorkspace.new(imports: workspace.imports, typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: workspace.text.dup(), uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
+end
+
 def lsp_source(workspace: LspWorkspace, path: String): String
 	if workspace.text.key?(path)
 		return workspace.text[path]
@@ -140,25 +144,30 @@ def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, document
 	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, lsp_query_sources(paths, sources, completion ? document : ""), false, false, tests, packages, imports)
 end
 
-def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, document: String = "", completion: Boolean = false): CompilerState
+def lsp_load(mut workspace: LspWorkspace, include_tests: Boolean, document: String, completion: Boolean): CompilerState
 	mut paths := workspace.text.keys()
 	mut sources: Array<String> := []
 	paths.each { |path| sources.push(workspace.text[path]) }
-	mut state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
-	if !has_diagnostic(state)
-		if workspace.config == ""
-			while !workspace.files.empty?()
-				workspace.files.pop()
-			end
-			mut i := 0
-			while i < state.module_graph.module_count[0]
-				path := load_string(state.module_graph.module_files, i)
-				if string_starts_with(path, "/")
-					workspace.files.push(path)
-				end
-				i += 1
-			end
+	state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
+	if !has_diagnostic(state) && workspace.config == ""
+		while !workspace.files.empty?()
+			workspace.files.pop()
 		end
+		mut i := 0
+		while i < state.module_graph.module_count[0]
+			path := load_string(state.module_graph.module_files, i)
+			if string_starts_with(path, "/")
+				workspace.files.push(path)
+			end
+			i += 1
+		end
+	end
+	return state
+end
+
+def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, document: String = "", completion: Boolean = false): CompilerState
+	mut state := lsp_load(workspace, include_tests, document, completion)
+	if !has_diagnostic(state)
 		# Match check for libraries and partially authored programs. Keep
 		# entry diagnostics when a main function has actually been declared.
 		if cli_has_entry(state, workspace.config != "")

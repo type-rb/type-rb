@@ -3,7 +3,8 @@ import { compiler_source_slice } from frontend/syntax/lexer
 import { LspDocument, document_token, index_document, lsp_keyword, name_range, name_start, word } from lsp/document
 import { outline } from lsp/outline
 import { lsp_offset } from lsp/positions
-import { LspWorkspace, lsp_analyze, lsp_document_edit, lsp_document_uri, lsp_owns, lsp_source, lsp_workspace_edit } from lsp/workspace
+import { lsp_recover_read } from lsp/semantics
+import { LspWorkspace, lsp_analyze, lsp_document_edit, lsp_document_uri, lsp_draft, lsp_owns, lsp_source, lsp_workspace_edit } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState, has_diagnostic } from state/state
@@ -153,9 +154,15 @@ def reference_query(): CheckedScopeQuery
 	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
 end
 
-def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>): ReferenceIndex
+def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>, read_path: String = "", line: Integer = -1, column: Integer = -1): ReferenceIndex
 	query := reference_query()
 	mut state := lsp_analyze(workspace, [query], true)
+	if read_path != "" && has_diagnostic(state)
+		mut draft := lsp_draft(workspace)
+		if lsp_recover_read(draft, state, read_path, line, column)
+			return reference_index(draft, diagnostics)
+		end
+	end
 	return checked_index(workspace, state, query, diagnostics)
 end
 
@@ -338,7 +345,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 		return empty
 	end
 	mut diagnostics: Array<String> := []
-	index := reference_index(workspace, diagnostics)
+	index := reference_index(workspace, diagnostics, rename || prepare ? "" : path, line, column)
 	if (rename || prepare) && !diagnostics.empty?()
 		errors.push("Fix the project before renaming: " + diagnostics[0])
 		return empty

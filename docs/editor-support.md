@@ -55,6 +55,16 @@ class Plain implements Labeler
 end
 ```
 
+While you type a member such as `row.te`, you can still inspect `row`
+with **Hover**, **Go to Definition** or **Find All References**. The server
+can check a copy of the current buffer with one unfinished expression
+omitted. It keeps earlier members of a chain when it can resolve them.
+References in the omitted part are unavailable until you finish typing.
+
+The diagnostic stays visible. Fix the error before you use **Rename Symbol**.
+The editor checks renames against the complete project, including unsaved
+changes and test files.
+
 ## Complete a missing import
 
 In a file without a time import, type `Date.new(2025, 1, 2).ye` inside
@@ -87,7 +97,9 @@ in other project files, including open buffers with unsaved changes. If two
 modules export the same name, import the desired declaration explicitly.
 Use **Go to Definition** on the module path to open its source. For
 example, choosing `models` in `import { Item } from models` opens
-`models/index.trb` when that file defines the module.
+`models/index.trb` when that file defines the module. You can open the
+module before using the imported name, even while a later declaration
+is incomplete.
 
 If a move leaves both `values.trb` and `values/index.trb` in the project,
 the editor hides their conflicting exports until you finish the move.
