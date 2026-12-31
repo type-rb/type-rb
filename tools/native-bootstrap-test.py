@@ -119,6 +119,29 @@ with tempfile.TemporaryDirectory(prefix='native bootstrap ') as temporary:
 
     build()
     baseline = snapshot()
+    missing_crypto = root / 'empty crypto'
+    missing_crypto.mkdir()
+    for missing in ('libcrypto.a', 'crypto-identity.o'):
+        failure = run('./trbn', '--version', check=False,
+                      environment={**env, 'TRBN_CRYPTO_LIB_DIR': str(missing_crypto)})
+        assert failure.returncode and str(missing_crypto / missing) in failure.stderr
+        assert 'trb repl' in failure.stderr and 'TRBN_CRYPTO_LIB_DIR' in failure.stderr
+        assert 'unset TRBN_CRYPTO_LIB_DIR' in failure.stderr
+        assert snapshot() == baseline and not (root / '.trb/bootstrap/build.lock').exists()
+        (missing_crypto / missing).touch()
+    # A fresh checkout has no bundle. A partial installation must be preserved.
+    bundle = root / 'bin/crypto'
+    saved = root / 'saved crypto'
+    bundle.rename(saved)
+    failure = run('./trbn', '--version', check=False)
+    assert failure.returncode and '--output bin/crypto' in failure.stderr
+    assert not bundle.exists() and snapshot() == baseline
+    bundle.mkdir()
+    failure = run('./trbn', '--version', check=False)
+    assert failure.returncode and 'new directory' in failure.stderr
+    assert '--output bin/crypto' not in failure.stderr and snapshot() == baseline
+    bundle.rmdir()
+    saved.rename(bundle)
     invalid_seed = run('./trbn', '--version', check=False,
                        environment={**env, 'TRBN_BOOTSTRAP_SEED': str(legacy_seed)})
     assert invalid_seed.returncode != 0 and 'checksum mismatch' in invalid_seed.stderr
