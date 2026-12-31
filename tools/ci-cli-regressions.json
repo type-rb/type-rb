@@ -1,0 +1,67 @@
+{
+  "selection": [
+    "native-test-discovery-test.py",
+    "native-test-paths-test.py"
+  ],
+  "language": [
+    "native-repl-flow-test.py",
+    "native-enum-test.py",
+    "native-raw-enum-test.py",
+    "native-generic-test.py",
+    "native-result-test.py",
+    "native-builtin-values-test.py",
+    "native-integer-parsing-test.py",
+    "native-float-parsing-test.py",
+    "native-alias-test.py",
+    "native-callable-test.py",
+    "native-constants-test.py",
+    "native-global-bindings-test.py",
+    "native-repl-global-bindings-test.py",
+    "native-namespace-bindings-test.py",
+    "native-array-copy-test.py",
+    "native-array-mutation-test.py",
+    "native-array-query-test.py",
+    "native-array-sorting-test.py",
+    "native-keyed-array-sorting-test.py",
+    "native-safe-block-test.py",
+    "native-sliced-iteration-test.py",
+    "native-array-join-test.py",
+    "native-string-trimming-test.py",
+    "native-string-transforms-test.py",
+    "native-symbol-test.py",
+    "native-newtype-test.py",
+    "native-path-test.py",
+    "native-object-methods-test.py",
+    "native-literal-test.py",
+    "native-union-hash-test.py",
+    "native-scalar-strings-test.py",
+    "native-repl-display-test.py",
+    "native-union-test.py",
+    "native-hash-range-test.py"
+  ],
+  "go": [
+    "native-go-source-test.py",
+    "native-go-package-test.py",
+    "native-go-globals-test.py",
+    "native-go-callbacks-test.py",
+    "native-go-strings-test.py",
+    "native-go-float-test.py",
+    "native-go-routes-test.py"
+  ],
+  "scripts": [
+    "native-script-project-test.py",
+    "native-script-library-test.py",
+    "native-npm-package-test.py",
+    "native-npm-index-test.py",
+    "native-npm-boundary-test.py",
+    "native-npm-components-test.py",
+    "native-browser-test.py",
+    "native-jsx-test.py"
+  ],
+  "sqlite": [
+    "native-orm-schema-test.py"
+  ],
+  "mysql": [
+    "native-mysql-orm-test.py"
+  ]
+}

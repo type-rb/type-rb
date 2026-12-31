@@ -103,6 +103,7 @@ prerequisite success is not Native qualification.
 | Exact synthetic tool-test files listed in `toolingTests` | Planning and macOS tooling; project/policy shell tests also run Linux quick tooling |
 | Existing compiler unit-test modules listed in `compilerTestInputs` | Complete compiler units, quick, Native, CLI, tooling and target correctness; no unchanged-binary worker-memory measurements |
 | Existing language registry and its two exact generated views, modified in a tiered PR | Planning, reference language quick checks, documentation and unchanged Darwin/Linux CLI builds; no complete compiler units |
+| Modified scripts in `tools/ci-cli-regressions.json` and reviewed ORM adapters with their generated catalog | Keep the existing quick, compiler unit, CLI, target and memory checks where applicable. On tiered PRs only, defer recovery, CLI cache invalidation and the arm64 regression to main |
 | Exact CLI adapter, launcher, build helper and CLI-test inputs listed in `cliInputs` | Planning, quick, complete compiler units and Darwin/Linux CLI artifacts |
 | Ordinary compiler, conformance, execution workflows and measurement policy | Full applicable correctness, tooling, CLI, target and memory authorities |
 | Other code or unknown files | Complete Native correctness, tooling and CLI/target checks; memory according to the conservative rules in the planner |
@@ -128,6 +129,17 @@ and target checks still execute; only worker-memory measurements are omitted. Co
 production source and measurement policies retain conservative routing. A mixed
 non-exempt code change restores the previous compiler measurement requirements;
 changing routing/execution workflows still exercises the full graph.
+
+The Linux CLI build runs each registered regression group. It checks the
+successful scripts and their hashes against the current registry and compiler.
+A missing group, a child error or a stale result fails the job. The two
+selection tests exercise compiler discovery and filename-only traversal.
+The SQLite and MySQL groups exercise the ORM adapters listed in `ormInputs`.
+Quick also compares their embedded sources with the checked-in catalog.
+Both an adapter and `compiler/src/project/official/orm.trb` must be modified
+for that adapter to qualify. Only Git status `M` qualifies. Unknown scripts,
+additions, deletions, renames, type changes and incomplete inventories keep
+the complete gate. Changing a group definition or its runner also keeps it.
 
 CLI adapters are outside the ordinary compiler source closure. The CLI workflow
 builds the current core from the pinned Native seed, verifies fixed points, runs
