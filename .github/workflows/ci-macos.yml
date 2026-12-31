@@ -9,6 +9,10 @@ on:
       network:
         type: boolean
         default: false
+      focused_darwin:
+        description: Retain host ABI checks without building distribution archives
+        type: boolean
+        default: false
       cache:
         type: boolean
         default: false
@@ -38,7 +42,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         uses: ./.github/actions/ci-tooling
-      - name: Qualify Darwin arm64 network artifacts
+      - name: Qualify Darwin arm64 host checks and planned network artifacts
         id: network
         if: ${{ !cancelled() && inputs.network }}
         continue-on-error: true
@@ -46,6 +50,7 @@ jobs:
         uses: ./.github/actions/ci-network
         with:
           platform: darwin-arm64
+          platform_only: ${{ inputs.focused_darwin }}
       # A composite passes its remaining time to every embedded step, even
       # always(). Upload before the next checkout, with fresh timeouts.
       - name: Retain filesystem ABI qualification
@@ -83,7 +88,7 @@ jobs:
           retention-days: 30
       - name: Publish qualified Darwin arm64 network archives
         id: network_archive
-        if: always() && inputs.network && steps.network.outcome == 'success'
+        if: always() && inputs.network && !inputs.focused_darwin && steps.network.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/upload-artifact@v6

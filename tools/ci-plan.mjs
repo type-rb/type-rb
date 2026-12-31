@@ -131,6 +131,24 @@ const pullRequestLane = path =>
   (cliInputs.has(path) && !completeCliInputs.has(path)) || toolingTests.has(path);
 export const gates = ['complete', 'tiered'];
 
+// The ordinary PR lane must independently cover each path on Linux. Most
+// runtime and backend changes need detailed Darwin checks. Only the portable
+// data algorithms and compiler tests below are exceptions there.
+const portableDataInputs = new Set([
+  'compiler/src/backend/qbe/runtime/hash_runtime.trb',
+  'compiler/src/backend/qbe/runtime/string_sequences.trb',
+  'compiler/src/backend/qbe/emit/constants_test.trb',
+]);
+const hostInput = /(^|[/_-])(abi|arm64|bootstrap|child|darwin|execution|ffi|file|filesystem|fork|gc|host|jobs|linux|network|oidc|path|posix|process|qbe|recovery|runtime|signal|socket|sqlite|terminal|time|worker)([./_-]|$)/;
+function portableDarwinInput(path) {
+  if (portableDataInputs.has(path)) return true;
+  if (hostInput.test(path)) return false;
+  return /^compiler\/src\/(frontend|mir|state|support|testing|tests)\/[a-z0-9_/-]+\.trb$/.test(path) ||
+    /^compiler\/cli\/format\/[a-z_]+\.trb$/.test(path) ||
+    /^compiler\/cli\/(cli_checksum|declaration_adapters|go_exports|script_exports|script_source|script_typescript)\.trb$/.test(path) ||
+    /^tools\/native-(callable|diagnostics|enum|hash|hash-range|interpolation|jsx|script-project|string-transforms)-test\.py$/.test(path);
+}
+
 // Only an unchanged recovery harness may narrow the expensive per-module
 // mutations. Unknown paths and source identities restore the full control set.
 export function recoveryModules(paths, moduleNames) {
@@ -162,13 +180,14 @@ function recoveryModuleNames() {
 
 export function classify(paths, draft, gate = 'complete', changes = []) {
   if (!gates.includes(gate)) throw new Error('Invalid CI gate');
+  const matched = Array.isArray(changes) && changes.length === paths.length && new Set(paths).size === paths.length &&
+    paths.every((path, i) => changes[i]?.path === path);
+  const modified = new Set(matched ? changes.filter(item => item.status === 'M').map(item => item.path) : []);
   // Only content edits to the existing registry and its exact generated views
   // may omit unrelated PR units. Name-only inventories cannot prove this.
   // With rename detection disabled, a rename includes a deletion/addition.
   const registryOnly = gate === 'tiered' && paths.includes(languageRegistry) &&
-    paths.every(path => registryInputs.has(path)) && Array.isArray(changes) &&
-    changes.length === paths.length && paths.every((path, index) =>
-      changes[index]?.path === path && changes[index].status === 'M');
+    paths.every(path => registryInputs.has(path) && modified.has(path));
   const executable = paths.filter(path => !documentation(path) && !planningTools.has(path));
   const toolingInput = path => toolingTests.has(path) || dailyMeasurementInputs.has(path);
   const codePaths = executable.filter(path => !toolingInput(path) && !cliInputs.has(path));
@@ -189,6 +208,8 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
     memory, draft,
     tooling: code || executable.some(toolingInput),
     cli, complete, registry_only: registryOnly,
+    focused_darwin: cli && !draft && !complete && !routing &&
+      executable.every(path => modified.has(path) && portableDarwinInput(path)),
   };
 }
 
@@ -200,11 +221,37 @@ const macUploads = {
 };
 const macChecks = Object.keys(macUploads);
 
+// Verify the observed outcomes independently of the matrix row. A missing
+// outcome is not proof that a required step ran or that a step was deferred.
+export const hostSteps = ['fixed_point', 'filesystem', 'time_service', 'relocated', 'link',
+  'branches', 'key_reader', 'process', 'children', 'terminal', 'reuse'];
+export const additionalSteps = ['project_tests', 'transport', 'oidc', 'go', 'http2', 'deadlines',
+  'conformance', 'cli', 'diagnostics', 'go_jobs', 'sqlite', 'submission', 'language', 'representative',
+  'projects', 'package'];
+
+export function cliCoverage({ platform, focused, event, scope, steps }) {
+  if (!['linux-arm64', 'darwin-arm64'].includes(platform) || !['true', 'false'].includes(focused) ||
+      (focused === 'true' && (event !== 'pull_request' || scope !== 'pull-request'))) {
+    return ['Invalid CLI validation plan'];
+  }
+  const hostOnly = platform === 'darwin-arm64' && focused === 'true';
+  const errors = [];
+  for (const id of [...hostSteps, ...additionalSteps]) {
+    const expected = hostOnly && additionalSteps.includes(id) ? 'skipped' : 'success';
+    const outcome = steps[id]?.outcome ?? 'missing';
+    if (outcome !== expected) errors.push(id + ': expected ' + expected + ', got ' + outcome);
+  }
+  return errors;
+}
+
 // Use the original outcome even when a failed check allowed the next one to run.
 export function macReport(inputs, steps) {
   const passed = [];
   const errors = [];
   const rows = ['## macOS validation', '', '| Check | Planned | Outcome |', '|---|---|---|'];
+  if (inputs.focused_darwin && (!inputs.network || inputs.cache)) {
+    errors.push('Focused Darwin requires the host checks without cache invalidation');
+  }
   function requireOutcome(id, planned) {
     const actual = steps[id]?.outcome ?? 'missing';
     const expected = planned ? 'success' : 'skipped';
@@ -219,10 +266,13 @@ export function macReport(inputs, steps) {
     requireOutcome(check, planned);
     for (const upload of macUploads[check]) {
       // Partial receipts are useful on failure. Never publish incomplete archives.
-      const required = planned && (upload !== 'network_archive' || steps.network?.outcome === 'success');
+      const required = planned && (upload !== 'network_archive' ||
+        (!inputs.focused_darwin && steps.network?.outcome === 'success'));
       requireOutcome(upload, required);
     }
-    if (planned && errors.length === before) passed.push(check);
+    if (planned && errors.length === before) {
+      passed.push(check === 'network' && inputs.focused_darwin ? 'platform' : check);
+    }
   }
   if (!passed.length && !errors.length) errors.push('No macOS checks planned');
   return { checks: passed.join(','), errors, summary: rows.join('\n') + '\n' };
@@ -237,7 +287,8 @@ function macAcceptance(job, plan, main) {
     cache: network && (main || plan.complete === 'true'),
     compiler_units: !main && plan.compiler_units === 'true',
   };
-  const expected = macChecks.filter(key => enabled[key]).join(',');
+  const expected = macChecks.filter(key => enabled[key]).map(key =>
+    key === 'network' && !main && plan.focused_darwin === 'true' ? 'platform' : key).join(',');
   const result = expected ? 'success' : 'skipped';
   const checks = job?.outputs?.checks ?? '';
   if (job?.result === result && checks === expected) return [];
@@ -257,7 +308,7 @@ function checkJobs(needs, required, main) {
 export function acceptance(needs) {
   if (needs.plan?.result !== 'success') return ['CI planning did not succeed'];
   const plan = needs.plan.outputs;
-  if (!plan || ['code', 'documentation', 'memory', 'draft', 'tooling', 'cli', 'quick', 'compiler_units', 'complete', 'registry_only']
+  if (!plan || ['code', 'documentation', 'memory', 'draft', 'tooling', 'cli', 'quick', 'compiler_units', 'complete', 'registry_only', 'focused_darwin']
     .some(key => !['true', 'false'].includes(plan[key]))) {
     return ['CI planning outputs are missing or malformed'];
   }
@@ -274,6 +325,10 @@ export function acceptance(needs) {
     return ['Code and CLI validation require complete compiler units'];
   }
   const draft = plan.draft === 'true';
+  if (plan.focused_darwin === 'true' &&
+      (draft || plan.cli !== 'true' || plan.complete !== 'false' || plan.compiler_units !== 'true')) {
+    return ['Focused Darwin requires a ready tiered CLI change with complete compiler units'];
+  }
   const required = {
     quick: plan.quick, documentation: plan.documentation,
     native: draft || plan.complete === 'false' ? 'false' : plan.code, targets: draft ? 'false' : plan.code,
@@ -333,7 +388,14 @@ export async function changedPaths(base, head, cwd, direct = false) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] === 'report-macos') {
+  if (process.argv[2] === 'check-cli') {
+    const errors = cliCoverage({
+      platform: process.env.CLI_PLATFORM, focused: process.env.CLI_FOCUSED,
+      event: process.env.GITHUB_EVENT_NAME, scope: process.env.CLI_SCOPE, steps: JSON.parse(process.env.CLI_STEPS),
+    });
+    for (const error of errors) console.error(error);
+    process.exitCode = errors.length ? 1 : 0;
+  } else if (process.argv[2] === 'report-macos') {
     const report = macReport(JSON.parse(process.env.MACOS_PLAN), JSON.parse(process.env.MACOS_STEPS));
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, report.summary);
     appendFileSync(process.env.GITHUB_OUTPUT, `checks=${report.checks}\n`);
@@ -348,6 +410,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       outputs.draft === 'true' ? 'Draft feedback only: complete validation runs when the PR is marked ready.' :
       outputs.registry_only === 'true' ?
         'Registry-only validation passed: reference and Native language checks retained; unrelated compiler units omitted.' :
+      outputs.focused_darwin === 'true' ?
+        'Linux CLI and Darwin host checks passed. Main runs full Darwin CLI, Intel archives, recovery, cache and arm64 regression.' :
       outputs.complete === 'false' && outputs.cli === 'true' ?
         'Pre-merge lanes passed: Native recovery, CLI cache and arm64 regression run on main after merge.' : '';
     if (message) {

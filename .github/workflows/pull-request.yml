@@ -26,6 +26,7 @@ jobs:
       quick: ${{ steps.plan.outputs.quick }}
       compiler_units: ${{ steps.plan.outputs.compiler_units }}
       registry_only: ${{ steps.plan.outputs.registry_only }}
+      focused_darwin: ${{ steps.plan.outputs.focused_darwin }}
       documentation: ${{ steps.plan.outputs.documentation }}
       memory: ${{ steps.plan.outputs.memory }}
       draft: ${{ steps.plan.outputs.draft }}
@@ -219,6 +220,7 @@ jobs:
     uses: ./.github/workflows/ci-macos.yml
     with:
       tooling: ${{ needs.plan.outputs.tooling == 'true' }}
+      focused_darwin: ${{ needs.plan.outputs.focused_darwin == 'true' }}
       network: ${{ needs.plan.outputs.cli == 'true' && needs.plan.outputs.draft == 'false' }}
       cache: ${{ needs.plan.outputs.cli == 'true' && needs.plan.outputs.draft == 'false' && needs.plan.outputs.complete == 'true' }}
       compiler_units: ${{ needs.plan.outputs.compiler_units == 'true' }}
@@ -234,6 +236,7 @@ jobs:
     uses: ./.github/workflows/native-cli.yml
     with:
       grouped_macos: true
+      focused_darwin: ${{ needs.plan.outputs.focused_darwin == 'true' }}
       scope: ${{ needs.plan.outputs.complete == 'true' && 'complete' || 'pull-request' }}
 
   native:

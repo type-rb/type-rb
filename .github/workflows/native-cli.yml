@@ -12,6 +12,10 @@ on:
         description: The caller schedules Darwin arm64 archives and cache with its other macOS checks
         type: boolean
         default: false
+      focused_darwin:
+        description: Exercise the Darwin host contracts on a portable change
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,22 +35,30 @@ jobs:
       network: true
       cache: ${{ inputs.scope != 'pull-request' }}
 
-  network-artifacts:
+  intel-archives:
     # Archive ABI qualification does not claim an ordinary compiler/seed for
     # darwin-amd64. Keep that release-host gap visible independently.
+    if: inputs.focused_darwin != true
+    runs-on: macos-15-intel
+    # Cold archive builds on hosted Intel Macs can exceed 25 minutes during ICU compilation.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ci-network
+        with:
+          platform: darwin-amd64
+
+  network-artifacts:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15-intel
-            platform: darwin-amd64
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
           - runner: ubuntu-24.04
             platform: linux-amd64
     runs-on: ${{ matrix.runner }}
-    # Cold archive builds on hosted Intel Macs can exceed 25 minutes during ICU compilation.
-    timeout-minutes: ${{ matrix.platform == 'darwin-amd64' && 45 || 25 }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-network
@@ -60,8 +72,10 @@ jobs:
         include:
           - runner: macos-15
             platform: darwin-arm64
+            focused: ${{ inputs.focused_darwin }}
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
+            focused: false
     runs-on: ${{ matrix.runner }}
     # The smoke authority includes source/REPL coverage and packaged binaries.
     timeout-minutes: 90
@@ -79,10 +93,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Build from the pinned native seed and verify fixed points
+        id: fixed_point
         run: |
           python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/crypto-sources" --output bin/crypto
           ./trbn --version
       - name: Exercise scoped File, ambient Dir and retained REPL
+        id: filesystem
         run: |
           python3 tools/native-filesystem-test.py bin/trbn --report "$RUNNER_TEMP/filesystem.json"
           python3 tools/native-filesystem-check-test.py bin/trbn --report "$RUNNER_TEMP/filesystem-check.json"
@@ -95,28 +111,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Exercise Native project tests without a reference compiler
+        id: project_tests
+        if: matrix.focused != true
         run: |
           python3 tools/native-test-cli-test.py bin/trbn --report "$RUNNER_TEMP/test-cli.json"
           python3 tools/native-test-comparison-runtime-test.py --qbe bin/qbe
           python3 tools/native-test-values-test.py --native bin/trbn --report "$RUNNER_TEMP/test-values.json"
           python3 tools/native-test-runner-test.py --native bin/trbn --report "$RUNNER_TEMP/test-manifest.json"
       - name: Retain project test observations
-        if: always()
+        if: always() && !matrix.focused
         uses: actions/upload-artifact@v6
         with:
           name: native-project-tests-${{ matrix.platform }}
           path: ${{ runner.temp }}/test-*.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Build pinned HTTP transport dependencies and verify their ABI
+      - name: Build pinned HTTP transport for relocated applications and time services
         run: |
           python3 tools/build-network-dependencies.py \
             --archives "$RUNNER_TEMP/network-archives" --output bin/network
+      - name: Build compression and OIDC dependencies and verify their ABI
+        if: matrix.focused != true
+        run: |
           python3 tools/build-compression-dependencies.py \
             --archives "$RUNNER_TEMP/compression-archives" --output bin/compression
           python3 tools/build-oidc-dependencies.py --archives "$RUNNER_TEMP/oidc-sources" \
             --crypto-archives "$RUNNER_TEMP/crypto-sources" --crypto bin/crypto --output bin/oidc
       - name: Exercise application payload and time services
+        id: time_service
         run: python3 tools/native-time-service-test.py --native bin/trbn --report "$RUNNER_TEMP/time-services.json" --gc-stress
       - name: Retain application service observations
         if: always()
@@ -126,10 +148,16 @@ jobs:
           path: ${{ runner.temp }}/time-services.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Exercise real HTTP transport and forced collection
+      - name: Link and run applications with relocated compilers and archives
+        id: relocated
         run: |
           python3 tools/native-network-distribution-test.py bin/trbn --libraries bin/network \
             --receipt "$RUNNER_TEMP/network-distribution.json"
+          python3 tools/native-crypto-test.py bin/trbn --libraries bin/crypto --receipt "$RUNNER_TEMP/crypto.json"
+      - name: Exercise real HTTP transport and forced collection
+        id: transport
+        if: matrix.focused != true
+        run: |
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network --gc-stress
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network --host localhost
@@ -137,8 +165,9 @@ jobs:
           python3 tools/native-web-network-repl-test.py bin/trbn
           python3 tools/native-web-compression-test.py bin/trbn --libraries bin/network \
             --compression bin/compression --receipt "$RUNNER_TEMP/web-compression.json"
-          python3 tools/native-crypto-test.py bin/trbn --libraries bin/crypto --receipt "$RUNNER_TEMP/crypto.json"
       - name: Exercise OIDC HTTPS, proxy, trust and foreign cleanup
+        id: oidc
+        if: matrix.focused != true
         run: |
           python3 tools/native-oidc-distribution-test.py bin/trbn --libraries bin/oidc --receipt "$RUNNER_TEMP/oidc-distribution.json"
           python3 tools/native-oidc-test.py bin/trbn --transport --cli-paths --receipt "$RUNNER_TEMP/oidc-http.json"
@@ -149,6 +178,7 @@ jobs:
           python3 tools/native-oidc-hostname-test.py bin/trbn --receipt "$RUNNER_TEMP/oidc-hostnames.json"
           python3 tools/native-oidc-hostname-test.py bin/trbn --stress --receipt "$RUNNER_TEMP/oidc-hostnames-stress.json"
       - name: Set up Go for the independent HTTP/2 test server
+        if: matrix.focused != true
         # This runs after the ordinary Native chain. Application compilation
         # blocks go/trb, and application execution has an empty PATH.
         uses: actions/setup-go@v6
@@ -156,6 +186,8 @@ jobs:
           go-version-file: .go-version
           cache: false
       - name: Exercise Go project source output and test execution
+        id: go
+        if: matrix.focused != true
         run: |
           python3 tools/native-go-source-test.py bin/trbn
           python3 tools/native-go-package-test.py bin/trbn
@@ -196,10 +228,14 @@ jobs:
           python3 tools/native-jsx-test.py bin/trbn
 
       - name: Exercise OIDC HTTP/2 and HTTP/1.1 fallback
+        id: http2
+        if: matrix.focused != true
         run: |
           python3 tools/native-oidc-http2-test.py bin/trbn --receipt "$RUNNER_TEMP/oidc-http2.json"
           python3 tools/native-oidc-http2-test.py bin/trbn --stress --receipt "$RUNNER_TEMP/oidc-http2-stress.json"
       - name: Exercise Web deadlines and deterministic cancellation cleanup
+        id: deadlines
+        if: matrix.focused != true
         # Runtime unwind controls run in Complete compiler units with the
         # reference test driver and QBE; this lane uses only the Native CLI.
         run: |
@@ -219,6 +255,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Check every reviewed conformance source with the built core compiler
+        id: conformance
+        if: matrix.focused != true
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
@@ -226,10 +264,13 @@ jobs:
           python3 tools/bootstrap-module-cycles.py --compiler .trb/bootstrap/core/compiler \
             --qbe bin/qbe --profile "$PLATFORM-v0" --evidence "$RUNNER_TEMP/module-cycles"
       - name: Verify static link path failures
+        id: link
         run: python3 tools/native-link-path-test.py --qbe bin/qbe
       - name: Verify full-width runtime conditions
+        id: branches
         run: python3 tools/native-runtime-branch-test.py --qbe bin/qbe --compiler bin/trbn
       - name: Verify deterministic key-reader interruption boundaries
+        id: key_reader
         run: python3 tools/native-cli-key-test.py --qbe bin/qbe --output "$RUNNER_TEMP/native-cli-key.json"
       - name: Retain key-reader boundary observations
         if: always()
@@ -240,12 +281,16 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Exercise CLI, REPL, terminal editing and project configuration
+        id: cli
+        if: matrix.focused != true
         run: |
           python3 tools/native-cli-test.py bin/trbn
           python3 tools/native-lsp-test.py bin/trbn
           python3 tools/native-hash-test.py bin/trbn
           python3 tools/native-string-builder-test.py bin/trbn
       - name: Exercise scalar puts and source diagnostics
+        id: diagnostics
+        if: matrix.focused != true
         run: |
           python3 tools/native-puts-test.py bin/trbn
           python3 tools/native-puts-writev-test.py --qbe bin/qbe
@@ -267,8 +312,10 @@ jobs:
           python3 tools/native-diagnostics-test.py bin/trbn
           python3 tools/native-interpolation-test.py bin/trbn
       - name: Verify Process results and owned child cleanup
+        id: process
         run: python3 tools/native-process-test.py bin/trbn
       - name: Verify SQLite Jobs execution and joined shutdown
+        id: children
         run: |
           python3 tools/build-sqlite-dependencies.py --output bin/sqlite
           python3 tools/native-worker-lifecycle-test.py --native bin/trbn --report "$RUNNER_TEMP/jobs-lifecycle.json"
@@ -279,8 +326,12 @@ jobs:
           python3 tools/native-script-jobs-test.py bin/trbn
           python3 tools/native-orm-schema-test.py --native bin/trbn --scripts
       - name: Verify generated Go Jobs execution and joined shutdown
+        id: go_jobs
+        if: matrix.focused != true
         run: python3 tools/native-worker-lifecycle-test.py --native bin/trbn --go --report "$RUNNER_TEMP/jobs-go-lifecycle.json"
       - name: Verify offline SQLite model builds and runtime CRUD
+        id: sqlite
+        if: matrix.focused != true
         run: python3 tools/native-orm-schema-test.py --native bin/trbn
       - name: Verify offline MySQL models in generated Go
         if: matrix.platform == 'linux-arm64'
@@ -289,6 +340,8 @@ jobs:
         if: matrix.platform == 'linux-arm64'
         run: python3 tools/native-mysql-jobs-test.py --native bin/trbn
       - name: Verify Go report submission and both Go and Native workers
+        id: submission
+        if: matrix.focused != true
         run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Retain SQLite Jobs lifecycle and archive observations
         if: always()
@@ -302,6 +355,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Verify ordinary language coverage without a reference compiler
+        id: language
+        if: matrix.focused != true
         env:
           # Keep one case per hosted CPU within the harness limit.
           LANGUAGE_WORKERS: ${{ runner.os == 'macOS' && 3 || 4 }}
@@ -314,12 +369,14 @@ jobs:
         timeout-minutes: 1
         run: python3 -m unittest discover -s tools/representative-performance -p test_measure.py
       - name: Verify representative workloads with small inputs
+        id: representative
+        if: matrix.focused != true
         timeout-minutes: 2
         run: |
           python3 tools/representative-performance/measure.py --native bin/trbn --smoke \
             --evidence "$RUNNER_TEMP/representative-smoke"
       - name: Retain representative correctness observations
-        if: always()
+        if: always() && !matrix.focused
         uses: actions/upload-artifact@v6
         with:
           name: representative-smoke-${{ matrix.platform }}
@@ -327,11 +384,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Report project scenarios without a reference compiler
+        id: projects
+        if: matrix.focused != true
         run: |
           python3 tools/project-scenarios.py --native bin/trbn --jobs 2 \
             > "$RUNNER_TEMP/native-projects.json"
       - name: Retain ordinary language observations
-        if: always()
+        if: always() && !matrix.focused
         uses: actions/upload-artifact@v6
         with:
           name: native-language-${{ matrix.platform }}
@@ -342,17 +401,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
       - name: Exercise REPL screen rendering and terminal restoration
+        id: terminal
         run: |
           python3 -m venv "$RUNNER_TEMP/repl-tests"
           "$RUNNER_TEMP/repl-tests/bin/pip" install -r tools/repl-test-requirements.txt
           "$RUNNER_TEMP/repl-tests/bin/python" tools/native-repl-editor-test.py bin/trbn
           "$RUNNER_TEMP/repl-tests/bin/python" tools/native-repl-usability-test.py bin/trbn
       - name: Verify unchanged inputs reuse the binary
+        id: reuse
         run: |
           cp bin/trbn "$RUNNER_TEMP/trbn-before"
           ./trbn --version
           cmp bin/trbn "$RUNNER_TEMP/trbn-before"
       - name: Package the development compiler and QBE sidecar
+        id: package
+        if: matrix.focused != true
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
@@ -380,6 +443,7 @@ jobs:
           cd dist
           shasum -a 256 "trbn-$PLATFORM.tar.gz" > "trbn-$PLATFORM.tar.gz.sha256"
       - uses: actions/upload-artifact@v6
+        if: matrix.focused != true
         with:
           name: trbn-${{ matrix.platform }}
           path: |
@@ -387,6 +451,14 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+      - name: Require the selected CLI coverage
+        if: always()
+        env:
+          CLI_STEPS: ${{ toJSON(steps) }}
+          CLI_PLATFORM: ${{ matrix.platform }}
+          CLI_FOCUSED: ${{ inputs.focused_darwin == true }}
+          CLI_SCOPE: ${{ inputs.scope }}
+        run: node tools/ci-plan.mjs check-cli
       - name: Retain the actual compiler after a failed CLI validation
         if: failure()
         uses: actions/upload-artifact@v6
