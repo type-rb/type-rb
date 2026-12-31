@@ -183,10 +183,10 @@ def cli_declaration_check(arguments: Array<String>): Integer
 		end
 		root = path_normalize(cli_absolute(arguments[2], root))
 	end
-	if !declaration_file(root, "trbpackage.json")
+	if !declaration_file(root, "trbpackage.jsonc")
 		return cli_error("cannot read package manifest")
 	end
-	manifest := package_manifest_parse(compiler_read_source(path_join(root, "trbpackage.json")))
+	manifest := package_manifest_parse(compiler_read_source(path_join(root, "trbpackage.jsonc")))
 	if manifest.error != ""
 		return cli_error(manifest.error)
 	end

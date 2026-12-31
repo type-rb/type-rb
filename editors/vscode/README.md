@@ -30,6 +30,10 @@ Language support for [TypeRB](https://github.com/type-rb/type-rb).
 - Test Explorer groups suites by `*_test.trb` file. Project and file runs also work with compilers that support only path selection.
 - Test debugging with TypeRB breakpoints and variables for `mode: go`
 
+The extension associates `trbconfig.jsonc` and `trbpackage.jsonc` with JSON
+with Comments and `trb.lock` with JSON. The compiler rejects trailing commas
+in all three files.
+
 The extension discovers every `trbconfig.jsonc` in the opened workspace and
 keeps each project in an independent language-server session. A repository may
 therefore contain Go, Ruby, and TypeScript applications with overlapping type

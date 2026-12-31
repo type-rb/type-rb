@@ -43,7 +43,7 @@ def verify(binary):
             config_path.write_text(json.dumps(value))
 
         def write_manifest(value=manifest, directory=package):
-            (directory / "trbpackage.json").write_text(json.dumps(value))
+            (directory / "trbpackage.jsonc").write_text(json.dumps(value))
 
         def lock_state():
             if not lock.exists():
@@ -124,10 +124,11 @@ def verify(binary):
         write_config(dict(config, packages={"example/remote": "v1.0.0"}))
         run("install", "--offline", success=False, unchanged=True)
 
-        # Empty projects do not read or publish a package lock.
+        # Validate any existing lock even when the project has no packages.
         write_config(dict(config, packages={}))
-        lock.write_text("malformed and irrelevant")
-        run("install", "--frozen", "--offline", unchanged=True)
+        lock.write_text("malformed")
+        run("install", success=False, unchanged=True)
+        run("install", "--frozen", "--offline", success=False, unchanged=True)
         lock.unlink()
         run("install", "--frozen", "--offline", unchanged=True)
     return count
