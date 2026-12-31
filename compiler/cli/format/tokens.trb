@@ -35,7 +35,104 @@ def format_jsx_start(tokens: Array<FormatToken>, source: String, start: Integer)
 	return jsx_start(source, start, tokens[tokens.size() - 1].text)
 end
 
-def format_lex(source: String): FormatTokens
+# An editor can receive sources for another output mode. Keep the body
+# and terminator of an opaque literal in one token, including when the user
+# has not typed its end. This does not extend whole-file formatting.
+def format_heredoc_end(source: String, start: Integer): Integer
+	mut index := start + 2
+	if index >= source.size() || source[start + 1] != "<"
+		return start
+	end
+	if source[index] == "~" || source[index] == "-"
+		index += 1
+	end
+	if index >= source.size()
+		return start
+	end
+	mut marker := ""
+	if character_in(source[index], "'\"`")
+		finish := interpolation_quote_end(source, source.size(), index + 1, source[index], [false])
+		if finish < 0
+			return source.size()
+		end
+		marker = compiler_source_slice(source, index + 1, finish)
+		index = finish + 1
+	elsif format_identifier(source[index])
+		beginning := index
+		while index < source.size() && format_identifier_part(source[index])
+			index += 1
+		end
+		marker = compiler_source_slice(source, beginning, index)
+	else
+		return start
+	end
+	mut body := false
+	while index < source.size()
+		beginning := index
+		while index < source.size() && source[index] != "\n"
+			index += 1
+		end
+		if body && compiler_source_slice(source, beginning, index).strip() == marker
+			return index
+		end
+		body = true
+		index += 1
+	end
+	return source.size()
+end
+
+def format_percent_end(source: String, start: Integer): Integer
+	mut index := start + 1
+	if index >= source.size()
+		return start
+	end
+	if character_in(source[index], "qQwWiIrxs")
+		index += 1
+	elsif !character_in(source[index], "([{<")
+		return start
+	end
+	if index >= source.size() || format_identifier_part(source[index]) || character_in(source[index], " \t\r\n")
+		return start
+	end
+	opening := source[index]
+	mut closing := opening
+	if opening == "("
+		closing = ")"
+	elsif opening == "["
+		closing = "]"
+	elsif opening == "{"
+		closing = "}"
+	elsif opening == "<"
+		closing = ">"
+	end
+	index += 1
+	mut depth := 1
+	while index < source.size()
+		c := source[index]
+		if c == "\\"
+			index += 1
+		elsif c == closing
+			depth -= 1
+			if depth == 0
+				return index + 1
+			end
+		elsif c == opening
+			depth += 1
+		end
+		index += 1
+	end
+	return source.size()
+end
+
+def format_literal_position(tokens: Array<FormatToken>): Boolean
+	if tokens.size() == 0
+		return true
+	end
+	last := tokens[tokens.size() - 1]
+	return last.kind == 5 ||["(", "[", "{", ",", ";", ":", "=", ":=", "=>", "return", "when", "if", "unless", "&&", "||", "!", "~"].include?(last.text)
+end
+
+def format_lex(source: String, partial: Boolean = false): FormatTokens
 	mut tokens: Array<FormatToken> := []
 	mut interpolation := [false]
 	mut index := 0
@@ -47,14 +144,21 @@ def format_lex(source: String): FormatTokens
 			next
 		end
 		mut kind := 0
-		if character == "\n"
+		mut literal_end := start
+		if partial && (character == "<" || character == "%") && format_literal_position(tokens)
+			literal_end = character == "<" ? format_heredoc_end(source, start) : format_percent_end(source, start)
+		end
+		if literal_end > start
+			kind = 3
+			index = literal_end
+		elsif character == "\n"
 			kind = 5
 		elsif character == "#"
 			kind = 4
 			while index < source.size() && source[index] != "\n"
 				index += 1
 			end
-		elsif character == "\"" || character == "'"
+		elsif character == "\"" || character == "'" || (partial && character == "`")
 			kind = 3
 			finish := interpolation_quote_end(source, source.size(), index, character, interpolation)
 			if finish < 0

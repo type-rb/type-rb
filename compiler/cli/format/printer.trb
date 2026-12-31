@@ -466,7 +466,7 @@ end
 # A partial quote or JSX element can span lines. Leave it untouched until
 # the lexer can distinguish its contents from indentation.
 def format_reindent(source: String, indentation: String, from_line: Integer = 0): String
-	lexed := format_lex(source)
+	lexed := format_lex(source, true)
 	if lexed.error != ""
 		return compiler_source_slice(source, from_line, source.size())
 	end
