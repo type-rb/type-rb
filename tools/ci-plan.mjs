@@ -229,13 +229,14 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
   };
 }
 
-const macUploads = {
+const macFollowups = {
+  memory: ['memory_log', 'memory_reset'],
   tooling: [],
   network: ['network_abi', 'network_time', 'network_float', 'network_archive'],
   cache: ['cache_log'],
   compiler_units: ['compiler_log'],
 };
-const macChecks = Object.keys(macUploads);
+const macChecks = Object.keys(macFollowups);
 
 // Verify the observed outcomes independently of the matrix row. A missing
 // outcome is not proof that a required step ran or that a step was deferred.
@@ -280,11 +281,11 @@ export function macReport(inputs, steps) {
     const planned = inputs[check];
     const before = errors.length;
     requireOutcome(check, planned);
-    for (const upload of macUploads[check]) {
+    for (const id of macFollowups[check]) {
       // Partial receipts are useful on failure. Never publish incomplete archives.
-      const required = planned && (upload !== 'network_archive' ||
+      const required = planned && (id !== 'network_archive' ||
         (!inputs.focused_darwin && steps.network?.outcome === 'success'));
-      requireOutcome(upload, required);
+      requireOutcome(id, required);
     }
     if (planned && errors.length === before) {
       passed.push(check === 'network' && inputs.focused_darwin ? 'platform' : check);
@@ -299,6 +300,7 @@ export function macReport(inputs, steps) {
 function macAcceptance(job, plan, main) {
   const network = plan.cli === 'true' && (main || plan.draft === 'false');
   const enabled = {
+    memory: plan.memory === 'true' && (main || plan.draft === 'false'),
     tooling: plan.tooling === 'true', network,
     cache: network && (main || plan.complete === 'true'),
     compiler_units: !main && plan.compiler_units === 'true',
@@ -420,6 +422,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (process.argv[2] === 'accept' || process.argv[2] === 'accept-main') {
     const needs = JSON.parse(process.env.NEEDS_JSON ?? '{}');
     const errors = process.argv[2] === 'accept' ? acceptance(needs) : mainAcceptance(needs);
+    if (needs.memory?.result === 'success' && needs.macos?.result === 'success' &&
+        process.env.WORKER_COMPARISON !== 'success') {
+      errors.push('Worker QBE and size comparison did not succeed');
+    }
     for (const error of errors) console.error(error);
     const outputs = needs.plan?.outputs ?? {};
     const message = errors.length || process.argv[2] !== 'accept' ? '' :

@@ -223,16 +223,26 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    PR, including drafts, except for the registry-only route; planning rejects
    missing or malformed routing.
 2. **Shared macOS runner.** `ci-macos.yml` runs the planned checks in order
-   on one `macos-15` runner. The step limits are 10 minutes for tooling,
-   25 for Darwin arm64 network artifacts, 90 for CLI cache invalidation and
-   60 for complete compiler units. Each check's evidence uploads run outside
-   its timeout, before the next checkout. Partial receipts and logs survive
-   a check timeout. Only a successful full network check publishes the archives.
-   The job allows 230 minutes including 35 for uploads and 10 for setup and
-   reporting. CLI builds, Intel archives, Native verification and worker
-   memory keep their own runners. A complete PR or main run needs at most
-   five macOS allocations. A retry of this job repeats every selected step,
-   even when only tooling failed.
+   on one `macos-15` runner. Darwin worker memory runs first when selected.
+   It builds the compiler chain in a separate temporary directory and runs
+   the timed smoke test before other suites start. The job uploads the worker
+   evidence and restores the candidate checkout before continuing.
+   The step limits in minutes are 120 for memory, 10 for tooling, 25 for
+   Darwin arm64 network artifacts, 90 for CLI cache invalidation and 60 for
+   complete compiler units. The 360-minute job limit also allows 40 minutes
+   for independent uploads and 15 for checkouts and reporting. Only a
+   successful full network check publishes the archives. A retry repeats
+   every selected step, even when only tooling failed.
+
+   A focused PR uses two macOS allocations so the Darwin CLI can run alongside
+   compiler units. A complete PR or main run can also require Intel archives
+   and Native verification, for at most four allocations per attempt.
+   When memory is planned, Linux runs independently. PR and main acceptance
+   check both targets' run, revision, profile and reference revision before
+   comparing the compiler and workload QBE byte for byte and recording the
+   combined stripped size. A failed comparison blocks automatic runner retries.
+   Standalone worker validation still runs on both hosts and performs its own
+   comparison, with the manual Linux sanitizer, Valgrind and formal runs.
 
    The caller selects each check separately. Drafts keep applicable tooling
    and compiler units. Ready CLI changes require either the Darwin host

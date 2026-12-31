@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 export const attemptLimit = 10;
 const annotation = 'was not acquired by Runner';
-// These jobs only repeat the results of the jobs they need.
+// Acceptance repeats the planned results and also compares worker evidence.
 const aggregates = new Set(['Native CI acceptance', 'Main validation acceptance']);
 const passing = new Set(['success', 'skipped', 'neutral']);
 
@@ -19,7 +19,14 @@ export async function inspect(jobs, annotations) {
   const unacquired = [];
   const failed = [];
   for (const job of jobs) {
-    if (job.status !== 'completed' || passing.has(job.conclusion) || aggregates.has(job.name)) continue;
+    if (aggregates.has(job.name)) {
+      const comparison = job.steps?.find(step => step.name === 'Compare Darwin and Linux worker evidence');
+      if (comparison?.status === 'completed' && !['success', 'skipped'].includes(comparison.conclusion)) {
+        failed.push(job.name);
+      }
+      continue;
+    }
+    if (job.status !== 'completed' || passing.has(job.conclusion)) continue;
     const messages = neverStarted(job) ? await annotations(job.id) : [];
     (messages.some(message => message.includes(annotation)) ? unacquired : failed).push(job.name);
   }

@@ -93,6 +93,8 @@ jobs:
     if: needs.plan.outputs.tooling == 'true' || needs.plan.outputs.cli == 'true'
     uses: ./.github/workflows/ci-macos.yml
     with:
+      memory: ${{ needs.plan.outputs.memory == 'true' }}
+      cost_mode: mir-migration
       tooling: ${{ needs.plan.outputs.tooling == 'true' }}
       network: ${{ needs.plan.outputs.cli == 'true' }}
       cache: ${{ needs.plan.outputs.cli == 'true' }}
@@ -103,6 +105,7 @@ jobs:
     uses: ./.github/workflows/runtime-worker-memory.yml
     with:
       cost_mode: mir-migration
+      grouped_macos: true
 
   documentation:
     needs: plan
@@ -126,9 +129,14 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v5
+      - name: Compare Darwin and Linux worker evidence
+        id: worker_compare
+        if: ${{ !cancelled() && needs.macos.result == 'success' && needs.memory.result == 'success' }}
+        uses: ./.github/actions/ci-worker-compare
       - name: Require every planned main authority
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          WORKER_COMPARISON: ${{ steps.worker_compare.outcome }}
         run: node tools/ci-plan.mjs accept-main
       - name: Name the jobs that never received a runner
         id: runners
