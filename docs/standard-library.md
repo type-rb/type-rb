@@ -29,6 +29,10 @@ IO.puts("Hello, TypeRB!")
 Both `puts` and `IO.puts` print an absent value as `nil`, including inside
 arrays (for example, `[1, nil]`). JSON encoding uses `null`.
 
+Inside arrays, Strings print as double-quoted TypeRB literals. For example,
+a literal `#{name}` prints as `"\#{name}"`. Printing a String directly
+keeps its text unchanged.
+
 ## Scalars and strings
 
 Portable built-in types expose import-free receiver methods. They do not also
