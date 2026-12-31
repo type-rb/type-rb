@@ -522,7 +522,7 @@
           "title": "REPL, playground, and guided tour",
           "status": "available",
           "scopes": ["language", "workflow"],
-          "description": "Explore persistent typed state, formatting, inspection and interrupts. In a local terminal, complete methods, block parameters and argument labels with Tab and review suggested standard imports before submitting.",
+          "description": "Explore persistent typed state, formatting, inspection and interrupts. In a local terminal, complete methods, block parameters and argument labels with Tab and review suggested standard imports before submitting. Move across a joined emoji or delete it in one step.",
           "evidence": { "label": "Current status", "source": "status.md" }
         },
         {

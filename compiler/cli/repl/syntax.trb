@@ -10,6 +10,7 @@ import { compiler_new, has_diagnostic } from state/state
 import { load_integer, load_string } from support/storage
 import { character_in, compiler_source_slice, lex, interpolation_end, interpolation_quote_end } from frontend/syntax/lexer
 import { native_cli_scalar, native_cli_character, native_cli_cell_width } from host
+import { repl_grapheme_start, repl_grapheme_step } from repl/grapheme
 import { unicode_identifier_part, unicode_identifier_upper } from support/unicode_identifiers
 import { terminal_style } from terminal
 
@@ -419,31 +420,53 @@ def repl_indent(source: String): String
 	return output
 end
 
-# Editor positions use the same code-point coordinates as String indexing.
-# Terminal cells are a separate quantity; combining code points can have width 0.
+# String offsets count code points. The editor advances one extended
+# grapheme at a time and measures its cells independently.
 record ReplGlyph
 	characters: Integer
 	width: Integer
 end
 
 def repl_glyph(text: String, start: Integer): ReplGlyph
-	codepoint := native_cli_scalar(text[start])
-	mut width := native_cli_cell_width(codepoint)
+	first := native_cli_scalar(text[start])
+	mut state := repl_grapheme_step(repl_grapheme_start(), first)
+	mut width := native_cli_cell_width(first)
 	if width < 0
 		width = 1
+	elsif state.properties >= 128 && !state.unpaired
+		width = 2
 	end
-	return ReplGlyph.new(characters: 1, width: width)
+	mut index := start + 1
+	while index < text.size()
+		point := native_cli_scalar(text[index])
+		step := repl_grapheme_step(state, point)
+		if step.boundary
+			break
+		end
+		# Count a flag, keycap or joined emoji once. Respect the text
+		# and emoji presentation selectors on pictographs.
+		if point == 65038 && state.pictograph == 1
+			width = 1
+		elsif(point == 65039 && state.pictograph == 1) || point == 8419 || state.unpaired && step.properties % 16 == 6 || state.pictograph == 2
+			width = 2
+		elsif step.properties % 16 != 4 && step.properties % 16 != 5 && step.properties % 16 != 8
+			cell := native_cli_cell_width(point)
+			if cell > width
+				width = cell
+			end
+		end
+		state = step
+		index += 1
+	end
+	return ReplGlyph.new(characters: index - start, width: width)
 end
 
 def repl_previous(text: String, cursor: Integer): Integer
 	mut previous := 0
 	mut index := 0
 	while index < cursor
-		glyph := repl_glyph(text, index)
-		if glyph.width != 0
-			previous = index
-		end
-		index += glyph.characters
+		previous = index
+		index += repl_glyph(text, index).characters
 	end
 	return previous
 end
@@ -452,20 +475,7 @@ def repl_next(text: String, cursor: Integer): Integer
 	if cursor >= text.size()
 		return text.size()
 	end
-	mut index := cursor + repl_glyph(text, cursor).characters
-	mut loop_31 := true
-	while loop_31
-		mut condition_30 := index < text.size()
-		if condition_30
-			condition_30 = repl_glyph(text, index).width == 0
-		end
-		if condition_30
-			index += repl_glyph(text, index).characters
-		else
-			loop_31 = false
-		end
-	end
-	return index
+	return cursor + repl_glyph(text, cursor).characters
 end
 
 def repl_incomplete(text: String): Boolean

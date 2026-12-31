@@ -14,6 +14,7 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -410,6 +411,21 @@ def native_scenarios(binary):
             terminal.send('\x7f')  # Delete a wide glyph without deleting half of its UTF-8.
             assert terminal.screen.cursor.x == 14
             terminal.send('\x03')
+            # Check the submitted value as well as the screen. A terminal
+            # emulator can normalize combining marks or cell widths.
+            left, right, delete = '\x1b[D', '\x1b[C', '\x1b[3~'
+            for cluster in ['か\u3099', '👍🏽', '🇯🇵', '👩\u200d💻', '👨\u200d👩\u200d👧',
+                            '1\ufe0f\u20e3', 'क्ष', '\u1112\u1161\u11ab']:
+                terminal.evaluate('"a' + cluster + '\x7f"', '"a" : String')
+                terminal.evaluate('"a' + cluster + '"' + left * 2 + delete, '"a" : String')
+                terminal.evaluate('"a' + cluster + '"' + left * 2 + right + '\x7f', '"a" : String')
+                terminal.evaluate('"a' + cluster + '\x7f\x1f".size()', f'{1 + len(cluster)} : Integer')
+            terminal.evaluate('"👩💻"' + left * 2 + '\u200d\x7f', '"" : String')
+            terminal.evaluate('"🇯🇵🇨🇦\x7f".size()', '2 : Integer')
+            terminal.evaluate('"a\u200db\x7f".size()', '2 : Integer')
+            terminal.evaluate('"\x1b[200~👍🏽👩\u200d💻\x1b[201~\x7f".size()', '2 : Integer')
+            terminal.evaluate('"か\u3099".upc\t.size()', '2 : Integer')
+
             terminal.send('123\x7f\x1f')  # Undo deletion.
             terminal.evaluate('', '123 : Integer')
 
@@ -510,6 +526,8 @@ if __name__ == '__main__':
     parser.add_argument('binary', type=lambda path: Path(path).resolve())
     parser.add_argument('--reference', type=lambda path: Path(path).resolve())
     arguments = parser.parse_args()
+    subprocess.run([sys.executable, str(Path(__file__).with_name("unicode-grapheme-data.py")),
+                    "--check", "--test", str(arguments.binary)], check=True)
     shared_scenarios(arguments.binary)
     member_scenarios(arguments.binary)
     import_scenarios(arguments.binary)

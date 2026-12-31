@@ -39,6 +39,22 @@ record ReplInput
 	status: Integer
 end
 
+# Inserting a joiner, deleting a separator or pasting before an existing
+# mark can join the two sides of the edit. Keep the cursor on a boundary.
+def repl_editor_after_edit(text: String, cursor: Integer): Integer
+	if cursor <= 0 || cursor >= text.size() || text[cursor] == "\n" || text[cursor - 1] == "\n"
+		return cursor
+	end
+	if native_cli_byte(text[cursor - 1], 0) < 128 && native_cli_byte(text[cursor], 0) < 128
+		return cursor
+	end
+	mut index := repl_editor_line_start(text, cursor)
+	while index < cursor
+		index = repl_next(text, index)
+	end
+	return index
+end
+
 def repl_editor_replace(mut editor: ReplEditor, start: Integer, finish: Integer, replacement: String)
 	if editor.text[0].size() - finish + start + replacement.size() > 65536
 		editor.overflow[0] = 1
@@ -62,7 +78,7 @@ def repl_editor_replace(mut editor: ReplEditor, start: Integer, finish: Integer,
 	end
 	editor.undo_count[0] += 1
 	editor.text[0] = compiler_source_slice(editor.text[0], 0, start) + replacement + compiler_source_slice(editor.text[0], finish, editor.text[0].size())
-	editor.cursor[0] = start + replacement.size()
+	editor.cursor[0] = repl_editor_after_edit(editor.text[0], start + replacement.size())
 	return
 end
 

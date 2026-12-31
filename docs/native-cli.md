@@ -1561,8 +1561,11 @@ An interactive terminal provides:
   accepts the match for editing, and Ctrl-G restores the draft.
 - Left/Right, Home/End, Delete/Backspace, Ctrl-A/E/B/F/P/N, Ctrl-K/U/W to kill
   text, Ctrl-L to clear the screen, Ctrl-Y to yank it, and Ctrl-_ to undo up to 64 edits.
-- UTF-8 codepoint movement and deletion, combining-mark attachment, wide
-  character cell widths, and a cursor-following viewport for long input.
+- Left/Right, Backspace and Delete handle an extended grapheme cluster as
+  a unit, including combining marks, flags and joined emoji. For example,
+  Backspace removes all of `👩‍💻` at once. In the program itself,
+  `"👩‍💻".size()` still counts three code points. The viewport follows
+  the cursor and accounts for wide characters.
   Resize starts a fresh display region so old terminal reflow cannot corrupt
   cursor placement. Terminal settings are restored before evaluation and exit.
 
@@ -1602,7 +1605,7 @@ See [Editing in VS Code](#editing-in-vs-code) for the language server.
 Host-language dependency management remains a gap.
 The editor supports a subset of readline bindings. Import suggestions cover
 portable standard modules and project files. Choose an explicit source for
-ambiguous names. Some joined emoji still occupy multiple cursor positions.
+ambiguous names. Emoji width can vary with the terminal and font.
 Completion follows the executable Native subset. Submissions are bounded to
 64 KiB, including paste; overflow is rejected without evaluating a prefix.
 The evaluator has a 256-call depth bound and retains reachable session values.
