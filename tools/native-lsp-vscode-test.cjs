@@ -35,6 +35,32 @@ exports.run = async function () {
 		await waitFor(folder + " imported record", findTarget);
 		const callPosition = document.positionAt(original.indexOf("greeting_text(row)"));
 		const invoke = (command, ...args) => vscode.commands.executeCommand("vscode." + command, ...args);
+		const importPath = document.positionAt(original.indexOf("from helper") + "from he".length);
+		const modules = await invoke("executeDefinitionProvider", uri, importPath);
+		assert.ok(modules?.some(item => (item.uri ?? item.targetUri).fsPath === helper.fsPath), modules);
+
+		const protocol = [
+			"interface Labeler", "\tlabel(input: String): String", "end", "",
+			"class Plain implements Labeler", "\tdef label(input: String): String",
+			"\t\treturn input", "\tend", "end", "",
+		].join("\n");
+		const append = new vscode.WorkspaceEdit();
+		append.insert(uri, document.positionAt(original.length), "\n" + protocol);
+		assert.ok(await vscode.workspace.applyEdit(append));
+		await waitFor(folder + " interface method implementation", async () => {
+			const source = document.getText();
+			const cursor = document.positionAt(source.indexOf("label(input") + 2);
+			const items = await invoke("executeImplementationProvider", uri, cursor);
+			const item = items?.find(result => (result.uri ?? result.targetUri).fsPath === uri.fsPath);
+			if (!item) return false;
+			const target = item.range ?? item.targetSelectionRange;
+			return document.offsetAt(target.start) === source.lastIndexOf("label(input") &&
+				document.getText(target) === "label";
+		});
+		const remove = new vscode.WorkspaceEdit();
+		remove.delete(uri, new vscode.Range(document.positionAt(original.length), document.positionAt(document.getText().length)));
+		assert.ok(await vscode.workspace.applyEdit(remove));
+		assert.equal(document.getText(), original);
 		const references = await invoke("executeReferenceProvider", uri, callPosition);
 		assert.equal(references.filter(item => item.uri.fsPath === helper.fsPath).length, 1);
 		assert.equal(references.filter(item => item.uri.fsPath === uri.fsPath).length, 2);
@@ -212,7 +238,7 @@ exports.run = async function () {
 		});
 		assert.ok(document.getText().includes("row := Greeting.new"));
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
-		console.log(folder + " extension-host navigation, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
+		console.log(folder + " extension-host navigation, implementation lookup, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
 	}
 	const project = path.join(root, "repl project");
 	const source = vscode.Uri.file(path.join(project, "src", "main.trb"));

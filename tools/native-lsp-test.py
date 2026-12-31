@@ -1220,6 +1220,123 @@ def import_definition_session(executable, links):
         print("Checked project import definitions passed", links)
 
 
+def implementation_session(executable):
+    with tempfile.TemporaryDirectory(prefix="trb-implementations-") as tmp:
+        root = Path(tmp).resolve()
+        main, contract, args = fixture(root, True)
+        content = "interface Labeler\n\tlabel(input: String): String\nend\n"
+        contract.write_text(content)
+        # Identical names and signatures in separate modules exercise the
+        # checked identity, not a global name or a structural match.
+        other = contract.with_name("other.trb")
+        other.write_text(content)
+        usage = ("import { Labeler as Source } from helper\n"
+                 "def show(value: Source): String\n\treturn value.label(\"hi\")\nend\n"
+                 "def main()\nend\n")
+        main.write_text(usage)
+
+        def implementation(name, module):
+            return ("import { Labeler as Source } from " + module + "\n"
+                    "class " + name + " implements Source\n"
+                    "\tdef label(input: String): String\n\t\treturn input\n\tend\nend\n")
+
+        alpha = main.with_name("a.trb")
+        beta = main.with_name("b.trb")
+        gamma = main.with_name("c.trb")
+        alpha.write_text(implementation("First", "helper"))
+        beta.write_text(implementation("Second", "helper"))
+        gamma.write_text(implementation("Third", "other"))
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            assert info["capabilities"]["implementationProvider"]
+            client.send("initialized", {})
+
+            def opened(path, text):
+                client.send("textDocument/didOpen", {"textDocument": dict(
+                    uri=path.as_uri(), version=1, text=text, languageId="trb")})
+                assert not client.diagnostics(path.as_uri(), 1)
+
+            def location(path, name, source=None):
+                text = source or path.read_text()
+                pos = text.index(name)
+                return {"uri": path.as_uri(), "range": {"start": document_point(text, pos),
+                    "end": document_point(text, pos + len(name))}}
+
+            sequence = 2
+
+            def request(path, marker, method="implementation"):
+                nonlocal sequence
+                sequence += 1
+                text = path.read_text()
+                at = text.index(marker.replace("‸", "")) + marker.index("‸")
+                return client.request("textDocument/" + method,
+                    {"textDocument": {"uri": path.as_uri()}, "position": document_point(text, at)}, sequence)
+
+            opened(main, usage)
+            opened(contract, content)
+            types = [location(alpha, "First"), location(beta, "Second")]
+            methods = [location(alpha, "label"), location(beta, "label")]
+            for path, marker, want in [(contract, "La‸beler", types),
+                                       (contract, "lab‸el(", methods),
+                                       (main, "value: So‸urce", types),
+                                       (main, ".lab‸el(", methods),
+                                       (alpha, "implements Sou‸rce", types),
+                                       (other, "Lab‸eler", [location(gamma, "Third")]),
+                                       (alpha, "Fir‸st", [])]:
+                result = request(path, marker)
+                assert result == want, (path.name, marker, result)
+            assert request(main, "value: Sou‸rce", "definition") == location(contract, "Labeler")
+            assert request(main, ".la‸bel(", "definition") == location(contract, "label")
+            symbols = client.request("textDocument/documentSymbol",
+                {"textDocument": {"uri": contract.as_uri()}}, 100)
+            assert symbols[0]["children"][0]["name"] == "label", symbols
+            updated = implementation("Moved", "other")
+            opened(beta, updated)
+            assert request(main, ".lab‸el(") == methods[:1]
+            assert request(other, "Lab‸eler") == [location(beta, "Moved", updated), location(gamma, "Third")]
+            client.send("textDocument/didClose", {"textDocument": {"uri": beta.as_uri()}})
+            assert request(contract, "Lab‸eler") == types
+            assert beta.read_text() == implementation("Second", "helper")
+            # An uninstantiated generic class still has an authored
+            # contract. The same type name outside the module is unrelated.
+            nested = ("module Views\n"
+                      "\tinterface Labeler<T>\n\t\tlabel(input: T): T\n\tend\n"
+                      "\tclass Identity<T> implements Labeler<T>\n"
+                      "\t\tdef label(input: T): T\n\t\t\treturn input\n\t\tend\n\tend\nend\n"
+                      "def display(value: Views::Labeler<String>): String\n"
+                      "\treturn value.label(\"value\")\nend\n")
+            view = main.with_name("view.trb")
+            view.write_text(nested)
+            opened(view, nested)
+            assert request(view, "interface La‸beler") == [location(view, "Identity")]
+            assert request(view, "Views::Lab‸eler") == [location(view, "Identity")]
+            assert request(view, "Views::Lab‸eler", "definition") == location(view, "Labeler")
+            actual = request(view, ".la‸bel(")
+            at = nested.index("label(input", nested.index("class Identity"))
+            assert actual == [{"uri": view.as_uri(), "range": {"start": document_point(nested, at),
+                "end": document_point(nested, at + len("label"))}}], actual
+            # The generic implementation is never instantiated. An alias can
+            # forward its type argument through another module and back.
+            forwarding = main.with_name("forwarding.trb")
+            forwarding.write_text("alias Forward<T> = T\n")
+            aliased = main.with_name("aliased.trb")
+            body = ("import { Forward as Link } from forwarding\n"
+                    "interface Printable<T>\n\tprint_value(input: T): T\nend\n"
+                    "alias Printer<T> = Link<Printable<T>>\n"
+                    "class PrinterImpl<T> implements Printer<T>\n"
+                    "\tdef print_value(input: T): T\n\t\treturn input\n\tend\nend\n")
+            aliased.write_text(body)
+            opened(aliased, body)
+            assert request(aliased, "interface Prin‸table") == [location(aliased, "PrinterImpl")]
+            at = body.index("print_value", body.index("class PrinterImpl"))
+            assert request(aliased, "print_‸value(") == [{"uri": aliased.as_uri(),
+                "range": {"start": document_point(body, at),
+                          "end": document_point(body, at + len("print_value"))}}]
+        print("Configured interface and method implementations passed")
+
+
 def test_document_session(executable):
     with tempfile.TemporaryDirectory(prefix="trb-test-editor-") as tmp:
         root = Path(tmp).resolve()
@@ -1632,6 +1749,7 @@ if __name__ == "__main__":
     shadowing(args.executable.resolve())
     checked_rename(args.executable.resolve())
     test_document_session(args.executable.resolve())
+    implementation_session(args.executable.resolve())
     for links in (False, True):
         import_definition_session(args.executable.resolve(), links)
     discovery_session(args.executable.resolve())

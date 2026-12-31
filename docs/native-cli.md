@@ -1478,7 +1478,10 @@ with another declaration or the uses no longer resolve together. Resolve
 diagnostics in test files as well as application files before renaming.
 Clients that support versioned edits also receive the open document versions.
 
-Implementation lookup remains separate work.
+Use **Go to Implementation** on an interface to find classes that
+declare `implements` for that interface. On an interface method or a
+call through the interface, the editor shows the corresponding method
+in each class. A local import alias still leads to the original contract.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project

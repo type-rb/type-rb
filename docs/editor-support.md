@@ -37,6 +37,24 @@ for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
 editing. Use the Go implementation's `trbg repl` for projects configured
 for Go, Ruby or TypeScript.
 
+## Navigate to an implementation
+
+Place the cursor on `Labeler` in the interface below and choose **Go to
+Implementation**. The editor opens `Plain`. Try the same command on
+`label` to reach the method body.
+
+```trb
+interface Labeler
+  label(input: String): String
+end
+
+class Plain implements Labeler
+  def label(input: String): String
+    return input
+  end
+end
+```
+
 ## Complete a missing import
 
 In a file without a time import, type `Date.new(2025, 1, 2).ye` inside

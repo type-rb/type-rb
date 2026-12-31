@@ -99,6 +99,26 @@ local function check_import_action(buf, client)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, previous)
 end
 
+local function check_implementation(buf, client)
+	assert(client:supports_method("textDocument/implementation", buf))
+	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+		"interface Labeler", "\tlabel(input: String): String", "end", "",
+		"class Plain implements Labeler", "\tdef label(input: String): String",
+		"\t\treturn input", "\tend", "end", "", "def main()", "end",
+	})
+	local uri = vim.uri_from_bufnr(buf)
+	assert(vim.wait(10000, function()
+		local reply, err = client:request_sync("textDocument/implementation", {
+			textDocument = { uri = uri }, position = { line = 1, character = 3 },
+		}, 5000, buf)
+		assert(reply and not reply.err, vim.inspect(err or reply))
+		local item = type(reply.result) == "table" and reply.result[1]
+		return item and item.uri == uri and item.range.start.line == 5 and item.range.start.character == 5
+	end, 100), "missing implementation in the unsaved buffer")
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
+end
+
 local function exercise(configured)
 	local project = vim.fs.joinpath(root, configured and "project" or "standalone")
 	local dir = configured and vim.fs.joinpath(project, "src") or project
@@ -132,6 +152,7 @@ local function exercise(configured)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
 	check_import_completion(buf, client)
 	check_import_action(buf, client)
+	check_implementation(buf, client)
 	assert(#vim.fn.readfile(file) == 2, "completion wrote the file")
 	if configured then
 		check_terminal(buf, file)
@@ -156,4 +177,4 @@ for _, client in ipairs(vim.lsp.get_clients()) do
 end
 vim.fn.delete(root, "rf")
 assert(ok, err)
-print("Neovim standalone and project completion, REPL and formatting passed")
+print("Neovim standalone and project completion, implementation lookup, REPL and formatting passed")

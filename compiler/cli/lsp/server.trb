@@ -9,7 +9,7 @@ import { lsp_diagnostics, lsp_import_actions } from lsp/diagnostics
 import { lsp_discover_tests } from lsp/tests
 import { lsp_error, lsp_field, lsp_id, lsp_integer, lsp_read, lsp_result, lsp_send, lsp_text } from lsp/protocol
 import { navigate, navigation_capabilities, navigation_method, requested } from lsp/navigation
-import { checked_definition } from lsp/references
+import { checked_navigation } from lsp/definitions
 import { lsp_semantic } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_files, lsp_owns, lsp_run_lens, lsp_source } from lsp/workspace
 import { parse_project_config, project_config_declared_mode } from project/config
@@ -172,7 +172,7 @@ def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::
 end
 
 def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
-	position_methods := ["textDocument/definition", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp"]
+	position_methods := ["textDocument/definition", "textDocument/implementation", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp"]
 	mut initialized := false
 	mut versioned := false
 	mut definition_links := false
@@ -204,7 +204,7 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			definition_links = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "textDocument"), "definition"), "linkSupport"))
 			versioned = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "workspace"), "workspaceEdit"), "documentChanges"))
 			lens := runnable ? "\"codeLensProvider\":{\"resolveProvider\":false}," : ""
-			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
+			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"implementationProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
 		elsif !initialized
 			ok = lsp_error(id, -32002, "server is not initialized")
 		elsif shutdown || method == "initialize"
@@ -242,8 +242,8 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			column := lsp_integer(lsp_field(position, "character"))
 			if path == "" || line < 0 || column < 0
 				ok = lsp_error(id, -32602, "expected a local file URI and document position")
-			elsif method == "textDocument/definition"
-				ok = lsp_result(id, checked_definition(workspace, path, line, column, definition_links))
+			elsif method == "textDocument/definition" || method == "textDocument/implementation"
+				ok = lsp_result(id, checked_navigation(workspace, path, line, column, definition_links, method == "textDocument/implementation"))
 			else
 				context := lsp_field(params, "context")
 				path_trigger := method == "textDocument/completion" && lsp_integer(lsp_field(context, "triggerKind")) == 2 && lsp_text(lsp_field(context, "triggerCharacter")) == "/"
