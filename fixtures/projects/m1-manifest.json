@@ -78,7 +78,7 @@
           ],
           "code": 1,
           "stdout": "",
-          "stderr": "<project>: error[TRB4000]: <fixture>/app/trbconfig.jsonc: invalid character '}' looking for beginning of object key string\n"
+          "stderr": "<project>: error[TRB4000]: <fixture>/app/trbconfig.jsonc: invalid character ',' looking for beginning of value\n"
         }
       ],
       "nativeBaseline": [
@@ -730,7 +730,7 @@
           ],
           "code": 1,
           "stdout": "",
-          "stderr": "trb: resolve TypeRB package local/widgets: decode <fixture>/widgets/trbpackage.jsonc: trailing JSON content\n"
+          "stderr": "trb: resolve TypeRB package local/widgets: decode <fixture>/widgets/trbpackage.jsonc: trailing JSON content at byte 150\n"
         }
       ],
       "nativeBaseline": [
