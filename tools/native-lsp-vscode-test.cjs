@@ -88,6 +88,38 @@ exports.run = async function () {
 		restore.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
 		assert.ok(await vscode.workspace.applyEdit(restore));
 		assert.equal(document.getText(), original);
+		const chain = "Date.new(2025, 1, 2).ye.to_s()";
+		const missing = new vscode.WorkspaceEdit();
+		missing.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 8)), chain);
+		assert.ok(await vscode.workspace.applyEdit(missing));
+		const year = document.positionAt(start + chain.indexOf(".ye") + 3);
+		await waitFor(folder + " completion with an import", async () => {
+			const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", uri, year);
+			const item = result?.items.find((entry) => entry.label === "year" && entry.additionalTextEdits?.length);
+			if (!item) return false;
+			assert.equal(item.insertText, "year()");
+			assert.equal(item.additionalTextEdits.length, 1);
+			const range = item.range.replacing ?? item.range;
+			assert.equal(document.getText(range), "ye");
+			const accept = new vscode.WorkspaceEdit();
+			accept.replace(uri, range, item.insertText);
+			for (const change of item.additionalTextEdits) {
+				accept.replace(uri, change.range, change.newText);
+			}
+			return vscode.workspace.applyEdit(accept);
+		});
+		assert.ok(document.getText().includes("Date.new(2025, 1, 2).year().to_s()"));
+		assert.equal(document.getText().split("import { Date } from trb/std/time").length, 2);
+		await waitFor(folder + " accepted import resolves", async () => {
+			const point = document.positionAt(document.getText().indexOf(".year()") + 2);
+			const items = await vscode.commands.executeCommand("vscode.executeHoverProvider", uri, point);
+			return items?.some((item) => item.contents.some((entry) => entry.value?.includes("year(): Integer"))) &&
+				vscode.languages.getDiagnostics(uri).length === 0;
+		});
+		assert.equal(await readFile(uri.fsPath, "utf8"), original);
+		const revert = new vscode.WorkspaceEdit();
+		revert.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
+		assert.ok(await vscode.workspace.applyEdit(revert));
 		const binding = original.indexOf("row := ");
 		const compact = new vscode.WorkspaceEdit();
 		compact.replace(uri, new vscode.Range(document.positionAt(binding), document.positionAt(binding + 7)), "row:=");

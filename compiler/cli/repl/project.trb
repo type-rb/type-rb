@@ -1,3 +1,4 @@
+import { CompletionImport, completion_module_imports } from completion_imports
 import { resolve_without_entry } from frontend/checking/program/resolution
 import { ProjectedType } from state/source_state
 import { import_kind_module, import_kind_named } from state/import_kinds
@@ -21,10 +22,11 @@ import { parse_project_config } from project/config
 import { enum_type, find_enum_type } from frontend/types/enum_types
 import { standard_package_root, standard_package_target } from frontend/resolution/import_resolution
 import { array_element_type, find_record_type, generic_instance_for_type, record_type } from frontend/resolution/type_resolution
-import { CompilerState, compiler_new, has_diagnostic } from state/state
+import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
 import { load_integer, load_string } from support/storage
 
 record ReplProject
+	exports: Array<CompletionImport>
 	configuration: String
 	imports: String
 	root: String
@@ -34,40 +36,40 @@ end
 
 def repl_project(config: String): ReplProject
 	if config == ""
-		return ReplProject.new(configuration: "", configured: false, imports: repl_standard_imports([]), root: native_cli_cwd(), error: "")
+		return ReplProject.new(exports: [], configuration: "", configured: false, imports: repl_standard_imports([]), root: native_cli_cwd(), error: "")
 	end
 	project := parse_project_config(compiler_read_source(config))
 	if project.error != ""
-		return ReplProject.new(configuration: "", configured: false, imports: "", root: "", error: project.error)
+		return ReplProject.new(exports: [], configuration: "", configured: false, imports: "", root: "", error: project.error)
 	end
 	mut configuration := ""
 	if project.local_packages.size() > 0 || project.packages.size() > 0
 		configuration = config
 		packages := load_project_packages(project, config)
 		if packages.error[0] != ""
-			return ReplProject.new(configuration: "", configured: false, imports: "", root: "", error: packages.error[0])
+			return ReplProject.new(exports: [], configuration: "", configured: false, imports: "", root: "", error: packages.error[0])
 		end
 	end
 	root := path_join(path_directory(config), project.source_dir)
 	bundle := compiler_collect_project_sources(root, path_join(path_directory(config), project.out_dir))
 	if bundle.error != ""
-		return ReplProject.new(configuration: "", configured: false, imports: "", root: root, error: bundle.error)
+		return ReplProject.new(exports: [], configuration: "", configured: false, imports: "", root: root, error: bundle.error)
 	end
 	mut web := false
 	mut routes := false
-	mut names: Array<String> := []
-	mut modules: Array<String> := []
+	mut exports: Array<CompletionImport> := []
 	mut index := 0
 	while index < bundle.paths.size()
 		mut state := compiler_new(bundle.sources[index].size() * 3 + 16)
+		module_name := project_module_name(state, root, bundle.paths[index])
+		add_module(state, module_name, bundle.paths[index])
 		lex(state, bundle.sources[index])
 		if !has_diagnostic(state)
 			parse_module(state, 0, 0)
 		end
 		if has_diagnostic(state)
-			return ReplProject.new(configuration: "", configured: false, imports: "", root: root, error: "cannot parse project module " + bundle.paths[index])
+			return ReplProject.new(exports: [], configuration: "", configured: false, imports: "", root: root, error: "cannot parse project module " + bundle.paths[index])
 		end
-		module_name := project_module_name(state, root, bundle.paths[index])
 		if string_starts_with(module_name, "routes/")
 			routes = true
 		end
@@ -79,51 +81,7 @@ def repl_project(config: String): ReplProject
 			end
 			imported += 1
 		end
-		mut item := 0
-		while item < state.declarations.function_count[0]
-			name := load_string(state.declarations.function_names, item)
-			if name != "main"
-				names.push(name)
-				modules.push(module_name)
-			end
-			item += 1
-		end
-		item = 0
-		while item < state.declarations.record_count[0]
-			names.push(load_string(state.declarations.record_names, item))
-			modules.push(module_name)
-			item += 1
-		end
-		state.type_resolution.generic_functions.each do |definition|
-			names.push(definition.name)
-			modules.push(module_name)
-		end
-		state.type_resolution.generic_definitions.each do |definition|
-			names.push(definition.name)
-			modules.push(module_name)
-		end
-		state.type_resolution.type_aliases.each do |definition|
-			names.push(definition.name)
-			modules.push(module_name)
-		end
-		state.global_bindings.globals.each do |definition|
-			if definition.constant
-				names.push(definition.name)
-				modules.push(module_name)
-			end
-		end
-		state.global_bindings.namespaces.each do |definition|
-			names.push(definition.name)
-			modules.push(module_name)
-		end
-		state.nominal.objects.each do |definition|
-			names.push(definition.name)
-			modules.push(module_name)
-		end
-		state.nominal.enums.each do |definition|
-			names.push(definition.name)
-			modules.push(module_name)
-		end
+		completion_module_imports(exports, state, 0, module_name)
 		index += 1
 	end
 	# Route diagnostics belong to project startup, including files whose handler
@@ -138,26 +96,26 @@ def repl_project(config: String): ReplProject
 			resolve_without_entry(validation)
 		end
 		if has_diagnostic(validation)
-			return ReplProject.new(configuration: "", configured: false, imports: "", root: root, error: load_string(validation.diagnostics.messages, 0))
+			return ReplProject.new(exports: [], configuration: "", configured: false, imports: "", root: root, error: load_string(validation.diagnostics.messages, 0))
+		end
+	end
+	# The prelude and explicit import completion must agree about which
+	# project declarations are public. Require a choice for repeated names.
+	mut names: Array<String> := []
+	mut repeated: Hash<String, Boolean> := {}
+	exports.each do |item|
+		if item.name == item.owner
+			repeated[item.name] = repeated.key?(item.name)
+			names.push(item.name)
 		end
 	end
 	mut imports := repl_standard_imports(names)
-	index = 0
-	while index < names.size()
-		mut count := 0
-		mut peer := 0
-		while peer < names.size()
-			if names[index] == names[peer]
-				count += 1
-			end
-			peer += 1
+	exports.each do |item|
+		if item.name == item.owner && !repeated[item.name]
+			imports += "import { " + item.name + " } from " + item.path + "\n"
 		end
-		if count == 1 && namespace_parent(names[index]) == ""
-			imports += "import { " + names[index] + " } from " + modules[index] + "\n"
-		end
-		index += 1
 	end
-	return ReplProject.new(configuration: configuration, configured: true, imports: imports, root: root, error: "")
+	return ReplProject.new(exports: exports, configuration: configuration, configured: true, imports: imports, root: root, error: "")
 end
 
 # Filter generated imports using parsed declarations, never tokens in comments
@@ -202,11 +160,16 @@ def repl_project_source(source: String, prelude: String): String
 	session.nominal.objects.each do |definition|
 		explicit[definition.name] = 1
 	end
+	session.nominal.newtypes.each do |definition|
+		explicit[definition.name] = 1
+	end
 	session.nominal.enums.each do |definition|
 		explicit[definition.name] = 1
 	end
 	index = 0
 	while index < session.module_graph.import_count[0]
+		# A local alias can itself shadow a generated name.
+		explicit[load_string(session.module_graph.import_symbols, index)] = 1
 		if load_integer(session.module_graph.import_kinds, index) == import_kind_named()
 			# Match the original declaration, including when it has an alias.
 			explicit[load_string(session.module_graph.import_declarations, index)] = 1
@@ -404,32 +367,22 @@ end
 # The reference REPL makes these portable declaration roots available by
 # default. A project declaration with the same root retains its own identity.
 def repl_standard_imports(names: Array<String>): String
-	mut result := "import trb/std/math\nimport trb/std/process\n"
-	mut result_root := true
-	mut unit_root := true
-	names.each do |name|
-		if name == "Result"
-			result_root = false
-		end
-		if name == "Unit"
-			unit_root = false
-		end
+	mut result := ""
+	if !names.include?("Math")
+		result += "import trb/std/math\n"
 	end
-	if result_root
+	if !names.include?("Process")
+		result += "import trb/std/process\n"
+	end
+	if !names.include?("Result")
 		result += "import trb/std/result\n"
 	end
 	["EnumValueError", "IndexLookupError", "SliceRangeError", "KeyLookupError", "NumberParseError", "NumberParseErrorKind"].each do |error_name|
-		mut available := true
-		names.each do |name|
-			if name == error_name
-				available = false
-			end
-		end
-		if available
+		if !names.include?(error_name)
 			result += "import { " + error_name + " } from trb/std/errors\n"
 		end
 	end
-	if unit_root
+	if !names.include?("Unit")
 		result += "import trb/std/unit\n"
 	end
 	return result

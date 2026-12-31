@@ -37,6 +37,32 @@ for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
 editing. Use the Go implementation's `trbg repl` for projects configured
 for Go, Ruby or TypeScript.
 
+## Complete a missing import
+
+In a file without a time import, type `Date.new(2025, 1, 2).ye` inside
+`def main()` and choose `year`. The language server supplies both edits
+together. After accepting the suggestion, the program can look like this.
+
+```trb
+import { Date } from trb/std/time
+
+def main()
+  puts(Date.new(2025, 1, 2).year())
+end
+```
+
+When you write the import yourself, try completing `import trb/std/pa`
+to `import trb/std/path`, or `import { Date } from trb/std/ti` to
+`import { Date } from trb/std/time`. Within the braces, completion offers
+the declarations exported by the given module and omits names already
+in the list. You can choose a local alias after `as`.
+
+In a configured project, the Native server also considers public declarations
+in other project files, including open buffers with unsaved changes. If two
+modules export the same name, import the desired declaration explicitly.
+For an existing alias such as `import { Date as Day } from trb/std/time`,
+start with `Day.new`. The editor keeps that spelling and its import.
+
 ## Portable syntax highlighting
 
 TypeRB also publishes a canonical TextMate grammar for compatible editors and

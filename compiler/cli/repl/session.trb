@@ -13,7 +13,8 @@ import { ReplProject, repl_project, repl_type_name, repl_projected_types } from 
 import { cli_styled_diagnostic } from diagnostics
 import { repl_editor_read, repl_editor_paint } from repl/editor
 import { ReplCandidates, repl_candidate } from repl/completion
-import { ReplSession, repl_check_submission } from repl/submission
+import { CompletionImport, completion_import_insertion, completion_missing_imports, completion_standard_imports } from completion_imports
+import { ReplSession, repl_check_submission, repl_input_imports, repl_with_imports } from repl/submission
 import { repl_incomplete, repl_escape } from repl/syntax
 import { repl_history_load, repl_history_save } from repl/history
 import { CompilerState, has_diagnostic } from state/state
@@ -299,6 +300,34 @@ record ReplReplay
 	success: Boolean
 end
 
+# Validate the import and expression together. Keep their ordinary
+# declaration and statement slots for explicit replay, without evaluating
+# any previous submission while accepting the new expression.
+def repl_submit_imported(mut session: ReplSession, header: String, body: String): ReplSession
+	mut staged := repl_with_imports(session, header)
+	mut inputs := staged.submissions.dup()
+	inputs.push(body)
+	mut projected: Array<ProjectedType> := []
+	if session.store.active_program[0] >= 0
+		projected = repl_projected_types(session.store.programs[session.store.active_program[0]])
+	end
+	if !repl_validate_inputs(session.project, inputs, session.resets, session.text[2], projected)
+		return session
+	end
+	if repl_submit(staged, body, false, true)
+		staged.submissions.push(body)
+		return staged
+	end
+	# A runtime error can leave writes behind. Preserve their witnesses and
+	# the flow reset at the original history boundary, but discard the import.
+	session.text[1] = staged.text[1]
+	session.text[2] = staged.text[2]
+	if staged.resets.size() > session.resets.size() && !repl_reset_at(session.resets, session.submissions.size())
+		session.resets.push(session.submissions.size())
+	end
+	return session
+end
+
 def repl_command(mut session: ReplSession, authored: String, config: String): ReplCommand
 	input := repl_trim(authored)
 	if input == ":quit" || input == ":exit" || input == ":q"
@@ -333,6 +362,14 @@ def repl_command(mut session: ReplSession, authored: String, config: String): Re
 		return ReplCommand.new(session: session, running: true)
 	end
 	if input != ""
+		header := repl_input_imports(authored)
+		if header != ""
+			body := compiler_source_slice(authored, header.size(), authored.size())
+			if !repl_is_declaration(body) && repl_trim(body) != ""
+				updated := repl_submit_imported(session, header, body)
+				return ReplCommand.new(session: updated, running: true)
+			end
+		end
 		if repl_submit(session, authored, false, true)
 			session.submissions.push(authored)
 		end
@@ -360,6 +397,10 @@ def repl_run(config: String, version: String): Integer
 	mut pending := ""
 	interactive := native_cli_tty() != 0
 	editing := interactive && native_cli_env("TERM") != "dumb"
+	mut available: Array<CompletionImport> := []
+	if editing
+		available = completion_standard_imports()
+	end
 	mut history := native_cli_env("TRBN_HISTORY")
 	if history == ""
 		if config != ""
@@ -391,7 +432,7 @@ def repl_run(config: String, version: String): Integer
 		mut line := ""
 		mut editor_status := repl_input_accepted()
 		if editing
-			input := repl_editor_read(history_entries, repl_complete(session), session)
+			input := repl_editor_read(history_entries, repl_complete(session, available), session, available)
 			line = input.text
 			editor_status = input.status
 		else
@@ -446,8 +487,8 @@ def repl_run(config: String, version: String): Integer
 	return 0
 end
 
-def repl_complete(session: ReplSession): ReplCandidates
-	mut candidates := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [])
+def repl_complete(session: ReplSession, available: Array<CompletionImport>): ReplCandidates
+	mut candidates := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [], imports: [])
 	repl_candidate(candidates, ":type", ":type ", "show checked type", repl_style_plain())
 	repl_candidate(candidates, ":load", ":load ", "load a file and replay session", repl_style_plain())
 	repl_candidate(candidates, ":reload", ":reload", "reload project and session", repl_style_plain())
@@ -467,7 +508,9 @@ def repl_complete(session: ReplSession): ReplCandidates
 		repl_candidate(candidates, name, name, repl_type_name(state, type_name), repl_style_plain())
 		index += 1
 	end
-	completion_declarations(state, state.module_graph.entry_module[0]).each do |item|
+	owner := state.module_graph.entry_module[0]
+	declarations := completion_declarations(state, owner)
+	declarations.each do |item|
 		if item.name != "main"
 			if item.function >= 0
 				repl_candidate(candidates, item.name, repl_function_insertion(state, item.function, item.name), repl_function_detail(state, item.function), repl_style_callable())
@@ -486,6 +529,20 @@ def repl_complete(session: ReplSession): ReplCandidates
 				end
 			end
 		end
+	end
+	# A name with more than one project source must not silently choose a
+	# similarly named standard declaration either.
+	mut reserved: Hash<String, Boolean> := {}
+	session.project.exports.each { |item| reserved[item.owner] = true }
+	mut standard: Array<CompletionImport> := []
+	available.each do |item|
+		if !reserved.key?(item.owner)
+			standard.push(item)
+		end
+	end
+	completion_missing_imports(state, owner, declarations, standard).each do |item|
+		kind := item.kind == "function" ? repl_style_callable() : (completion_type_kind(item.kind) ? repl_style_type() : repl_style_plain())
+		repl_candidate(candidates, item.name, completion_import_insertion(item, true, false), item.statement, kind, item.statement)
 	end
 	return candidates
 end

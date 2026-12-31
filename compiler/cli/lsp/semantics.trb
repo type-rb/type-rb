@@ -1,4 +1,6 @@
-import { completion_declarations, completion_namespace, completion_namespace_receiver, completion_nested_types, completion_type_kind } from completion_declarations
+import { CompletionImportSite, completion_import_choices, completion_import_site } from completion_import_syntax
+import { CompletionImport, completion_import_insertion, completion_import_owner, completion_missing_imports, completion_module_imports, completion_standard_imports } from completion_imports
+import { CompletionDeclaration, completion_declarations, completion_namespace, completion_namespace_receiver, completion_nested_types, completion_type_kind } from completion_declarations
 import { completion_members, completion_receiver_dot } from completion
 import { CompletionLabel, completion_call_open, completion_labels } from completion_arguments
 import { CompletionMember, completion_insertion } from completion_items
@@ -18,7 +20,7 @@ import { CheckedPresentation } from state/source_state
 import { CompilerState, compiler_new, has_diagnostic } from state/state
 import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { integer_string } from support/literals
-import { string_starts_with } from support/path
+import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
 
 # Buffer offsets always refer to the requested version of this document.
@@ -70,9 +72,9 @@ def lsp_member_access(cursor: LspCursor, index: Integer): Boolean
 	return lsp_syntax_token(cursor, index, ".") || lsp_syntax_token(cursor, index, "&.") || lsp_syntax_token(cursor, index, "::")
 end
 
-def lsp_candidate(mut items: Hash<String, String>, name: String, kind: Integer, detail: String, insertion: String, range: String, prefix: String)
+def lsp_candidate(mut items: Hash<String, String>, name: String, kind: Integer, detail: String, insertion: String, range: String, prefix: String, additional: String = "")
 	if name != "" && string_starts_with(name, prefix) && !items.key?(name)
-		items[name] = "{\"label\":" + package_json_quote(name) + ",\"kind\":" + integer_string(kind) + ",\"detail\":" + package_json_quote(detail) + ",\"textEdit\":{\"range\":" + range + ",\"newText\":" + package_json_quote(insertion) + "}}"
+		items[name] = "{\"label\":" + package_json_quote(name) + ",\"kind\":" + integer_string(kind) + ",\"detail\":" + package_json_quote(detail) + ",\"textEdit\":{\"range\":" + range + ",\"newText\":" + package_json_quote(insertion) + "}" + additional + "}"
 	end
 end
 
@@ -95,8 +97,113 @@ def lsp_declaration_kind(kind: String): Integer
 	return 7
 end
 
-def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, prefix: String, range: String, incomplete: Boolean, called: Boolean, cursor: LspCursor, labels: Array<CompletionLabel>): String
+# Keep the edit separate from the word replacement. Both ranges address the
+# original buffer, including comments, earlier imports and CRLF line breaks.
+record LspImportEdits
+	anchor: Integer
+	ending: String
+	named: Hash<String, Integer>
+end
+
+def lsp_import_edits(source: String): LspImportEdits
+	mut offset := 0
+	mut named: Hash<String, Integer> := {}
+	while offset < source.size()
+		mut finish := offset
+		while finish < source.size() && source[finish] != "\n"
+			finish += 1
+		end
+		line := compiler_source_slice(source, offset, finish).strip()
+		if finish == source.size() || (line != "" && line[0] != "#" && !string_starts_with(line, "import "))
+			break
+		end
+		if string_starts_with(line, "import ") && line.include?("{")
+			# Extend a one-line list after its last declaration or alias,
+			# before any trailing comma. Leave multiline imports intact.
+			mut close := offset
+			while close < finish && source[close] != "}" && source[close] != "#"
+				close += 1
+			end
+			if close == finish || source[close] != "}"
+				break
+			end
+			suffix := compiler_source_slice(source, close + 1, finish).strip()
+			if string_starts_with(suffix, "from ")
+				path := compiler_source_slice(suffix, 5, suffix.size()).split("#")[0].strip()
+				mut slot := close
+				while slot > offset && (source[slot - 1] == " " || source[slot - 1] == "\t" || source[slot - 1] == ",")
+					slot -= 1
+				end
+				if slot > offset && source[slot - 1] != "{"
+					named[path] = slot
+				end
+			end
+		end
+		offset = finish + 1
+	end
+	return LspImportEdits.new(anchor: offset, ending: source.include?("\r\n") ? "\r\n" : "\n", named: named)
+end
+
+def lsp_standard_imports(mut workspace: LspWorkspace): Array<CompletionImport>
+	if workspace.imports.empty?()
+		completion_standard_imports().each { |item| workspace.imports.push(item) }
+	end
+	return workspace.imports
+end
+
+# Only configured project files are additional import sources. Use the
+# current analysis so unsaved declarations are visible, and never scan
+# unrelated directories or external packages for candidates.
+def lsp_available_imports(mut workspace: LspWorkspace, state: CompilerState, owner: Integer): Array<CompletionImport>
+	standard := lsp_standard_imports(workspace)
+	if workspace.config == ""
+		return standard
+	end
+	mut items := standard.dup()
+	graph := state.module_graph
+	mut modules: Hash<String, Integer> := {}
+	mut i := 0
+	while i < graph.module_count[0]
+		file := load_string(graph.module_files, i)
+		if lsp_owns(workspace, file) && !string_ends_with(file, "_test.trb")
+			modules[load_string(graph.module_names, i)] = i
+		end
+		i += 1
+	end
+	modules.keys().each do |name|
+		target := modules[name]
+		if target != owner
+			mut path := name
+			if string_ends_with(name, "/index") && !modules.key?(path_directory(name))
+				path = path_directory(name)
+			end
+			completion_module_imports(items, state, target, path)
+		end
+	end
+	return items
+end
+
+def lsp_import_edit(source: String, edits: LspImportEdits, item: CompletionImport): String
+	mut text := item.statement + edits.ending
+	mut at := edits.anchor
+	if edits.named.key?(item.path)
+		text = ", " + item.owner
+		at = edits.named[item.path]
+	end
+	return ",\"additionalTextEdits\":[{\"range\":" + lsp_range(source, at, at) + ",\"newText\":" + package_json_quote(text) + "}]"
+end
+
+record LspCompletionScope
+	declarations: Array<CompletionDeclaration>
+	missing: Array<CompletionImport>
+	required: Array<CompletionImport>
+	source: String
+end
+
+def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, prefix: String, range: String, incomplete: Boolean, called: Boolean, cursor: LspCursor, labels: Array<CompletionLabel>, scope: LspCompletionScope): String
 	mut items: Hash<String, String> := {}
+	edits := lsp_import_edits(scope.source)
+	additional := scope.required.empty?() ? "" : lsp_import_edit(scope.source, edits, scope.required[0])
 	catalog := state.declarations
 	type_position := completion_type_position(cursor.tokens, cursor.previous)
 	if member
@@ -104,13 +211,13 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 		# An annotation always spells a qualified type with a double colon.
 		if !type_position || lsp_syntax_token(cursor, cursor.previous, "::")
 			completion_nested_types(state, receiver.namespace_id).each do |item|
-				lsp_candidate(items, item.name, lsp_declaration_kind(item.kind), item.detail, item.name, range, prefix)
+				lsp_candidate(items, item.name, lsp_declaration_kind(item.kind), item.detail, item.name, range, prefix, additional)
 			end
 		end
 		if !type_position
 			completion_members(state, receiver, indexed).each do |choice|
 				kind := choice.field ? 5 : 2
-				lsp_candidate(items, choice.name, receiver.variants ? 20 : kind, choice.detail, completion_insertion(choice, false, called), range, prefix)
+				lsp_candidate(items, choice.name, receiver.variants ? 20 : kind, choice.detail, completion_insertion(choice, false, called), range, prefix, additional)
 			end
 		end
 	else
@@ -120,14 +227,14 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			end
 		else
 			labels.each do |label|
-				lsp_candidate(items, label.name, 5, label.detail, label.insertion, range, prefix)
+				lsp_candidate(items, label.name, 5, label.detail, label.insertion, range, prefix, additional)
 			end
 			bindings.keys().each do |name|
 				lsp_candidate(items, name, 6, type_display(state, bindings[name]), name, range, prefix)
 			end
 			lsp_candidate(items, "puts", 3, "puts(value: String | Integer | Boolean)", "puts", range, prefix)
 		end
-		completion_declarations(state, owner).each do |item|
+		scope.declarations.each do |item|
 			name := item.name
 			if type_position && item.kind == "module" && prefix != "" && string_starts_with(name, prefix)
 				namespace_id := completion_namespace(state, owner, name)
@@ -149,6 +256,25 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			end
 		end
 	end
+	if !member && prefix != ""
+		qualified := lsp_syntax_token(cursor, cursor.word + 1, "::")
+		scope.missing.each do |item|
+			nested := item.owner != item.name
+			if string_starts_with(item.name, prefix) && (!nested || type_position) && (!type_position || completion_type_kind(item.kind))
+				name := qualified && nested ? item.owner : item.name
+				statement := item.statement + edits.ending
+				# LSP additional edits cannot share an insertion point.
+				same := edits.anchor == cursor.start && !edits.named.key?(item.path)
+				edit := same ? "" : lsp_import_edit(scope.source, edits, item)
+				insertion := qualified && nested ? name : completion_import_insertion(item, false, called)
+				lsp_candidate(items, name, lsp_declaration_kind(item.kind), item.statement, same ? statement + insertion : insertion, range, prefix, edit)
+			end
+		end
+	end
+	return lsp_completion_list(items, incomplete)
+end
+
+def lsp_completion_list(items: Hash<String, String>, incomplete: Boolean): String
 	mut sorted: Array<String> := []
 	items.keys().sort().each { |key| sorted.push(items[key]) }
 	return "{\"isIncomplete\":" + (incomplete ? "true" : "false") + ",\"items\":[" + sorted.join(",") + "]}"
@@ -531,26 +657,61 @@ def lsp_query_state(mut workspace: LspWorkspace, path: String, original: String,
 	end
 	mut overlay := workspace.text.dup()
 	overlay[path] = text
-	mut temporary := LspWorkspace.new(typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
+	mut temporary := LspWorkspace.new(imports: workspace.imports, typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
 	return lsp_analyze(temporary, queries)
 end
 
-def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer): String
+def lsp_import_candidates(mut workspace: LspWorkspace, path: String, source: String, site: CompletionImportSite): String
+	mut items: Hash<String, String> := {}
+	if site.kind == "blocked"
+		return lsp_completion_list(items, false)
+	end
+	mut available := lsp_standard_imports(workspace)
+	if workspace.config != ""
+		# An unfinished import cannot be loaded. Mask only this statement
+		# in the temporary document before collecting other project exports.
+		repaired := compiler_source_slice(source, 0, site.begin_at) + completion_blank(source, site.begin_at, site.end_at) + compiler_source_slice(source, site.end_at, source.size())
+		state := lsp_query_state(workspace, path, source, repaired, [])
+		mut owner := 0
+		while owner < state.module_graph.module_count[0] && load_string(state.module_graph.module_files, owner) != path
+			owner += 1
+		end
+		available = lsp_available_imports(workspace, state, owner)
+	end
+	range := lsp_range(source, site.start, site.finish)
+	completion_import_choices(site, available).each do |item|
+		lsp_candidate(items, item.name, lsp_declaration_kind(item.kind), item.detail, item.name, range, site.prefix)
+	end
+	return lsp_completion_list(items, false)
+end
+
+def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line: Integer, column: Integer, required: Array<CompletionImport> = []): String
 	completion := method == "textDocument/completion"
 	empty := completion ? "{\"items\":[],\"isIncomplete\":false}" : "null"
 	if !lsp_owns(workspace, path)
 		return empty
 	end
-	source := lsp_source(workspace, path)
-	offset := lsp_offset(source, line, column)
-	if offset < 0
+	original := lsp_source(workspace, path)
+	position := lsp_offset(original, line, column)
+	if position < 0
 		return empty
 	end
+	# A missing owner may need a second, isolated check. The document,
+	# published diagnostics and coordinates remain those of the first query.
+	header := required.empty?() ? "" : required[0].statement + "\n"
+	source := header + original
+	offset := position + header.size()
 	context := completion_context(source, offset)
 	if context.blocked
 		return empty
 	end
 	cursor := lsp_cursor(context.source, offset, completion)
+	if completion && required.empty?()
+		site := completion_import_site(source, offset, cursor.start, cursor.finish, cursor.tokens, cursor.offsets)
+		if site.kind != ""
+			return lsp_import_candidates(workspace, path, source, site)
+		end
+	end
 	signature := method == "textDocument/signatureHelp"
 	open := signature ? completion_call_open(cursor.tokens, cursor.offsets, offset, false) : -1
 	dot := signature ? open - 2 : cursor.previous
@@ -576,22 +737,22 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	if target >= 0 && (!signature || member)
 		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, count: count, receiver: receivers, parameters: parameters))
 	end
-	mut state := lsp_query_state(workspace, path, source, buffer, queries)
+	mut state := lsp_query_state(workspace, path, original, buffer, queries)
 	incomplete := has_diagnostic(state)
 	if incomplete && receivers.empty?() && (completion && count[0] == 0 || signature)
 		annotation := completion && load_string(state.diagnostics.codes, 0) == "TRBN4002"
 		repaired_text := lsp_repair_expression(buffer, probe, offset, completion, member, false, annotation)
 		if repaired_text != buffer
-			state = lsp_query_state(workspace, path, source, repaired_text, queries)
+			state = lsp_query_state(workspace, path, original, repaired_text, queries)
 		end
 		if completion && member && receivers.empty?() && completion_constructor_target(cursor.tokens, dot)
 			constructor_text := lsp_repair_expression(context.source, cursor, offset, completion, member, true)
-			state = lsp_query_state(workspace, path, source, constructor_text, queries)
+			state = lsp_query_state(workspace, path, original, constructor_text, queries)
 		end
 		if completion && member && receivers.empty?()
 			isolated := lsp_isolated_member(state, path, buffer, probe, line, offset)
 			if isolated != "" && isolated != repaired_text
-				state = lsp_query_state(workspace, path, source, isolated, queries)
+				state = lsp_query_state(workspace, path, original, isolated, queries)
 			end
 		end
 	end
@@ -612,12 +773,31 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 		types[bindings[slot].name] = bindings[slot].type_name
 		slot += 1
 	end
-	range := lsp_range(source, cursor.start, cursor.finish)
+	range := lsp_range(original, cursor.start - header.size(), cursor.finish - header.size())
 	if completion
 		prefix := compiler_source_slice(source, cursor.start, offset)
 		called := cursor.finish < source.size() && source[cursor.finish] == "("
 		labels := completion_labels(state, cursor.tokens, cursor.offsets, opening, cursor.start, parameters)
-		return lsp_candidates(state, owner, types, member, receiver, target != dot, prefix, range, incomplete, called, cursor, labels)
+		declarations := completion_declarations(state, owner)
+		mut missing: Array<CompletionImport> := []
+		if required.empty?() && ((member && receivers.empty?()) || !member && (prefix != "" || opening >= 0 && parameters.empty?()))
+			available := lsp_available_imports(workspace, state, owner)
+			missing = completion_missing_imports(state, owner, declarations, available)
+			if (member && receivers.empty?() || opening >= 0 && parameters.empty?())
+				root := completion_import_owner(cursor.tokens, member ? dot : opening)
+				if root != "" && !types.key?(root)
+					mut i := 0
+					while i < missing.size()
+						if missing[i].name == root
+							return lsp_semantic(workspace, method, path, line, column, [missing[i]])
+						end
+						i += 1
+					end
+				end
+			end
+		end
+		scope := LspCompletionScope.new(declarations: declarations, missing: missing, required: required, source: original)
+		return lsp_candidates(state, owner, types, member, receiver, target != dot, prefix, range, incomplete, called, cursor, labels, scope)
 	end
 	if cursor.word < 0
 		return "null"

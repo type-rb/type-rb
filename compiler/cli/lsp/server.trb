@@ -282,6 +282,6 @@ def cli_lsp_command(arguments: Array<String>): Integer
 	elsif entry == "" || mode != "" && !project_config_declared_mode(mode) || runtime != "" && (mode != "typescript" || runtime != "node" && runtime != "bun")
 		return cli_error("lsp expects a project or standalone .trb file with a supported mode")
 	end
-	mut workspace := LspWorkspace.new(typescript_cache: [], config: config, entry: entry, root: root, output: output, text: {}, uris: {}, versions: {}, files: [])
+	mut workspace := LspWorkspace.new(imports: [], typescript_cache: [], config: config, entry: entry, root: root, output: output, text: {}, uris: {}, versions: {}, files: [])
 	return lsp_serve(workspace, mode != "typescript" || runtime != "browser")
 end

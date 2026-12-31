@@ -266,6 +266,107 @@ def member_scenarios(binary):
             terminal.close()
 
 
+def project_import_scenarios(binary):
+    with tempfile.TemporaryDirectory(prefix='native-repl-project-imports-') as directory:
+        root = Path(directory)
+        (root / 'src').mkdir()
+        (root / 'trbconfig.jsonc').write_text(json.dumps({'name': 'sample', 'sourceDir': 'src'}))
+        (root / 'src/example.trb').write_text(
+            'record Process\n\tname: String\nend\n\nrecord Math\n\ttitle: String\nend\n'
+            '\ndef _hidden(): String\n\treturn "internal"\nend\n')
+        terminal = Terminal(binary, root, color=False)
+        try:
+            terminal.send('import { Process } from exa\t')
+            terminal.wait(lambda: 'from example' in terminal.display, 'project import path')
+            terminal.send('\x03')
+            terminal.evaluate('Process.ne\tna\t"Ada").na\t', '"Ada" : String')
+            terminal.evaluate('Math.ne\tti\t"Numbers").ti\t', '"Numbers" : String')
+            terminal.send('\x0c_hidd\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'skip private project functions')
+            terminal.send('\x03')
+            terminal.finish()
+        finally:
+            terminal.close()
+
+
+def import_scenarios(binary):
+    with tempfile.TemporaryDirectory(prefix='native-repl-imports-') as directory:
+        root = Path(directory)
+        terminal = Terminal(binary, root, color=False)
+        try:
+            terminal.send('import trb/std/pa\t')
+            terminal.wait(lambda: 'import trb/std/path' in terminal.display, 'bare import path')
+            terminal.send('\x03\x0cimport { Date } from trb/std/ti\t')
+            terminal.wait(lambda: 'import { Date } from trb/std/time' in terminal.display, 'named import path')
+            terminal.send('\x03\x0cimport { Diges\t')
+            terminal.wait(lambda: 'import { Digest' in terminal.display, 'name inside import')
+            assert 'import trb/std/digest' not in terminal.display, terminal.display
+            terminal.send('\x03\x0cimport { Date as Da\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'leave a local alias to its author')
+            terminal.send('\x03')
+            terminal.evaluate('mut calls := 1', '1 : Integer')
+            terminal.send('calls += 1\r')
+            for key in ['\x1b', '\x7f', '\x1b[3~']:
+                terminal.send('\x0cDiges\t')
+                terminal.wait(lambda: 'trb/std/digest' in terminal.display, 'visible import candidate')
+                terminal.send(key)
+                terminal.wait(lambda: 'trb/std/digest' not in terminal.display, 'cancel import')
+                assert terminal.prompt + 'Diges' in terminal.display, terminal.display
+                terminal.send('\x03')
+            terminal.send('\x0c  Diges\t')
+            terminal.wait(lambda: 'trb/std/digest' in terminal.display, 'whitespace around a selection')
+            terminal.send('x')
+            terminal.wait(lambda: terminal.prompt + '  Digesx' in terminal.display, 'ordinary text cancels')
+            assert 'import trb/std/digest' not in terminal.display, terminal.display
+            terminal.send('\x03\x0cfirst := Diges\t.sha256(data) + Diges\t')
+            terminal.wait(lambda: ' + Digest' in terminal.display, 'same import twice')
+            assert terminal.display.count('import trb/std/digest') == 1, terminal.display
+            terminal.send('\x03\x0cDigest.sha25\t')
+            terminal.wait(lambda: 'sha256(' in terminal.display, 'unfinished call')
+            terminal.send('\x1f')
+            terminal.wait(lambda: 'trb/std/digest' not in terminal.display, 'undo word and edit')
+            assert terminal.prompt + 'Digest.sha25' in terminal.display
+            terminal.send('\x03\x0cexpect_o\t(')
+            terminal.wait(lambda: 'expect_ok(' in terminal.display, 'commit function with parenthesis')
+            assert 'import { expect_ok } from trb/std/test' in terminal.display, terminal.display
+            terminal.evaluate('Result<Integer, String>::Ok(42))', '42 : Integer')
+            terminal.send('\x0cDiges\t\r')
+            terminal.wait(lambda: terminal.prompt + 'import trb/std/digest' in terminal.display,
+                          'confirm without submitting')
+            terminal.send('\r')
+            terminal.send('\x0cDigest.sha25\t')
+            terminal.wait(lambda: 'Digest.sha256(' in terminal.display, 'retained import')
+            assert 'import trb/std/digest' not in terminal.display, terminal.display
+            terminal.send('\x03')
+            terminal.send('\x0cPath\t')
+            terminal.wait(lambda: 'trb/std/path' in terminal.display, 'candidate path')
+            terminal.send('.ne\t')
+            terminal.wait(lambda: 'Path.new(' in terminal.display, 'continue an imported expression')
+            assert 'import trb/std/path' in terminal.display, terminal.display
+            terminal.evaluate('"docs").to_\t', '"docs" : String')
+            terminal.send('\x0c:type IO.pu\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'no imports for type queries')
+            terminal.send('\x03')
+            terminal.evaluate('zero := 0', '0 : Integer')
+            for suffix, error in [(' + "oops"', 'operator +'), (' / zero', 'division by zero')]:
+                terminal.evaluate('Date.new(2025, 1, 2).ye\t' + suffix, error)
+                terminal.evaluate(':type Date.new(2025, 1, 2)', 'unresolved record Date')
+            terminal.send('\x0cstamp := Date.new(2025, 1, 2).ye\t')
+            terminal.wait(lambda: 'year()' in terminal.display, 'complete through unimported class')
+            assert 'import { Date } from trb/std/time' in terminal.display, terminal.display
+            terminal.evaluate('', '2025 : Integer')
+            terminal.evaluate('stamp', '2025 : Integer')
+            terminal.evaluate('calls', '2 : Integer')
+            terminal.evaluate(':reload', 'reloaded')
+            terminal.evaluate('calls', '2 : Integer')
+            terminal.evaluate('stamp', '2025 : Integer')
+            terminal.send('import trb/std/process as Math\r')
+            terminal.evaluate(':type Math.arg\t', 'Array<String>')
+            terminal.finish()
+        finally:
+            terminal.close()
+
+
 def native_scenarios(binary):
     with tempfile.TemporaryDirectory(prefix='native-repl-detail-') as directory:
         root = Path(directory)
@@ -408,6 +509,8 @@ if __name__ == '__main__':
     arguments = parser.parse_args()
     shared_scenarios(arguments.binary)
     member_scenarios(arguments.binary)
+    import_scenarios(arguments.binary)
+    project_import_scenarios(arguments.binary)
     native_scenarios(arguments.binary)
     interpolation_scenarios(arguments.binary)
     if arguments.reference:

@@ -48,6 +48,30 @@ local function check_terminal(buf, file)
 	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
 end
 
+local function check_import_completion(buf, client)
+	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	local prefix = "puts(Date.new(2025, 1, 2).ye"
+	vim.api.nvim_buf_set_lines(buf, 3, 3, false, { prefix .. ")" })
+	local response, err = client:request_sync("textDocument/completion", {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		position = { line = 3, character = #prefix },
+	}, 10000, buf)
+	assert(response and not response.err, vim.inspect(err or response))
+	local edits
+	for _, item in ipairs(response.result.items or response.result) do
+		if item.label == "year" then
+			assert(#item.additionalTextEdits == 1, vim.inspect(item))
+			edits = { item.textEdit, item.additionalTextEdits[1] }
+		end
+	end
+	assert(edits, vim.inspect(response))
+	vim.lsp.util.apply_text_edits(edits, buf, client.offset_encoding)
+	local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	assert(lines[1] == "import { Date } from trb/std/time", vim.inspect(lines))
+	assert(lines[5] == "puts(Date.new(2025, 1, 2).year())", vim.inspect(lines))
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
+end
+
 local function exercise(configured)
 	local project = vim.fs.joinpath(root, configured and "project" or "standalone")
 	local dir = configured and vim.fs.joinpath(project, "src") or project
@@ -79,6 +103,7 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_import_completion(buf, client)
 	assert(#vim.fn.readfile(file) == 2, "completion wrote the file")
 	if configured then
 		check_terminal(buf, file)

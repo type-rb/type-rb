@@ -1,12 +1,16 @@
+import { CompletionImport } from completion_imports
+import { completion_import_choices, completion_import_site } from completion_import_syntax
+import { compiler_new } from state/state
+import { token_kind_end_of_input } from state/token_kinds
 import { completion_context, completion_type_prefix } from completion_context
 import { enum_uppercase } from frontend/types/enum_types
 import { ReplCandidates, repl_candidate, repl_checked_candidates, repl_scope_candidates } from repl/completion
-import { ReplSession } from repl/submission
+import { ReplSession, repl_input_imports } from repl/submission
 import { terminal_color_enabled, terminal_style_title } from terminal
 import { repl_editing_active, repl_editing_submitted, repl_input_accepted, repl_input_cancelled, repl_input_eof, repl_input_terminal_error } from repl/input_status
-import { repl_style_comment, repl_style_plain, repl_style_type } from repl/display_kinds
+import { repl_style_callable, repl_style_comment, repl_style_plain, repl_style_type } from repl/display_kinds
 import { string_starts_with } from support/path
-import { compiler_source_slice } from frontend/syntax/lexer
+import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { integer_string } from support/literals
 import { native_cli_terminal_start, native_cli_terminal_end, native_cli_terminal_size, native_cli_key, native_cli_byte, native_cli_character, native_cli_write } from host
 import { repl_escape, repl_color, repl_syntax, repl_indent, repl_word, repl_glyph, repl_previous, repl_next, repl_incomplete } from repl/syntax
@@ -408,6 +412,7 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 	mut matches: Array<Integer> := [start]
 	mut source := editor.text[0]
 	mut command := 0
+	mut allow_imports := true
 	while command < editor.cursor[0] && (source[command] == " " || source[command] == "\t")
 		command += 1
 	end
@@ -415,6 +420,7 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 		if command + 6 > editor.cursor[0] || compiler_source_slice(source, command, command + 6) != ":type "
 			return matches
 		end
+		allow_imports = false
 		# Check the expression alone while keeping the cursor in the original line.
 		source = compiler_source_slice(source, 0, command) + "      " + compiler_source_slice(source, command + 6, source.size())
 	end
@@ -422,10 +428,29 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 	if context.blocked
 		return matches
 	end
+	if allow_imports && source.include?("import")
+		mut tokens := compiler_new(source.size() + 8)
+		mut offsets: Array<Integer> := []
+		lex_source_offsets(tokens, source, token_kind_end_of_input(), offsets, true)
+		site := completion_import_site(source, editor.cursor[0], start, editing.menu_finish[0], tokens, offsets)
+		if site.kind != ""
+			mut available := editing.catalog.dup()
+			session.project.exports.each { |item| available.push(item) }
+			mut explicit := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [], imports: [])
+			matches[0] = site.start
+			editing.menu_finish[0] = site.finish
+			completion_import_choices(site, available).each do |item|
+				matches.push(explicit.labels.size())
+				repl_candidate(explicit, item.name, item.name, item.detail, repl_style_plain())
+			end
+			editing.suggestions[0] = explicit
+			return matches
+		end
+	end
 	editing.suggestions[0] = candidates
 	variants := word >= 2 && editor.text[0][word - 2] == ":" && editor.text[0][word - 1] == ":"
 	if variants || word > 0 && editor.text[0][word - 1] == "."
-		members := repl_checked_candidates(session, compiler_source_slice(context.source, 0, word), true)
+		members := repl_checked_candidates(session, compiler_source_slice(context.source, 0, word), true, candidates, allow_imports)
 		# A failed member lookup must not fall back to unrelated global
 		# names. Standard modules use the same checked access as aliases.
 		editing.suggestions[0] = members
@@ -446,26 +471,30 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 	if type_position && finish + 1 < source.size() && source[finish] == ":" && source[finish + 1] == ":"
 		# The nested type is already present. Offer its module just once
 		# even when several of its types share the same prefix.
-		mut modules := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [])
-		candidates.labels.each do |name|
+		mut modules := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [], imports: [])
+		mut slot := 0
+		while slot < candidates.labels.size()
+			name := candidates.labels[slot]
 			if name.include?("::")
 				owner := name.split("::")[0]
-				repl_candidate(modules, owner, owner, "module " + owner, repl_style_type())
+				repl_candidate(modules, owner, owner, "module " + owner, repl_style_type(), candidates.imports[slot])
 			end
+			slot += 1
 		end
 		editing.suggestions[0] = modules
 	elsif !parameters.empty?()
-		mut typed := ReplCandidates.new(labels: candidates.labels.dup(), insertions: candidates.insertions.dup(), details: candidates.details.dup(), kinds: candidates.kinds.dup())
+		mut typed := ReplCandidates.new(labels: candidates.labels.dup(), insertions: candidates.insertions.dup(), details: candidates.details.dup(), kinds: candidates.kinds.dup(), imports: candidates.imports.dup())
 		parameters.each { |name| repl_candidate(typed, name, name, "type parameter", repl_style_type()) }
 		editing.suggestions[0] = typed
 	elsif !type_position && word > 0 && word == start
-		editing.suggestions[0] = repl_scope_candidates(session, compiler_source_slice(context.source, 0, word), compiler_source_slice(context.source, finish, context.source.size()), candidates)
+		editing.suggestions[0] = repl_scope_candidates(session, compiler_source_slice(context.source, 0, word), compiler_source_slice(context.source, finish, context.source.size()), candidates, allow_imports)
 	end
 	suggestions := editing.suggestions[0]
 	mut index := 0
 	while index < suggestions.labels.size()
 		qualified := suggestions.labels[index].include?("::")
-		if (!qualified || type_position && prefix != "") && string_starts_with(suggestions.labels[index], prefix) && (!type_position || suggestions.kinds[index] == repl_style_type())
+		available := suggestions.imports[index] == "" || allow_imports && prefix != ""
+		if available && (!qualified || type_position && prefix != "") && string_starts_with(suggestions.labels[index], prefix) && (!type_position || suggestions.kinds[index] == repl_style_type())
 			matches.push(index)
 		end
 		index += 1
@@ -474,6 +503,7 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 end
 
 record ReplEditing
+	catalog: Array<CompletionImport>
 	history_index: Array<Integer>
 	draft: Array<String>
 	searching: Array<Integer>
@@ -594,6 +624,15 @@ def repl_editor_search(mut editor: ReplEditor, mut editing: ReplEditing, key: St
 	return
 end
 
+def repl_editor_import_only(editor: ReplEditor, editing: ReplEditing, slot: Integer): Boolean
+	if editing.suggestions[0].imports[slot] == ""
+		return false
+	end
+	before := compiler_source_slice(editor.text[0], 0, editing.menu[0][0])
+	after := compiler_source_slice(editor.text[0], editing.menu_finish[0], editor.text[0].size())
+	return before.strip() == "" && after.strip() == ""
+end
+
 def repl_editor_menu(mut editor: ReplEditor, mut editing: ReplEditing, key: String, base: ReplCandidates, session: ReplSession): Boolean
 	code := repl_editor_code(key)
 	mut cycling := code == 9
@@ -610,8 +649,8 @@ def repl_editor_menu(mut editor: ReplEditor, mut editing: ReplEditing, key: Stri
 	end
 	if cycling
 		if editing.menu[0].size() <= 1
-			editing.menu[0] = repl_editor_matches(editor, editing, base, session)
 			editing.menu_finish[0] = repl_editor_completion_end(editor.text[0], editor.cursor[0])
+			editing.menu[0] = repl_editor_matches(editor, editing, base, session)
 			editing.selected[0] = 0
 		end
 		if editing.menu[0].size() <= 1
@@ -635,8 +674,8 @@ def repl_editor_menu(mut editor: ReplEditor, mut editing: ReplEditing, key: Stri
 		end
 		candidates := editing.suggestions[0]
 		candidate := editing.menu[0][editing.selected[0]]
-		if editing.menu[0].size() == 2
-			repl_editor_accept(editor, editing.menu[0][0], editing.menu_finish[0], candidates.insertions[candidate])
+		if editing.menu[0].size() == 2 && !repl_editor_import_only(editor, editing, candidate)
+			repl_editor_accept(editor, editing.menu[0][0], editing.menu_finish[0], candidates.insertions[candidate], candidates.imports[candidate])
 			editing.menu[0] = []
 			editor.message[0] = ""
 		else
@@ -646,8 +685,23 @@ def repl_editor_menu(mut editor: ReplEditor, mut editing: ReplEditing, key: Stri
 	end
 	mut accepted := false
 	if editing.menu[0].size() > 1
-		if code == 13
-			repl_editor_accept(editor, editing.menu[0][0], editing.menu_finish[0], editing.suggestions[0].insertions[editing.menu[0][editing.selected[0]]])
+		candidates := editing.suggestions[0]
+		slot := editing.menu[0][editing.selected[0]]
+		bare := repl_editor_import_only(editor, editing, slot)
+		if bare && (code == 27 || code == 127 || code == 1001)
+			# Cancel the selection without deleting any of the original input.
+			accepted = true
+		elsif bare && code == 13
+			repl_editor_replace(editor, 0, editor.text[0].size(), candidates.imports[slot])
+			accepted = true
+		elsif bare && key == "(" && candidates.insertions[slot].end_with?("(")
+			repl_editor_accept(editor, 0, editor.text[0].size(), candidates.insertions[slot], candidates.imports[slot])
+			accepted = true
+		elsif bare && key == "." && candidates.kinds[slot] != repl_style_callable()
+			repl_editor_accept(editor, 0, editor.text[0].size(), candidates.insertions[slot] + ".", candidates.imports[slot])
+			accepted = true
+		elsif code == 13
+			repl_editor_accept(editor, editing.menu[0][0], editing.menu_finish[0], candidates.insertions[slot], candidates.imports[slot])
 			accepted = true
 		end
 	end
@@ -851,12 +905,12 @@ def repl_editor_pasted(mut editor: ReplEditor, mut editing: ReplEditing, key: St
 	return
 end
 
-def repl_editor_read(history: Array<String>, candidates: ReplCandidates, session: ReplSession): ReplInput
+def repl_editor_read(history: Array<String>, candidates: ReplCandidates, session: ReplSession, catalog: Array<CompletionImport>): ReplInput
 	if native_cli_terminal_start() != 0
 		return ReplInput.new(text: "cannot enter terminal editing mode", status: repl_input_terminal_error())
 	end
 	mut editor := ReplEditor.new(text: [""], cursor: [0], row: [0], rows: [1], height: [repl_editor_size(0)], columns: [repl_editor_size(1)], overflow: [0], color: terminal_color_enabled(), names: candidates.labels, kinds: candidates.kinds, message: [""], undo_count: [0], undo_text: [], undo_cursor: [])
-	mut editing := ReplEditing.new(history_index: [history.size()], draft: [""], searching: [0], query: [""], search_index: [history.size()], search_original: [""], clipboard: [""], paste: [0], pasted: [""], paste_cr: [0], menu: [[]], suggestions: [candidates], selected: [0], menu_finish: [0], status: [repl_editing_active()])
+	mut editing := ReplEditing.new(catalog: catalog, history_index: [history.size()], draft: [""], searching: [0], query: [""], search_index: [history.size()], search_original: [""], clipboard: [""], paste: [0], pasted: [""], paste_cr: [0], menu: [[]], suggestions: [candidates], selected: [0], menu_finish: [0], status: [repl_editing_active()])
 	native_cli_write(repl_escape() + "?2004h", 1)
 	repl_editor_render(editor)
 	while editing.status[0] == repl_editing_active()
@@ -927,7 +981,7 @@ def repl_editor_completion_end(text: String, cursor: Integer): Integer
 	return index
 end
 
-def repl_editor_accept(mut editor: ReplEditor, start: Integer, finish: Integer, insertion: String)
+def repl_editor_accept(mut editor: ReplEditor, start: Integer, finish: Integer, insertion: String, statement: String)
 	mut text := insertion
 	if finish < editor.text[0].size()
 		if editor.text[0][finish] == "("
@@ -940,7 +994,12 @@ def repl_editor_accept(mut editor: ReplEditor, start: Integer, finish: Integer, 
 			end
 		end
 	end
-	repl_editor_replace(editor, start, finish, text)
+	if statement != "" && !repl_input_imports(editor.text[0]).include?(statement + "\n")
+		# Prepending the import and completing the word are a single undo.
+		repl_editor_replace(editor, 0, finish, statement + "\n" + compiler_source_slice(editor.text[0], 0, start) + text)
+	else
+		repl_editor_replace(editor, start, finish, text)
+	end
 	return
 end
 

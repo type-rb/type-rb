@@ -1433,7 +1433,9 @@ It also works after an index or a call such as `names[0].strip().`.
 Use `State::` for enum variants and `State.` for enum class methods.
 With `import trb/std/process`, typing `out: Process::` offers `Output`
 and `Error`. The editor preserves an existing nullable suffix and uses
-the local name of an aliased import.
+the local name of an aliased import. When a missing declaration has
+one known source, the editor can add its standard or project import as
+part of [accepting completion](editor-support.md#complete-a-missing-import).
 
 The language server can still complete a member when a later call is
 unfinished or one unrelated line fails to check. It checks a temporary
@@ -1567,6 +1569,20 @@ match expands to `name.upcase()`. Press Enter to evaluate it. With
 checks the unfinished input without running it, so requesting completion
 after a call such as `items.pop().` does not remove an item.
 
+To try a standard package, type `Diges` in a fresh prompt and press Tab.
+The candidate shows `import trb/std/digest`. Escape, Backspace or Delete
+dismisses the selection and keeps the typed prefix. Press Enter once to put
+the import in the buffer, then again to submit it. You can also press `.`
+while the candidate is selected to keep writing `Digest.` below the import.
+For functions that take arguments, `(` continues the call. When writing an
+explicit import, try pressing Tab after `import { Date } from trb/std/ti`.
+It completes the path in place.
+
+Inside a longer expression such as `year := Date.new(2025, 1, 2).ye`, Tab
+can insert `year()` and the missing import together. Ctrl-_ undoes both
+edits. Enter submits the edited input. A failed check leaves the earlier
+session intact. The `:type` command only completes names already in scope.
+
 Project history is `.trb/repl_history`; standalone
 history is `~/.cache/trbn/repl_history_trb`. `TRBN_HISTORY` overrides that file.
 History uses the reference REPL's JSON string-array format.
@@ -1580,8 +1596,9 @@ Ordinary UTF-8 literals, code-point size/indexing and concatenation work in comp
 and the REPL; invalid source encoding is rejected before token decoding.
 See [Editing in VS Code](#editing-in-vs-code) for the language server.
 Host-language dependency management remains a gap.
-The editor does not yet provide every readline/vi binding, import repair,
-or full Unicode grapheme-cluster segmentation (for example joined emoji).
+The editor supports a subset of readline bindings. Import suggestions cover
+portable standard modules and project files. Choose an explicit source for
+ambiguous names. Some joined emoji still occupy multiple cursor positions.
 Completion follows the executable Native subset. Submissions are bounded to
 64 KiB, including paste; overflow is rejected without evaluating a prefix.
 The evaluator has a 256-call depth bound and retains reachable session values.

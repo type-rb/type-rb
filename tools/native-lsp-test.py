@@ -459,6 +459,48 @@ def runnable_modes(executable, configured):
                 assert client.proc.wait(timeout=5) == 0
 
 
+def project_import_checks(client, main, query):
+    src = main.parent
+    helper = src / "helper.trb"
+    saved = helper.read_text()
+    text = saved + "\nrecord LocalDraft\n\tid: Integer\nend\n"
+    client.send("textDocument/didOpen", {"textDocument": dict(
+        uri=helper.as_uri(), version=1, languageId="trb", text=text)})
+    assert not client.diagnostics(helper.as_uri(), 1, nonempty=False)
+    (src / "dates.trb").write_text(
+        "record Date\n\tday: Integer\nend\n\nrecord Same\n\tx: String\nend\n"
+        "\ndef welcome(): String\n\treturn \"Hi\"\nend\n\ndef _internal()\nend\n")
+    (src / "other.trb").write_text("record Same\n\ty: String\nend\n")
+    (src / "values").mkdir()
+    (src / "values/index.trb").write_text("record ValueRow\n\tlabel: String\nend\n")
+    (src / "other_test.trb").write_text("record TestOnly\n\tid: Integer\nend\n")
+    for body, label, insertion, statement in [
+            ("Gree‸", "Greeting", "Greeting", "import { Greeting } from helper"),
+            ("Greeting.ne‸", "new", "new", "import { Greeting } from helper"),
+            ("Greeting.new(te‸)", "text:", "text: ", "import { Greeting } from helper"),
+            ("greeti‸", "greeting_text", "greeting_text", "import { greeting_text } from helper"),
+            ("welco‸", "welcome", "welcome()", "import { welcome } from dates"),
+            ("welcome().upc‸", "upcase", "upcase()", "import { welcome } from dates"),
+            ("LocalDr‸", "LocalDraft", "LocalDraft", "import { LocalDraft } from helper"),
+            ("ValueR‸", "ValueRow", "ValueRow", "import { ValueRow } from values")]:
+        items = query(body)["items"]
+        matches = [item for item in items if item["label"] == label]
+        assert len(matches) == 1, (body, items)
+        item = matches[0]
+        assert item["textEdit"]["newText"] == insertion, item
+        assert [edit["newText"] for edit in item["additionalTextEdits"]] == [statement + "\n"], item
+    for body, label in [("Da‸", "Date"), ("Date.ne‸", "new"), ("Sam‸", "Same"),
+                        ("_inte‸", "_internal"), ("TestOn‸", "TestOnly")]:
+        assert label not in {item["label"] for item in query(body)["items"]}, body
+    header = "import { Greeting as Row } from helper\n"
+    assert not query("Greeting.ne‸", declarations=header)["items"]
+    item = next(i for i in query("Row.ne‸", declarations=header)["items"] if i["label"] == "new")
+    assert "additionalTextEdits" not in item, item
+    client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
+    assert not query("LocalDr‸")["items"]
+    assert helper.read_text() == saved
+
+
 def member_session(executable, configured):
     with tempfile.TemporaryDirectory(prefix="trb-members-") as tmp:
         root = Path(tmp).resolve()
@@ -492,6 +534,80 @@ def member_session(executable, configured):
 
             # The pinned CLI predates live iteration and index receivers.
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
+                # While authoring an import, replace the existing name or
+                # path in place. No call or second import is appropriate.
+                import_cases = [
+                    ("import trb/std/pa‸", "trb/std/path", "trb/std/pa"),
+                    ("import trb/std/pa‸th as Location", "trb/std/path", "trb/std/path"),
+                    ("import trb/std/encoding/ba‸", "trb/std/encoding/base64", "trb/std/encoding/ba"),
+                    ("import { Dat‸ } from trb/std/time", "Date", "Dat"),
+                    ("import {\n\tDate as Day,\n\tno‸\n} from trb/std/time", "now", "no"),
+                    ("import { Date, now } from trb/std/t‸", "trb/std/time", "trb/std/t")]
+                if configured:
+                    import_cases += [
+                        ("import { Gre‸ } from helper", "Greeting", "Gre"),
+                        ("import { Greeting } from he‸", "helper", "he")]
+                for text, label, old in import_cases:
+                    items = query("", declarations=text + "\n")["items"]
+                    matches = [item for item in items if item["label"] == label]
+                    assert len(matches) == 1, (text, items)
+                    item = matches[0]
+                    assert "additionalTextEdits" not in item, item
+                    line = text[:text.index("‸")].count("\n")
+                    column = text.replace("‸", "").splitlines()[line].index(old)
+                    assert item["textEdit"] == {"newText": label, "range": {
+                        "start": {"line": line, "character": column},
+                        "end": {"line": line, "character": column + len(old)}}}, item
+                for text in ["import { Date as Da‸ } from trb/std/time", "import trb/std/process as R‸",
+                             "import { Date } from trb/std/d‸", "import { IO‸ } from trb/std/io"]:
+                    assert not query("", declarations=text + "\n")["items"], text
+                items = query("", declarations="import { Date, Da‸ } from trb/std/time\n")["items"]
+                assert "Date" not in {item["label"] for item in items}
+                assert "DateTime" in {item["label"] for item in items}
+                # Only completion gets the temporary import. The additional
+                # edit and method edit both address the original document.
+                for body, label, insertion, statement in [
+                        ("Proce‸", "Process", "Process", "import trb/std/process"),
+                        ("exp‸", "expect", "expect", "import { expect } from trb/std/test"),
+                        ("no‸", "now", "now()", "import { now } from trb/std/time"),
+                        ("no‸()", "now", "now", "import { now } from trb/std/time"),
+                        ("Math.sq‸(4.0)", "sqrt", "sqrt", "import trb/std/math"),
+                        ("IO.pu‸", "puts", "puts", "import trb/std/io"),
+                        ("Process.ar‸", "argv", "argv()", "import trb/std/process"),
+                        ("Date.new(2025, 1, 2).ye‸", "year", "year()", "import { Date } from trb/std/time"),
+                        ("Digest.sh‸", "sha256", "sha256", "import trb/std/digest"),
+                        ("Process::Output.new(stdou‸)", "stdout:", "stdout: ", "import trb/std/process"),
+                        ("Result<Integer, String>::O‸", "Ok", "Ok", "import trb/std/result"),
+                        ("item: Process::Ou‸", "Output", "Output", "import trb/std/process"),
+                        ("item: Proc‸", "Process::Output", "Process::Output", "import trb/std/process"),
+                        ('puts("🍎 #{Process.ar‸}")', "argv", "argv()", "import trb/std/process")]:
+                    header = "# Sample\nimport trb/std/path\n"
+                    result = query(body, declarations=header, expect_diagnostic=True)
+                    matches = [item for item in result["items"] if item["label"] == label]
+                    assert len(matches) == 1, (body, result)
+                    item = matches[0]
+                    assert item["textEdit"]["newText"] == insertion, item
+                    cursor = document_point("\t" + body, 1 + body.index("‸"))
+                    assert item["textEdit"]["range"]["end"] == {**cursor, "line": 3}, item
+                    point = {"line": 2, "character": 0}
+                    assert item["additionalTextEdits"] == [
+                        {"range": {"start": point, "end": point}, "newText": statement + "\n"}], item
+                for header, body, reject in [
+                        ("import trb/std/process as Runner\n", "Process.ar‸", "argv"),
+                        ("import { Date as Day } from trb/std/time\n", "Date.ne‸", "new"),
+                        ("module Math\nend\n", "Math.sq‸", "sqrt"),
+                        ("record Process\n label: String\nend\n", "Process.ar‸", "argv"),
+                        ("", "arg‸", "argv"), ("", "sha‸", "sha1"), ("", "DIG‸", "DIGIT_RANGES"),
+                        ("", "Hash.sha‸", "sha256"), ("", "Missing.Process.ar‸", "argv")]:
+                    items = query(body, declarations=header)["items"]
+                    assert not any(item["label"] == reject for item in items), (body, items)
+                for header, body, name in [
+                        ("import trb/std/process\n", "Process.ar‸", "argv"),
+                        ("import trb/std/process as Runner\n", "Runner.ar‸", "argv"),
+                        ("record Date\n stamp: Integer\nend\n", "Date.ne‸", "new")]:
+                    item = next(i for i in query(body, declarations=header)["items"] if i["label"] == name)
+                    assert "additionalTextEdits" not in item, item
+                assert not query("Process.ar‸gv()", method="hover")
                 # Methods are checked in a separate template program. No
                 # constructor or call site should be necessary to edit them.
                 for decl in [
@@ -770,6 +886,21 @@ end
                     assert labels == expected, (body, labels)
                 result = query('Box<String>.new("label", "Ada").re‸ad()', "hover", declarations)
                 assert "read(): String" in result["contents"]["value"], result
+                for declaration in ["TimeOfDay", "TimeOfDay as Clock", "TimeOfDay,"]:
+                    header = "import { " + declaration + " } from trb/std/time # keep\n"
+                    item = next(i for i in query("Date.ne‸", declarations=header)["items"] if i["label"] == "new")
+                    edit, = item["additionalTextEdits"]
+                    offset = header.index(declaration) + len(declaration.rstrip(","))
+                    point = {"line": 0, "character": offset}
+                    assert edit == {"range": {"start": point, "end": point}, "newText": ", Date"}, item
+                crlf = "# example\r\n\r\nimport trb/std/path\r\n"
+                item = next(i for i in query("Digest.sha25‸", declarations=crlf)["items"]
+                            if i["label"] == "sha256")
+                point = {"line": 3, "character": 0}
+                assert item["additionalTextEdits"] == [{"range": {"start": point, "end": point},
+                    "newText": "import trb/std/digest\r\n"}], item
+                if configured:
+                    project_import_checks(client, main, query)
                 # Like check, both workspace kinds must accept library-only buffers.
                 library = "def normalize(value: String): String\n\treturn value.upcase()\nend\n"
                 version += 1

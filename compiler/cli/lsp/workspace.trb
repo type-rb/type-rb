@@ -1,3 +1,4 @@
+import { CompletionImport } from completion_imports
 import { TypeScriptIndex, typescript_imports } from project/typescript_imports
 import { cli_typescript_inputs } from declaration_adapters
 import { check, check_scope_program, compiler_collect_project_sources, compiler_file_exists, compiler_read_source, CompilerProjectSources, load_project_packages, load_configured_package_sources, load_file_root_with_overlays, project_error_state } from compiler
@@ -17,6 +18,7 @@ import { path_directory, string_ends_with, string_starts_with } from support/pat
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
 record LspWorkspace
+	imports: Array<CompletionImport>
 	typescript_cache: Array<TypeScriptIndex>
 	config: String
 	entry: String
