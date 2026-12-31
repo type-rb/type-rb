@@ -673,9 +673,8 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 	return repaired
 end
 
-# The checker stops at the first diagnostic. When a different statement
-# prevents reaching the dot, allow one more query on the same buffer. Never
-# suppress errors in the published diagnostics or reuse an earlier version.
+# The checker stops at its first diagnostic. A completion can retry on a
+# projection of the same buffer. Keep the published diagnostics and offsets.
 def lsp_isolated_member(state: CompilerState, path: String, source: String, cursor: LspCursor, line: Integer, offset: Integer): String
 	if !has_diagnostic(state)
 		return ""
@@ -690,59 +689,84 @@ def lsp_isolated_member(state: CompilerState, path: String, source: String, curs
 	end
 	if row > line
 		# A later unfinished call or string need not parse to type the prefix.
-		prefix := compiler_source_slice(source, 0, offset)
-		return lsp_repair_expression(prefix, lsp_cursor(prefix, offset, true), offset, true, true)
+		return compiler_source_slice(source, 0, offset)
 	end
-	start := lsp_offset(source, row, 0)
-	if start < 0
+	target := lsp_offset(source, row, 0)
+	if target < 0
 		return ""
 	end
-	mut finish := start
-	while finish < source.size() && source[finish] != "\n"
-		finish += 1
-	end
-	# Only omit a self-contained line. Keep control flow, mutations and any
-	# declaration whose removal could expose a shadowed binding at the cursor.
-	mut names: Hash<String, Boolean> := {}
-	mut depth := 0
+
+	# Only omit a complete statement. A call can span several lines, but
+	# its last delimiter must close before the line being edited.
+	mut first := 0
+	mut finish := -1
+	mut stack: Array<String> := []
 	mut i := 0
 	while i < cursor.offsets.size() && cursor.offsets[i] < offset
-		at := cursor.offsets[i]
-		word := lsp_spelling(cursor, i)
 		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
-		if at >= finish
-			if kind == token_kind_identifier() && names.key?(word)
-				return ""
+		if kind == token_kind_newline() && stack.empty?()
+			if cursor.offsets[i] >= target
+				finish = cursor.offsets[i]
+				break
 			end
-		else
-			if at >= start
-				if names.empty?() && (depth != 0 || kind != token_kind_identifier())
+			first = i + 1
+		elsif kind == token_kind_symbol()
+			word := lsp_spelling(cursor, i)
+			if word == "(" || word == "[" || word == "{"
+				stack.push(word == "(" ? ")" : (word == "[" ? "]" : "}"))
+			elsif word == ")" || word == "]" || word == "}"
+				if stack.empty?() || stack[stack.size() - 1] != word
 					return ""
 				end
-				if kind == token_kind_identifier()
-					if repl_keyword(word)
-						return ""
-					end
-					names[word] = true
-				elsif kind == token_kind_symbol() && (word == ";" || word.end_with?("=") && word != ":=")
-					return ""
-				end
-			end
-			if kind == token_kind_symbol()
-				if word == "(" || word == "[" || word == "{"
-					depth += 1
-				elsif word == ")" || word == "]" || word == "}"
-					depth -= 1
-				end
+				stack.pop()
 			end
 		end
 		i += 1
 	end
-	if names.empty?() || depth != 0
+	if finish < 0 || first >= i
 		return ""
 	end
-	masked := compiler_source_slice(source, 0, start) + completion_blank(source, start, finish) + compiler_source_slice(source, finish, source.size())
-	return lsp_repair_expression(masked, cursor, offset, true, true)
+
+	# A name in unknown(name) is a read. Only a declaration on the
+	# omitted line can reveal a different binding later in the buffer.
+	# Keep control flow, assignments and potentially shadowing declarations.
+	mut names: Hash<String, Boolean> := {}
+	mut declaration := false
+	i = first
+	while i < cursor.offsets.size() && cursor.offsets[i] < offset
+		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
+		word := lsp_spelling(cursor, i)
+		if cursor.offsets[i] >= finish
+			if !declaration
+				break
+			end
+			if kind == token_kind_identifier() && names.key?(word)
+				return ""
+			end
+		elsif kind == token_kind_identifier()
+			if repl_keyword(word)
+				return ""
+			end
+			if !declaration
+				names[word] = true
+			end
+		elsif kind == token_kind_symbol()
+			if i == first && word != "/" && word != "(" && word != "["
+				return ""
+			end
+			if word == ":="
+				if declaration || names.empty?()
+					return ""
+				end
+				declaration = true
+			elsif word == ";" || word.end_with?("=")
+				return ""
+			end
+		end
+		i += 1
+	end
+	start := cursor.offsets[first]
+	return compiler_source_slice(source, 0, start) + completion_blank(source, start, finish) + compiler_source_slice(source, finish, source.size())
 end
 
 # A syntax error in another editor stops the loader before the receiver
@@ -1106,9 +1130,22 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 			state = lsp_query_state(workspace, path, original, constructor_text, queries, completion)
 		end
 		if completion && member && receivers.empty?()
-			isolated := lsp_isolated_member(state, path, buffer, probe, line + (header == "" ? 0 : 1), offset)
-			if isolated != "" && isolated != repaired_text
-				state = lsp_query_state(workspace, path, original, isolated, queries, completion)
+			# Bound the additional checks even in a document with many errors.
+			target_line := line + (header == "" ? 0 : 1)
+			mut isolated := lsp_isolated_member(state, path, buffer, probe, target_line, offset)
+			mut attempts := 0
+			while isolated != ""
+				draft_cursor := lsp_cursor(isolated, offset, true)
+				repaired := lsp_repair_expression(isolated, draft_cursor, offset, true, true)
+				if repaired == repaired_text
+					break
+				end
+				state = lsp_query_state(workspace, path, original, repaired, queries, completion)
+				attempts += 1
+				if attempts == 2 || !receivers.empty?()
+					break
+				end
+				isolated = lsp_isolated_member(state, path, isolated, draft_cursor, target_line, offset)
 			end
 		end
 	end

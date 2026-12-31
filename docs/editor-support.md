@@ -61,6 +61,11 @@ can check a copy of the current buffer with one unfinished expression
 omitted. It keeps earlier members of a chain when it can resolve them.
 References in the omitted part are unavailable until you finish typing.
 
+Member completion can also work past an earlier error, including a call
+that spans multiple lines. For example, if `unknown(name)` fails after
+`name := "Ada"`, you can still complete `name.upc` on the next line.
+A conflicting declaration or assignment can prevent that suggestion.
+
 The diagnostic stays visible. Fix the error before you use **Rename Symbol**.
 The editor checks renames against the complete project, including unsaved
 changes and test files.

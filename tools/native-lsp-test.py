@@ -1238,16 +1238,27 @@ def member_session(executable, configured):
                 for body in [
                         'name := "Ada"\n\tage: Integer := true\n\tname.upc‸',
                         'name := "Ada"\n\tunknown()\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tname.upc‸',
+                        'name := "Ada"\n\tputs(name.missing())\n\tname.upc‸',
+                        'name := "Ada"\n\tother := name.missing()\n\tname.upc‸',
+                        'name := "Ada"\n\t7%q\n\tname.upc‸',
+                        'name := "Ada"\n\t/a/\n\tname.upc‸',
+                        'name := "Ada"\n\t"🍐".missing()\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(\n\t\tname\n\t)\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tother()\n\tname.upc‸',
                         'name := "Ada"\n\tother.\n\tname.upc‸',
                         'name := "Ada"\n\tname.upc‸\n\tputs(',
                         'name := "Ada"\n\tname.upc‸\n\tputs("',
                         'name := "Ada"\n\tname.upc‸\n\tother.']:
                     matches = query(body, expect_diagnostic=True)
                     assert matches["isIncomplete"], matches
-                    assert [item["textEdit"]["newText"] for item in matches["items"]] == ["upcase()"], matches
+                    assert [item["textEdit"]["newText"] for item in matches["items"]] == ["upcase()"], (body, matches)
                 for body in [
                         'name := "Ada"\n\tname := 42\n\tname.upc‸',
                         'name := "Ada"\n\tname = 42\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tname := 42\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tname = 42\n\tname.upc‸',
+                        'name := "Ada"\n\tname := unknown(\n\t\t42\n\t)\n\tname.upc‸',
                         'name := "Ada"\n\tif true\n\t\tname: Integer := "Ada"\n\t\tname.upc‸\n\tend',
                         'name := 42\n\tunknown()\n\tname.upc‸',
                         'name := 42\n\tname.upc‸\n\tputs(']:
