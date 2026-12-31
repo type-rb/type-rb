@@ -253,9 +253,8 @@ does not allow a draft PR to merge. Marking ready triggers complete validation;
 converting back to draft cancels the old run. New commits cancel superseded PR
 work. Cancelled measurements are not accepted results.
 
-Verify each [language change](../CONTRIBUTING.md#pr-scope) with focused local
-units, positive and negative reference/Native cases, MIR ownership checks
-and retained REPL checks. Include an
+Develop complete language families with focused local units, reference/Native
+positive and negative cases, MIR ownership and retained REPL checks. Include an
 ordinary Native build when compiler source changes. Hosted CI is the complete
 integration authority: PR acceptance for the planned lanes, then `Main
 validation` for deferred lanes. Full local recovery is only for
@@ -263,10 +262,8 @@ recovery/platform diagnosis, including a red `Main validation`.
 Scheduling-only workflow changes run controller tests and hosted full CI; local
 recovery does not exercise changed job dependencies or draft reporting.
 Optional local suites without recovery variables remain partial evidence. Do
-not merge while required PR checks are pending. Once PR acceptance passes,
-follow the [project workflow](project-workflow.md) and the main failure
-rules above. An in-progress `Main validation` alone does not block an
-otherwise authorized merge.
+not merge while required PR checks are pending. Merge each coherent PR once its
+acceptance passes instead of stacking dependent PRs behind a long run.
 
 `Main validation` runs the applicable Native, target, CLI, memory, tooling and
 documentation lanes on main. It plans the two-dot delta from the most recent

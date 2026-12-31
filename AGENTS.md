@@ -50,11 +50,6 @@ During alpha development the PR gate is tiered: merge once PR acceptance passes;
 or reverting main comes before merging more feature PRs. Run full local recovery
 only to diagnose a recovery or platform failure.
 
-Scope each PR to one independently useful behavior or maintenance change.
-Include the tests and documentation for that change. Keep the compiler and
-runtime changes it needs together. Send unrelated changes separately.
-See [PR scope](CONTRIBUTING.md#pr-scope).
-
 ## Public repository boundary
 
 Keep every outward-facing artifact explainable solely from public information
