@@ -1,3 +1,4 @@
+import { cli_run_provider } from frontend/providers/cli_declarations
 import { test_provider_kind } from frontend/providers/test_declarations
 import { resource_unchecked_dependency, verify_resource_calls } from frontend/checking/body/resource_calls
 import { web_context_kind } from frontend/providers/web_context
@@ -56,7 +57,7 @@ def check_generic_templates(mut state: CompilerState, mut queried: Array<Compile
 	mut function := state.declarations.function_count[0]
 	mut definition := 0
 	while definition < program.type_resolution.generic_functions.size()
-		if !object_abstract_method(program, definition) && !browser_json_method(program, definition) && web_context_kind(program, definition) == 0 && web_binding_kind(program, definition) == 0 && json_provider_kind(program, definition) == 0 && test_provider_kind(program, definition) == 0
+		if !object_abstract_method(program, definition) && !browser_json_method(program, definition) && web_context_kind(program, definition) == 0 && web_binding_kind(program, definition) == 0 && !cli_run_provider(program, definition) && json_provider_kind(program, definition) == 0 && test_provider_kind(program, definition) == 0
 			arguments := abstract_generic_arguments("function", definition, program.type_resolution.generic_functions[definition].type_parameters)
 			instantiate_generic_function(program, definition, arguments, 0)
 		end

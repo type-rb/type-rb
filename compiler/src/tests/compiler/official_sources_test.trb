@@ -32,27 +32,29 @@ describe("Bundled official source imports") do
 		expect(state.module_graph.active_module[0]).to_equal(7)
 	end
 
-	test("keeps aliases canonical and provider packages unsupported") do
+	test("keeps aliases canonical and enforces target-specific providers") do
 		expect(official_source_kind("trb/platform/go/cli")).to_equal(official_source_kind("trb/cli"))
 		expect(official_source_name(official_source_kind("trb/platform/go/cli"))).to_equal("trb/cli/index")
-		expect(official_source_supported(official_source_kind("trb/cli"))).to_be_false()
+		expect(official_source_supported(official_source_kind("trb/cli"))).to_be_true()
 		expect(official_source_supported(official_source_kind("trb/platform/typescript/browser"))).to_be_true()
 		expect(official_source_kind("trb/not_a_package")).to_equal(0)
 		expect(official_source_kind("trb/internal/runtime")).to_equal(0)
 		expect(official_source_text(official_source_kind("trb/web")).include?("import trb/internal/runtime")).to_be_true()
 		mut state := compiler_new(1024)
+		state.module_graph.target_mode[0] = "typescript"
 		expect(load_standard_source(state, official_source_kind("trb/cli"), 9)).to_equal(-1)
 		expect(has_diagnostic(state)).to_be_true()
 		expect(load_integer(state.diagnostics.lines, 0)).to_equal(9)
 		expect(state.module_graph.module_count[0]).to_equal(0)
 	end
 
-	test("checks transitive imports instead of omitting unsupported package bodies") do
+	test("rejects transitive imports of CLI parser internals in the importing module") do
 		mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
 			CompilerProjectSources.new(paths: ["/project/src/main.trb", "/project/src/bridge.trb"],
-				sources: ["import bridge\ndef main()\nreturn\nend\n", "import trb/cli\n"], error: ""))
+				sources: ["import { call } from bridge\ndef main()\ncall()\nend\n", "import { CliGroup } from trb/cli\ndef call()\nreturn\nend\n"], error: ""))
+		expect(resolve(state)).to_be_false()
 		expect(has_diagnostic(state)).to_be_true()
-		expect(load_string(state.diagnostics.messages, 0)).to_equal("official package requires an unimplemented platform or semantic provider: trb/cli/index")
+		expect(load_string(state.diagnostics.messages, 0)).to_equal("trb/cli exports only run and fail")
 		owner := load_integer(state.diagnostics.modules, 0)
 		expect(load_string(state.module_graph.module_names, owner)).to_equal("bridge")
 	end

@@ -37,6 +37,11 @@ class LanguageCoverageTests(unittest.TestCase):
         self.assertEqual(expected["repl"]["stderr"], "")
 
     def test_empty_duplicate_unknown_or_unreviewed_registry_is_rejected(self):
+        def duplicate_syntax(document):
+            features = iter(feature for feature in document["features"] if feature["syntax"])
+            target, source = next(features), next(features)
+            target["syntax"].append(source["syntax"][0])
+
         mutations = [lambda d: d.update(schemaVersion=True), lambda d: d.update(extra=1),
                      lambda d: d.update(referenceAstSha256=None),
                      lambda d: d.update(cases=[]), lambda d: d["cases"].append(copy.deepcopy(d["cases"][0])),
@@ -48,7 +53,7 @@ class LanguageCoverageTests(unittest.TestCase):
                      lambda d: d["cases"][0]["files"].update({"../outside.trb": ""}),
                      lambda d: d["features"][0]["cases"].append("unknown"),
                      lambda d: d["features"][0].update(cases=[]),
-                     lambda d: d["features"][0]["syntax"].append(d["features"][1]["syntax"][0])]
+                     duplicate_syntax]
         for mutation in mutations:
             document = copy.deepcopy(self.document)
             mutation(document)

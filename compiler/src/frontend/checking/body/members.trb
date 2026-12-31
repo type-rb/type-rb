@@ -63,7 +63,9 @@ def check_never_postfix(mut state: CompilerState, mut position: Array<Integer>, 
 	scalar_mir_disable(locals)
 	mut scanning := true
 	while scanning && !has_diagnostic(state)
-		if token_is(state, position[0], ".")
+		if sparse_integer_at(state.parsed.transform_origins, position[0]) > 0
+			check_transform(state, position, locals, value)
+		elsif token_is(state, position[0], ".") || token_is(state, position[0], "&.")
 			if syntax_iteration_suffix(state, position[0]) >= 0
 				break
 			end
@@ -418,11 +420,14 @@ def check_safe_member(mut state: CompilerState, mut position: Array<Integer>, mu
 	payload := mir_checked_nullable(state, locals, mir_op_nullable_extract(), receiver, element, 0, origin)
 	value := check_safe_present_member(state, position, locals, checked_view(receiver, element, payload.category))
 	nullable_finish(locals, flow_parent, flow_first, locals.count[0])
-	mut result_type := nullable_type(value.type_name)
-	if value.type_name == "Void"
-		result_type = "Void"
-	end
+	mut member_type := value.type_name
 	if value.type_name == "Never"
+		member_type = value.flow_type
+	end
+	mut result_type := nullable_type(member_type)
+	if member_type == "Void"
+		result_type = "Void"
+	elsif member_type == "Never"
 		result_type = "Nil"
 	end
 	if has_diagnostic(state) || result_type == ""

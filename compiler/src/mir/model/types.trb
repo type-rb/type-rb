@@ -194,7 +194,7 @@ def mir_semantic_type_id(mut native_module: MirModule, name: String): Integer
 		kind = mir_type_kind_range()
 	elsif name == "Hash"
 		kind = mir_type_kind_empty_hash()
-	elsif name == "Array"
+	elsif name == "Array" || name == "Array<Never>"
 		kind = mir_type_kind_empty_array()
 	elsif hash_key_type(name) != ""
 		kind = mir_type_kind_hash()
@@ -497,6 +497,9 @@ def mir_types_error(native_module: MirModule): String
 			expected = "Any"
 		elsif row.kind == mir_type_kind_empty_array()
 			expected = "Array"
+			if row.name == "Array<Never>"
+				expected = "Array<Never>"
+			end
 		else
 			expected = "Hash"
 		end
@@ -749,7 +752,7 @@ def mir_printable_element(m: MirModule, id: Integer, depth: Integer): Boolean
 		return true
 	end
 	name := mir_semantic_type_name(m, t)
-	if name == "Integer" || name == "Float" || name == "String" || name == "Boolean" || name == "Any" || name == "Nil"
+	if name == "Integer" || name == "Float" || name == "String" || name == "Boolean" || name == "Any" || name == "Nil" || name == "Array<Never>"
 		return true
 	end
 	return false

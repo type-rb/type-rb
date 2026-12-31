@@ -1,0 +1,26 @@
+import { parse_generated_body } from frontend/providers/generated_body
+import { cli_schema } from frontend/providers/cli_schema
+import { cli_body_source } from frontend/providers/cli_bodies
+import { CompilerState, has_diagnostic } from state/state
+import { integer_string } from support/literals
+import { load_integer } from support/storage
+
+def specialize_cli_run(mut state: CompilerState, function: Integer, target: String, origin: Integer): Boolean
+	mut line := 1
+	if origin >= 0
+		line = load_integer(state.source_tokens.token_lines, origin)
+	end
+	previous := state.module_graph.active_module[0]
+	schema := cli_schema(state, target, line)
+	state.module_graph.active_module[0] = previous
+	if has_diagnostic(state) || state.type_resolution.generic_template_mode[0]
+		return !has_diagnostic(state)
+	end
+	owner := load_integer(state.declarations.function_modules, function)
+	namespace := "$cli" + integer_string(function)
+	source := cli_body_source(state, owner, namespace, schema)
+	if has_diagnostic(state)
+		return false
+	end
+	return parse_generated_body(state, function, owner, namespace, source)
+end

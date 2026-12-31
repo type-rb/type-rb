@@ -391,6 +391,22 @@ class OfficialSourceTests(unittest.TestCase):
             with self.assertRaises(bundle.ValidationError):
                 bundle.browser_source(invalid, extra)
 
+    def test_cli_admission_requires_the_owned_module_and_both_providers(self):
+        manifest = {'name': 'trb/cli', 'module': 'trb/cli/index', 'aliases': ['trb/platform/go/cli'],
+                    'source': 'src/index.trb', 'kind': 'portable', 'targets': ['go'],
+                    'semanticProvider': 'trb.cli', 'projectProvider': 'trb.cli.schema'}
+        path = 'packages/trb/cli/' + self.manifest.name
+        files = {path: json.dumps(manifest).encode(), 'packages/trb/cli/src/index.trb': b'# CLI\n',
+                 **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
+                    for name, source in bundle.STDLIB_SOURCES.items()}}
+        self.assertIn('return true', self.admission_body(bundle.catalog_source(files).decode()))
+        for change in [{'module': 'other/index'}, {'kind': 'platform'}, {'targets': ['ruby']},
+                       {'semanticProvider': 'other'}, {'projectProvider': 'other'}, {'typeProvider': 'other'},
+                       {'nativeDependencies': {'go': {'dependency': '1'}}},
+                       {'targets': [], 'semanticProvider': '', 'projectProvider': ''}]:
+            candidate = dict(files, **{path: json.dumps(dict(manifest, **change)).encode()})
+            self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
+
     def test_react_admission_requires_the_target_providers_and_dependencies(self):
         manifest = {'name': 'trb/platform/typescript/react', 'module': 'trb/platform/typescript/react/index',
                     'source': 'src/index.trb', 'kind': 'platform', 'targets': ['typescript'],

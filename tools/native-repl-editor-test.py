@@ -346,6 +346,12 @@ def native_scenarios(binary):
             terminal.evaluate('', '3 : Integer')
             terminal.evaluate('missing_diagnostic_name', '(trb):2: error[TRBN4003]:')
             assert '\x1b[38;' not in terminal.raw and '\x1b[1;38;' not in terminal.raw
+            terminal.send('import { fail as cli_abort, run as cli_run } from trb/cli\r')
+            terminal.send('cli_\t')
+            terminal.wait(lambda: 'fail(message: String): Never' in terminal.display, 'terminal CLI operation')
+            terminal.send('\t')
+            terminal.wait(lambda: 'run<T>(*, name: String' in terminal.display, 'generic CLI parser')
+            terminal.send('\x03')
             terminal.finish()
         finally:
             terminal.close()

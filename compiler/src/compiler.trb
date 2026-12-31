@@ -1406,7 +1406,7 @@ def load_package_project_sources_for_adapter(config_path: String, bundle: Compil
 	mut ordered_owners: Array<Integer> := []
 	mut state := compiler_new_with_mode(4194304, interactive)
 	state.module_graph.orm_mysql[0] = mysql
-	state.module_graph.typescript_target[0] = mode == "typescript"
+	state.module_graph.target_mode[0] = mode
 	mut module_index := 0
 	while module_index < order.size()
 		state.module_graph.active_module[0] = module_index
@@ -1519,7 +1519,12 @@ def file_root_source(path: String, index: Integer, overlay_sources: Array<String
 end
 
 def load_file_root_with_overlays(entry_source: String, entry_path: String, interactive: Boolean, overlay_paths: Array<String>, overlay_sources: Array<String>): CompilerState
+	return load_file_root_for_target(entry_source, entry_path, interactive, overlay_paths, overlay_sources, "")
+end
+
+def load_file_root_for_target(entry_source: String, entry_path: String, interactive: Boolean, overlay_paths: Array<String>, overlay_sources: Array<String>, mode: String): CompilerState
 	mut state := compiler_new_with_mode(4194304, interactive)
+	state.module_graph.target_mode[0] = mode
 	root := path_directory(entry_path)
 	entry_name := string_without_suffix(path_basename(entry_path), ".trb")
 	entry_module := add_module(state, entry_name, entry_path)
@@ -1645,6 +1650,10 @@ def check_program(mut state: CompilerState, mut queried: Array<CompilerState>): 
 			state.module_graph.active_module[0] = annotation.source_id
 			if load_string(state.source_tokens.token_texts, annotation.origin) == "Hash"
 				diagnostic(state, "TRBN4004", line, "Hash requires key and value type arguments")
+				return false
+			end
+			if load_string(state.source_tokens.token_texts, annotation.origin) == "Never"
+				diagnostic(state, "TRBN4004", line, "Never is an internal flow type")
 				return false
 			end
 			diagnostic(state, "TRBN4004", line, "Nil is an internal flow type; use an explicit nullable type annotation")

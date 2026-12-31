@@ -101,6 +101,11 @@ end
 
 # Validate the word-sized scalar/managed layouts admitted by Hash MIR.
 def native_value_layout(type_name: String): Boolean
+	# A map whose body always exits can return an empty array. Its
+	# container has a layout even though no Never value can be stored.
+	if type_name == "Array<Never>"
+		return true
+	end
 	if literal_type_base(type_name) != ""
 		return true
 	end

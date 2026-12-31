@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate JSON diagnostic character properties from the reference Go toolchain."""
+"""Regenerate shared diagnostic character properties from the reference Go toolchain."""
 import argparse
 import hashlib
 import json
@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-BEGIN = '# BEGIN GENERATED JSON DIAGNOSTIC DATA'
-END = '# END GENERATED JSON DIAGNOSTIC DATA'
+BEGIN = '# BEGIN GENERATED DIAGNOSTIC DATA'
+END = '# END GENERATED DIAGNOSTIC DATA'
 EXPORTER = r'''package main
 import ("crypto/sha256"; "encoding/hex"; "encoding/json"; "os"; "strconv"; "unicode")
 func main() {
@@ -64,7 +64,7 @@ def main():
                                 text=True, env=dict(os.environ, GOWORK='off'), timeout=60)
     data = json.loads(result.stdout)
     generated = render(data)
-    target = ROOT / 'compiler/packages/internal/json.trb'
+    target = ROOT / 'compiler/packages/internal/diagnostic_quoting.trb'
     current = target.read_text()
     if BEGIN in current:
         before, tail = current.split(BEGIN, 1)
@@ -74,7 +74,7 @@ def main():
         updated = current.rstrip() + '\n\n' + generated + '\n'
     if args.check:
         if updated != current:
-            raise ValueError('JSON diagnostic data differs from the reference Go toolchain')
+            raise ValueError('Diagnostic data differs from the reference Go toolchain')
     else:
         target.write_text(updated)
     if args.evidence:
