@@ -1,6 +1,8 @@
 # Project workflow
 
-Planned work is tracked in issues and the associated project board.
+Track the original issues from `type-rb/type-rb`, `type-rb/type-rb-native`
+and `type-rb/type-rb-go` in [Project 6](https://github.com/orgs/type-rb/projects/6).
+Use repository-qualified references across repositories.
 Agents do the implementation work. The maintainer approves initiatives and
 answers decisions. There are no sprints: a weekly review and work-in-progress
 limits keep the flow moving.
@@ -9,19 +11,26 @@ limits keep the flow moving.
 
 - **Initiative** (issue type): a measurable outcome delivered through several
   tasks, such as a reduced benchmark ratio or a completed language family.
-  Long-running milestone issues, such as MIR consolidation (#439) and
-  basic-language completion (#454), stay open as parents of initiatives.
+  Long-running milestone issues, such as MIR consolidation (type-rb/type-rb-native#439)
+  and basic-language completion (type-rb/type-rb-native#454), stay open as
+  parents of initiatives.
 - **Task** or **Bug** (issue type): one reviewable change, normally one PR. Each
-  task is a sub-issue of exactly one initiative. A bug waiting for triage and an
-  emergency repair of `main` may exist without a parent.
+  new task should link directly to one initiative. For existing nested
+  tasks, check the entire parent chain before starting.
+  A bug awaiting triage or an emergency repair of `main` may lack a parent.
+- **Feature** (issue type): a proposal for review. Use the Specification
+  proposal form for language decisions and set Attention to Needs decision.
 
-Open initiatives with the Initiative form, tasks with the Task form, and
-specification improvements with the Specification proposal form. They set
-the issue type and add it to the project when the author has project write
-permission. The auto-add workflow also collects new or updated open issues from
-this repository, including those created without the forms. A project
-collaborator handles any missed additions during triage; the form's project
-setting does not grant access. Use All for triage and historical lookup.
+Use the Initiative and Task forms for planned work. Forms can add issues only
+when the author has project write access. During triage, check for missing
+issues across all three repositories, including those filed without a form.
+Add the original issue once. Keep unclassified imports in All for triage.
+
+Use issue types for the kind of work and Area for its primary surface. Set
+Family only when an entry in the language registry fits. Labels are optional.
+Record Priority and Touches when planning a task. If a dependency or a release
+milestone prevents work, set Blocked and link the prerequisite in the issue.
+Clear Attention after verifying the dependency or recording the decision.
 
 ## Views and fields
 
@@ -29,6 +38,7 @@ setting does not grant access. Use All for triage and historical lookup.
 | --- | --- |
 | Initiatives | Open and recently closed initiatives, grouped by Initiative state |
 | Tasks | Open work and issues closed in the last seven days, grouped by Status |
+| [Ready](https://github.com/orgs/type-rb/projects/6/views/5) | Unclaimed leaf Task candidates with a parent, priority and scope |
 | Decisions | Items whose Attention is Needs decision |
 | All | Every item as a table |
 
@@ -48,7 +58,11 @@ window advances automatically. An issue without a closed date stays visible.
 | Touches | Main files or modules the task changes, used to avoid conflicting work |
 | Metric, Target, Baseline, Current, Measured, Evidence | Initiative measurement; see below |
 
-Todo records pending work; it does not authorize implementation. A task is
+Ready uses `is:open type:Task status:Todo no:attention has:priority has:touches has:parent-issue no:claim no:sub-issues-progress`.
+Check the parent initiative, acceptance, dependencies and overlapping work
+before claiming a candidate. Review parent tasks separately in Tasks.
+
+Todo records pending work. A task is
 eligible to start when its initiative is Active, its acceptance criteria and
 Touches are clear, its dependencies are resolved, and no decision is pending.
 Imported issues without a parent remain available for triage, not automatic
@@ -65,29 +79,49 @@ distinguishes completed work from work closed as not planned.
   slot is free, an agent activates the highest-priority Approved initiative
   after recording its Metric, Target and Baseline and preparing the first task,
   and notes the activation on the initiative issue.
-- An agent run holds at most two tasks In progress: one being implemented and
-  at most one waiting for PR review or CI. Waiting work still counts toward WIP.
+- An agent run holds at most three tasks In progress, with at most one in
+  implementation and up to two waiting for review or CI. Waiting work
+  still counts toward WIP.
 - When `Main validation` fails, repairing or reverting `main` comes first and may
   skip the normal eligibility and initiative rules. Record the repair as a task
   afterwards when the fix needs follow-up work.
 
 ## Claiming a task
 
-Claims are serialized through a create-only branch with a unique commit for
-each acquisition attempt. Run this from the repository, replacing the task
-number and owner with public identifiers:
+Create all new claims in `type-rb/type-rb`, even for work implemented
+elsewhere. The issue repository and number together identify the task.
+Keep existing claims in their original repositories until their owners
+release them. Never copy, rename or replace an active claim.
+
+Before claiming, verify the original issue URL, an empty Claim and an eligible
+Status. During the transition, check both Native repositories for older
+`claim/task-<number>` branches. Stop on a match or a failed lookup and
+reconcile ownership before continuing. All new writers must use the same
+convention. Run the following from a checkout whose origin fetch and push
+URLs both point to `type-rb/type-rb`. Replace the example issue and owner.
 
 ```sh
 set -eu
+issue_repo=type-rb-native
 task=123
 claim_owner='codex:REPLACE_WITH_RUN_ID'
-claim_ref="refs/heads/claim/task-$task"
+claim_ref="refs/heads/claim/$issue_repo/task-$task"
+for url in "$(git remote get-url --all origin)" "$(git remote get-url --push --all origin)"; do
+  case "${url%.git}" in
+    https://github.com/type-rb/type-rb|git@github.com:type-rb/type-rb) ;;
+    *) exit 1 ;;
+  esac
+done
+for repo in type-rb type-rb-native; do
+  legacy=$(git ls-remote "https://github.com/type-rb/$repo.git" "refs/heads/claim/task-$task")
+  test -z "$legacy" || exit 1
+done
 git fetch origin main
-claim_base=$(git rev-parse origin/main)
+claim_base=$(git rev-parse FETCH_HEAD)
 claim_tree=$(git rev-parse "$claim_base^{tree}")
 claim_nonce=$(python3 -c 'import uuid; print(uuid.uuid4())')
 claim_sha=$(git commit-tree "$claim_tree" -p "$claim_base" \
-  -m "Claim task $task by $claim_owner; nonce $claim_nonce")
+  -m "Claim $issue_repo#$task by $claim_owner; nonce $claim_nonce")
 git push --force-with-lease="$claim_ref:" origin "$claim_sha:$claim_ref"
 ```
 
@@ -95,24 +129,28 @@ The nonce must be fresh for every acquisition attempt, even in the same run.
 Pushing `origin/main` directly is unsafe: when the existing branch already
 points to that commit, Git returns success with `Everything up-to-date` even
 with the empty lease. The distinct claim commit makes an existing branch reject
-the create-only push. A plain push is not a claim either. If creation fails,
+the create-only push. Use the empty lease for every new claim. If creation fails,
 do not start work or update the board. If the network result is uncertain,
 compare the remote ref with the saved `claim_sha` before retrying or proceeding.
 
 The claim commit has the baseline tree and is only an ownership token. Create
-the implementation branch from main, not from the claim branch. Keep the token
-SHA for the lifetime of the claim and never add implementation commits to it.
+the implementation branch from main in the implementation repository.
+Save the claim repository, ref and SHA until release. Never add implementation
+commits to the claim branch.
 
-After a successful claim, set Claim to `<agent>:<run-id>@<claim-sha>`, set Claim
-updated to today and move Status to In progress. If a board update fails, retain
-the branch and reconcile the fields before working. Refresh Claim updated each
+After a successful push, recheck the board and legacy refs. If ownership
+conflicts, stop and reconcile it before working. Otherwise set Claim to
+`<agent>:<run-id>@<claim-sha>`, set Claim updated to today and move Status
+to In progress. If a board update fails, retain the branch and reconcile
+the fields before working. Refresh Claim updated each
 day the work continues, and verify the remote ref still matches the saved token
 before resuming work or changing ownership fields.
 
 When the task reaches Done, or the owner stops working, reconcile Status and
 clear Claim and Claim updated while still holding the branch. Unfinished work
-returns to Todo; record any blocker in Attention. Then release only the saved
-token:
+returns to Todo. Record any blocker in Attention. Release from the original
+claim checkout using the saved ref and token, including the original
+unqualified ref for older claims.
 
 ```sh
 git push --force-with-lease="$claim_ref:$claim_sha" origin ":$claim_ref"
@@ -128,15 +166,22 @@ matches. Claim branches are coordination records and are never merged.
 
 ## Delivering a task
 
-1. Work on a separate branch and open a PR. Use `Closes #<n>` for the Task or Bug
-   whose acceptance criteria the PR completes. Keep Status In progress through
-   review and CI. For partial work, use a plain issue reference and leave it open.
+1. Work on a separate branch and open a PR. Use `Closes #<n>` for a completed
+   Task or Bug in the same repository. Across repositories, use the full
+   `Closes type-rb/<repository>#<n>` only when all acceptance criteria pass.
+   Keep Status In progress through review and CI. For partial work, use a
+   plain issue reference and leave it open.
 2. Merge once PR acceptance passes, following [CI validation](ci-validation.md),
    within the task's merge authorization. Merging to the default branch closes
    the linked task, and the project automation sets Done. For investigation or
    documentation work without a PR, record the result and evidence before
    closing the completed task.
-3. Release the claim and clean up the implementation branch and worktree.
+3. Verify the original issue and its board status. For partial delivery,
+   record the merged PR, outstanding work, owner and next review trigger.
+   Check the parent chain and unblock affected tasks only when their
+   prerequisites hold. Refresh initiative evidence without inferring
+   completion from a child. Release the claim when work ends and clean up
+   the implementation branch and worktree.
    Task closure does not require a separate wait for `Main validation`.
 4. `Main validation` remains the repository integration authority. Monitor its
    result, and fix or revert a failure before further feature merges. If a
@@ -210,7 +255,8 @@ Use issue cards as the work records; linked PRs supply review and CI context.
 Enable these built-in workflows in Project settings:
 
 - Auto-add to project: new or updated open issues in this repository, using
-  `is:issue is:open` with the repository selected.
+  `is:issue is:open` with the repository selected. Check coverage for each
+  source repository and reconcile uncovered sources during triage.
 - Item added to project: issues get Status Todo. When importing already closed
   issues, explicitly set Done after adding them; this workflow has no state filter.
 - Item closed: issues get Status Done.
