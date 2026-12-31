@@ -1,0 +1,171 @@
+import { CliMetadata, cli_metadata } from frontend/providers/cli_metadata
+import { cli_generic_alias } from frontend/providers/cli_declarations
+import { namespace_parent } from frontend/types/namespace_model
+import { array_element_type, find_record_type, generic_instance_for_type, type_display } from frontend/resolution/type_resolution
+import { attribute_enum_variant, attribute_record_field } from frontend/types/attribute_kinds
+import { find_enum_type } from frontend/types/enum_types
+import { nullable_element } from frontend/types/nullable_types
+import { package_json_quote } from project/package_json
+import { CompilerState, diagnostic, has_diagnostic } from state/state
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+# A field retains its declaration slot for defaults. Its parser slot is local
+# to its argument group and excludes the root subcommand selector.
+record CliArgument
+	name: String
+	metadata: CliMetadata
+	scalar: String
+	nullable: Boolean
+	repeated: Boolean
+	initializer: Integer
+	slot: Integer
+end
+
+record CliArguments
+	type_name: String
+	fields: Array<CliArgument>
+	selector: Integer
+end
+
+record CliCommand
+	metadata: CliMetadata
+	variant: Integer
+	payload: CliArguments
+end
+
+record CliSchema
+	root: CliArguments
+	command_type: String
+	commands: Array<CliCommand>
+end
+
+def cli_arguments(mut state: CompilerState, target: String, record_index: Integer, root: Boolean): CliArguments
+	source := load_integer(state.declarations.record_modules, record_index)
+	owner := load_string(state.declarations.record_names, record_index)
+	first := load_integer(state.declarations.record_field_starts, record_index)
+	finish := first + load_integer(state.declarations.record_field_counts, record_index)
+	mut fields: Array<CliArgument> := []
+	mut longs: Hash<String, Integer> := {}
+	mut shorts: Hash<String, Integer> := {}
+	mut optional := false
+	mut positional := false
+	mut selector := -1
+	mut slot := first
+	while slot < finish && !has_diagnostic(state)
+		line := load_integer(state.declarations.field_lines, slot)
+		member := load_string(state.declarations.field_names, slot)
+		meta := cli_metadata(state, source, owner, member, attribute_record_field(), line)
+		field_type := load_string(state.declarations.field_types, slot)
+		generic_alias := cli_generic_alias(state, source, namespace_parent(owner), load_string(state.parsed.field_type_names, slot))
+		initializer := sparse_integer_at(state.parsed.field_defaults, slot)
+		inner := nullable_element(field_type)
+		nullable := inner != ""
+		if meta.kind == "subcommand"
+			if !root
+				diagnostic(state, "TRBN4003", line, "nested trb/cli subcommands are not supported in the initial contract")
+			elsif selector >= 0
+				diagnostic(state, "TRBN4003", line, "trb/cli root record may declare only one @cli(:subcommand) field")
+			elsif initializer > 0
+				diagnostic(state, "TRBN4003", line, "trb/cli subcommand field " + member + " cannot declare a default in the initial contract")
+			elsif nullable
+				diagnostic(state, "TRBN4003", line, "trb/cli subcommand field " + member + " must be non-nullable in the initial contract")
+			elsif generic_alias || find_enum_type(state, field_type) < 0 || generic_instance_for_type(state, field_type) >= 0
+				diagnostic(state, "TRBN4003", line, "trb/cli subcommand field " + member + " must use a payload enum")
+			end
+			selector = slot
+			slot += 1
+			next
+		end
+		mut scalar := field_type
+		if nullable
+			scalar = inner
+		end
+		element := array_element_type(scalar)
+		repeated := element != ""
+		if repeated
+			if meta.kind != "option"
+				diagnostic(state, "TRBN4003", line, "trb/cli repeated field " + member + " must be an option, not a positional argument")
+			elsif nullable
+				diagnostic(state, "TRBN4003", line, "trb/cli repeated option " + member + " must use a non-nullable Array")
+			elsif nullable_element(element) != ""
+				diagnostic(state, "TRBN4003", line, "trb/cli repeated option " + member + " must use a non-nullable scalar element type")
+			end
+			scalar = element
+		end
+		if generic_alias || (scalar != "String" && scalar != "Boolean" && scalar != "Integer" && scalar != "Float")
+			diagnostic(state, "TRBN4003", line, "trb/cli field " + member + " must use String, Integer, Float, Boolean, or an option Array of one of those scalar types")
+		end
+		if meta.kind == "option"
+			if longs.key?(meta.name)
+				diagnostic(state, "TRBN4003", line, "duplicate trb/cli option --" + meta.name)
+			elsif meta.name == "help" || meta.name == "version"
+				diagnostic(state, "TRBN4003", line, "trb/cli option --" + meta.name + " conflicts with a generated option")
+			elsif meta.short != "" && shorts.key?(meta.short)
+				diagnostic(state, "TRBN4003", line, "duplicate trb/cli option -" + meta.short)
+			elsif meta.short == "h"
+				diagnostic(state, "TRBN4003", line, "trb/cli option -h conflicts with a generated option")
+			end
+			longs[meta.name] = 1
+			shorts[meta.short] = 1
+		else
+			positional = true
+			if nullable || initializer > 0
+				optional = true
+			elsif optional
+				diagnostic(state, "TRBN4003", line, "required trb/cli positional fields cannot follow optional positional fields")
+			end
+		end
+		fields.push(CliArgument.new(name: member, metadata: meta, scalar: scalar, nullable: nullable, repeated: repeated, initializer: initializer, slot: slot))
+		slot += 1
+	end
+	if selector >= 0 && positional
+		diagnostic(state, "TRBN4003", load_integer(state.declarations.record_lines, record_index), "trb/cli root fields used with subcommands must be options")
+	end
+	return CliArguments.new(type_name: target, fields: fields, selector: selector)
+end
+
+def cli_schema(mut state: CompilerState, target: String, line: Integer): CliSchema
+	record_index := find_record_type(state, target)
+	mut root := CliArguments.new(type_name: "", fields: [], selector: -1)
+	if nullable_element(target) != ""
+		diagnostic(state, "TRBN4003", line, "trb/cli run root " + type_display(state, target) + " must be non-nullable")
+	elsif generic_instance_for_type(state, target) >= 0
+		diagnostic(state, "TRBN4003", line, "trb/cli run root " + type_display(state, target) + " must be non-generic")
+	elsif record_index < 0
+		diagnostic(state, "TRBN4003", line, "trb/cli run root " + type_display(state, target) + " must be a record")
+	else
+		root = cli_arguments(state, target, record_index, true)
+	end
+	mut commands: Array<CliCommand> := []
+	mut command_type := ""
+	if root.selector >= 0 && !has_diagnostic(state)
+		command_type = load_string(state.declarations.field_types, root.selector)
+		definition := state.nominal.enums[find_enum_type(state, command_type)]
+		mut seen: Hash<String, Integer> := {}
+		mut variant := definition.variant_start
+		while variant < definition.variant_start + definition.variant_count && !has_diagnostic(state)
+			row := state.nominal.enum_variants[variant]
+			meta := cli_metadata(state, definition.source_id, definition.name, row.name, attribute_enum_variant(), row.line)
+			if seen.key?(meta.name)
+				diagnostic(state, "TRBN4003", row.line, "duplicate trb/cli subcommand " + package_json_quote(meta.name))
+			end
+			seen[meta.name] = 1
+			mut payload := CliArguments.new(type_name: "", fields: [], selector: -1)
+			if row.field_count == 1
+				field := state.nominal.enum_fields[row.field_start]
+				index := find_record_type(state, field.type_name)
+				raw := load_string(state.parsed.enum_field_type_names, row.field_start)
+				if index < 0 || generic_instance_for_type(state, field.type_name) >= 0 || cli_generic_alias(state, definition.source_id, namespace_parent(definition.name), raw)
+					diagnostic(state, "TRBN4003", row.line, "trb/cli subcommand " + row.name + " payload must be one record")
+				else
+					payload = cli_arguments(state, field.type_name, index, false)
+				end
+			elsif row.field_count > 1
+				diagnostic(state, "TRBN4003", row.line, "trb/cli subcommand " + row.name + " must be payloadless or contain one record payload")
+			end
+			commands.push(CliCommand.new(metadata: meta, variant: variant, payload: payload))
+			variant += 1
+		end
+	end
+	return CliSchema.new(root: root, command_type: command_type, commands: commands)
+end

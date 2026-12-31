@@ -1,3 +1,4 @@
+import { mir_type_none } from mir/model/type_ids
 import { integer_string } from support/literals
 import { MirInstruction, MirModule } from mir/model/module
 import { mir_global_index } from mir/lowering/globals
@@ -48,6 +49,9 @@ def emit_mir_globals(native_module: MirModule, mut output: QbeOutput)
 	mut roots := ""
 	mut count := 0
 	native_module.globals.each do |row|
+		if row.type_id == mir_type_none()
+			next
+		end
 		suffix := integer_string(row.id)
 		qbe_output_line(output, "data $trbn_global" + suffix + " = align 8 { z 8 }")
 		qbe_output_line(output, "data $trbn_global_ready" + suffix + " = align 4 { w 0 }")
@@ -73,6 +77,10 @@ def emit_mir_globals(native_module: MirModule, mut output: QbeOutput)
 	native_module.global_initialization.each do |identity|
 		row := native_module.globals[mir_global_index(native_module, identity)]
 		if !row.runtime
+			next
+		end
+		if row.type_id == mir_type_none()
+			qbe_output_line(output, "\tcall $trbnf" + integer_string(row.initializer) + "()")
 			next
 		end
 		suffix := integer_string(row.id)

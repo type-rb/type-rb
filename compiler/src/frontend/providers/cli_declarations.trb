@@ -1,0 +1,110 @@
+import { official_source_kind } from project/official_catalog
+import { array_inner_name, record_type } from frontend/resolution/type_resolution
+import { find_visible_alias } from frontend/resolution/declaration_lookup
+import { generic_base } from frontend/types/generic_arguments
+import { nullable_element } from frontend/types/nullable_types
+import { namespace_parent } from frontend/types/namespace_model
+import { CompilerState } from state/state
+import { token_kind_identifier } from state/token_kinds
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+# Only the loader-owned declaration with the complete documented signature
+# can request a parser. Neither a local run nor an import alias grants access.
+def cli_run_provider(state: CompilerState, definition: Integer): Boolean
+	if definition < 0 || definition >= state.type_resolution.generic_functions.size()
+		return false
+	end
+	row := state.type_resolution.generic_functions[definition]
+	if sparse_integer_at(state.standard_modules, row.source_id) != official_source_kind("trb/cli") || row.name != "run" || row.receiver_type != "" || row.result_type != "T" || row.type_parameters.size() != 1 || row.type_parameters[0] != "T" || row.parameters.size() != 3 || row.body_start != row.body_finish
+		return false
+	end
+	names := ["name", "version", "about"]
+	mut index := 0
+	while index < 3
+		p := row.parameters[index]
+		if p.name != names[index] || p.mutable != 0 || p.named_only != 1
+			return false
+		end
+		if index == 0
+			if p.type_name != "String" || p.default_start >= 0
+				return false
+			end
+		elsif p.type_name != "String?" || p.default_start < 0 || p.default_finish != p.default_start + 1 || load_integer(state.source_tokens.token_kinds, p.default_start) != token_kind_identifier() || load_string(state.source_tokens.token_texts, p.default_start) != "nil"
+			return false
+		end
+		index += 1
+	end
+	return true
+end
+
+# The CLI contract admits transparent, non-generic aliases. Check the
+# authored chain as well as the resolved type, including Array elements.
+def cli_generic_alias(mut state: CompilerState, source: Integer, owner: String, raw: String): Boolean
+	mut name := raw
+	mut module_id := source
+	mut namespace := owner
+	mut remaining := state.type_resolution.type_aliases.size() + 1
+	while name != "" && remaining > 0
+		optional := nullable_element(name)
+		if optional != ""
+			name = optional
+		end
+		element := array_inner_name(name)
+		if element != ""
+			name = element
+			next
+		end
+		previous := state.global_bindings.declaration_owner[0]
+		state.global_bindings.declaration_owner[0] = namespace
+		index := find_visible_alias(state, module_id, generic_base(name))
+		state.global_bindings.declaration_owner[0] = previous
+		if index < 0
+			return false
+		end
+		row := state.type_resolution.type_aliases[index]
+		if row.parameters.size() > 0
+			return true
+		end
+		name = row.target
+		module_id = row.source_id
+		namespace = namespace_parent(row.name)
+		remaining -= 1
+	end
+	return false
+end
+
+# The CLI schema contract also accepts a unique nested record by its leaf
+# name in the calling source. Ordinary lexical lookup always takes priority.
+def cli_nested_root(state: CompilerState, source: Integer, name: String): String
+	if name == "" || namespace_parent(name) != ""
+		return ""
+	end
+	mut result := ""
+	mut index := 0
+	while index < state.declarations.record_count[0]
+		if load_integer(state.declarations.record_modules, index) == source
+			candidate := load_string(state.declarations.record_names, index)
+			owner := namespace_parent(candidate)
+			if owner != "" && candidate == owner + "::" + name
+				if result != ""
+					return ""
+				end
+				result = record_type(index)
+			end
+		end
+		index += 1
+	end
+	return result
+end
+
+def cli_run_function(state: CompilerState, function: Integer): Boolean
+	if sparse_integer_at(state.standard_modules, load_integer(state.declarations.function_modules, function)) != official_source_kind("trb/cli")
+		return false
+	end
+	state.type_resolution.generic_function_instances.each do |instance|
+		if instance.function == function
+			return cli_run_provider(state, instance.definition)
+		end
+	end
+	return false
+end

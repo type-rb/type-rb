@@ -1,6 +1,6 @@
 import { record_debug_location } from frontend/checking/body/source_debug
 import { checked_category_value } from frontend/types/value_categories
-import { mir_state_enabled_slot, mir_state_function_slot, mir_state_return_value_slot, nullable_state_head_slot } from state/local_slots
+import { mir_control_loop_depth_slot, mir_state_enabled_slot, mir_state_function_slot, mir_state_return_value_slot, nullable_state_head_slot } from state/local_slots
 import { control_syntax_case, control_syntax_if, control_syntax_ternary, loop_transfer_none } from state/control_kinds
 import { token_kind_number, token_kind_string } from state/token_kinds
 import { mir_op_enum_test, mir_op_union_test } from mir/model/instructions
@@ -35,29 +35,46 @@ import { check_expression, check_expression_value, finish_expression_argument } 
 import { orm_branch_expected } from frontend/checking/body/orm_values
 import { check_block, check_block_value, check_direct_statement_value, checked_readonly_reference_binding } from frontend/checking/body/statements
 
-def checked_while(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, result_type: String): Boolean
+def checked_while(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, result_type: String): CheckedValue
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
 	count := locals.count[0]
 	flow_parent := locals.nullable_state[nullable_state_head_slot()]
 	flow_first := locals.nullable_facts.size()
 	nullable_loop_writes(state, locals, origin, sparse_integer_at(state.parsed.loop_finishes, origin))
+	depth := locals.mir_control[mir_control_loop_depth_slot()]
 	exit := mir_control_loop_begin(state, locals, origin, line)
 	advance(position)
 	condition := check_expression(state, position, locals, 1, "Boolean")
 	check_expected(state, condition.type_name, "Boolean", line)
 	finish_statement(state, position)
-	mir_control_loop_branch(state, locals, condition, exit, line)
+	saved_mir := locals.mir_state[mir_state_enabled_slot()]
+	if condition.type_name == "Never"
+		# The header has already terminated. Check the unreachable body
+		# without creating a branch or an exit block.
+		locals.mir_control[mir_control_loop_depth_slot()] = depth
+		scalar_mir_disable(locals)
+	else
+		mir_control_loop_branch(state, locals, condition, exit, line)
+	end
 	nullable_apply(locals, condition.truth)
 	# A while body does not permit redeclaring an enclosing local. The
 	# reference applies the surrounding declaration scope through the loop.
 	check_block(state, position, locals, result_type, origin, locals.scope_start[0])
 	binding_scope_check(state, locals, count)
 	locals.count[0] = count
-	mir_control_loop_end(state, locals, load_integer(state.source_tokens.token_lines, position[0]))
+	if condition.type_name == "Never"
+		locals.mir_state[mir_state_enabled_slot()] = saved_mir
+	else
+		mir_control_loop_end(state, locals, load_integer(state.source_tokens.token_lines, position[0]))
+	end
 	nullable_finish(locals, flow_parent, flow_first, count)
 	expect(state, position, "end")
-	return finish_statement(state, position)
+	finish_statement(state, position)
+	if condition.type_name == "Never"
+		return condition
+	end
+	return checked_value("Void", checked_category_value(), origin, 0)
 end
 
 def check_control_value(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, wants_value: Boolean, expected: String, predicate: CheckedValue): CheckedValue

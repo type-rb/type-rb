@@ -347,7 +347,7 @@
           "title": "Typed command-line applications",
           "status": "partial",
           "scopes": ["applications", "workflow"],
-          "description": "Generate help, conversion, defaults, subcommands, and a Go single binary from records and payload enums; validation, aliases, completion, and more deployment profiles remain.",
+          "description": "Build a Native or Go executable from typed records and payload enums with help, repeated options, defaults, subcommands and application errors. Option aliases, validation constraints and shell completion remain open.",
           "evidence": { "label": "CLI application guide", "source": "guides/cli-applications.md" }
         },
         {

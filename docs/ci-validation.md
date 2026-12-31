@@ -42,9 +42,9 @@ scripts, or any unknown path. Main always plans with the complete gate. Set
 `NATIVE_CI_GATE: complete` to restore complete pre-merge validation for every PR.
 
 A red `Main validation` opens or updates the `Main validation is failing` issue
-and closes it after a later run passes. Fix or revert main before merging more
-feature PRs; development on branches continues. Release, seed and milestone
-decisions use a main commit with a passing `Main validation` run.
+and closes it after a later run passes. Fix or revert a test failure before
+merging more feature PRs. Development on branches continues. Release, seed and
+milestone decisions use a main commit with a passing `Main validation` run.
 
 ### Jobs without a runner
 
@@ -63,9 +63,23 @@ never rerun automatically. The workflow runs the default branch's controller
 and does not check out the validated commit.
 
 When missing runners are the only cause on main, the issue reports main as
-incomplete, once per run. Main is still unvalidated, so the same hold on feature
-PRs applies until a run passes. If a newer push run exists, the older run is not
-rerun; the newer one validates every change since the last passing run.
+incomplete once per run. A newer push validates every change since the last
+passing run. The older run is then ineligible for automatic retries.
+
+Only a feature PR with all required checks passing can use a limited exception
+to the merge hold. On an updated, trusted checkout of main, run
+`node tools/ci-main-window.mjs PR_NUMBER` with GitHub CLI access immediately
+before each merge. It reads the main history, each affected validation attempt,
+the runner annotations and the acceptance inputs. A test failure, unknown
+cause, missing result or failed lookup stops the merge. An ordinary running
+validation alone does not require this exception.
+
+Count every first-parent commit after the last validated main, including
+the proposed merge. Allow at most five, and stop 120 minutes after the first
+unvalidated commit, whichever comes first. Retries do not reset either limit.
+Serialize merges and repeat the check if either reported SHA changes or the
+window expires. The result is advisory for that one merge. It never changes
+CI results, marks main validated or applies to releases, seeds or milestones.
 
 For an ordinary main push, the expensive per-module recovery mutations run for
 compiler modules changed since the last passing main validation. The canonical
@@ -103,6 +117,7 @@ prerequisite success is not Native qualification.
 | Exact synthetic tool-test files listed in `toolingTests` | Planning and macOS tooling; project/policy shell tests also run Linux quick tooling |
 | Existing compiler unit-test modules listed in `compilerTestInputs` | Complete compiler units, quick, Native, CLI, tooling and target correctness; no unchanged-binary worker-memory measurements |
 | Existing language registry and its two exact generated views, modified in a tiered PR | Planning, reference language quick checks, documentation and unchanged Darwin/Linux CLI builds; no complete compiler units |
+| Modified scripts in `tools/ci-cli-regressions.json` and reviewed ORM adapters with their generated catalog | Keep the existing quick, compiler unit, CLI, target and memory checks where applicable. On tiered PRs only, defer recovery, CLI cache invalidation and the arm64 regression to main |
 | Exact CLI adapter, launcher, build helper and CLI-test inputs listed in `cliInputs` | Planning, quick, complete compiler units and Darwin/Linux CLI artifacts |
 | Ordinary compiler, conformance, execution workflows and measurement policy | Full applicable correctness, tooling, CLI, target and memory authorities |
 | Other code or unknown files | Complete Native correctness, tooling and CLI/target checks; memory according to the conservative rules in the planner |
@@ -128,6 +143,17 @@ and target checks still execute; only worker-memory measurements are omitted. Co
 production source and measurement policies retain conservative routing. A mixed
 non-exempt code change restores the previous compiler measurement requirements;
 changing routing/execution workflows still exercises the full graph.
+
+The Linux CLI build runs each registered regression group. It checks the
+successful scripts and their hashes against the current registry and compiler.
+A missing group, a child error or a stale result fails the job. The two
+selection tests exercise compiler discovery and filename-only traversal.
+The SQLite and MySQL groups exercise the ORM adapters listed in `ormInputs`.
+Quick also compares their embedded sources with the checked-in catalog.
+Both an adapter and `compiler/src/project/official/orm.trb` must be modified
+for that adapter to qualify. Only Git status `M` qualifies. Unknown scripts,
+additions, deletions, renames, type changes and incomplete inventories keep
+the complete gate. Changing a group definition or its runner also keeps it.
 
 CLI adapters are outside the ordinary compiler source closure. The CLI workflow
 builds the current core from the pinned Native seed, verifies fixed points, runs

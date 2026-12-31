@@ -33,12 +33,14 @@ NATIVE_ADAPTERS.extend(["orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"])
 NATIVE_ADAPTERS.append("unicode_ranges")
 NATIVE_ADAPTERS.extend(["web_logger", "browser"])
 NATIVE_ADAPTERS.append("random")
+NATIVE_ADAPTERS.extend(["cli", "diagnostic_quoting"])
 # Embedded sources live in one generated module per family. The compiler checks
 # its own closure through the reference compiler, whose String indexing copies
 # the whole module source, so one large module dominates that check.
 CATALOG_MODULES = Path("compiler/src/project/official")
 NATIVE_FAMILIES = {
-    "json": ["json"],
+    "cli": ["cli"],
+    "json": ["json", "diagnostic_quoting"],
     "text": ["url", "unicode_ranges", "hex", "base64", "encoding_bytes", "secure_random", "random", "entropy", "process"],
     "time": ["time", "time_calendar", "time_parse", "time_zones", "time_host"],
     "web": ["browser", "web_context", "web_dispatch", "web_timeout", "web_server", "web_logger", "network_host"],
@@ -304,7 +306,11 @@ def catalog_source(files):
         browser = (name == "trb/platform/typescript/browser" and manifest.get("kind") == "platform" and
                    manifest.get("targets") == ["typescript"] and manifest.get("semanticProvider") == "trb.typescript.browser" and
                    not any(manifest.get(key) for key in ("typeProvider", "projectProvider", "nativeDependencies")))
-        supported = browser or react or (manifest.get("kind", "portable") == "portable" and
+        cli = (name == "trb/cli" and module == "trb/cli/index" and manifest.get("kind") == "portable" and
+               manifest.get("targets") == ["go"] and manifest.get("semanticProvider") == "trb.cli" and
+               manifest.get("projectProvider") == "trb.cli.schema" and
+               not any(manifest.get(key) for key in ("typeProvider", "nativeDependencies")))
+        supported = browser or react or cli or (name != "trb/cli" and manifest.get("kind", "portable") == "portable" and
                      not manifest.get("targets") and
                      (portable_value_source or testing_source or jobs_source or sqlite_jobs_source or sqlite_orm_source or
                       not any(manifest.get(key) for key in ("semanticProvider", "typeProvider", "projectProvider"))))

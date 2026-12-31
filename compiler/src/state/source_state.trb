@@ -114,6 +114,8 @@ record CompilerParsedProgram
 	catch_origins: IntegerStorage
 	statement_finishes: IntegerStorage
 	literal_receivers: IntegerStorage
+	# Directly invoked grouped name to its call or type-argument suffix.
+	grouped_callees: IntegerStorage
 	loop_finishes: IntegerStorage
 	controls: Array<ControlSyntax>
 	# Positive rows identify parsed controls; typed facts live in CheckedBody.
@@ -122,8 +124,9 @@ record CompilerParsedProgram
 	default_functions: Array<Integer>
 	parameter_defaults: IntegerStorage
 	field_defaults: IntegerStorage
-	# Authored field type spellings are retained for reference codec identity checks.
+	# Schema providers also need the spellings before transparent alias expansion.
 	field_type_names: StringStorage
+	enum_field_type_names: StringStorage
 	function_expression_bodies: IntegerStorage
 	record_default_parameters: IntegerStorage
 	transforms: Array<TransformSyntax>
@@ -175,11 +178,13 @@ def compiler_parsed_program_new(capacity: Integer): CompilerParsedProgram
 		attributes: [],
 		catch_syntax: [], catch_origins: integer_storage(capacity),
 		literal_receivers: integer_storage(capacity),
+		grouped_callees: integer_storage(capacity),
 		statement_finishes: integer_storage(capacity), loop_finishes: integer_storage(capacity),
 		controls: [], control_origins: integer_storage(capacity),
 		default_initializers: [], default_functions: [],
 		parameter_defaults: integer_storage(capacity), field_defaults: integer_storage(capacity),
 		field_type_names: string_storage(capacity),
+		enum_field_type_names: string_storage(capacity),
 		function_expression_bodies: integer_storage(capacity), record_default_parameters: integer_storage(capacity),
 		transforms: [], transform_origins: integer_storage(capacity),
 		iterations: [], iteration_origins: integer_storage(capacity),
@@ -200,12 +205,14 @@ def compiler_parsed_program_fork(parsed: CompilerParsedProgram): CompilerParsedP
 		attributes: parsed.attributes,
 		catch_syntax: parsed.catch_syntax, catch_origins: parsed.catch_origins,
 		literal_receivers: parsed.literal_receivers,
+		grouped_callees: parsed.grouped_callees,
 		statement_finishes: parsed.statement_finishes, loop_finishes: parsed.loop_finishes,
 		controls: parsed.controls, control_origins: parsed.control_origins,
 		default_initializers: default_initializers, default_functions: default_functions,
 		parameter_defaults: integer_storage_copy(parsed.parameter_defaults),
 		field_defaults: integer_storage_copy(parsed.field_defaults),
 		field_type_names: string_storage_copy(parsed.field_type_names),
+		enum_field_type_names: string_storage_copy(parsed.enum_field_type_names),
 		function_expression_bodies: integer_storage_copy(parsed.function_expression_bodies),
 		record_default_parameters: integer_storage_copy(parsed.record_default_parameters),
 		transforms: parsed.transforms, transform_origins: parsed.transform_origins,

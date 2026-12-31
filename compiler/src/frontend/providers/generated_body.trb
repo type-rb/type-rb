@@ -1,0 +1,30 @@
+import { parse_statement_block } from frontend/syntax/body_syntax
+import { lex_module } from frontend/syntax/lexer
+import { CompilerState, has_diagnostic } from state/state
+import { compiler_reserve_source } from state/source_capacity
+import { store_integer, store_string } from support/storage
+
+# A fresh namespace keeps the generated body's type and function bindings
+# private to this specialization. It goes through normal parsing and checking.
+def parse_generated_body(mut state: CompilerState, function: Integer, owner: Integer, namespace: String, source: String): Boolean
+	compiler_reserve_source(state, source.size())
+	previous_module := state.module_graph.active_module[0]
+	previous_owner := state.global_bindings.declaration_owner[0]
+	start := state.source_tokens.token_count[0]
+	lex_module(state, source, owner)
+	state.global_bindings.declaration_owner[0] = namespace
+	mut token := start
+	while token < state.source_tokens.token_count[0]
+		store_string(state.source_tokens.token_namespaces, token, namespace)
+		token += 1
+	end
+	mut position := [start]
+	if !has_diagnostic(state)
+		parse_statement_block(state, position)
+	end
+	store_integer(state.declarations.function_body_starts, function, start)
+	store_integer(state.declarations.function_body_ends, function, position[0])
+	state.module_graph.active_module[0] = previous_module
+	state.global_bindings.declaration_owner[0] = previous_owner
+	return !has_diagnostic(state)
+end

@@ -7,3 +7,8 @@ end
 def import_kind_module(): Integer
 	return 1
 end
+
+# An activation participates in resolution without binding a name.
+def import_kind_activation(): Integer
+	return 2
+end

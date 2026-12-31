@@ -3,7 +3,7 @@ import { format_lex } from format/tokens
 import { repl_style_callable, repl_style_comment, repl_style_incomplete, repl_style_keyword, repl_style_literal, repl_style_plain, repl_style_string, repl_style_type } from repl/display_kinds
 import { token_kind_identifier, token_kind_newline, token_kind_number, token_kind_string } from state/token_kinds
 import { token_is, skip_newlines } from frontend/syntax/syntax_tokens
-import { parse_module } from frontend/syntax/parser
+import { parse_module, starts_import_statement } from frontend/syntax/parser
 import { enum_uppercase } from frontend/types/enum_types
 import { string_starts_with } from support/path
 import { compiler_new, has_diagnostic } from state/state
@@ -338,7 +338,7 @@ def repl_incomplete(text: String): Boolean
 	# An incomplete parse still normalizes its successfully consumed prefix.
 	mut first := [0]
 	skip_newlines(state, first)
-	declaration := token_is(state, first[0], "def") || token_is(state, first[0], "class") || token_is(state, first[0], "interface") || token_is(state, first[0], "record") || token_is(state, first[0], "enum") || token_is(state, first[0], "module") || token_is(state, first[0], "alias") || token_is(state, first[0], "newtype") || token_is(state, first[0], "import") || (enum_uppercase(load_string(state.source_tokens.token_texts, first[0])) && (token_is(state, first[0] + 1, ":=") || token_is(state, first[0] + 1, ":")))
+	declaration := token_is(state, first[0], "def") || token_is(state, first[0], "class") || token_is(state, first[0], "interface") || token_is(state, first[0], "record") || token_is(state, first[0], "enum") || token_is(state, first[0], "module") || token_is(state, first[0], "alias") || token_is(state, first[0], "newtype") || starts_import_statement(state, first[0]) || (enum_uppercase(load_string(state.source_tokens.token_texts, first[0])) && (token_is(state, first[0] + 1, ":=") || token_is(state, first[0] + 1, ":")))
 	if !declaration
 		wrapped := "def main()\n" + text + "\nend\n"
 		state = compiler_new(wrapped.size() * 3 + 16)

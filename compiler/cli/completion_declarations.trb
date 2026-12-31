@@ -6,6 +6,8 @@ import { find_visible_declaration, find_visible_function } from frontend/resolut
 import { type_display } from frontend/resolution/type_resolution
 import { declaration_alias, declaration_enum, declaration_generic_function, declaration_generic_type, declaration_global, declaration_namespace, declaration_newtype, declaration_object, declaration_record } from frontend/types/declaration_kinds
 import { generic_enum } from frontend/types/generic_kinds
+import { GenericFunction } from frontend/types/generic_model
+import { repl_type_name } from repl/project
 import { CompilerState } from state/state
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
@@ -27,6 +29,22 @@ def completion_declare(mut items: Array<CompletionDeclaration>, name: String, ki
 		return
 	end
 	items.push(CompletionDeclaration.new(name: name, kind: kind, detail: detail == "" ? kind + " " + name : detail, function: function))
+end
+
+# Show the authored template even before a call has produced a specialization.
+def completion_generic_detail(state: CompilerState, template: GenericFunction): String
+	mut parts: Array<String> := []
+	mut named := false
+	template.parameters.each do |parameter|
+		if !named && parameter.named_only != 0
+			parts.push("*")
+			named = true
+		end
+		prefix := parameter.mutable != 0 ? "mut " : ""
+		suffix := parameter.default_start < 0 ? "" : " = ..."
+		parts.push(prefix + parameter.name + ": " + repl_type_name(state, parameter.type_name) + suffix)
+	end
+	return template.name + "<" + template.type_parameters.join(", ") + ">(" + parts.join(", ") + "): " + repl_type_name(state, template.result_type)
 end
 
 def completion_global(mut items: Array<CompletionDeclaration>, state: CompilerState, name: String, index: Integer)
@@ -52,6 +70,7 @@ def completion_import(mut items: Array<CompletionDeclaration>, mut state: Compil
 	# made by a dependency in its own module.
 	object := find_visible_declaration(state, owner, name, declaration_object())
 	generic := find_visible_declaration(state, owner, name, declaration_generic_type())
+	template := find_visible_declaration(state, owner, name, declaration_generic_function())
 	binding := find_visible_declaration(state, owner, name, declaration_global())
 	if object >= 0
 		completion_declare(items, name, state.nominal.objects[object].interface_type ? "interface" : "class")
@@ -67,8 +86,8 @@ def completion_import(mut items: Array<CompletionDeclaration>, mut state: Compil
 		completion_declare(items, name, "newtype")
 	elsif find_visible_declaration(state, owner, name, declaration_alias()) >= 0
 		completion_declare(items, name, "alias")
-	elsif find_visible_declaration(state, owner, name, declaration_generic_function()) >= 0
-		completion_declare(items, name, "function")
+	elsif template >= 0
+		completion_declare(items, name, "function", completion_generic_detail(state, state.type_resolution.generic_functions[template]))
 	elsif find_visible_declaration(state, owner, name, declaration_namespace()) >= 0
 		completion_declare(items, name, "module")
 	else
@@ -163,7 +182,7 @@ def completion_local_declarations(state: CompilerState, owner: Integer): Array<C
 	completion_types(items, state, owner, "")
 	state.type_resolution.generic_functions.each do |row|
 		if row.source_id == owner && row.receiver_type == ""
-			completion_declare(items, row.name, "function")
+			completion_declare(items, row.name, "function", completion_generic_detail(state, row))
 		end
 	end
 	state.global_bindings.namespaces.each do |row|

@@ -9,7 +9,7 @@ import { advance, expect, expect_identifier, finish_statement, parse_type, skip_
 import { EnumDefinition, EnumField, EnumVariant } from frontend/types/enum_model
 import { enum_uppercase } from frontend/types/enum_types
 import { CompilerState, diagnostic, has_diagnostic, terminal_token } from state/state
-import { load_integer } from support/storage
+import { load_integer, store_string } from support/storage
 
 def parse_generic_enum(mut state: CompilerState, mut position: Array<Integer>, name: String, line: Integer, mut method_owner: Array<Integer>): Boolean
 	parameters := parse_generic_parameters(state, position, line)
@@ -163,6 +163,7 @@ def parse_enum(mut state: CompilerState, mut position: Array<Integer>, mut metho
 					end
 					type_name := parse_type(state, position)
 					skip_newlines(state, position)
+					store_string(state.parsed.enum_field_type_names, state.nominal.enum_fields.size(), type_name)
 					state.nominal.enum_fields.push(EnumField.new(name: field, type_name: type_name, line: field_line, named_only: named))
 					if named
 						named_count += 1

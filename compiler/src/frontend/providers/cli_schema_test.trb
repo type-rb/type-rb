@@ -1,0 +1,230 @@
+import { CompilerProjectSources, check, load_project_sources } from compiler
+import { resolve } from frontend/checking/program/resolution
+import { cli_run_provider } from frontend/providers/cli_declarations
+import { cli_kebab } from frontend/providers/cli_metadata
+import { standard_cli } from frontend/resolution/cli_intrinsics
+import { mir_adapter_cli_fail, mir_adapter_cli_finish, mir_adapter_none } from mir/model/call_kinds
+import { mir_intrinsic_signature_error } from mir/model/intrinsics
+import { mir_op_array_load, mir_op_array_position } from mir/model/instructions
+import { MirInstruction, MirSignature } from mir/model/module
+import { verify_mir } from mir/verify/module
+import { CompilerState, compiler_new, has_diagnostic } from state/state
+import { load_integer, load_string } from support/storage
+import { expect_compiler_phase } from testing/pipeline
+import { describe, expect, test } from trb/std/test
+
+def cli_test_project(declarations: String, target: String, body: String): CompilerState
+	main := "import { run as parse } from trb/cli\nimport { Args } from schema\ndef main()\nargs := parse<" + target + ">(name: \"demo\")\n" + body + "\nend\n"
+	mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+		CompilerProjectSources.new(paths: ["/project/src/main.trb", "/project/src/schema.trb"], sources: [main, declarations], error: ""))
+	if !has_diagnostic(state) && resolve(state)
+		check(state)
+	end
+	return state
+end
+
+describe("Typed CLI providers") do
+	test("uses acronym and Unicode word boundaries") do
+		mut state := compiler_new(1024)
+		expect(cli_kebab(state, "output_path", 1)).to_equal("output-path")
+		expect(cli_kebab(state, "HTTPServer", 1)).to_equal("http-server")
+		expect(cli_kebab(state, "ServeHTTP", 1)).to_equal("serve-http")
+		expect(cli_kebab(state, "URL2Path", 1)).to_equal("url2-path")
+		expect(cli_kebab(state, "配信設定", 1)).to_equal("配信設定")
+	end
+
+	test("specializes imported schemas and preserves verified host signatures") do
+		mut state := cli_test_project("record Args\nvalue: String\ncount: Integer = 1 @cli(:option, short: \"c\")\nend\n", "Args", "puts(args.count)")
+		expect_compiler_phase(state, "specialize", !has_diagnostic(state))
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		mut found := 0
+		state.scalar_mir.signatures.each do |signature|
+			if signature.adapter == mir_adapter_cli_fail() || signature.adapter == mir_adapter_cli_finish()
+				expect(mir_intrinsic_signature_error(state.scalar_mir, signature)).to_equal("")
+				mut parameters := ["Boolean"]
+				if signature.adapter == mir_adapter_cli_finish()
+					parameters.push("String")
+				end
+				wrong := MirSignature.new(id: signature.id, kind: signature.kind, name: signature.name, adapter: signature.adapter, source_id: signature.source_id, line: signature.line, parameter_types: parameters, parameter_mutable: signature.parameter_mutable, result_type: signature.result_type)
+				expect(mir_intrinsic_signature_error(state.scalar_mir, wrong)).to_equal("MIR standard package parameter differs")
+				found += 1
+			end
+		end
+		expect(found).to_equal(2)
+	end
+
+	test("recognizes grouped direct calls without mistaking an argument for a callee") do
+		imports := "import { run as parse, fail as abort } from trb/cli\n"
+		declarations := "record Args\nmessage: String\nend\ndef identity(cb: (String) -> Void): (String) -> Void\nreturn cb\nend\n"
+		entry := "def main()\nargs := ((parse))<Args>(name: \"echo\")\n"
+		["((abort))", "identity(abort)"].each do |callee|
+			source := imports + declarations + entry + callee + "(args.message)\nend\n"
+			mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+				CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: [source], error: ""))
+			expect_compiler_phase(state, "parse", !has_diagnostic(state))
+			expect_compiler_phase(state, "resolve", resolve(state))
+			if callee == "((abort))"
+				expect_compiler_phase(state, "check", check(state))
+				expect(verify_mir(state.scalar_mir, true)).to_equal("")
+			else
+				expect(check(state)).to_be_false()
+				expect(load_string(state.diagnostics.messages, 0)).to_equal("function abort requires an explicit fn wrapper to be used as a value")
+				expect(load_integer(state.diagnostics.modules, 0)).to_equal(state.module_graph.entry_module[0])
+			end
+		end
+	end
+
+	test("retains CLI providers across line breaks inside grouped callees") do
+		source := "import { run as parse, fail as abort } from trb/cli\nrecord Args\nmessage: String\nend\n"
+		entry := "def main()\nargs := ((\nparse\n))<Args>(name: \"echo\")\n(\nabort\n)(args.message)\nend\n"
+		mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+			CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: [source + entry], error: ""))
+		expect_compiler_phase(state, "parse", !has_diagnostic(state))
+		expect_compiler_phase(state, "resolve", resolve(state))
+		expect_compiler_phase(state, "check", check(state))
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+	end
+
+	test("uses an unambiguous nested schema from the caller including local private records") do
+		record_source := "record Args\nvalue: String\nend\nend\n"
+		single := "module One\n" + record_source
+		[[single, "Args"], [single + "module Two\n" + record_source, "Args"], ["module One\nrecord _Args\nvalue: String\nend\nend\n", "_Args"]].each do |row|
+			for_cli := "def main()\nputs(run<" + row[1] + ">(name: \"nested\").value)\nend\n"
+			mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+				CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: ["import { run } from trb/cli\n" + row[0] + for_cli], error: ""))
+			expect_compiler_phase(state, "parse", !has_diagnostic(state))
+			if row[0] == single || row[1] == "_Args"
+				expect_compiler_phase(state, "resolve", resolve(state))
+				expect_compiler_phase(state, "check", check(state))
+				expect(verify_mir(state.scalar_mir, true)).to_equal("")
+			else
+				if resolve(state)
+					check(state)
+				end
+				expect(has_diagnostic(state)).to_be_true()
+				expect(load_string(state.diagnostics.messages, 0).include?("unambiguous record type")).to_be_true()
+			end
+		end
+	end
+
+	test("keeps private schemas inside their source even through a namespace import") do
+		[
+			["record _Options\nvalue: String\nend\n", "_Options as Options", "Options"],
+			["module Demo\nrecord _Options\nvalue: String\nend\nend\n", "Demo", "Demo::_Options"],
+		].each do |row|
+			main := "import { run } from trb/cli\nimport { " + row[1] + " } from schema\ndef main()\n_args := run<" + row[2] + ">(name: \"demo\")\nend\n"
+			mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+				CompilerProjectSources.new(paths: ["/project/src/main.trb", "/project/src/schema.trb"], sources: [main, row[0]], error: ""))
+			if !has_diagnostic(state) && resolve(state)
+				check(state)
+			end
+			expect(has_diagnostic(state)).to_be_true()
+			expect(load_string(state.diagnostics.codes, 0)).to_equal("TRBN4003")
+			expect(load_integer(state.diagnostics.modules, 0)).to_equal(state.module_graph.entry_module[0])
+		end
+	end
+
+	test("a failing condition or transform receiver consumes the entire statement") do
+		source := "import { fail } from trb/cli\ndef stopped(): Array<String>\nreturn fail(\"source\").map do |item|\nitem\nend\nend\ndef main()\nwhile fail(\"condition\")\nbreak\nend\nputs(stopped())\nend\n"
+		mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+			CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: [source], error: ""))
+		expect_compiler_phase(state, "resolve", resolve(state))
+		expect_compiler_phase(state, "check", check(state))
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+	end
+
+	test("an always failing map has no readable element even in verified MIR") do
+		source := "import { fail } from trb/cli\ndef report(items: Array<String>)\nvalues := items.map { |item| fail(item) }\nputs(values[0])\nend\ndef main()\nreport([])\nend\n"
+		mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+			CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: [source], error: ""))
+		expect_compiler_phase(state, "resolve", resolve(state))
+		expect_compiler_phase(state, "check", check(state))
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+		mut index := 0
+		while index < state.scalar_mir.instructions.size()
+			op := state.scalar_mir.instructions[index]
+			if op.kind == mir_op_array_position()
+				state.scalar_mir.instructions[index] = MirInstruction.new(kind: mir_op_array_load(), result: op.result, first: op.first, second: op.second, payload: op.payload, failure: op.failure, source_id: op.source_id, line: op.line)
+				break
+			end
+			index += 1
+		end
+		expect(verify_mir(state.scalar_mir, true)).to_equal("MIR Array owner type differs")
+	end
+
+	test("a failing map cannot supply writable elements or an authored Never annotation") do
+		[
+			"values.push(\"bad\")",
+			"values[0] = \"bad\"",
+			"n: Any := 42\nvalues.push(n)",
+			"n: Any := [42]\nputs(values.concat(n))",
+			"matched := values.find { |_item| true }\nputs(matched)",
+			"matched: Integer := values.find { |_item| true }\nputs(matched)",
+			"other: Array<String> := values\nputs(other)",
+			"other: Array<Never> := values\nputs(other)",
+			"other: Array<Array<Never>> := [values]\nputs(other.size())",
+			"puts(values.any? { |item| fail(item) })",
+		].each do |body|
+			source := "import { fail } from trb/cli\ndef main()\nmut values := [\"a\"].map { |item| fail(item) }\n" + body + "\nend\n"
+			mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+				CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: [source], error: ""))
+			if !has_diagnostic(state) && resolve(state)
+				check(state)
+			end
+			expect(has_diagnostic(state)).to_be_true()
+			expect(load_string(state.diagnostics.codes, 0)).to_equal("TRBN4004")
+		end
+	end
+
+	test("does not grant host access to same-named functions in an application") do
+		source := "def run<T>(*, name: String, version: String? = nil, about: String? = nil): T\nend\ndef fail(message: String)\nend\ndef main()\nreturn\nend\n"
+		mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+			CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: [source], error: ""))
+		expect_compiler_phase(state, "parse", !has_diagnostic(state))
+		expect(cli_run_provider(state, 0)).to_be_false()
+		expect(standard_cli(state, 0)).to_equal(mir_adapter_none())
+	end
+
+	test("attributes schema errors to the field in its declaring module") do
+		[
+			["a: String @cli(:option, short: \"\")", "must contain one character"],
+			["a: String @cli(:option, short: \"h\")", "conflicts with a generated option"],
+			["a: String @cli(:option, long: \"help\")", "conflicts with a generated option"],
+			["a: String @cli(:option, long: \"x=y\")", "must not contain '='"],
+			["a: String @cli(:option, name: \"one\", long: \"two\")", "duplicate @cli metadata"],
+			["a: String @cli(:option, about: \"one\" + \"two\")", "must be a string literal"],
+			["a: String @cli(short: \"a\")", "positional record field"],
+			["a: Array<String>", "must be an option"],
+			["a: Array<Integer?> @cli(:option)", "non-nullable scalar"],
+			["a: Array<Integer>? @cli(:option)", "non-nullable Array"],
+			["a: String?\nb: String", "cannot follow optional positional fields"],
+			["a: String @cli(:option, name: \"b\")\nb: String @cli(:option)", "duplicate trb/cli option"],
+		].each do |row|
+			mut state := cli_test_project("record Args\n" + row[0] + "\nend\n", "Args", "puts(args.a)")
+			expect(has_diagnostic(state)).to_be_true()
+			expect(load_string(state.diagnostics.messages, 0).include?(row[1])).to_be_true()
+			owner := load_integer(state.diagnostics.modules, 0)
+			expect(load_string(state.module_graph.module_names, owner)).to_equal("schema")
+			expect(load_integer(state.diagnostics.lines, 0) >= 2).to_be_true()
+		end
+	end
+
+	test("rejects unsupported roots and selectors before code generation") do
+		[
+			["record Args\nvalue: String\nend\n", "Args?", "non-nullable"],
+			["record Args<T>\nvalue: T\nend\n", "Args<Integer>", "non-generic"],
+			["record Data\nvalue: String\nend\nalias Args<T> = Data\n", "Args<Integer>", "non-generic"],
+			["alias Box<T> = T\nalias Label = Box<String>\nrecord Args\nvalue: Array<Label> @cli(:option)\nend\n", "Args", "must use String"],
+			["alias Box<T> = T\nrecord Data\nvalue: String\nend\nenum Command\nOpen(args: Box<Data>)\nend\nrecord Args\ncommand: Command @cli(:subcommand)\nend\n", "Args", "payload must be one record"],
+			["record Args\ncommand: String @cli(:subcommand)\nend\n", "Args", "must use a payload enum"],
+			["enum Sub\nOpen\nend\nrecord Args\ncommand: Sub? @cli(:subcommand)\nend\n", "Args", "must be non-nullable"],
+			["enum Sub\nOpen\nend\nrecord Args\ncommand: Sub = Sub::Open @cli(:subcommand)\nend\n", "Args", "cannot declare a default"],
+			["enum Sub\nOpen\nClose @cli(name: \"open\")\nend\nrecord Args\ncommand: Sub @cli(:subcommand)\nend\n", "Args", "duplicate trb/cli subcommand"],
+			["enum Sub\nOpen(value: Integer)\nend\nrecord Args\ncommand: Sub @cli(:subcommand)\nend\n", "Args", "payload must be one record"],
+		].each do |row|
+			mut state := cli_test_project(row[0], row[1], "puts(args == args)")
+			expect(has_diagnostic(state)).to_be_true()
+			expect(load_string(state.diagnostics.messages, 0).include?(row[2])).to_be_true()
+		end
+	end
+end

@@ -1,12 +1,11 @@
+import { parse_generated_body } from frontend/providers/generated_body
 import { json_provider_browser, json_provider_decode, json_provider_request } from frontend/providers/json_declarations
 import { JsonCodecSchema, json_codec_schema } from frontend/providers/json_schema
 import { json_codec_body } from frontend/providers/json_bodies
 import { TypeAlias } from frontend/types/alias_model
-import { parse_statement_block } from frontend/syntax/body_syntax
-import { lex_module } from frontend/syntax/lexer
 import { integer_string } from support/literals
 import { CompilerState, has_diagnostic } from state/state
-import { load_integer, store_integer, store_string } from support/storage
+import { load_integer } from support/storage
 
 def specialize_json_codec(mut state: CompilerState, function: Integer, target: String, kind: Integer, call_origin: Integer): Boolean
 	mut line := load_integer(state.declarations.function_lines, function)
@@ -34,23 +33,5 @@ def specialize_json_codec(mut state: CompilerState, function: Integer, target: S
 		state.type_resolution.type_aliases.push(TypeAlias.new(name: namespace + "::Node" + integer_string(index), source_id: owner, line: line, parameters: [], target: schema.type_name))
 		index += 1
 	end
-	previous_module := state.module_graph.active_module[0]
-	previous_owner := state.global_bindings.declaration_owner[0]
-	start := state.source_tokens.token_count[0]
-	lex_module(state, json_codec_body(schemas, root, kind), owner)
-	state.global_bindings.declaration_owner[0] = namespace
-	mut token := start
-	while token < state.source_tokens.token_count[0]
-		store_string(state.source_tokens.token_namespaces, token, namespace)
-		token += 1
-	end
-	mut position := [start]
-	if !has_diagnostic(state)
-		parse_statement_block(state, position)
-	end
-	store_integer(state.declarations.function_body_starts, function, start)
-	store_integer(state.declarations.function_body_ends, function, position[0])
-	state.module_graph.active_module[0] = previous_module
-	state.global_bindings.declaration_owner[0] = previous_owner
-	return !has_diagnostic(state)
+	return parse_generated_body(state, function, owner, namespace, json_codec_body(schemas, root, kind))
 end

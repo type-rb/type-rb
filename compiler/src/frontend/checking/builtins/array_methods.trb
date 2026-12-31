@@ -76,10 +76,13 @@ def mir_array_method(mut state: CompilerState, mut locals: CheckedLocals, kind: 
 			value := mir_nullable_coerce(state, locals, argument, element, origin)
 			return mir_checked_array_operation(state, locals, mir_op_array_mutate(), checked_mir_value(receiver), checked_mir_value(value), mir_array_mutate_unshift(), "Void", origin)
 		end
-		result := mir_checked_array_operation(state, locals, mir_op_array_mutate(), checked_mir_value(receiver), -1, kind - array_method_unshift(), element, origin)
-		return checked_value(result.type_name, result.category, origin, 1)
-	end
-	if kind >= array_method_dup()
+		# Removing an element from Array<Never> always fails the same
+		# nonempty guard as first and last, without yielding a value.
+		if element != "Never"
+			result := mir_checked_array_operation(state, locals, mir_op_array_mutate(), checked_mir_value(receiver), -1, kind - array_method_unshift(), element, origin)
+			return checked_value(result.type_name, result.category, origin, 1)
+		end
+	elsif kind >= array_method_dup()
 		mut bounds := -1
 		if kind == array_method_slice()
 			bounds = checked_mir_value(argument)

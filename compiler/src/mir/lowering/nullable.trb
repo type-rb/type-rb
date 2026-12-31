@@ -53,7 +53,7 @@ def mir_nullable_coerce(mut state: CompilerState, mut locals: CheckedLocals, mut
 		# A union tag would hide an absent alternative from the Any nil test.
 		# TypeScript already carries the untagged value or null and cannot
 		# always distinguish alternatives with the same runtime shape.
-		if !state.module_graph.typescript_target[0]
+		if state.module_graph.target_mode[0] != "typescript"
 			union_parts(value.type_name).each do |part|
 				if nullable_element(part) != "" || part == "Nil"
 					return mir_union_coerce(state, locals, value, expected, origin)

@@ -1,0 +1,41 @@
+import { official_source_kind } from project/official_catalog
+import { mir_adapter_cli_fail, mir_adapter_cli_finish, mir_adapter_none } from mir/model/call_kinds
+import { CompilerState } from state/state
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+# An application failure unwinds through the program boundary. Parser exits
+# use a separate, private operation for successful help and usage errors.
+def standard_cli(state: CompilerState, function: Integer): Integer
+	if function < 0 || function >= state.declarations.function_count[0]
+		return mir_adapter_none()
+	end
+	owner := load_integer(state.declarations.function_modules, function)
+	if sparse_integer_at(state.standard_modules, owner) != official_source_kind("trb/cli")
+		return mir_adapter_none()
+	end
+	if load_string(state.declarations.function_result_types, function) != "Void" || load_integer(state.declarations.function_body_starts, function) != load_integer(state.declarations.function_body_ends, function) || sparse_integer_at(state.parsed.function_expression_bodies, function) != 0
+		return mir_adapter_none()
+	end
+	name := load_string(state.declarations.function_names, function)
+	count := load_integer(state.declarations.function_parameter_counts, function)
+	start := load_integer(state.declarations.function_parameter_starts, function)
+	mut adapter := mir_adapter_none()
+	if name == "fail" && count == 1
+		adapter = mir_adapter_cli_fail()
+	elsif name == "_cli_finish" && count == 2 && load_string(state.declarations.parameter_names, start) == "status" && load_string(state.declarations.parameter_types, start) == "Integer"
+		adapter = mir_adapter_cli_finish()
+	else
+		return mir_adapter_none()
+	end
+	mut index := start
+	while index < start + count
+		if load_integer(state.declarations.parameter_mutable, index) != 0 || load_integer(state.declarations.parameter_named_only, index) != 0 || sparse_integer_at(state.parsed.parameter_defaults, index) > 0
+			return mir_adapter_none()
+		end
+		index += 1
+	end
+	if load_string(state.declarations.parameter_names, index - 1) != "message" || load_string(state.declarations.parameter_types, index - 1) != "String"
+		return mir_adapter_none()
+	end
+	return adapter
+end

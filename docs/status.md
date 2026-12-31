@@ -72,10 +72,10 @@ Projects can import `trb/cli` to generate a typed command-line parser from
 records and payload enums as one native executable.
 Unannotated fields are positional, `@cli(:option)` declares options, and
 `@cli(:subcommand)` selects a closed command enum. Generated help, version,
-scalar conversion, usage errors, record defaults, and payload construction use
-only the Go standard library internally and compile into the same single
-executable. The current build path requires `mode: "go"` and the Go toolchain;
-this is a toolchain constraint rather than a Go API exposed to the application.
+scalar conversion, usage errors, record defaults, and payload construction
+compile into the executable. The Native compiler supports direct compilation
+in `mode: "trb"` and Go output in `mode: "go"`. Application failures unwind
+structured cleanup before printing the message and exiting with status 1.
 Ruby and TypeScript launcher generation is intentionally outside this package.
 
 The initial distributed package system resolves TypeRB source directly from

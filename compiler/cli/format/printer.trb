@@ -230,7 +230,8 @@ def format_line(tokens: Array<FormatToken>, prefix: String, indentation: String,
 	mut parameters := false
 	ternary := format_ternary(tokens)
 	first := tokens[0].text
-	mut import_line := first == "import"
+	activation := !flat && prefix == "" && first == "activate" && tokens.size() > 1 && tokens[1].kind == 1
+	mut import_line := first == "import" || activation
 	mut index := 0
 	while index < tokens.size()
 		if tokens[index].text == "from"
