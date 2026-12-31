@@ -1,0 +1,308 @@
+{
+  "configs": [
+    {
+      "name": "empty",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"trb\"}",
+      "canonical": "{\"kind\":\"project-packages\",\"packages\":{}}",
+      "checksum": "sha256:0604e7679a46ad7cebf641602d179ba66dafb06b3c9e7de295540cbb1d4ae32d"
+    },
+    {
+      "name": "explicit empty",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"trb\",\"packages\":{}}",
+      "canonical": "{\"kind\":\"project-packages\",\"packages\":{}}",
+      "checksum": "sha256:0604e7679a46ad7cebf641602d179ba66dafb06b3c9e7de295540cbb1d4ae32d"
+    },
+    {
+      "name": "commented shorthand",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"trb\",/* config */\"packages\":{\"acme/widgets\":\"v1.2.3\"}} // end",
+      "canonical": "{\"kind\":\"project-packages\",\"packages\":{\"acme/widgets\":{\"version\":\"v1.2.3\"}}}",
+      "checksum": "sha256:6b9afe8c5f47a0db7da47de4f62517faaf882315b26334a6456487cd6bad7da6"
+    },
+    {
+      "name": "object",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"typescript\",\"outDir\":\"other\",\"packages\":{\"acme/widgets\":{\"version\":\"v1.2.3\"}}}",
+      "canonical": "{\"kind\":\"project-packages\",\"packages\":{\"acme/widgets\":{\"version\":\"v1.2.3\"}}}",
+      "checksum": "sha256:6b9afe8c5f47a0db7da47de4f62517faaf882315b26334a6456487cd6bad7da6"
+    },
+    {
+      "name": "local path",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"trb\",\"packages\":{\"acme/widgets\":{\"path\":\"../<>&😀\"}}}",
+      "canonical": "{\"kind\":\"project-packages\",\"packages\":{\"acme/widgets\":{\"path\":\"../<>&😀\"}}}",
+      "checksum": "sha256:39c52eb67480bf2745c7c46c5f72b5ad463ef16a62dfee401d96c9372901e4cf"
+    },
+    {
+      "name": "explicit source",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"trb\",\"packages\":{\"acme/widgets\":{\"version\":\"latest\",\"source\":\"gitlab.com/acme/widgets\"}}}",
+      "canonical": "{\"kind\":\"project-packages\",\"packages\":{\"acme/widgets\":{\"source\":\"gitlab.com/acme/widgets\",\"version\":\"latest\"}}}",
+      "checksum": "sha256:e8a28171391a8cccdd321643a278aee0fb19cb5c1ad853a34df076d4286e3c87"
+    }
+  ],
+  "manifests": [
+    {
+      "name": "omitted modes",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\"}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:d7ba42e7191bf305b73c1824bf241f41462ee2b9feacd2807e1c37e77dd50184"
+    },
+    {
+      "name": "manifest comments",
+      "input": "{/* x */\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\"} // end\n",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:d7ba42e7191bf305b73c1824bf241f41462ee2b9feacd2807e1c37e77dd50184"
+    },
+    {
+      "name": "explicit empty maps and default directory",
+      "input": "{\"version\":\"1.0.0\",\"name\":\"github.com/acme/contracts\",\"formatVersion\":1,\"sourceDir\":\"src\",\"packages\":{},\"nativeDependencies\":{\"go\":{}},\"declarationProviders\":{},\"declarationAdapters\":{},\"runtimeAdapters\":{},\"adapterTests\":{}}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:d7ba42e7191bf305b73c1824bf241f41462ee2b9feacd2807e1c37e77dd50184"
+    },
+    {
+      "name": "explicit modes reverse order",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"modes\":[\"typescript\",\"go\"]}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"modes\":[\"go\",\"typescript\"],\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:29ea2c466445813d94fb36cc509badea295d6331d47e0d4aae24b891ea25162b"
+    },
+    {
+      "name": "explicit modes sorted order",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"modes\":[\"go\",\"typescript\"]}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"modes\":[\"go\",\"typescript\"],\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:29ea2c466445813d94fb36cc509badea295d6331d47e0d4aae24b891ea25162b"
+    },
+    {
+      "name": "dependency shorthand",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"packages\":{\"acme/widgets\":\"v1.2.3\"}}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{\"acme/widgets\":{\"version\":\"v1.2.3\"}},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:efc5be80a2b501d8669744017a69a921dfae5169b065d5e1fec8e3d0256ee803"
+    },
+    {
+      "name": "dependency object",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"packages\":{\"acme/widgets\":{\"version\":\"v1.2.3\"}}}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{\"acme/widgets\":{\"version\":\"v1.2.3\"}},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:efc5be80a2b501d8669744017a69a921dfae5169b065d5e1fec8e3d0256ee803"
+    },
+    {
+      "name": "literal unicode and html path",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"sourceDir\":\"src/<>& 😀\"}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src/<>& 😀\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:582f86a72888cdd53c7c663ef2084f50e7ec32aaaca07641c48c1a455b2d69c8"
+    }
+  ],
+  "invalid": [
+    {
+      "kind": "config",
+      "name": "local path with version",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"trb\",\"packages\":{\"acme/contracts\":{\"path\":\" \",\"version\":\"1.0.0\"}}}"
+    },
+    {
+      "kind": "config",
+      "name": "duplicate escaped key",
+      "input": "{\"packages\":{},\"packag\\u0065s\":{}}"
+    },
+    {
+      "kind": "config",
+      "name": "unknown nested field",
+      "input": "{\"typescript\":{\"Runtime\":\"node\"}}"
+    },
+    {
+      "kind": "config",
+      "name": "opaque duplicate",
+      "input": "{\"packageOptions\":{\"acme/widgets\":{\"x\":1,\"x\":2}}}"
+    },
+    {
+      "kind": "config",
+      "name": "null packages",
+      "input": "{\"packages\":null}"
+    },
+    {
+      "kind": "config",
+      "name": "empty requirement field",
+      "input": "{\"packages\":{\"acme/widgets\":{\"version\":\"\"}}}"
+    },
+    {
+      "kind": "config",
+      "name": "trailing comma",
+      "input": "{\"packages\":{},}"
+    },
+    {
+      "kind": "config",
+      "name": "unterminated comment",
+      "input": "{/* unclosed"
+    },
+    {
+      "kind": "config",
+      "name": "joined number",
+      "input": "{\"copyFiles\":tr/*x*/ue}"
+    },
+    {
+      "kind": "config",
+      "name": "null nested options",
+      "input": "{\"typescript\":null}"
+    },
+    {
+      "kind": "manifest",
+      "name": "case mismatch",
+      "input": "{\"FORMATVERSION\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\"}"
+    },
+    {
+      "kind": "manifest",
+      "name": "unknown field",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"future\":{}}"
+    },
+    {
+      "kind": "manifest",
+      "name": "float version token",
+      "input": "{\"formatVersion\":1.0,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\"}"
+    },
+    {
+      "kind": "manifest",
+      "name": "null modes",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"modes\":null}"
+    },
+    {
+      "kind": "manifest",
+      "name": "empty modes",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"modes\":[]}"
+    },
+    {
+      "kind": "manifest",
+      "name": "null map",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"packages\":null}"
+    },
+    {
+      "kind": "manifest",
+      "name": "null source directory",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"sourceDir\":null}"
+    },
+    {
+      "kind": "manifest",
+      "name": "isolated surrogate",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"sourceDir\":\"\\ud800\"}"
+    },
+    {
+      "kind": "manifest",
+      "name": "trailing content",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\"} null"
+    },
+    {
+      "kind": "manifest",
+      "name": "trailing comma",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",}"
+    },
+    {
+      "kind": "manifest",
+      "name": "unterminated comment",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\"} /*"
+    },
+    {
+      "kind": "manifest",
+      "name": "unknown extraField {}",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"extraField\":{}}",
+      "error": "unknown field \"extraField\""
+    },
+    {
+      "kind": "manifest",
+      "name": "unknown extraField null",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"extraField\":null}",
+      "error": "unknown field \"extraField\""
+    },
+    {
+      "kind": "manifest",
+      "name": "unknown unknownSection {}",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"unknownSection\":{}}",
+      "error": "unknown field \"unknownSection\""
+    },
+    {
+      "kind": "manifest",
+      "name": "unknown unknownSection null",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"unknownSection\":null}",
+      "error": "unknown field \"unknownSection\""
+    },
+    {
+      "kind": "manifest",
+      "name": "duplicate escaped field",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"na\\u006de\":\"github.com/acme/other\"}"
+    },
+    {
+      "kind": "lock",
+      "name": "strict json comments",
+      "input": "/* lock */{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"path\": \"../widgets\", \"manifestChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"dependencies\": {}}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "unknown field",
+      "input": "{\"formatVersion\":1,\"configChecksum\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"imports\":{},\"packages\":{},\"future\":{}}"
+    },
+    {
+      "kind": "lock",
+      "name": "duplicate key",
+      "input": "{\"formatVersion\":1,\"formatVersion\":1,\"imports\":{},\"packages\":{}}"
+    },
+    {
+      "kind": "lock",
+      "name": "null imports",
+      "input": "{\"formatVersion\":1,\"configChecksum\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"imports\":null,\"packages\":{}}"
+    },
+    {
+      "kind": "lock",
+      "name": "missing imports",
+      "input": "{\"formatVersion\":1,\"configChecksum\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"packages\":{}}"
+    },
+    {
+      "kind": "lock",
+      "name": "uppercase checksum",
+      "input": "{\"formatVersion\":1,\"configChecksum\":\"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"imports\":{},\"packages\":{}}"
+    },
+    {
+      "kind": "lock",
+      "name": "short revision",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"source\": \"github.com/acme/widgets\", \"revision\": \"abc\", \"checksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "uppercase revision",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"source\": \"github.com/acme/widgets\", \"revision\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"checksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "empty remote path",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"source\": \"github.com/acme/widgets\", \"revision\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"checksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"path\": \"\"}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "remote manifest checksum",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"source\": \"github.com/acme/widgets\", \"revision\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"checksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"manifestChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "local source",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"path\": \"../widgets\", \"manifestChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"dependencies\": {}, \"source\": \"github.com/acme/widgets\"}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "null path",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"path\": null, \"manifestChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"dependencies\": {}}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "null dependency map",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"path\": \"../widgets\", \"manifestChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"dependencies\": null}}}"
+    },
+    {
+      "kind": "lock",
+      "name": "uppercase package checksum",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"source\": \"github.com/acme/widgets\", \"revision\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"checksum\": \"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}}"
+    }
+  ],
+  "locks": [
+    {
+      "name": "local empty dependencies",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"path\": \"../widgets\", \"manifestChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"dependencies\": {}}}}",
+      "canonical": "{\"configChecksum\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"formatVersion\":1,\"imports\":{\"acme/widgets\":\"github.com/acme/widgets\"},\"packages\":{\"github.com/acme/widgets\":{\"manifestChecksum\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"path\":\"../widgets\",\"version\":\"1.0.0\"}}}"
+    },
+    {
+      "name": "remote full revision",
+      "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"source\": \"github.com/acme/widgets\", \"revision\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"checksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"}}}",
+      "canonical": "{\"configChecksum\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"formatVersion\":1,\"imports\":{\"acme/widgets\":\"github.com/acme/widgets\"},\"packages\":{\"github.com/acme/widgets\":{\"checksum\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source\":\"github.com/acme/widgets\",\"version\":\"1.0.0\"}}}"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
+import { PackageJson, package_json_number, package_json_read_string } from project/package_json
 import { ascii_code } from support/literals
 
-# JSONC reader for project configuration. Schema validation stays in config;
-# strict package metadata JSON has a separate reader and acceptance contract.
+# Project JSONC keeps source positions for configuration diagnostics.
 def project_json_set_error(
 		mut error: Array<String>,
 		mut error_line: Array<Integer>,
@@ -116,121 +116,12 @@ def project_json_string(
 		mut error: Array<String>,
 		mut error_line: Array<Integer>,
 	): String
-	if position[0] >= source.size()
-		project_json_set_error(error, error_line, "expected JSON string", line[0])
-		return ""
+	mut doc := PackageJson.new(nodes: [], error: [""])
+	value := package_json_read_string(doc, source, position, true)
+	if doc.error[0] != ""
+		project_json_set_error(error, error_line, doc.error[0], line[0])
 	end
-	if source[position[0]] != "\""
-		project_json_set_error(error, error_line, "expected JSON string", line[0])
-		return ""
-	end
-	project_json_advance(position, 1)
-	mut result := ""
-	mut scanning := true
-	mut closed := false
-	while scanning
-		if position[0] >= source.size()
-			scanning = false
-		else
-			character := source[position[0]]
-			if character == "\""
-				project_json_advance(position, 1)
-				closed = true
-				scanning = false
-			else
-				if character == "\n"
-					project_json_set_error(error, error_line, "newline in JSON string", line[0])
-					scanning = false
-				else
-					if character == "\\"
-						project_json_advance(position, 1)
-						if position[0] >= source.size()
-							project_json_set_error(error, error_line, "unterminated JSON escape", line[0])
-							scanning = false
-						else
-							escaped := source[position[0]]
-							project_json_advance(position, 1)
-							if escaped == "\""
-								result += "\""
-							else
-								if escaped == "\\"
-									result += "\\"
-								else
-									if escaped == "/"
-										result += "/"
-									else
-										if escaped == "n"
-											result += "\n"
-										else
-											if escaped == "r"
-												result += "\r"
-											else
-												if escaped == "t"
-													result += "\t"
-												else
-													if escaped == "u"
-														mut code := 0
-														mut digit_index := 0
-														while digit_index < 4
-															if position[0] >= source.size()
-																project_json_set_error(error, error_line, "incomplete JSON Unicode escape", line[0])
-																digit_index = 4
-															else
-																digit := project_json_hex_digit(source[position[0]])
-																if digit < 0
-																	project_json_set_error(error, error_line, "invalid JSON Unicode escape", line[0])
-																	digit_index = 4
-																else
-																	code = code * 16 + digit
-																	project_json_advance(position, 1)
-																	digit_index += 1
-																end
-															end
-														end
-														if error[0] == ""
-															decoded := project_json_ascii_character(code)
-															if decoded == ""
-																project_json_set_error(error, error_line, "non-ASCII JSON Unicode escape is not supported", line[0])
-															else
-																result += decoded
-															end
-														end
-													else
-														project_json_set_error(error, error_line, "unsupported JSON escape", line[0])
-													end
-												end
-											end
-										end
-									end
-								end
-							end
-							if error[0] != ""
-								scanning = false
-							end
-						end
-					else
-						code := ascii_code(character)
-						if code >= 0
-							if code < 32
-								project_json_set_error(error, error_line, "control character in JSON string", line[0])
-								scanning = false
-							end
-						end
-						if scanning
-							result += character
-							project_json_advance(position, 1)
-						end
-					end
-				end
-			end
-		end
-	end
-	if !closed
-		if error[0] == ""
-			project_json_set_error(error, error_line, "unterminated JSON string", line[0])
-		end
-	end
-	return result
+	return value
 end
 
 def project_json_literal_at(source: String, position: Integer, literal: String): Boolean
@@ -306,8 +197,7 @@ def project_json_object_open(
 end
 
 # Reads the next object key and its colon, or consumes the closing brace and
-# sets done. Declared structures reject duplicate keys; maps and opaque values
-# accept them like the reference decoder, where the last value wins.
+# sets done. Compare decoded keys in every object, including opaque values.
 def project_json_object_key(
 		source: String,
 		mut position: Array<Integer>,
@@ -316,7 +206,6 @@ def project_json_object_key(
 		mut error_line: Array<Integer>,
 		mut seen: Array<String>,
 		context: String,
-		check_duplicates: Boolean,
 		mut done: Array<Boolean>,
 		mut key_line: Array<Integer>,
 	): String
@@ -336,12 +225,10 @@ def project_json_object_key(
 	end
 	key_line[0] = line[0]
 	key := project_json_string(source, position, line, error, error_line)
-	if check_duplicates
-		if project_json_has_key(seen, key)
-			project_json_set_error(error, error_line, "duplicate " + context + " field " + key, key_line[0])
-		else
-			seen.push(key)
-		end
+	if project_json_has_key(seen, key)
+		project_json_set_error(error, error_line, "duplicate " + context + " field " + key, key_line[0])
+	else
+		seen.push(key)
 	end
 	project_json_skip_ignored(source, position, line, error, error_line)
 	project_json_expect(source, position, ":", line[0], error, error_line)
@@ -402,6 +289,7 @@ def project_json_array(
 		mut error: Array<String>,
 		mut error_line: Array<Integer>,
 		strings_only: Boolean,
+		depth: Integer,
 	)
 	project_json_expect(source, position, "[", line[0], error, error_line)
 	project_json_skip_ignored(source, position, line, error, error_line)
@@ -417,7 +305,7 @@ def project_json_array(
 		if strings_only
 			project_json_string(source, position, line, error, error_line)
 		else
-			project_json_skip_value(source, position, line, error, error_line)
+			project_json_skip_value(source, position, line, error, error_line, depth + 1)
 		end
 		project_json_skip_ignored(source, position, line, error, error_line)
 		if error[0] != ""
@@ -451,7 +339,11 @@ def project_json_skip_value(
 		mut line: Array<Integer>,
 		mut error: Array<String>,
 		mut error_line: Array<Integer>,
+		depth: Integer,
 	)
+	if depth > 128
+		project_json_set_error(error, error_line, "metadata JSON exceeds 128 nesting levels", line[0])
+	end
 	if error[0] != ""
 		return
 	end
@@ -468,14 +360,14 @@ def project_json_skip_value(
 		mut done := [false]
 		mut key_line := [0]
 		while !done[0]
-			project_json_object_key(source, position, line, error, error_line, seen, "JSON object", false, done, key_line)
+			project_json_object_key(source, position, line, error, error_line, seen, "JSON object", done, key_line)
 			if !done[0]
-				project_json_skip_value(source, position, line, error, error_line)
+				project_json_skip_value(source, position, line, error, error_line, depth + 1)
 				project_json_object_after_value(source, position, line, error, error_line, "JSON object")
 			end
 		end
 	elsif character == "["
-		project_json_array(source, position, line, error, error_line, false)
+		project_json_array(source, position, line, error, error_line, false, depth)
 	elsif project_json_literal_at(source, position[0], "true")
 		project_json_advance(position, 4)
 	elsif project_json_literal_at(source, position[0], "false")
@@ -483,8 +375,13 @@ def project_json_skip_value(
 	elsif project_json_literal_at(source, position[0], "null")
 		project_json_advance(position, 4)
 	elsif project_json_number_character(character)
+		mut number := ""
 		while position[0] < source.size() && project_json_number_character(source[position[0]])
+			number += source[position[0]]
 			project_json_advance(position, 1)
+		end
+		if !package_json_number(number)
+			project_json_set_error(error, error_line, "invalid JSON number", line[0])
 		end
 	else
 		project_json_set_error(error, error_line, "expected JSON value", line[0])
@@ -492,7 +389,7 @@ def project_json_skip_value(
 	return
 end
 
-# Reads an object of String values. A repeated key replaces the earlier value.
+# Reads an object of String values.
 def project_json_string_map(
 		source: String,
 		mut position: Array<Integer>,
@@ -508,22 +405,11 @@ def project_json_string_map(
 	mut done := [false]
 	mut key_line := [0]
 	while !done[0]
-		key := project_json_object_key(source, position, line, error, error_line, seen, context, false, done, key_line)
+		key := project_json_object_key(source, position, line, error, error_line, seen, context, done, key_line)
 		if !done[0]
 			value := project_json_string(source, position, line, error, error_line)
-			mut index := 0
-			mut replaced := false
-			while index < keys.size()
-				if keys[index] == key
-					values[index] = value
-					replaced = true
-				end
-				index += 1
-			end
-			if !replaced
-				keys.push(key)
-				values.push(value)
-			end
+			keys.push(key)
+			values.push(value)
 			project_json_object_after_value(source, position, line, error, error_line, context)
 		end
 	end

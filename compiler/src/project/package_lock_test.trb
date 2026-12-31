@@ -17,7 +17,7 @@ describe("Package lock validation") do
 	end
 
 	test("reads remote identities and independent dependency aliases") do
-		entry := "\"example/value\":{\"version\":\"1.0.0\",\"source\":\"example.invalid/value\",\"revision\":\"abc1234\",\"checksum\":\"" + package_checksum("content") + "\",\"dependencies\":{\"nested\":\"example/value\"}}"
+		entry := "\"example/value\":{\"version\":\"1.0.0\",\"source\":\"example.invalid/value\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\",\"checksum\":\"" + package_checksum("content") + "\",\"dependencies\":{\"nested\":\"example/value\"}}"
 		lock := package_lock_parse(git_lock_fixture(entry, "{\"value\":\"example/value\"}"))
 		expect(lock.error).to_equal("")
 		expect(lock.aliases.size()).to_equal(1)

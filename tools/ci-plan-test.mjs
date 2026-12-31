@@ -190,7 +190,7 @@ test('complete compiler units run for code and CLI and fail closed', () => {
   const units = action('compiler-units');
   assert(workflow.includes("compiler_units: ${{ needs.plan.outputs.compiler_units == 'true' }}"));
   assert(macWorkflow.includes('runs-on: macos-15'), 'QBE execution tests assemble arm64_apple code');
-  assert(units.includes('ref: be3bb42927e28b95da2bee9691ff06d3c30a1629'));
+  assert(units.includes('ref: a2c07a37d9d09fea81ec393597ccd9e0f1265233'));
   assert(units.includes('test "$(cat TYPE_RB_REVISION)" = "$(git -C .type-rb rev-parse HEAD)"'));
   assert(units.includes('python3 tools/qbe_toolchain.py "$RUNNER_TEMP/qbe-1.3"'));
   const backend = JSON.parse(readFileSync(new URL('./qbe/backend.json', import.meta.url), 'utf8'));
@@ -1255,14 +1255,21 @@ test('compiler preflight joins both paths and stops on either failure', t => {
   mkdirSync(join(root, 'tools'));
   writeFileSync(join(root, 'tools/preflight.sh'),
     readFileSync(new URL('./preflight.sh', import.meta.url)));
+  mkdirSync(join(root, 'fixtures/projects'), { recursive: true });
+  writeFileSync(join(root, 'TYPE_RB_REVISION'), 'synthetic\n');
+  writeFileSync(join(root, 'fixtures/projects/package-metadata.json'), '{}\n');
   const stub = (name, body) => writeFileSync(join(root, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
-  stub('git', 'echo synthetic');
+  stub('git', `case "$3:$4" in
+    show:synthetic:internal/packages/testdata/metadata/contract.json)
+      if [ "$FAIL" = metadata ]; then echo '[]'; else echo '{}'; fi ;;
+    *) echo synthetic ;;
+  esac`);
   stub('node', 'echo code');
   stub('python3', 'exit 0');
   stub('reference', 'if [ "$3" = compiler/trbconfig.jsonc ]; then echo types; test "$FAIL" != types; fi');
   stub('tools/check-native-cli.sh', 'echo cli; test "$FAIL" != cli');
   stub('tools/check-bootstrap-snapshot.sh', 'echo snapshot; test "$FAIL" != snapshot');
-  for (const failure of ['', 'types', 'cli', 'snapshot']) {
+  for (const failure of ['', 'metadata', 'types', 'cli', 'snapshot']) {
     const env = { ...process.env, PATH: root + ':' + process.env.PATH, FAIL: failure };
     const run = () => execFileSync('sh', ['tools/preflight.sh', './reference'],
       { cwd: root, env, stdio: 'pipe', encoding: 'utf8', timeout: 10000 });
@@ -1276,7 +1283,12 @@ test('compiler preflight joins both paths and stops on either failure', t => {
     } else {
       assert.throws(run, error => {
         assert.equal(error.status, 1);
-        assert.match(error.stderr, new RegExp('^' + failure + '$', 'm'));
+        if (failure === 'metadata') {
+          assert.match(error.stderr, /preflight: failed: pinned package metadata corpus/);
+          assert.doesNotMatch(error.stdout, /compiler types|CLI and core closure/);
+        } else {
+          assert.match(error.stderr, new RegExp('^' + failure + '$', 'm'));
+        }
         assert.doesNotMatch(error.stdout, /reference formatter observations|preflight: passed/);
         return true;
       });

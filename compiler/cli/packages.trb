@@ -3,10 +3,9 @@ import { project_json_skip_ignored, project_json_string } from project/config_js
 import { compiler_file_exists, compiler_read_source, compiler_package_content, compiler_package_root, compiler_load_locked_package, compiler_load_package_lock } from compiler
 import { ProjectConfig, ProjectPackageRequirement, parse_project_config, project_config_trimmed } from project/config
 import { cli_checksum } from cli_checksum
-import { package_json_checksum_input } from project/package_checksum
 import { package_text_index, package_git_requirement_error, package_git_source, package_git_source_error, package_git_url, package_version_canonical, package_version_less } from project/package_git
 import { LockedPackage, PackageLock, package_lock_index, package_lock_parse } from project/package_lock
-import { package_manifest_parse, package_requirement_names, package_requirements_json, package_version_valid } from project/package_manifest
+import { package_manifest_parse, package_requirement_names, package_config_model, package_requirements_json, package_version_valid } from project/package_manifest
 import { package_json_parse, package_json_quote, package_json_canonical, package_sorted_indices } from project/package_json
 import { ProjectPackages, ResolvedLocalPackage, package_path_safe, package_relative_path, project_packages_fail, project_packages_lock, project_packages_new } from project/packages
 import { native_cli_cwd, native_cli_interrupt, native_cli_package_signals, native_cli_write, native_cli_capture, native_cli_chmod, native_cli_mkdir, native_cli_platform, native_cli_remove, native_cli_remove_tree, native_cli_rename, native_cli_save, native_cli_tempdir, native_cli_tempfile } from host
@@ -236,14 +235,14 @@ def cli_package_resolve(mut packages: ProjectPackages, requirement: ProjectPacka
 		revision = fetched.revision
 		checksum = fetched.checksum
 	end
-	manifest_path := path_join(directory, "trbpackage.json")
+	manifest_path := path_join(directory, "trbpackage.jsonc")
 	if !package_path_safe(directory) || !compiler_file_exists(manifest_path)
 		project_packages_fail(packages, "cannot read package manifest")
 		return ""
 	end
 	manifest := package_manifest_parse(compiler_read_source(manifest_path))
 	if manifest.error != ""
-		project_packages_fail(packages, manifest.error)
+		project_packages_fail(packages, "TypeRB package " + requirement.name + ": " + manifest_path + ": " + manifest.error)
 		return ""
 	end
 	if string_starts_with(ref, "refs/tags/") && package_version_canonical(manifest.version) != compiler_source_slice(ref, 10, ref.size())
@@ -335,10 +334,7 @@ def cli_package_install(config: ProjectConfig, config_path: String, frozen: Bool
 end
 
 def cli_package_resolve_graph(config: ProjectConfig, config_path: String, frozen: Boolean, offline: Boolean, update: Boolean, selected: Array<String>): CliPackageInstall
-	mut packages := project_packages_new(cli_checksum(package_json_checksum_input(package_requirements_json(config.packages))))
-	if config.packages.size() == 0 && !update && selected.size() == 0
-		return CliPackageInstall.new(packages: packages, changed: false)
-	end
+	mut packages := project_packages_new(cli_checksum(package_config_model(config.packages)))
 	root := path_normalize(path_directory(config_path))
 	lock_path := path_join(root, "trb.lock")
 	exists := compiler_file_exists(lock_path)
@@ -347,13 +343,16 @@ def cli_package_resolve_graph(config: ProjectConfig, config_path: String, frozen
 		text = compiler_read_source(lock_path)
 	end
 	lock := package_lock_parse(text)
-	current := exists && lock.error == "" && lock.checksum == packages.checksum
+	if exists && lock.error != ""
+		project_packages_fail(packages, "invalid trb.lock: " + lock.error)
+		return CliPackageInstall.new(packages: packages, changed: false)
+	end
+	if config.packages.size() == 0 && !update && selected.size() == 0
+		return CliPackageInstall.new(packages: packages, changed: false)
+	end
+	current := exists && lock.checksum == packages.checksum
 	if (frozen || selected.size() > 0) && !current
-		mut error := "trb.lock is missing or stale; run trb install"
-		if exists && lock.error != ""
-			error = lock.error
-		end
-		project_packages_fail(packages, error)
+		project_packages_fail(packages, "trb.lock is missing or stale; run trb install")
 		return CliPackageInstall.new(packages: packages, changed: false)
 	end
 	if current && !update && selected.size() == 0
