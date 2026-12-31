@@ -385,7 +385,7 @@ class OfficialSourceTests(unittest.TestCase):
         manifest = {'name': 'trb/cli', 'module': 'trb/cli/index', 'aliases': ['trb/platform/go/cli'],
                     'source': 'src/index.trb', 'kind': 'portable', 'targets': ['go'],
                     'semanticProvider': 'trb.cli', 'projectProvider': 'trb.cli.schema'}
-        path = 'packages/trb/cli/trbpackage.json'
+        path = 'packages/trb/cli/' + self.manifest.name
         files = {path: json.dumps(manifest).encode(), 'packages/trb/cli/src/index.trb': b'# CLI\n',
                  **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
                     for name, source in bundle.STDLIB_SOURCES.items()}}
