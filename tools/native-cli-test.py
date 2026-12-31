@@ -2,21 +2,20 @@
 """Exercise the built CLI through public commands and a real terminal."""
 import argparse
 from compiler_sources import stage_sources
-import errno
+from cli_regressions import run_group
 import json
 import os
 from pathlib import Path
-import pty
-import select
-import signal
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
+
+from native_cli_interrupts import verify_run_interrupt, verify_terminal
 
 parser = argparse.ArgumentParser()
 parser.add_argument('binary', type=Path)
+parser.add_argument('--regression-receipts', type=Path)
 args = parser.parse_args()
 binary = args.binary.resolve()
 repository = Path(__file__).resolve().parent.parent
@@ -34,40 +33,7 @@ subprocess.run([sys.executable, str(repository / "tools/native-web-middleware-te
 subprocess.run([sys.executable, str(repository / "tools/native-web-openapi-test.py"), str(binary)], check=True)
 subprocess.run([sys.executable, str(repository / "tools/native-web-client-test.py"), str(binary)], check=True)
 subprocess.run([sys.executable, str(repository / "tools/native-failure-recovery-test.py"), "--qbe", str(binary.with_name("qbe"))], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-repl-flow-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-enum-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-raw-enum-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-generic-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-result-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-builtin-values-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-integer-parsing-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-float-parsing-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-alias-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-callable-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-constants-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-global-bindings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-repl-global-bindings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-namespace-bindings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-copy-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-mutation-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-query-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-sorting-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-keyed-array-sorting-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-safe-block-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-sliced-iteration-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-array-join-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-string-trimming-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-string-transforms-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-symbol-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-newtype-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-path-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-object-methods-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-literal-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-union-hash-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-scalar-strings-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-repl-display-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-union-test.py"), str(binary)], check=True)
-subprocess.run([sys.executable, str(repository / "tools/native-hash-range-test.py"), str(binary)], check=True)
+run_group("language", binary, args.regression_receipts)
 
 with tempfile.TemporaryDirectory(prefix='native cli ') as temporary:
     root = Path(temporary)
@@ -466,6 +432,8 @@ end
     assert executable.read_bytes() == before, 'failed build replaced an existing executable'
     hello.write_text('def main()\nputs("UTF-8: é")\nend\n')
     assert run('run', hello) == 'UTF-8: é\n'
+    verify_run_interrupt(binary, root, env)
+
     assert run('run', cwd=repository) == 'Hello from TypeRB Native!\n'
     project = root / 'project'
     (project / 'src/nested').mkdir(parents=True)
@@ -684,95 +652,6 @@ pair
     assert 'must not print' not in output, output
     assert output.count('[9, 2, 3]') >= 2, output
 
-    # A controlling terminal exercises native editing, tab completion, history and SIGINT.
-    pid, descriptor = pty.fork()
-    if pid == 0:
-        os.chdir(root)
-        os.execve(binary, [str(binary)], env)
-    pending = b''
-
-    def expect(needle, timeout=15):
-        global pending
-        end = time.monotonic() + timeout
-        target = needle.encode()
-        while target not in pending:
-            assert time.monotonic() < end, (needle, pending.decode(errors='replace'))
-            if select.select([descriptor], [], [], 0.2)[0]:
-                try:
-                    part = os.read(descriptor, 65536)
-                except OSError as error:
-                    if error.errno == errno.EIO:
-                        part = b''
-                    else:
-                        raise
-                assert part, ('terminal exited', pending)
-                pending += part
-        before, pending = pending.split(target, 1)
-        return before.decode(errors='replace')
-
-    def send(text):
-        os.write(descriptor, text.encode())
-
-    try:
-        expect(f'TypeRB Native {version} - development REPL (trb)\r\n')
-        expect('trbn:trb> ')
-        send('mut apples := 4\n')
-        expect('4 : Integer')
-        expect('trbn:trb> ')
-        send('app\t\n')
-        expect('4 : Integer')
-        expect('trbn:trb> ')
-        send('\x1b[A\n')
-        expect('4 : Integer')
-        expect('trbn:trb> ')
-        send('import { Header } from trb/http\n')
-        expect('trbn:trb> ')
-        send('header := Header.new(name: "x", value: "kept")\n')
-        expect('Header(name: "x", value: "kept") : Header')
-        expect('trbn:trb> ')
-        send('header.val\t\n')
-        expect('"kept" : String')
-        expect('trbn:trb> ')
-        send('if true\n')
-        expect('...> ')
-        send('puts("loop started")\nwhile true\nend\nend\n')
-        expect('loop started\r\n')
-        send('\x03')
-        expect('Interrupted')
-        expect('trbn:trb> ')
-        send('apples\n')
-        expect('4 : Integer')
-        expect('trbn:trb> ')
-        send('apples +')
-        expect('apples +')
-        send('\x03')
-        expect('trbn:trb> ')
-        send('apples\n')
-        expect('4 : Integer')
-        expect('trbn:trb> ')
-        send(':quit\n')
-        deadline = time.monotonic() + 10
-        while True:
-            waited, status = os.waitpid(pid, os.WNOHANG)
-            if waited:
-                assert os.waitstatus_to_exitcode(status) == 0
-                pid = 0
-                break
-            if select.select([descriptor], [], [], 0)[0]:
-                try:
-                    pending += os.read(descriptor, 65536)
-                except OSError as error:
-                    if error.errno != errno.EIO:
-                        raise
-            assert time.monotonic() < deadline, ('REPL did not exit', pending)
-            time.sleep(0.02)
-    finally:
-        os.close(descriptor)
-        if pid:
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-    history = json.loads((root / 'history.json').read_text())
-    assert 'mut apples := 4' in history
-    assert 'if true\n  puts("loop started")\n  while true\n  end\nend' in history
+    verify_terminal(binary, root, env, version)
 
 print('Native CLI, project configuration, REPL and terminal tests passed')

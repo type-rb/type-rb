@@ -79,7 +79,7 @@ def offline(cli, project, env):
     run([cli, "build"], project, env)
     module = project / "out"
     manifest = (module / "go.mod").read_text()
-    package = FIXTURE.parents[2] / "vendor/type-rb/official/packages/trb/orm/trbpackage.json"
+    package = FIXTURE.parents[2] / "vendor/type-rb/official/packages/trb/orm/trbpackage.jsonc"
     driver = json.loads(package.read_text())["nativeDependenciesByOption"]["go"]["adapter"]["mysql"]
     assert "github.com/go-sql-driver/mysql " + driver["github.com/go-sql-driver/mysql"] in manifest
     assert "modernc.org" not in manifest

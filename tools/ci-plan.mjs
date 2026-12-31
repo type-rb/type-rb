@@ -124,6 +124,15 @@ export const cliInputs = new Set([
 // inputs, recovery sources, workflows and unknown paths still need the complete
 // lanes before merge because only those lanes execute them.
 const completeCliInputs = new Set(['trbn', 'tools/build-native.sh', 'tools/native-bootstrap-test.py']);
+// Linux verifies a success record for each of these exact scripts against
+// the current compiler and script bytes. The registry itself stays complete.
+const regressionGroups = JSON.parse(readFileSync(new URL('./ci-cli-regressions.json', import.meta.url)));
+export const regressionInputs = new Set(Object.values(regressionGroups).flat().map(name => 'tools/' + name));
+// Quick checks the embedded source bytes. Both database groups run in the
+// required Linux CLI job. Keep other adapters, including host code, complete.
+const ormCatalog = 'compiler/src/project/official/orm.trb';
+export const ormInputs = new Set(['orm_sql', 'orm_sqlite', 'orm_mysql', 'mysql_rows']
+  .map(name => 'compiler/packages/internal/' + name + '.trb'));
 const pullRequestLane = path =>
   ['compiler/src/', 'compiler/cli/', 'compiler/conformance/'].some(prefix => path.startsWith(prefix)) ||
   ['compiler/trbconfig.jsonc', 'recovery/src/compiler/layout.trb', 'recovery/src/compiler/mutations.trb',
@@ -147,19 +156,24 @@ function portableDarwinInput(path) {
   return /^compiler\/src\/(frontend|mir|state|support|testing|tests)\/[a-z0-9_/-]+\.trb$/.test(path) ||
     /^compiler\/cli\/format\/[a-z_]+\.trb$/.test(path) ||
     /^compiler\/cli\/(cli_checksum|declaration_adapters|go_exports|script_exports|script_source|script_typescript)\.trb$/.test(path) ||
-    /^tools\/native-(callable|diagnostics|enum|hash|hash-range|interpolation|jsx|script-project|string-transforms)-test\.py$/.test(path);
+    /^tools\/native-(diagnostics|enum|hash|hash-range|interpolation|jsx|script-project|string-transforms)-test\.py$/.test(path);
 }
 
 // A portable file may acquire a platform branch or change a native call.
 // Inspect both sides of edits. Unreadable and oversized patches stay detailed.
 function portablePatch(base, head, paths) {
+  const inputs = paths.filter(portableDarwinInput);
+  const system = /darwin|macos|linux|x86_64|amd64|aarch64|arm64|posix|pthread|sys\.platform|platform\.|os\.(uname|kill|stat|fork|wait)|pty\.fork|signal\.SIG|send_signal|termios\./i;
+  // An edit inside a platform branch may leave the condition outside the diff.
+  // Inspect the committed files, even when the local checkout has moved on.
+  const markers = spawnSync('git', ['grep', '-qiE', system.source, head, '--', ...inputs]);
+  if (markers.error || markers.status !== 1) return false;
   const diff = spawnSync('git', [
     'diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '-U0',
-    base + '...' + head, '--', ...paths.filter(portableDarwinInput),
+    base + '...' + head, '--', ...inputs,
   ], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
   if (diff.status !== 0 || diff.error || !diff.stdout.includes('\n@@ ') ||
       /^(Binary files |old mode |new mode )/m.test(diff.stdout) || diff.stdout.includes('\uFFFD')) return false;
-  const system = /darwin|macos|linux|x86_64|amd64|aarch64|arm64|posix|pthread|sys\.platform|platform\.|os\.(uname|kill|stat)/i;
   const boundary = /(^|[^a-z0-9])(abi|arch|host|platform|fork|errno|execve|ioctl|mmap|sigaction|socket|termios|tty|waitpid)([^a-z0-9]|$)/i;
   return diff.stdout.split('\n').every(line => !/^[+-]/.test(line) ||
     !(system.test(line) || boundary.test(line) || /call\s+\$(?!trbn_)/.test(line)));
@@ -216,7 +230,12 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
     path.startsWith('tools/compiler-project') || path.startsWith('tools/compiler-cost'));
   const memory = code && (routing || compiler || policy || codePaths.some(path => path.startsWith('tools/runtime-worker-soak/')));
   const cli = code || executable.some(path => cliInputs.has(path));
-  const complete = cli && (gate === 'complete' || executable.some(path => !pullRequestLane(path)));
+  const preMerge = path => {
+    if (regressionInputs.has(path)) return modified.has(path);
+    if (ormInputs.has(path)) return modified.has(path) && modified.has(ormCatalog);
+    return pullRequestLane(path);
+  };
+  const complete = cli && (gate === 'complete' || !executable.every(preMerge));
   return {
     code, quick: code || executable.some(path => cliInputs.has(path) || quickToolingTests.has(path)),
     compiler_units: (code || cli) && !registryOnly,
@@ -229,30 +248,31 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
   };
 }
 
-const macUploads = {
+const macFollowups = {
+  memory: ['memory_log', 'memory_reset'],
   tooling: [],
   network: ['network_abi', 'network_time', 'network_float', 'network_archive'],
   cache: ['cache_log'],
   compiler_units: ['compiler_log'],
 };
-const macChecks = Object.keys(macUploads);
+const macChecks = Object.keys(macFollowups);
 
 // Each Linux test has one owner. Only toolchain setup repeats across lanes.
 // The package job waits for the entire matrix. Darwin never waits for Linux.
 export const linuxSteps = {
-  language: ['language', 'conformance', 'projects'],
-  projects: ['project_tests', 'go', 'scripts', 'cli', 'diagnostics', 'sqlite', 'mysql'],
+  language: ['language', 'conformance', 'metadata', 'projects'],
+  projects: ['project_tests', 'go', 'scripts', 'cli', 'diagnostics', 'sqlite', 'mysql', 'regressions'],
   services: ['filesystem', 'time_service', 'relocated', 'transport', 'oidc', 'http2', 'deadlines',
     'link', 'branches', 'key_reader', 'process', 'accounting', 'representative'],
   workers: ['children', 'script_jobs', 'go_jobs', 'mysql_jobs', 'submission', 'terminal'],
   package: ['package'],
 };
 const scripts = ['node', 'bun', 'ruby', 'typescript'];
-const linuxOnly = ['scripts', 'script_jobs', 'mysql', 'mysql_jobs', 'accounting'];
+const linuxOnly = ['scripts', 'script_jobs', 'mysql', 'mysql_jobs', 'accounting', 'regressions'];
 const darwinBuild = ['fixed_point', 'build_http', 'build_oidc', 'build_sqlite', 'reuse'];
 export const hostSteps = ['fixed_point', 'build_http', 'build_sqlite', 'filesystem', 'time_service',
-  'relocated', 'link', 'branches', 'key_reader', 'process', 'children', 'terminal', 'reuse'];
-const allSteps = [...darwinBuild, ...Object.values(linuxSteps).flat(), 'setup_go', ...scripts];
+  'relocated', 'link', 'branches', 'key_reader', 'process', 'children', 'terminal', 'host_cli', 'reuse'];
+const allSteps = [...darwinBuild, ...Object.values(linuxSteps).flat(), 'host_cli', 'setup_go', ...scripts];
 
 export function cliPlan({ platform, lane, focused, event, scope }) {
   if (!['true', 'false'].includes(focused) ||
@@ -260,7 +280,9 @@ export function cliPlan({ platform, lane, focused, event, scope }) {
     throw new Error('Invalid Darwin coverage request');
   }
   if (platform === 'darwin-arm64' && lane === 'darwin') {
-    return focused === 'true' ? hostSteps : allSteps.filter(id => !linuxOnly.includes(id) && !scripts.includes(id));
+    // Full CLI tests already run the interruption cases directly.
+    return focused === 'true' ? hostSteps :
+      allSteps.filter(id => id !== 'host_cli' && !linuxOnly.includes(id) && !scripts.includes(id));
   }
   if (platform !== 'linux-arm64' || !Object.hasOwn(linuxSteps, lane)) {
     throw new Error('Invalid CLI platform or lane');
@@ -303,11 +325,11 @@ export function macReport(inputs, steps) {
     const planned = inputs[check];
     const before = errors.length;
     requireOutcome(check, planned);
-    for (const upload of macUploads[check]) {
+    for (const id of macFollowups[check]) {
       // Partial receipts are useful on failure. Never publish incomplete archives.
-      const required = planned && (upload !== 'network_archive' ||
+      const required = planned && (id !== 'network_archive' ||
         (!inputs.focused_darwin && steps.network?.outcome === 'success'));
-      requireOutcome(upload, required);
+      requireOutcome(id, required);
     }
     if (planned && errors.length === before) {
       passed.push(check === 'network' && inputs.focused_darwin ? 'platform' : check);
@@ -322,6 +344,7 @@ export function macReport(inputs, steps) {
 function macAcceptance(job, plan, main) {
   const network = plan.cli === 'true' && (main || plan.draft === 'false');
   const enabled = {
+    memory: plan.memory === 'true' && (main || plan.draft === 'false'),
     tooling: plan.tooling === 'true', network,
     cache: network && (main || plan.complete === 'true'),
     compiler_units: !main && plan.compiler_units === 'true',
@@ -336,7 +359,11 @@ function macAcceptance(job, plan, main) {
 
 function checkJobs(needs, required, main) {
   const errors = macAcceptance(needs.macos, needs.plan.outputs, main);
-  for (const [job, enabled] of Object.entries(required)) {
+  // The comparison runs only after both producers finish. Keep its result
+  // separate so a missing runner cannot hide a skipped or failed comparison.
+  const compare = required.memory === 'true' && needs.macos?.result === 'success' &&
+    needs.memory?.result === 'success';
+  for (const [job, enabled] of Object.entries({ ...required, comparison: String(compare) })) {
     const expected = enabled === 'true' ? 'success' : 'skipped';
     const actual = needs[job]?.result ?? 'missing';
     if (actual !== expected) errors.push(`${job}: expected ${expected}, got ${actual}`);

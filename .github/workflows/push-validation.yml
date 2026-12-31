@@ -93,6 +93,8 @@ jobs:
     if: needs.plan.outputs.tooling == 'true' || needs.plan.outputs.cli == 'true'
     uses: ./.github/workflows/ci-macos.yml
     with:
+      memory: ${{ needs.plan.outputs.memory == 'true' }}
+      cost_mode: mir-migration
       tooling: ${{ needs.plan.outputs.tooling == 'true' }}
       network: ${{ needs.plan.outputs.cli == 'true' }}
       cache: ${{ needs.plan.outputs.cli == 'true' }}
@@ -103,16 +105,25 @@ jobs:
     uses: ./.github/workflows/runtime-worker-memory.yml
     with:
       cost_mode: mir-migration
+      grouped_macos: true
 
   documentation:
     needs: plan
     if: needs.plan.outputs.documentation == 'true'
     uses: ./.github/workflows/documentation.yml
 
+  comparison:
+    needs: [macos, memory]
+    if: needs.macos.result == 'success' && needs.memory.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ci-worker-compare
+
   acceptance:
     name: Main validation acceptance
     if: ${{ !cancelled() }}
-    needs: [plan, native, targets, cli, macos, memory, documentation]
+    needs: [plan, native, targets, cli, macos, memory, documentation, comparison]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -145,7 +156,7 @@ jobs:
           body=$(printf 'Main validation failed at %s.\n\nRun: %s\nChanges since the last fully validated commit: %s/%s/compare/%s...%s\n\nFix or revert this on main before merging further feature PRs.\n' \
             "$GITHUB_SHA" "$RUN_URL" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "${BASE_SHA:-unknown}" "$GITHUB_SHA")
           if [ -n "$RUNNER_NOTE" ]; then
-            body=$(printf 'Main validation is incomplete at %s: GitHub provided no runner for some jobs, and no job that started has failed.\n\nRun: %s\n\n%s Main remains unvalidated until a run passes, so hold further feature PRs.\n' \
+            body=$(printf 'Main validation is incomplete at %s. GitHub provided no runner for some jobs and no job that started has failed.\n\nRun: %s\n\n%s Main remains unvalidated. Before a feature merge, run `node tools/ci-main-window.mjs PR_NUMBER` on updated main. Stop at five unvalidated merges or 120 minutes, whichever comes first. A test failure or missing evidence always stops feature merges.\n' \
               "$GITHUB_SHA" "$RUN_URL" "$RUNNER_NOTE")
           fi
           export body

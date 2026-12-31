@@ -91,7 +91,7 @@ jobs:
         if: needs.plan.outputs.code == 'true' || needs.plan.outputs.cli == 'true'
         with:
           repository: type-rb/type-rb-go
-          ref: be3bb42927e28b95da2bee9691ff06d3c30a1629
+          ref: a2c07a37d9d09fea81ec393597ccd9e0f1265233
           path: .type-rb
       - name: Verify bundled official sources against the pinned reference
         if: needs.plan.outputs.code == 'true' || needs.plan.outputs.cli == 'true'
@@ -219,6 +219,8 @@ jobs:
       (needs.plan.outputs.cli == 'true' && needs.plan.outputs.draft == 'false')
     uses: ./.github/workflows/ci-macos.yml
     with:
+      memory: ${{ needs.plan.outputs.memory == 'true' && needs.plan.outputs.draft == 'false' }}
+      cost_mode: mir-migration
       tooling: ${{ needs.plan.outputs.tooling == 'true' }}
       focused_darwin: ${{ needs.plan.outputs.focused_darwin == 'true' }}
       network: ${{ needs.plan.outputs.cli == 'true' && needs.plan.outputs.draft == 'false' }}
@@ -262,11 +264,20 @@ jobs:
     uses: ./.github/workflows/runtime-worker-memory.yml
     with:
       cost_mode: mir-migration
+      grouped_macos: true
+
+  comparison:
+    needs: [macos, memory]
+    if: needs.macos.result == 'success' && needs.memory.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ci-worker-compare
 
   acceptance:
     name: Native CI acceptance
     if: always()
-    needs: [plan, quick, macos, documentation, native, targets, memory, cli]
+    needs: [plan, quick, macos, documentation, native, targets, memory, cli, comparison]
     runs-on: ubuntu-latest
     permissions:
       actions: read

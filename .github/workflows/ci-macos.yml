@@ -3,6 +3,14 @@ name: macOS validation
 on:
   workflow_call:
     inputs:
+      memory:
+        description: Verify Darwin worker memory before other checks
+        type: boolean
+        default: false
+      cost_mode:
+        description: Cost policy for the worker smoke test
+        type: string
+        default: strict
       tooling:
         type: boolean
         default: false
@@ -30,12 +38,45 @@ permissions:
 jobs:
   verify:
     runs-on: macos-15
-    # Checks 185 minutes, independent uploads 35, checkout and reporting 10.
-    timeout-minutes: 230
+    # Checks 305 minutes, uploads 40, checkouts and reporting 15.
+    timeout-minutes: 360
     outputs:
       checks: ${{ steps.report.outputs.checks }}
     steps:
       - uses: actions/checkout@v5
+      # Measure first, without any other suite running or a warmed build tree.
+      - name: Verify Darwin arm64 persistent worker memory
+        id: memory
+        if: ${{ !cancelled() && inputs.memory }}
+        continue-on-error: true
+        timeout-minutes: 120
+        uses: ./.github/actions/ci-worker-memory
+        env:
+          NATIVE_MIR_COST_MODE: ${{ inputs.cost_mode }}
+        with:
+          target: darwin-arm64
+      - name: Retain Darwin worker evidence
+        id: memory_log
+        if: always() && inputs.memory
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v6
+        with:
+          name: runtime-worker-darwin-arm64
+          path: |
+            ${{ runner.temp }}/worker-memory/qbe-1.3/build-info.json
+            ${{ runner.temp }}/worker-memory/build-evidence
+            ${{ runner.temp }}/worker-memory/release/selection.txt
+            ${{ runner.temp }}/worker-memory/worker-smoke-evidence
+            ${{ runner.temp }}/worker-memory/workflow-evidence
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Restore the candidate checkout after the worker build
+        id: memory_reset
+        if: ${{ !cancelled() && inputs.memory }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/checkout@v5
       - name: Verify CI tooling
         id: tooling
         if: ${{ !cancelled() && inputs.tooling }}

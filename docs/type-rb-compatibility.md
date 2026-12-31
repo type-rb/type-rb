@@ -3,7 +3,7 @@
 TypeRB Native currently follows exact reference revisions during development. The
 current source and semantic oracle is
 [type-rb/type-rb-go](https://github.com/type-rb/type-rb-go) at
-`be3bb42927e28b95da2bee9691ff06d3c30a1629` (`0.5.0-alpha.7`), recorded in
+`a2c07a37d9d09fea81ec393597ccd9e0f1265233` (`0.5.0-alpha.7`), recorded in
 `TYPE_RB_REVISION`. Earlier references came from the history that this
 repository held before the Go implementation moved to `type-rb-go`. This declares one exact reference identity during Native
 development, without claiming a supported version range.

@@ -136,7 +136,7 @@ def exercise(root):
     manifest = output / "go.mod"
     sums = output / "go.sum"
     source = output / "trb/application/application.go"
-    package = Path(__file__).resolve().parents[1] / "vendor/type-rb/official/packages/trb/orm/trbpackage.json"
+    package = Path(__file__).resolve().parents[1] / "vendor/type-rb/official/packages/trb/orm/trbpackage.jsonc"
     adapter = json.loads(package.read_text())["nativeDependenciesByOption"]["go"]["adapter"]["sqlite"]
     assert "modernc.org/sqlite " + adapter["modernc.org/sqlite"] in manifest.read_text()
     assert not database.exists()

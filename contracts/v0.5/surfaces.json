@@ -497,7 +497,7 @@
     "source": "editors/vscode/package.json",
     "members": [
       "name \"typerb\"",
-      "contributes {\"breakpoints\":[{\"language\":\"trb\"}],\"commands\":[{\"category\":\"TypeRB\",\"command\":\"typerb.runProject\",\"icon\":\"$(play)\",\"title\":\"Run Project or File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugFile\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runTest\",\"icon\":\"$(testing-run-icon)\",\"title\":\"Run Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugTest\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.stopProject\",\"icon\":\"$(debug-stop)\",\"title\":\"Stop Project\"}],\"configuration\":{\"properties\":{\"typerb.debug.go.path\":{\"default\":\"dlv\",\"description\":\"Path to the Delve executable used for source debugging in mode: go.\",\"type\":\"string\"},\"typerb.server.config\":{\"default\":\"\",\"description\":\"Optional additional path to trbconfig.jsonc when automatic workspace discovery is not sufficient. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.server.path\":{\"default\":\"trb\",\"description\":\"Path to the trb executable used for language services. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.standalone.mode\":{\"default\":\"go\",\"description\":\"Target mode for TypeRB files that are not owned by trbconfig.jsonc.\",\"enum\":[\"go\",\"ruby\",\"typescript\",\"trb\"],\"type\":\"string\"},\"typerb.standalone.typescript.runtime\":{\"default\":\"node\",\"description\":\"Runtime for standalone TypeScript-mode files.\",\"enum\":[\"node\",\"bun\"],\"type\":\"string\"}},\"title\":\"TypeRB\"},\"configurationDefaults\":{\"[trb]\":{\"editor.quickSuggestions\":{\"comments\":\"off\",\"other\":\"on\",\"strings\":\"off\"},\"editor.suggestOnTriggerCharacters\":true}},\"debuggers\":[{\"configurationAttributes\":{\"launch\":{\"properties\":{\"args\":{\"default\":[],\"description\":\"Arguments passed to the TypeRB program.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"config\":{\"description\":\"Path to trbconfig.jsonc. The active TypeRB project is used when omitted.\",\"type\":\"string\"},\"env\":{\"additionalProperties\":{\"type\":\"string\"},\"default\":{},\"description\":\"Environment variables passed to the TypeRB program.\",\"type\":\"object\"}},\"type\":\"object\"}},\"configurationSnippets\":[{\"body\":{\"config\":\"${workspaceFolder}/trbconfig.jsonc\",\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"},\"description\":\"Debug a configured TypeRB Go project.\",\"label\":\"TypeRB: Debug project\"}],\"initialConfigurations\":[{\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"}],\"label\":\"TypeRB\",\"languages\":[\"trb\"],\"type\":\"typerb\"}],\"grammars\":[{\"language\":\"trb\",\"path\":\"./syntaxes/typerb.tmLanguage.json\",\"scopeName\":\"source.trb\"}],\"languages\":[{\"aliases\":[\"TypeRB\",\"trb\"],\"configuration\":\"./language-configuration.json\",\"extensions\":[\".trb\"],\"id\":\"trb\"}],\"snippets\":[{\"language\":\"trb\",\"path\":\"./snippets/typerb.json\"}]}",
+      "contributes {\"breakpoints\":[{\"language\":\"trb\"}],\"commands\":[{\"category\":\"TypeRB\",\"command\":\"typerb.runProject\",\"icon\":\"$(play)\",\"title\":\"Run Project or File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugFile\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runTest\",\"icon\":\"$(testing-run-icon)\",\"title\":\"Run Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugTest\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.stopProject\",\"icon\":\"$(debug-stop)\",\"title\":\"Stop Project\"}],\"configuration\":{\"properties\":{\"typerb.debug.go.path\":{\"default\":\"dlv\",\"description\":\"Path to the Delve executable used for source debugging in mode: go.\",\"type\":\"string\"},\"typerb.server.config\":{\"default\":\"\",\"description\":\"Optional additional path to trbconfig.jsonc when automatic workspace discovery is not sufficient. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.server.path\":{\"default\":\"trb\",\"description\":\"Path to the trb executable used for language services. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.standalone.mode\":{\"default\":\"go\",\"description\":\"Target mode for TypeRB files that are not owned by trbconfig.jsonc.\",\"enum\":[\"go\",\"ruby\",\"typescript\",\"trb\"],\"type\":\"string\"},\"typerb.standalone.typescript.runtime\":{\"default\":\"node\",\"description\":\"Runtime for standalone TypeScript-mode files.\",\"enum\":[\"node\",\"bun\"],\"type\":\"string\"}},\"title\":\"TypeRB\"},\"configurationDefaults\":{\"[trb]\":{\"editor.quickSuggestions\":{\"comments\":\"off\",\"other\":\"on\",\"strings\":\"off\"},\"editor.suggestOnTriggerCharacters\":true}},\"debuggers\":[{\"configurationAttributes\":{\"launch\":{\"properties\":{\"args\":{\"default\":[],\"description\":\"Arguments passed to the TypeRB program.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"config\":{\"description\":\"Path to trbconfig.jsonc. The active TypeRB project is used when omitted.\",\"type\":\"string\"},\"env\":{\"additionalProperties\":{\"type\":\"string\"},\"default\":{},\"description\":\"Environment variables passed to the TypeRB program.\",\"type\":\"object\"}},\"type\":\"object\"}},\"configurationSnippets\":[{\"body\":{\"config\":\"${workspaceFolder}/trbconfig.jsonc\",\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"},\"description\":\"Debug a configured TypeRB Go project.\",\"label\":\"TypeRB: Debug project\"}],\"initialConfigurations\":[{\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"}],\"label\":\"TypeRB\",\"languages\":[\"trb\"],\"type\":\"typerb\"}],\"grammars\":[{\"language\":\"trb\",\"path\":\"./syntaxes/typerb.tmLanguage.json\",\"scopeName\":\"source.trb\"}],\"languages\":[{\"aliases\":[\"TypeRB\",\"trb\"],\"configuration\":\"./language-configuration.json\",\"extensions\":[\".trb\"],\"id\":\"trb\"},{\"filenames\":[\"trbconfig.jsonc\",\"trbpackage.jsonc\"],\"id\":\"jsonc\"},{\"filenames\":[\"trb.lock\"],\"id\":\"json\"}],\"snippets\":[{\"language\":\"trb\",\"path\":\"./snippets/typerb.json\"}]}",
       "activationEvents [\"onLanguage:trb\",\"onDebug:typerb\",\"workspaceContains:trbconfig.jsonc\"]",
       "engines {\"vscode\":\"^1.130.0\"}",
       "scripts {\"build\":\"esbuild extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js\",\"build:production\":\"esbuild extension.js --bundle --minify --platform=node --format=cjs --external:vscode --outfile=dist/extension.js\",\"package\":\"npm run build:production \\u0026\\u0026 vsce package --out dist/typerb.vsix\",\"test\":\"node --test test/*.test.js\",\"test:integration\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label stable\",\"test:integration:insiders\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label insiders\",\"test:integration:latest\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label stable \\u0026\\u0026 vscode-test --label insiders\",\"test:integration:prepare\":\"npm run build \\u0026\\u0026 node test/integration/prepare.js\"}"
@@ -1238,6 +1238,46 @@
     "source": "docs/guides/orm.md",
     "members": [
       "Writes and transactions"
+    ]
+  },
+  {
+    "id": "document:docs/guides/package-metadata.md#checksum-bytes",
+    "kind": "documented contract",
+    "source": "docs/guides/package-metadata.md",
+    "members": [
+      "Checksum bytes"
+    ]
+  },
+  {
+    "id": "document:docs/guides/package-metadata.md#input-profile",
+    "kind": "documented contract",
+    "source": "docs/guides/package-metadata.md",
+    "members": [
+      "Input profile"
+    ]
+  },
+  {
+    "id": "document:docs/guides/package-metadata.md#lock-representation",
+    "kind": "documented contract",
+    "source": "docs/guides/package-metadata.md",
+    "members": [
+      "Lock representation"
+    ]
+  },
+  {
+    "id": "document:docs/guides/package-metadata.md#package-metadata-contract",
+    "kind": "documented contract",
+    "source": "docs/guides/package-metadata.md",
+    "members": [
+      "Package metadata contract"
+    ]
+  },
+  {
+    "id": "document:docs/guides/package-metadata.md#semantic-normalization",
+    "kind": "documented contract",
+    "source": "docs/guides/package-metadata.md",
+    "members": [
+      "Semantic normalization"
     ]
   },
   {
@@ -2653,7 +2693,7 @@
   {
     "id": "package:trb/auth/oidc",
     "kind": "portable",
-    "source": "internal/official/packages/trb/auth/oidc/trbpackage.json",
+    "source": "internal/official/packages/trb/auth/oidc/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -2686,7 +2726,7 @@
   {
     "id": "package:trb/cli",
     "kind": "portable",
-    "source": "internal/official/packages/trb/cli/trbpackage.json",
+    "source": "internal/official/packages/trb/cli/trbpackage.jsonc",
     "modes": [
       "go"
     ],
@@ -2702,7 +2742,7 @@
   {
     "id": "package:trb/http",
     "kind": "portable",
-    "source": "internal/official/packages/trb/http/trbpackage.json",
+    "source": "internal/official/packages/trb/http/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -2752,7 +2792,7 @@
   {
     "id": "package:trb/jobs",
     "kind": "portable",
-    "source": "internal/official/packages/trb/jobs/trbpackage.json",
+    "source": "internal/official/packages/trb/jobs/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -2795,7 +2835,7 @@
   {
     "id": "package:trb/jobs/sql",
     "kind": "portable",
-    "source": "internal/official/packages/trb/jobs/sql/trbpackage.json",
+    "source": "internal/official/packages/trb/jobs/sql/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -2820,7 +2860,7 @@
   {
     "id": "package:trb/orm",
     "kind": "portable",
-    "source": "internal/official/packages/trb/orm/trbpackage.json",
+    "source": "internal/official/packages/trb/orm/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -2928,7 +2968,7 @@
   {
     "id": "package:trb/platform/typescript/browser",
     "kind": "platform",
-    "source": "internal/official/packages/trb/platform/typescript/browser/trbpackage.json",
+    "source": "internal/official/packages/trb/platform/typescript/browser/trbpackage.jsonc",
     "modes": [
       "typescript"
     ],
@@ -2992,7 +3032,7 @@
   {
     "id": "package:trb/platform/typescript/react",
     "kind": "platform",
-    "source": "internal/official/packages/trb/platform/typescript/react/trbpackage.json",
+    "source": "internal/official/packages/trb/platform/typescript/react/trbpackage.jsonc",
     "modes": [
       "typescript"
     ],
@@ -3705,7 +3745,7 @@
   {
     "id": "package:trb/web",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/trbpackage.json",
+    "source": "internal/official/packages/trb/web/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3818,7 +3858,7 @@
   {
     "id": "package:trb/web/auth/bearer",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/auth/bearer/trbpackage.json",
+    "source": "internal/official/packages/trb/web/auth/bearer/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3836,7 +3876,7 @@
   {
     "id": "package:trb/web/middleware",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/middleware/trbpackage.json",
+    "source": "internal/official/packages/trb/web/middleware/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3855,7 +3895,7 @@
   {
     "id": "package:trb/web/middleware/compression",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/middleware/compression/trbpackage.json",
+    "source": "internal/official/packages/trb/web/middleware/compression/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3877,7 +3917,7 @@
   {
     "id": "package:trb/web/middleware/cors",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/middleware/cors/trbpackage.json",
+    "source": "internal/official/packages/trb/web/middleware/cors/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3907,7 +3947,7 @@
   {
     "id": "package:trb/web/middleware/logger",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/middleware/logger/trbpackage.json",
+    "source": "internal/official/packages/trb/web/middleware/logger/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3930,7 +3970,7 @@
   {
     "id": "package:trb/web/middleware/request_id",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/middleware/request_id/trbpackage.json",
+    "source": "internal/official/packages/trb/web/middleware/request_id/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3953,7 +3993,7 @@
   {
     "id": "package:trb/web/middleware/secure_headers",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/middleware/secure_headers/trbpackage.json",
+    "source": "internal/official/packages/trb/web/middleware/secure_headers/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3975,7 +4015,7 @@
   {
     "id": "package:trb/web/middleware/timeout",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/middleware/timeout/trbpackage.json",
+    "source": "internal/official/packages/trb/web/middleware/timeout/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -3999,7 +4039,7 @@
   {
     "id": "package:trb/web/testing",
     "kind": "portable",
-    "source": "internal/official/packages/trb/web/testing/trbpackage.json",
+    "source": "internal/official/packages/trb/web/testing/trbpackage.jsonc",
     "modes": [
       "go",
       "ruby",
@@ -5734,14 +5774,12 @@
     "source": "internal/packages/typerb_manifest.go",
     "members": [
       "adapterTests,omitempty: map[string]AdapterTest",
-      "compilerExtension,omitempty: json.RawMessage",
       "declarationAdapters,omitempty: map[string]string",
       "declarationProviders,omitempty: map[string]string",
       "formatVersion: int",
       "modes,omitempty: []string",
       "name: string",
       "nativeDependencies,omitempty: map[string]map[string]string",
-      "nativeTypeProviders,omitempty: map[string]string",
       "packages,omitempty: map[string]project.PackageRequirement",
       "runtimeAdapters,omitempty: map[string]string",
       "sourceDir,omitempty: string",
@@ -5794,6 +5832,14 @@
       "lock,omitempty: string",
       "schema,omitempty: string",
       "sqldef,omitempty: *DBSqldefConfig"
+    ]
+  },
+  {
+    "id": "protocol:internal/project/config.go:DatabaseSource",
+    "kind": "structured contract",
+    "source": "internal/project/config.go",
+    "members": [
+      "environment: string"
     ]
   },
   {
@@ -6593,6 +6639,8 @@
       "TestDatabaseOfflineLockMatchesSQLiteConstraintMetadata (internal/cli/database_test.go)",
       "TestDatabasePlanApplyAndExportUsePinnedExternalCommand (internal/cli/database_test.go)",
       "TestDatabasePlanReportsMissingAndMismatchedSqldef (internal/cli/database_test.go)",
+      "TestDecodeFloatRepresentationsAcrossBackends (internal/cli/json_float_decode_test.go)",
+      "TestDecodeLargeJSONFloatsAcrossBackends (internal/cli/json_float_decode_test.go)",
       "TestDiscoveredJobsInitializeAfterEntryValues (internal/cli/module_initialization_test.go)",
       "TestDiscoveredRoutesInitializeAfterEntryDependencies (internal/cli/module_initialization_test.go)",
       "TestDiscriminatedUnionNarrowingAcrossAvailableBackendsAndREPL (internal/cli/cli_test.go)",
@@ -6602,6 +6650,7 @@
       "TestEnumMethodReturningCallableAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestEnumReceiverBeforeExplicitArgumentsAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestEnumSafeCallsKeepNilAndArgumentLazinessAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
+      "TestExactDynamicCollectionLiterals (internal/cli/array_output_test.go)",
       "TestExpandedUnionAliasesAcrossTargetsAndREPL (internal/cli/union_alias_boundary_test.go)",
       "TestExplicitAnyBranchResults (internal/cli/cli_test.go)",
       "TestFloatContractionContractAcrossBackendsAndREPL (internal/cli/float_contraction_test.go)",
@@ -6619,10 +6668,13 @@
       "TestGeneratedWorkspaceCreationRecoversUnknownOldWorkspace (internal/cli/generated_workspace_test.go)",
       "TestGeneratedWorkspaceReapsReleasedLease (internal/cli/generated_workspace_test.go)",
       "TestGenericCallableFactoriesAcrossBackendsAndREPL (internal/cli/generic_callable_test.go)",
+      "TestGenericClassNullableArray (internal/cli/generic_class_nullable_test.go)",
+      "TestGenericClassNullableImports (internal/cli/generic_class_nullable_test.go)",
       "TestGenericEnumAliasMethodsKeepSelfDefaultsAndClosures (internal/cli/generic_enum_alias_method_test.go)",
       "TestGenericEnumAliasMethodsRejectWrongArgumentsAndPrivateAccess (internal/cli/generic_enum_alias_method_test.go)",
       "TestGenericEnumAliasNullableMethodsStayLazy (internal/cli/generic_enum_alias_method_test.go)",
       "TestGenericUnionAliasesNormalizeAfterSubstitution (internal/cli/union_runtime_test.go)",
+      "TestGenericValuesInAny (internal/cli/array_output_test.go)",
       "TestGoJobWorkerBuildsWithWebAndImportedAliasPayload (internal/cli/jobs_go_runtime_test.go)",
       "TestGoJobsWorkerGraceExpiryRetainsLeaseUntilRecovery (internal/cli/jobs_shutdown_test.go)",
       "TestGoKeywordBindingsPreserveScopesAcrossBackendsAndREPL (internal/cli/go_keyword_bindings_test.go)",
@@ -6740,6 +6792,7 @@
       "TestNestedRawEnumAliasChainAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestNewtypeAliasAndRepresentationAcrossTargetsAndREPL (internal/cli/newtype_boundary_test.go)",
       "TestNewtypeDeclarationConflictIsDiagnostic (internal/cli/newtype_boundary_test.go)",
+      "TestNewtypeOutput (internal/cli/array_output_test.go)",
       "TestNilAssertionsDistinguishNullableAndPresentValuesAcrossBackends (internal/cli/nil_assertion_test.go)",
       "TestNominalInterfacesRejectOtherContractsAndGenericArguments (internal/cli/nominal_interface_identity_test.go)",
       "TestNonInteractiveNoArgumentCommandPrintsUsage (internal/cli/cli_test.go)",
@@ -6752,6 +6805,8 @@
       "TestNullableLiteralUnionsAcrossTargetsAndREPL (internal/cli/nullable_literal_boundary_test.go)",
       "TestNullablePayloadsEnterUnionStorageAcrossTargets (internal/cli/union_runtime_test.go)",
       "TestNullableUnionInjectionAndWideningAcrossTargets (internal/cli/union_runtime_test.go)",
+      "TestNullableUnionOutput (internal/cli/array_output_test.go)",
+      "TestNullableValuesInAny (internal/cli/array_output_test.go)",
       "TestORMEnumColumnsAcrossBackendsAndDatabases (internal/cli/orm_enum_conformance_test.go)",
       "TestORMPortableTimeAcrossBackendsAndDatabases (internal/cli/orm_time_conformance_test.go)",
       "TestOfficialPackageImportsContributeNativeDependencies (internal/cli/cli_test.go)",
@@ -6763,6 +6818,7 @@
       "TestPlainEnumRawMembersRejectedAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestPlaygroundModeSelection (internal/cli/cli_test.go)",
       "TestPortableArraySortKeepsNaNsLastAcrossExecutionPaths (internal/cli/array_sort_nan_test.go)",
+      "TestPortableFloatArrayOutput (internal/cli/array_output_test.go)",
       "TestPortableProcessCaptureAndInputBoundaries (internal/cli/process_runtime_test.go)",
       "TestPortableProcessExitOutcomes (internal/cli/process_runtime_test.go)",
       "TestPortableProcessExplicitInterpreters (internal/cli/process_runtime_test.go)",
@@ -7948,8 +8004,6 @@
     "members": [
       "TestChecksumsIncludeModeIdentity (internal/declarationadapterhost/host_test.go)",
       "TestChecksumsRejectsIncompleteSourceIdentity (internal/declarationadapterhost/host_test.go)",
-      "TestReadDiagnosesLegacyNativeTypeProvider (internal/declarationadapterhost/host_test.go)",
-      "TestReadDiagnosesProtocolVersionOne (internal/declarationadapterhost/host_test.go)",
       "TestReadUsesStrictVersionedJSON (internal/declarationadapterhost/host_test.go)"
     ]
   },
@@ -8093,6 +8147,15 @@
       "TestRecordLifecycleRetriesThenFails (internal/jobs/sqlstore/sqlstore_test.go)",
       "TestRecordReleasesStaleClaim (internal/jobs/sqlstore/sqlstore_test.go)",
       "TestServerDatabaseClaimsUseSkipLocked (internal/jobs/sqlstore/sqlstore_test.go)"
+    ]
+  },
+  {
+    "id": "tests:internal/jsonwire",
+    "kind": "existing test owner",
+    "source": "internal/jsonwire",
+    "members": [
+      "TestNumberAndStringSpelling (internal/jsonwire/writer_test.go)",
+      "TestObjectOrderUsesUnescapedUTF16Names (internal/jsonwire/writer_test.go)"
     ]
   },
   {
@@ -8255,6 +8318,17 @@
       "TestServerStopsWithoutWaitingForBlockedDiagnostics (internal/lsp/server_test.go)",
       "TestServerSuppressesEditsFromAStaleSnapshot (internal/lsp/server_test.go)",
       "TestServerTracksCreatedAndDeletedWorkspaceFiles (internal/lsp/server_test.go)"
+    ]
+  },
+  {
+    "id": "tests:internal/metadata",
+    "kind": "existing test owner",
+    "source": "internal/metadata",
+    "members": [
+      "TestCanonicalKeepsArrayOrderAndUnicodeSpelling (internal/metadata/canonical_test.go)",
+      "TestCanonicalUnicodeAndEscaping (internal/metadata/canonical_test.go)",
+      "TestDecodeJSONCAndOpaquePayload (internal/metadata/json_test.go)",
+      "TestDecodeStrictInput (internal/metadata/json_test.go)"
     ]
   },
   {
@@ -8430,11 +8504,17 @@
     "kind": "existing test owner",
     "source": "internal/packages",
     "members": [
+      "TestConfigChecksumNormalizesRequirements (internal/packages/typerb_metadata_test.go)",
       "TestExternalPackageManagementDoesNotWriteManifest (internal/packages/manifest_test.go)",
       "TestFrozenTypeRBInstallRejectsConfigurationDrift (internal/packages/typerb_test.go)",
       "TestInstallCommandRunsBundlerThroughRuby (internal/packages/manifest_test.go)",
       "TestInstallCommandUsesConfiguredTypeScriptPackageManager (internal/packages/manifest_test.go)",
+      "TestLockWriterUsesCanonicalKeysAndEscaping (internal/packages/typerb_metadata_test.go)",
+      "TestManifestChecksumUsesAuthoredMeaning (internal/packages/typerb_metadata_test.go)",
+      "TestManifestCommentsPreserveLocalLockButChangeGitContent (internal/packages/typerb_metadata_test.go)",
+      "TestMetadataInstallPreservesLockOnInvalidInput (internal/packages/typerb_metadata_test.go)",
       "TestOfflineTypeRBInstallAllowsLocalPackagesAndEmptyProjects (internal/packages/typerb_test.go)",
+      "TestPackageMetadataContract (internal/packages/typerb_metadata_contract_test.go)",
       "TestResolveGitTypeRBPackagesLocksTransitiveContentAndSupportsOfflineUse (internal/packages/typerb_test.go)",
       "TestResolveLocalTypeRBPackageWritesDeterministicLock (internal/packages/typerb_test.go)",
       "TestResolveSelectivelyUpdatesDirectPackageAndItsDependencies (internal/packages/typerb_test.go)",
@@ -8452,7 +8532,7 @@
       "TestTypeRBManifestRejectsTrailingJSON (internal/packages/typerb_test.go)",
       "TestTypeRBManifestRejectsUnsafeAdapterTestDeclarations (internal/packages/typerb_test.go)",
       "TestTypeRBManifestRejectsUnsafeFixedDeclarationProviderConfiguration (internal/packages/typerb_test.go)",
-      "TestTypeRBPackageDeclarationAdapterDiagnosesLegacyAndUnavailableModes (internal/packages/typerb_test.go)",
+      "TestTypeRBPackageDeclarationAdapterDiagnosesUnavailableModes (internal/packages/typerb_test.go)",
       "TestTypeRBPackageDependencyCycleIsRejected (internal/packages/typerb_test.go)",
       "TestTypeRBPackageSourceRejectsEmbeddedCredentials (internal/packages/typerb_test.go)"
     ]
