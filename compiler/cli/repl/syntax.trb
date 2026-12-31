@@ -1,5 +1,5 @@
 import { format_continues_expression } from format/printer
-import { format_lex } from format/tokens
+import { format_lex, format_literal_end } from format/tokens
 import { repl_style_callable, repl_style_comment, repl_style_incomplete, repl_style_keyword, repl_style_literal, repl_style_plain, repl_style_string, repl_style_type } from repl/display_kinds
 import { token_kind_identifier, token_kind_newline, token_kind_number, token_kind_string } from state/token_kinds
 import { token_is, skip_newlines } from frontend/syntax/syntax_tokens
@@ -58,7 +58,17 @@ def repl_syntax_flat(source: String): ReplSyntax
 		character := source[index]
 		mut kind := repl_style_plain()
 		index += 1
-		if character == "#"
+		mut literal_end := start
+		if character == "<" || character == "%" || character == "/"
+			literal_end = format_literal_end(source, start, previous)
+		end
+		if literal_end < 0
+			kind = repl_style_incomplete()
+			index = source.size()
+		elsif literal_end > start
+			kind = repl_style_string()
+			index = literal_end
+		elsif character == "#"
 			kind = repl_style_comment()
 			mut loop_2 := true
 			while loop_2
@@ -73,7 +83,7 @@ def repl_syntax_flat(source: String): ReplSyntax
 				end
 			end
 		else
-			if character == "\"" || character == "'"
+			if character == "\"" || character == "'" || character == "`"
 				kind = repl_style_string()
 				finish := interpolation_quote_end(source, source.size(), index, character, interpolation)
 				if finish < 0
@@ -326,7 +336,37 @@ def repl_next(text: String, cursor: Integer): Integer
 	return cursor + repl_glyph(text, cursor).characters
 end
 
-def repl_incomplete(text: String): Boolean
+# Only frame the submission here. The original source goes to the checker.
+# A rejected multiline literal still owns every line up to its delimiter.
+# In particular, do not submit a line of literal text as a separate command.
+def repl_incomplete(source: String): Boolean
+	mut text := source
+	command := source.strip()
+	if string_starts_with(command, ":type ")
+		text = compiler_source_slice(command, 6, command.size())
+	end
+	if !text.include?("\"") && !text.include?("'") && !text.include?("`") && !text.include?("<<") && !text.include?("%") && !text.include?("/")
+		return repl_code_incomplete(text)
+	end
+	lexed := format_lex(text, true)
+	if lexed.error == "unterminated quoted literal"
+		return true
+	end
+	mut framed := ""
+	mut copied := 0
+	lexed.tokens.each do |item|
+		if item.kind == 3 && (item.text.include?("\n") || character_in(item.text[0], "`/%<"))
+			framed += compiler_source_slice(text, copied, item.start) + "\"\""
+			copied = item.finish
+		end
+	end
+	if copied > 0
+		text = framed + compiler_source_slice(text, copied, text.size())
+	end
+	return repl_code_incomplete(text)
+end
+
+def repl_code_incomplete(text: String): Boolean
 	mut state := compiler_new(text.size() * 3 + 16)
 	lex(state, text)
 	if has_diagnostic(state)

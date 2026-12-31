@@ -2,8 +2,8 @@ import { CompletionDeclaration } from completion_declarations
 import { CompletionImport } from completion_imports
 import { import_path_value, standard_package_target } from frontend/resolution/import_resolution
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
-import { parse_bare_import, parse_named_import } from frontend/syntax/parser
-import { skip_newlines, token_is } from frontend/syntax/syntax_tokens
+import { parse_import_statement } from frontend/syntax/parser
+import { token_is } from frontend/syntax/syntax_tokens
 import { CompilerState, compiler_new } from state/state
 import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_string } from state/token_kinds
 import { string_starts_with } from support/path
@@ -136,14 +136,8 @@ def completion_existing_imports(source: String): Hash<String, Boolean>
 	mut i := 0
 	while i + 1 < offsets.size()
 		if token_is(state, i, "import") && (i == 0 || load_integer(state.source_tokens.token_kinds, i - 1) == token_kind_newline())
-			line := load_integer(state.source_tokens.token_lines, i)
-			mut position := [i + 1]
-			skip_newlines(state, position)
-			if token_is(state, position[0], "{")
-				parse_named_import(state, position, line)
-			else
-				parse_bare_import(state, position, line)
-			end
+			mut position := [i]
+			parse_import_statement(state, position)
 		end
 		i += 1
 	end

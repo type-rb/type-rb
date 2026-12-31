@@ -1622,6 +1622,10 @@ match expands to `name.upcase()`. Press Enter to evaluate it. With
 checks the unfinished input without running it, so requesting completion
 after a call such as `items.pop().` does not remove an item.
 
+Tab leaves quoted text alone and offers code inside `#{...}` in a
+double-quoted string. A multiline literal stays together as one submission
+even when the compiler rejects it. Press Ctrl-C to discard unfinished input.
+
 In an instance method, try Tab after
 `@na` to complete the declared field `@name`. You can complete calls
 with or without `self.`. Private members are available on `self` and

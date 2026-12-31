@@ -341,6 +341,12 @@ def member_scenarios(binary):
             terminal.send('# names.first().upc\t')
             terminal.wait(lambda: 'no completions' in terminal.display, 'comment')
             terminal.send('\x03')
+            for text in ('%q{put', '`put', '/put', '<<~SQL\nput'):
+                terminal.send('\x1b[200~' + text + '\x1b[201~\t')
+                terminal.wait(lambda: 'no completions' in terminal.display, 'literal contents ' + text)
+                terminal.send('\x03')
+            for text in ('"one\rput\t"', '%q{one\rput\t}', '<<~SQL\rput\t\rSQL', ':type /put/'):
+                terminal.evaluate(text, 'error[TRBN')
             terminal.evaluate('name', '42 : Integer')
             terminal.finish()
         finally:

@@ -36,8 +36,8 @@ def format_jsx_start(tokens: Array<FormatToken>, source: String, start: Integer)
 end
 
 # An editor can receive sources for another output mode. Keep the body
-# and terminator of an opaque literal in one token, including when the user
-# has not typed its end. This does not extend whole-file formatting.
+# and terminator of an opaque literal in one token. Return the starting
+# offset for an operator and -1 for an unfinished multiline literal.
 def format_heredoc_end(source: String, start: Integer): Integer
 	mut index := start + 2
 	if index >= source.size() || source[start + 1] != "<"
@@ -53,7 +53,7 @@ def format_heredoc_end(source: String, start: Integer): Integer
 	if character_in(source[index], "'\"`")
 		finish := interpolation_quote_end(source, source.size(), index + 1, source[index], [false])
 		if finish < 0
-			return source.size()
+			return -1
 		end
 		marker = compiler_source_slice(source, index + 1, finish)
 		index = finish + 1
@@ -78,7 +78,7 @@ def format_heredoc_end(source: String, start: Integer): Integer
 		body = true
 		index += 1
 	end
-	return source.size()
+	return -1
 end
 
 def format_percent_end(source: String, start: Integer): Integer
@@ -121,15 +121,54 @@ def format_percent_end(source: String, start: Integer): Integer
 		end
 		index += 1
 	end
-	return source.size()
+	return -1
 end
 
-def format_literal_position(tokens: Array<FormatToken>): Boolean
-	if tokens.size() == 0
-		return true
+def format_regex_end(source: String, start: Integer): Integer
+	mut index := start + 1
+	mut in_class := false
+	while index < source.size() && source[index] != "\n"
+		if source[index] == "\\"
+			index += 1
+		elsif source[index] == "["
+			in_class = true
+		elsif source[index] == "]"
+			in_class = false
+		elsif source[index] == "/" && !in_class
+			return index + 1
+		end
+		index += 1
 	end
-	last := tokens[tokens.size() - 1]
-	return last.kind == 5 ||["(", "[", "{", ",", ";", ":", "=", ":=", "=>", "return", "when", "if", "unless", "&&", "||", "!", "~"].include?(last.text)
+	return index > source.size() ? source.size() : index
+end
+
+# Classify delimiters only where an expression can start. In particular,
+# division and remainder operators must not hide the operand being edited.
+def format_literal_end(source: String, start: Integer, previous: String): Integer
+	openers := ["", "\n", "(", "[", "{", ",", ";", ":", "=", ":=", "=>", "return", "when", "if", "unless", "&&", "||", "!", "~", "&", "|", ">"]
+	if !openers.include?(previous)
+		if source[start] == "/"
+			return start
+		end
+		# A separated command argument can start with %q or <<~. An
+		# adjacent operand in n%q, n<<amount or 1<<2 cannot.
+		if format_identifier(previous[0])
+			if start == 0 || !character_in(source[start - 1], " \t")
+				return start
+			end
+			if source[start] == "%" && start + 2 < source.size() && character_in(source[start + 2], ")]},;")
+				return start
+			end
+		elsif !["+", "-", "*", "/", "%", "?", "==", "!=", ">=", "<=", "+=", "-="].include?(previous)
+			return start
+		end
+	end
+	if source[start] == "<"
+		return format_heredoc_end(source, start)
+	elsif source[start] == "%"
+		return format_percent_end(source, start)
+	end
+	return format_regex_end(source, start)
 end
 
 def format_lex(source: String, partial: Boolean = false): FormatTokens
@@ -145,10 +184,13 @@ def format_lex(source: String, partial: Boolean = false): FormatTokens
 		end
 		mut kind := 0
 		mut literal_end := start
-		if partial && (character == "<" || character == "%") && format_literal_position(tokens)
-			literal_end = character == "<" ? format_heredoc_end(source, start) : format_percent_end(source, start)
+		if partial && (character == "<" || character == "%" || character == "/")
+			previous := tokens.empty?() ? "" : tokens[tokens.size() - 1].text
+			literal_end = format_literal_end(source, start, previous)
 		end
-		if literal_end > start
+		if literal_end < 0
+			return FormatTokens.new(tokens: tokens, error: "unterminated quoted literal")
+		elsif literal_end > start
 			kind = 3
 			index = literal_end
 		elsif character == "\n"

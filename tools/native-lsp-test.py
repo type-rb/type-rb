@@ -1311,6 +1311,13 @@ def member_session(executable, configured):
                 for body in ['# name.upc‸', '"name.upc‸"', r'"literal \#{name.upc‸}"',
                              "'#{name.upc‸}'", '"#{name} name.upc‸"']:
                     assert not query('name := "Ada"\n\t' + body)["items"], body
+                for body in ['%q{put‸}', '%w[one\nput‸\n]', '<<~SQL\nput‸\nSQL',
+                             '`put‸`', '/put‸/', '/a[b/]put‸/', 'puts %q{put‸}',
+                             'puts <<~SQL\nput‸\nSQL', 'yes && /put‸/', 'x + %q{put‸}']:
+                    assert not query(body)["items"], body
+                for body in ['7 % put‸', '7 / put‸', '7%q\n\tput‸', 'v<<q\n\tput‸', '%q{text}\n\tput‸',
+                             '<<~SQL\ntext\nSQL\n\tput‸', '/text/\n\tput‸']:
+                    assert "puts" in {item["label"] for item in query(body)["items"]}, body
                 hover = query('name := "Ada"\n\tputs("🍐 #{name.upc‸ase()}")', "hover")
                 assert "upcase(): String" in hover["contents"]["value"], hover
                 hover = query('puts("Ada".upc‸ase())', "hover")

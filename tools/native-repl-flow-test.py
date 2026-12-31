@@ -26,6 +26,12 @@ with tempfile.TemporaryDirectory(prefix='native-repl-flow-') as temporary:
         for message in errors:
             assert message in result.stderr, (message, result.stderr)
 
+    # Even unsupported literal forms must keep their body in one submission.
+    for literal in ('"one\nputs(5678)\ntwo"', "'one\nputs(5678)\ntwo'",
+                    '`one\nputs(5678)\ntwo`', '%q{\nputs(5678)\n}', '<<~SQL\nputs(5678)\nSQL',
+                    ":type <<-'TEXT'\nputs(5678)\nTEXT", '/put/', ':type /put/'):
+        run(literal + '\n6 * 7', '42 : Integer\n', ('error[TRBN',))
+
     run('mut values := []\n:type values\nvalues.empty?()\nvalues.size()\n'
         'if true\nvalues.push(1)\nelse\nvalues.push(2.5)\nend\nvalues',
         '[] : Array<Any> [mut]\nArray<Any>\ntrue : Boolean\n0 : Integer\n'
