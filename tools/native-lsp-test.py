@@ -1179,6 +1179,128 @@ end
         print(f"{'configured' if configured else 'standalone'} member completion passed")
 
 
+def import_definition_session(executable, links):
+    with tempfile.TemporaryDirectory(prefix="trb-import-definition-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, True)
+        dest = helper.parent / "models/index.trb"
+        dest.parent.mkdir()
+        helper.rename(dest)
+        content = VALID.replace("from helper", "from models")
+        main.write_text(content)
+        doc = {"uri": main.as_uri()}
+        capabilities = {"textDocument": {"definition": {"linkSupport": links}}}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": capabilities}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=1, languageId="trb", text=content)})
+            assert not client.diagnostics(doc["uri"], 1)
+            zero = {"line": 0, "character": 0}
+            point = {"start": zero, "end": zero}
+            for n, spec in enumerate(("models", "models/index", '"./models.trb"', '"./models/index.trb"'), 2):
+                source = content.replace("from models", "from " + spec + " # models")
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=n),
+                    "contentChanges": [{"text": source}]})
+                assert not client.diagnostics(doc["uri"], n)
+                start = source.index(spec)
+                end = start + len(spec)
+                expected = {"uri": dest.as_uri(), "range": point}
+                if links:
+                    expected = [{"originSelectionRange": {"start": document_point(source, start),
+                        "end": document_point(source, end)}, "targetUri": dest.as_uri(),
+                        "targetRange": point, "targetSelectionRange": point}]
+                for at in [start, start + len(spec) // 2, end, end + 4]:
+                    where = client.request("textDocument/definition", {"textDocument": doc,
+                        "position": document_point(source, at)}, 100 * n + at)
+                    assert where == (expected if at <= end else None), (spec, at, where)
+            assert main.read_text() == content
+        print("Checked project import definitions passed", links)
+
+
+def test_document_session(executable):
+    with tempfile.TemporaryDirectory(prefix="trb-test-editor-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, True)
+        test = main.with_name("helper_test.trb")
+        unrelated = main.with_name("other_test.trb")
+        unrelated.write_text("def unfinished(")
+        imports = "import { describe, test, expect } from trb/std/test\n"
+        record = "import { Greeting } from helper\n"
+        calendar = "import { Date } from trb/std/time\n"
+
+        def suite(body, header=""):
+            return (header + imports + 'describe("🍋") do\n\ttest("greet") do\n'
+                    '\t\tname := "Ada"\n\t\t' + body + "\n\tend\nend\n")
+
+        valid = suite('expect(name).to_equal("Ada")')
+        test.write_text(valid)
+        doc = {"uri": test.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            version = 1
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=version, languageId="trb", text=valid)})
+            assert not client.diagnostics(doc["uri"], version)
+
+            def change(source):
+                nonlocal version
+                version += 1
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": [{"text": source}]})
+                return client.diagnostics(doc["uri"], version)
+
+            def request(example, method="completion", header=""):
+                left, right = suite(example, header).split("‸")
+                source = left + right
+                diagnostics = change(source)
+                if method in ("definition", "hover"):
+                    assert not diagnostics, (source, diagnostics)
+                params = {"textDocument": doc, "position": document_point(source, len(left))}
+                return client.request("textDocument/" + method, params, 100 + version)
+
+            for example, label, expected in [
+                    ("name.upc‸", "upcase", ""),
+                    ("expect(na‸)", "name", ""),
+                    ("Greeting.ne‸", "new", record),
+                    ("Date.new(2025, 1, 2).ye‸", "year", calendar)]:
+                items = request(example)["items"]
+                matches = [i for i in items if i["label"] == label]
+                assert len(matches) == 1, (example, items)
+                edits = matches[0].get("additionalTextEdits", [])
+                assert [edit["newText"] for edit in edits] == ([expected] if expected else []), matches
+            assert "name: String" in str(request('expect(na‸me).to_equal("Ada")', "hover"))
+            signature = request("name.upcase(‸)", "signatureHelp")
+            assert signature["signatures"][0]["label"] == "upcase(): String", signature
+            for example, header, target, word in [
+                    ('expect(na‸me).to_equal("Ada")', "", test, "name"),
+                    ("expect(Gree‸ting.new(text: name).text).to_equal(name)", record, helper, "Greeting"),
+                    ("expect(Greeting.new(text: name).te‸xt).to_equal(name)", record, helper, "text")]:
+                location = request(example, "definition", header)
+                assert location and location["uri"] == target.as_uri(), (example, location)
+                contents = valid if target == test else target.read_text()
+                at = contents.index(word)
+                assert location["range"] == {"start": document_point(contents, at),
+                    "end": document_point(contents, at + len(word))}, location
+
+            source = suite('expect(name).to_equal("Ada")\n\t\texpect(Date.new(2025, 1, 2).year()).to_equal(2025)')
+            errors = change(source)
+            assert len(errors) == 1 and "Date" in errors[0]["message"], errors
+            items = client.request("textDocument/codeAction", {"textDocument": doc,
+                "range": errors[0]["range"], "context": {"diagnostics": errors}}, 500)
+            assert len(items) == 1, items
+            edits = items[0]["edit"]["changes"][doc["uri"]]
+            assert [item["newText"] for item in edits] == [calendar], edits
+            assert not change(calendar + source)
+            assert test.read_text() == valid and main.read_text() == VALID
+        print("Configured test document queries and import quick fixes passed")
+
+
 def rejected_rename(client, params, name, prefix):
     client.send("textDocument/rename", dict(params, newName=name), 70)
     error = client.receive(lambda m: m.get("id") == 70)["error"]
@@ -1509,6 +1631,9 @@ if __name__ == "__main__":
         import_action_session(args.executable.resolve(), configured)
     shadowing(args.executable.resolve())
     checked_rename(args.executable.resolve())
+    test_document_session(args.executable.resolve())
+    for links in (False, True):
+        import_definition_session(args.executable.resolve(), links)
     discovery_session(args.executable.resolve())
     if args.vscode:
         extension_host(args.executable.resolve(), args.vscode.resolve(), args.extension.resolve())

@@ -1413,11 +1413,14 @@ and output. Each server owns its project or standalone import graph.
 
 The server checks unsaved edits and publishes the Native checker's first
 diagnostic. Fixing an error or closing the document clears its diagnostic.
-Go to Definition resolves visible record names and direct function calls
-to their declarations in project source, including imported files. Editor
-positions and incremental edits use UTF-16 units. Semantic tokens supplement the extension's
-syntax highlighting. Use the document outline, workspace symbol search,
-folding and selection expansion to navigate the current source.
+Use **Go to Definition** on a local binding, record field, argument label
+or method to find its declaration. A project import path opens the file
+the compiler selected. For example, the path in
+`import { Item } from models` can open `models/index.trb`. Editor
+positions and incremental edits use UTF-16 units. Semantic tokens
+supplement the extension's syntax highlighting. Use the document outline,
+workspace symbol search, folding and selection expansion to navigate
+the current source.
 
 The checkout extension provides **TypeRB: Start REPL**. It starts a new
 terminal in the active project or standalone file's directory. It selects
@@ -1456,8 +1459,13 @@ argument of a function, record constructor or supported method, including
 nested calls. These operations use unsaved buffers in the current project
 or standalone file.
 
-Find References, Rename Symbol
-and document highlights use checked bindings and imports. For example,
+In a configured project, an open `*_test.trb` file is checked against
+the production sources. You can complete a local inside `expect(...)`,
+inspect its type and apply a missing import without fixing other suites
+first. An error in a test file does not block ordinary source editing.
+
+Find References, Rename Symbol and document highlights use checked
+bindings and imports. For example,
 renaming a directly imported function updates its declaration, import and
 calls. In configured projects the search includes `*_test.trb` files and
 unsaved test buffers. Standalone files use the entry file's import graph.
@@ -1470,7 +1478,7 @@ with another declaration or the uses no longer resolve together. Resolve
 diagnostics in test files as well as application files before renaming.
 Clients that support versioned edits also receive the open document versions.
 
-Implementation lookup and quick fixes remain separate work.
+Implementation lookup remains separate work.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project

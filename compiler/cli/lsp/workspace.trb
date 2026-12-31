@@ -86,7 +86,7 @@ def lsp_query_sources(paths: Array<String>, sources: Array<String>, editing: Str
 	return CompilerProjectSources.new(paths: files, sources: contents, error: "")
 end
 
-def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, editing: String): CompilerState
+def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, document: String, completion: Boolean): CompilerState
 	config := parse_project_config(compiler_read_source(workspace.config))
 	if config.error != ""
 		return project_error_state(workspace.config, config.error_line, config.error)
@@ -110,6 +110,13 @@ def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, editing:
 				sources.push(lsp_source(workspace, path))
 			end
 		end
+	elsif document != "" && test_source_path(document) && lsp_owns(workspace, document) && (workspace.text.key?(document) || compiler_file_exists(document))
+		# Check one test file against the production sources, just as a
+		# selected test run does. Only workspace-wide operations need all
+		# suites, including unrelated tests that are still being edited.
+		tests.push(document)
+		paths.push(document)
+		sources.push(lsp_source(workspace, document))
 	end
 	workspace.text.keys().each do |path|
 		mut i := 0
@@ -129,14 +136,14 @@ def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, editing:
 	packages := load_project_packages(config, workspace.config)
 	mut imports := typescript_imports(workspace.typescript_cache)
 	cli_typescript_inputs(imports, config, packages, path_directory(workspace.config))
-	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, lsp_query_sources(paths, sources, editing), false, false, tests, packages, imports)
+	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, lsp_query_sources(paths, sources, completion ? document : ""), false, false, tests, packages, imports)
 end
 
-def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, editing: String = ""): CompilerState
+def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, document: String = "", completion: Boolean = false): CompilerState
 	mut paths := workspace.text.keys()
 	mut sources: Array<String> := []
 	paths.each { |path| sources.push(workspace.text[path]) }
-	mut state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, editing)
+	mut state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
 	if !has_diagnostic(state)
 		if workspace.config == ""
 			while !workspace.files.empty?()

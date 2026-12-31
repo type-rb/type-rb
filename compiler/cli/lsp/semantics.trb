@@ -14,6 +14,7 @@ import { index_document } from lsp/document
 import { lsp_offset, lsp_range } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
+import { test_source_path } from project/test_selection
 import { repl_function_detail, repl_package_parameter } from repl/session
 import { repl_block_open, repl_keyword } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
@@ -173,7 +174,7 @@ def lsp_available_imports(mut workspace: LspWorkspace, state: CompilerState, own
 	mut i := 0
 	while i < graph.module_count[0]
 		file := load_string(graph.module_files, i)
-		if lsp_owns(workspace, file) && !string_ends_with(file, "_test.trb")
+		if lsp_owns(workspace, file) && !test_source_path(file)
 			modules[load_string(graph.module_names, i)] = i
 		end
 		i += 1
@@ -722,16 +723,15 @@ def lsp_recover_sibling(mut temporary: LspWorkspace, state: CompilerState, path:
 end
 
 def lsp_query_state(mut workspace: LspWorkspace, path: String, original: String, text: String, queries: Array<CheckedScopeQuery>, completion: Boolean = false): CompilerState
-	editing := completion && workspace.config != "" ? path : ""
-	if text == original && editing == ""
-		return lsp_analyze(workspace, queries)
+	if text == original && (!completion || workspace.config == "")
+		return lsp_analyze(workspace, queries, false, path)
 	end
 	mut overlay := workspace.text.dup()
 	overlay[path] = text
 	mut temporary := LspWorkspace.new(imports: workspace.imports, typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
-	state := lsp_analyze(temporary, queries, false, editing)
-	if editing != "" && lsp_recover_sibling(temporary, state, path)
-		return lsp_analyze(temporary, queries, false, editing)
+	state := lsp_analyze(temporary, queries, false, path, completion)
+	if completion && workspace.config != "" && lsp_recover_sibling(temporary, state, path)
+		return lsp_analyze(temporary, queries, false, path, true)
 	end
 	return state
 end

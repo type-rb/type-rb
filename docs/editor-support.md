@@ -67,6 +67,10 @@ menu closed. You can choose a local alias after `as`.
 In a configured project, the Native server also considers public declarations
 in other project files, including open buffers with unsaved changes. If two
 modules export the same name, import the desired declaration explicitly.
+Use **Go to Definition** on the module path to open its source. For
+example, choosing `models` in `import { Item } from models` opens
+`models/index.trb` when that file defines the module.
+
 If a move leaves both `values.trb` and `values/index.trb` in the project,
 the editor hides their conflicting exports until you finish the move.
 You can still complete unrelated names while another open file contains

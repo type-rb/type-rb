@@ -363,6 +363,11 @@ def check_primary(
 		end
 		generic_function := find_visible_generic_function(state, state.module_graph.active_module[0], name)
 		if generic_function >= 0
+			# Inferred providers such as expect check their first argument
+			# directly, before ordinary call argument binding can expose locals.
+			if state.callables.scope_queries.size() > 0 && token_is(state, position[0], "(") && scope_query_matches(state, position[0])
+				checked_scope_at(state, locals, position[0])
+			end
 			if token_is(state, position[0], "(") && react_state_function(state, generic_function)
 				return check_react_state(state, position, locals, generic_function)
 			end

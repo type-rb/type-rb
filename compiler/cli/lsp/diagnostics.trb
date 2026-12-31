@@ -137,7 +137,7 @@ def lsp_import_actions(mut workspace: LspWorkspace, path: String, params: JSON::
 	if first < 0 || last < first
 		return "[]"
 	end
-	state := lsp_analyze(workspace)
+	state := lsp_analyze(workspace, [], false, path)
 	owner := lsp_diagnostic_owner(state, path)
 	if owner < 0
 		return "[]"

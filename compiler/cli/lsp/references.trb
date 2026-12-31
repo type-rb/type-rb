@@ -1,14 +1,15 @@
 import { find_import_binding } from frontend/resolution/declaration_lookup
+import { completion_import_site } from completion_import_syntax
 import { compiler_source_slice } from frontend/syntax/lexer
-import { LspDocument, document_token, index_document, lsp_keyword, name_range, word } from lsp/document
+import { LspDocument, document_token, index_document, lsp_keyword, name_range, quoted_end, word } from lsp/document
 import { outline } from lsp/outline
-import { lsp_offset } from lsp/positions
-import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { lsp_offset, lsp_range } from lsp/positions
+import { lsp_cursor, lsp_spelling } from lsp/semantics
+import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
-import { CheckedIdentifier } from state/source_state
 import { CompilerState, has_diagnostic } from state/state
-import { token_kind_identifier } from state/token_kinds
+import { token_kind_identifier, token_kind_string } from state/token_kinds
 import { integer_string } from support/literals
 import { load_integer, load_string } from support/storage
 
@@ -150,10 +151,17 @@ def register_local(mut index: ReferenceIndex, target: String, key: String)
 	index.identities[key] = target
 end
 
+def reference_query(): CheckedScopeQuery
+	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
+end
+
 def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>): ReferenceIndex
-	mut uses: Array<CheckedIdentifier> := []
-	query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: uses, members: [], count: [0], receiver: [], parameters: [])
+	query := reference_query()
 	mut state := lsp_analyze(workspace, [query], true)
+	return checked_index(workspace, state, query, diagnostics)
+end
+
+def checked_index(workspace: LspWorkspace, mut state: CompilerState, query: CheckedScopeQuery, mut diagnostics: Array<String>): ReferenceIndex
 	mut index := ReferenceIndex.new(documents: [], identities: {}, definitions: {}, locals: {})
 	if has_diagnostic(state)
 		diagnostics.push(load_string(state.diagnostics.messages, 0))
@@ -178,7 +186,7 @@ def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>)
 		name := load_string(state.source_tokens.token_texts, use.origin)
 		index.identities[key] = member_key(use.owner, use.qualifier, name, use.parameter)
 	end
-	uses.each do |use|
+	query.identifiers.each do |use|
 		key := checked_key(state, use.source_id, use.origin)
 		index.locals[key] = use.local
 		if use.declaration >= 0
@@ -239,6 +247,108 @@ def reference_target(index: ReferenceIndex, path: String, line: Integer, column:
 		i += 1
 	end
 	return ""
+end
+
+# Only the checked import graph selects the target. The spelling in the
+# editor may include quotes, a .trb suffix or a shortened index path.
+def import_definition(workspace: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, links: Boolean): String
+	source := lsp_source(workspace, path)
+	offset := lsp_offset(source, line, column)
+	if offset < 0 || !source.include?("import")
+		return "null"
+	end
+	cursor := lsp_cursor(source, offset, false)
+	site := completion_import_site(source, offset, cursor.start, cursor.finish, cursor.tokens, cursor.offsets)
+	mut raw := site.path
+	mut first := site.start
+	mut last := site.finish
+	if site.kind == "blocked"
+		# Quoted strings are not path completions. Use the lexer's decoded
+		# path and the full authored span, including both quote characters.
+		mut i := cursor.previous
+		if i + 1 < cursor.offsets.size() && cursor.offsets[i + 1] == offset && load_integer(cursor.tokens.source_tokens.token_kinds, i + 1) == token_kind_string()
+			i += 1
+		end
+		if i < 1 || load_integer(cursor.tokens.source_tokens.token_kinds, i) != token_kind_string() || lsp_spelling(cursor, i - 1) != "from"
+			return "null"
+		end
+		first = cursor.offsets[i]
+		last = quoted_end(source, first, i + 1 < cursor.offsets.size() ? cursor.offsets[i + 1] : source.size())
+		raw = lsp_spelling(cursor, i)
+	elsif site.kind != "from" && site.kind != "bare"
+		return "null"
+	end
+	if raw == "" || offset < first || offset > last
+		return "null"
+	end
+	graph := state.module_graph
+	mut owner := 0
+	while owner < graph.module_count[0] && load_string(graph.module_files, owner) != path
+		owner += 1
+	end
+	if owner >= graph.module_count[0]
+		return "null"
+	end
+	mut item := load_integer(graph.module_import_starts, owner)
+	finish := item + load_integer(graph.module_import_counts, owner)
+	while item < finish
+		target := load_integer(graph.import_targets, item)
+		if load_string(graph.import_paths, item) == raw && target >= 0 && target < graph.module_count[0]
+			file := load_string(graph.module_files, target)
+			if lsp_owns(workspace, file)
+				uri := package_json_quote(lsp_document_uri(workspace, file))
+				top := lsp_range("", 0, 0)
+				if links
+					return "[{\"originSelectionRange\":" + lsp_range(source, first, last) + ",\"targetUri\":" + uri + ",\"targetRange\":" + top + ",\"targetSelectionRange\":" + top + "}]"
+				end
+				return "{\"uri\":" + uri + ",\"range\":" + top + "}"
+			end
+		end
+		item += 1
+	end
+	return "null"
+end
+
+def checked_definition(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean): String
+	if !lsp_owns(workspace, path)
+		return "null"
+	end
+	query := reference_query()
+	mut state := lsp_analyze(workspace, [query], false, path)
+	if has_diagnostic(state)
+		return "null"
+	end
+	module_target := import_definition(workspace, state, path, line, column, links)
+	if module_target != "null"
+		return module_target
+	end
+	# Follow aliased module exports to their original declaration. Local
+	# bindings, members and argument labels use the same identities as rename.
+	direct := lsp_definition(workspace, state, path, line, column)
+	if direct != "null"
+		return direct
+	end
+	mut diagnostics: Array<String> := []
+	index := checked_index(workspace, state, query, diagnostics)
+	target := reference_target(index, path, line, column)
+	if target == "" || !index.definitions.key?(target)
+		return "null"
+	end
+	declaration := index.definitions[target]
+	mut i := 0
+	while i < index.documents.size()
+		doc := index.documents[i]
+		mut j := 0
+		while j < doc.starts.size()
+			if token_key(doc, j) == declaration
+				uri := package_json_quote(lsp_document_uri(workspace, doc.path))
+				return "{\"uri\":" + uri + ",\"range\":" + name_range(doc, j) + "}"
+			end
+			j += 1
+		end
+		i += 1
+	end
+	return "null"
 end
 
 def valid_identifier(name: String): Boolean

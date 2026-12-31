@@ -9,10 +9,12 @@ import { lsp_diagnostics, lsp_import_actions } from lsp/diagnostics
 import { lsp_discover_tests } from lsp/tests
 import { lsp_error, lsp_field, lsp_id, lsp_integer, lsp_read, lsp_result, lsp_send, lsp_text } from lsp/protocol
 import { navigate, navigation_capabilities, navigation_method, requested } from lsp/navigation
+import { checked_definition } from lsp/references
 import { lsp_semantic } from lsp/semantics
-import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_files, lsp_owns, lsp_run_lens, lsp_source } from lsp/workspace
+import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_files, lsp_owns, lsp_run_lens, lsp_source } from lsp/workspace
 import { parse_project_config, project_config_declared_mode } from project/config
 import { package_json_quote } from project/package_json
+import { test_source_path } from project/test_selection
 import { integer_string } from support/literals
 import { path_directory, path_normalize, string_ends_with, string_starts_with } from support/path
 
@@ -55,7 +57,15 @@ def lsp_document_change(initial: String, changes: JSON::Value): String?
 	end
 end
 
-def lsp_recheck(mut workspace: LspWorkspace): Boolean
+def lsp_publish_test(mut workspace: LspWorkspace, path: String): Boolean
+	state := lsp_analyze(workspace, [], false, path)
+	return lsp_publish(lsp_document_uri(workspace, path), workspace.versions[path], lsp_diagnostics(workspace, state, path))
+end
+
+def lsp_recheck(mut workspace: LspWorkspace, changed: String = ""): Boolean
+	if workspace.config != "" && changed != "" && test_source_path(changed)
+		return !workspace.text.key?(changed) || lsp_publish_test(workspace, changed)
+	end
 	before := lsp_files(workspace)
 	state := lsp_analyze(workspace)
 	after := lsp_files(workspace)
@@ -68,7 +78,11 @@ def lsp_recheck(mut workspace: LspWorkspace): Boolean
 	mut i := 0
 	while i < paths.size()
 		path := paths[i]
-		if !lsp_publish(lsp_document_uri(workspace, path), workspace.versions[path], lsp_diagnostics(workspace, state, path))
+		if workspace.config != "" && test_source_path(path)
+			if !lsp_publish_test(workspace, path)
+				return false
+			end
+		elsif !lsp_publish(lsp_document_uri(workspace, path), workspace.versions[path], lsp_diagnostics(workspace, state, path))
 			return false
 		end
 		i += 1
@@ -139,7 +153,7 @@ def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::
 		when JSON::Value::String(text)
 			workspace.text[path] = text
 		else
-			return lsp_recheck(workspace)
+			return lsp_recheck(workspace, path)
 		end
 	elsif method == "textDocument/didClose"
 		if !workspace.text.key?(path)
@@ -154,13 +168,14 @@ def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::
 	else
 		return true
 	end
-	return lsp_recheck(workspace)
+	return lsp_recheck(workspace, path)
 end
 
 def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 	position_methods := ["textDocument/definition", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp"]
 	mut initialized := false
 	mut versioned := false
+	mut definition_links := false
 	mut shutdown := false
 	mut failure := [""]
 	while true
@@ -186,6 +201,7 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			end
 		elsif method == "initialize" && !initialized
 			initialized = true
+			definition_links = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "textDocument"), "definition"), "linkSupport"))
 			versioned = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "workspace"), "workspaceEdit"), "documentChanges"))
 			lens := runnable ? "\"codeLensProvider\":{\"resolveProvider\":false}," : ""
 			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
@@ -227,8 +243,7 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			if path == "" || line < 0 || column < 0
 				ok = lsp_error(id, -32602, "expected a local file URI and document position")
 			elsif method == "textDocument/definition"
-				mut state := lsp_analyze(workspace)
-				ok = lsp_result(id, lsp_definition(workspace, state, path, line, column))
+				ok = lsp_result(id, checked_definition(workspace, path, line, column, definition_links))
 			else
 				context := lsp_field(params, "context")
 				path_trigger := method == "textDocument/completion" && lsp_integer(lsp_field(context, "triggerKind")) == 2 && lsp_text(lsp_field(context, "triggerCharacter")) == "/"
