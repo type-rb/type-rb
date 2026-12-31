@@ -21,6 +21,7 @@ import { mir_builtin_lookup } from frontend/checking/builtins/lookup
 import { literal_scalar_type } from frontend/checking/nominal/literal_cases
 import { string_starts_with } from support/path
 import { mir_literal_scalar, mir_nullable_coerce } from mir/lowering/nullable
+import { literal_type_base } from frontend/types/literal_types
 import { find_newtype_type } from frontend/types/newtype_types
 import { checked_raw_enum_value } from frontend/checking/nominal/raw_enums
 import { raw_enum_type } from frontend/types/raw_enum_types
@@ -45,7 +46,7 @@ import { check_expected, type_diagnostic } from frontend/checking/body/types
 import { CheckedValue, checked_mir_value, checked_value, scalar_mir_disable } from frontend/checking/body/values
 import { hash_key_type } from frontend/types/hash_types
 import { mir_checked_call, mir_checked_constructor_call, mir_checked_standard_call, mir_complete_arguments } from mir/lowering/calls
-import { mir_checked_puts, mir_checked_string_operation, mir_puts_type } from mir/lowering/strings
+import { mir_checked_puts, mir_checked_string_operation } from mir/lowering/strings
 import { parse_argument_label } from frontend/syntax/syntax_forms
 import { find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { array_element_type, find_record_type, record_type, type_display } from frontend/resolution/type_resolution
@@ -62,26 +63,38 @@ import { union_parts } from frontend/types/union_types
 
 # Templates have checked type parameters but no executable representation.
 # Every concrete instantiation still passes the ordinary MIR output gate.
-def checked_puts_type(state: CompilerState, type_name: String): Boolean
-	if mir_puts_type(type_name)
+def checked_puts_type(state: CompilerState, type_name: String, nested: Boolean): Boolean
+	if type_name == "String" || type_name == "Integer" || type_name == "Float" || type_name == "Boolean" || type_name == "Nil" || type_name == "Any"
 		return true
 	end
-	if !state.type_resolution.generic_template_mode[0]
-		return false
-	end
-	if abstract_generic_type_valid(state, type_name)
+	if !nested && (type_name == "Bytes" || type_name == "StringBuilder" || type_name == "Never")
 		return true
 	end
-	element := nullable_element(type_name)
+	if state.type_resolution.generic_template_mode[0] && abstract_generic_type_valid(state, type_name)
+		return true
+	end
+	element := array_element_type(type_name)
 	if element != ""
-		return checked_puts_type(state, element)
+		return checked_puts_type(state, element, true)
+	end
+	optional := nullable_element(type_name)
+	if optional != ""
+		return checked_puts_type(state, optional, nested)
+	end
+	owner := find_newtype_type(state, type_name)
+	if owner >= 0
+		return checked_puts_type(state, state.nominal.newtypes[owner].representation, nested)
+	end
+	base := literal_type_base(type_name)
+	if base != ""
+		return checked_puts_type(state, base, nested)
 	end
 	parts := union_parts(type_name)
 	if parts.size() == 0
 		return false
 	end
 	parts.each do |part|
-		if !checked_puts_type(state, part)
+		if !checked_puts_type(state, part, nested)
 			return false
 		end
 	end
@@ -202,7 +215,7 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 				concurrent_borrowed = true
 			end
 			bindings.values[slot] = checked_mir_value(argument)
-			if (callee_name == "puts" && encoded == 0) && !checked_puts_type(state, argument.type_name)
+			if (callee_name == "puts" && encoded == 0) && !checked_puts_type(state, argument.type_name, false)
 				diagnostic(state, "TRBN4004", line, "puts does not yet support " + type_display(state, argument.type_name))
 			end
 			skip_newlines(state, position)

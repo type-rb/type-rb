@@ -204,8 +204,6 @@ def expected(case, output_mode="stream"):
                 value = {"ascii": "abcdef", "unicode": "aβ😀",
                          "escaped": 'a\n"<>&\u2028'}[variant] * count
             encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            for character in ("<", ">", "&", "\u2028", "\u2029"):
-                encoded = encoded.replace(character, f"\\u{ord(character):04x}")
             checksum = len(encoded)
         elif workload == "worker":
             checksum = 0

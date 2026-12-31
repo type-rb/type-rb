@@ -81,7 +81,7 @@ def check_primary(
 		mut state: CompilerState,
 		mut position: Array<Integer>,
 		mut locals: CheckedLocals,
-		expected: String,
+		mut expected: String,
 	): CheckedValue
 	if state.callables.scope_queries.size() > 0
 		checked_scope_at(state, locals, position[0])
@@ -143,6 +143,9 @@ def check_primary(
 	if kind == token_kind_string()
 		advance(position)
 		return mir_checked_string_literal(state, locals, origin)
+	end
+	if expected != "" && sparse_integer_at(state.parsed.literal_receivers, position[0]) != 0
+		expected = ""
 	end
 	if token_is(state, position[0], "{")
 		return checked_hash_literal(state, position, locals, expected)

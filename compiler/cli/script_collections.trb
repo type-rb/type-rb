@@ -1,18 +1,53 @@
 import { mir_op_array_copy, mir_op_array_join, mir_op_array_mutate, mir_op_guard } from mir/model/instructions
 import { MirInstruction } from mir/model/module
 import { mir_guard_clamp_bounds, mir_guard_slice_size, mir_array_copy_slice, mir_array_copy_reverse, mir_array_mutate_unshift, mir_array_mutate_shift, mir_array_copy_duplicate, mir_array_mutate_pop, mir_array_mutate_sort_ascending, mir_array_mutate_sort_descending, mir_guard_array_not_empty } from mir/model/operation_modes
-import { builder_append, builder_new, builder_to_string, builder_from_string } from mir/model/string_builder_contract
+import { builder_append, builder_new, builder_to_string, builder_from_string, builder_snapshot_bytes, builder_snapshot_utf8, builder_append_bytes, builder_clear, builder_append_codepoint } from mir/model/string_builder_contract
 import { script_string_helper } from script_strings
+
+# Validated byte spans may begin with U+FEFF, which is data even at the
+# beginning of a new fragment. A snapshot cannot borrow mutable storage.
+def script_byte_span(ruby: Boolean): String
+	if ruby
+		return [
+			"def byte_span(bytes, start, stop, points = 0)",
+			"  raise 'StringBuilder byte range is out of bounds' unless start >= 0 && stop <= bytes.length && points.between?(0, stop - start)",
+			"  bytes[start...stop].pack('C*').force_encoding('UTF-8')",
+			"end",
+		].join("\n")
+	end
+	return [
+		"const spanDecoder = new TextDecoder('utf-8', {ignoreBOM: true});",
+		"function byte_span(bytes: Uint8Array, start: number, stop: number, points = 0): string {",
+		"  if (start < 0 || stop > bytes.length || points < 0 || points > stop - start) throw new Error('StringBuilder byte range is out of bounds');",
+		"  return spanDecoder.decode(bytes.subarray(start, stop));",
+		"}",
+	].join("\n")
+end
 
 # Each builder owns an array of immutable pieces. Materializing a snapshot
 # must not alias later appends.
-def script_builder(kind: Integer, args: Array<String>): String
+def script_builder(kind: Integer, args: Array<String>, ruby: Boolean, mut helpers: Array<String>): String
 	if kind == builder_new()
 		return "[]"
 	elsif kind == builder_from_string()
 		return "[" + args[0] + "]"
 	elsif kind == builder_append()
 		return args[0] + ".push(" + args[1] + ")"
+	elsif kind == builder_clear()
+		return args[0] + (ruby ? ".clear" : ".length = 0")
+	elsif kind == builder_append_codepoint()
+		if ruby
+			script_string_helper(helpers, "def codepoint_text(n)\n  raise 'invalid Unicode code point' unless n.between?(0, 0x10ffff) && !n.between?(0xd800, 0xdfff)\n  n.chr(Encoding::UTF_8)\nend")
+		else
+			script_string_helper(helpers, "function codepoint_text(n: number): string {\n  if (n < 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) throw new Error('invalid Unicode code point');\n  return String.fromCodePoint(n);\n}")
+		end
+		return args[0] + ".push(codepoint_text(" + args[1] + "))"
+	elsif kind == builder_snapshot_bytes() || kind == builder_snapshot_utf8()
+		script_string_helper(helpers, script_byte_span(ruby))
+		return "byte_span(" + args.join(", ") + ")"
+	elsif kind == builder_append_bytes()
+		script_string_helper(helpers, script_byte_span(ruby))
+		return args[0] + ".push(byte_span(" + args[1] + ", " + args[2] + ", " + args[3] + "))"
 	elsif kind == builder_to_string()
 		return args[0] + ".join('')"
 	end

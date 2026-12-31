@@ -1000,23 +1000,39 @@ Typed codecs support booleans, numbers, strings, nullable values, arrays,
 `Hash<String, V>`, nested records, raw-value enums, and `@json` record-field
 wire names. Raw-value enums encode as their declared String or Integer raw
 value and reject unknown values during decode. Unknown object fields are
-ignored. Schema information remains in typed IR; generated code does not
-reflect over target objects.
+ignored after their JSON values have passed the usual parse checks.
+Schema information remains in typed IR. Generated code does not reflect over
+target objects.
 
 `JSON.parse` accepts strict JSON. `JSONC.parse` additionally accepts line and
 block comments. Both reject trailing commas. Parse, stringify, encode, decode,
 and accessors return typed errors with JSON Pointer paths where applicable.
 
-`JSON.encode` and `JSON.stringify` order object keys by ascending UTF-8
-bytes of the actual JSON key, after field renaming. This applies recursively
-to records and hashes. Array order is preserved. Both signed zeros encode
-as `0`. Other finite Floats use the shortest round-tripping digits, with
-fixed notation for magnitudes in `[1e-6, 1e21)` and lowercase exponent
-notation otherwise (for example `1e-7` and `1e+21`). An integral Float such
-as `8.0` encodes as `8`.
+`JSON.decode<Float>` accepts both `100000000000000000000` and `1e20`.
+Inexact numbers round to the nearest binary64 value, with ties to even.
+Overflow such as `1e400` returns a decode error. The same rule applies to
+nested Float fields and elements. `JSON.decode<Integer>` and `JSON.parse`
+still reject integral numbers outside the portable Integer range.
 
-Go output currently uses the stable `encoding/json` API. The experimental
-`encoding/json/v2` package is not required by generated projects.
+`JSON.encode` and `JSON.stringify` follow the output rules for strings,
+numbers and object keys in [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2).
+They sort records and hashes recursively by the UTF-16 code units of the
+actual key after `@json` renaming and before escaping. For example, `"😀"`
+sorts before `"～"` and `"10"` sorts before `"2"`. Array order is preserved.
+
+Only quotation marks, backslashes and control characters U+0000 through
+U+001F need escaping. Keys and values keep `<`, `>`, `&`, U+2028 and U+2029
+as written. Use context-specific escaping when embedding JSON in HTML.
+A literal `</script>` can end a script element.
+
+Both signed zeros encode as `0`. Other finite Floats use the shortest
+round-tripping digits, with fixed notation for magnitudes in `[1e-6, 1e21)`
+and lowercase exponent notation otherwise (for example `1e-7` and `1e+21`).
+An integral Float such as `8.0` encodes as `8`.
+
+TypeRB keeps its existing Unicode replacement behavior and does not
+guarantee full RFC 8785 conformance. Generated Go uses `encoding/json/jsontext`,
+part of the Go standard library since Go 1.27.
 
 ## Date and time
 

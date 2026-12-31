@@ -1578,15 +1578,18 @@ Like the reference prelude, `puts` takes one value and writes its text followed
 by a newline. Both compiled programs and the REPL accept String, Integer,
 Float and Boolean values and arrays of these types, including nested arrays.
 An absent value prints as `nil` both on its own and in an array, such as
-`[1, nil]`. Native currently rejects `Array<Integer | String>`, `Array<Any>`,
-arrays with an unresolved element type `T` (`Array<T>`), and newtype values
-passed to `puts` or `IO.puts`.
+`[1, nil]`. Both `puts` and `IO.puts` accept arrays with nullable, union or
+`Any` elements. Newtypes print like their underlying values, including
+inside arrays. An array stored in `Any` uses the same array formatting.
+Hashes and records have no portable array display format. If an `Any`
+element contains one, output fails with `Any value cannot be printed`
+before writing the line.
 For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
 with escapes only for double quotes, backslashes and ASCII control characters
 (including DEL). Other Unicode characters are written unchanged. Compiled
 programs assemble the full line before writing it through the same output
-routine as scalar values. The REPL uses its value inspection format for array elements,
-so a whole Float such as `2.0` appears as `2` in a REPL array. Arguments are
+routine as scalar values. In the REPL and compiled programs, `puts` prints
+Float elements using the same decimal notation as individual Floats. Arguments are
 evaluated once. This builtin output conversion does not invoke user-defined
 `to_s` methods or make ordinary String parameters accept other types.
 

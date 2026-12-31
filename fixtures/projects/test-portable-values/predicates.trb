@@ -35,14 +35,16 @@ describe("Predicates") do
   expect(truth).to_be_true()
   expect(falsehood).to_be_false()
  end
- test("optional Boolean retains its wrapper") do
+ test("optional Boolean uses its value") do
   value: Boolean? := true
+  other: Boolean? := false
   expect(value).to_be_true()
+  expect(other).to_be_false()
  end
  test("newtype uses its scalar representation") do
   expect(Flag.new(true)).to_be_true()
  end
- test("dynamic optional retains its wrapper") do
+ test("dynamic optional uses its value") do
   optional: Boolean? := true
   value: Any := optional
   expect(value).to_be_true()
@@ -50,6 +52,30 @@ describe("Predicates") do
  test("dynamic newtype uses its scalar representation") do
   value: Any := Flag.new(false)
   expect(value).to_be_false()
+ end
+ test("optional newtype and union values") do
+  flag: Flag? := Flag.new(false)
+  choice: Boolean? | String := true
+  expect(flag).to_be_false()
+  expect(choice).to_be_true()
+  expect(dynamic(flag)).to_be_false()
+  expect(dynamic(choice)).to_be_true()
+ end
+ test("absent optional is not false") do
+  flag: Flag? := nil
+  expect(flag).to_be_false()
+ end
+ test("absent alternative is not true") do
+  choice: Boolean? | String := nil
+  expect(choice).to_be_true()
+ end
+ test("dynamic absence is nil") do
+  value: Boolean? := nil
+  expect(dynamic(value)).to_be_nil()
+ end
+ test("present false is not true") do
+  value: Boolean? := false
+  expect(value).to_be_true()
  end
  test("continued") do
   expect(1).to_equal(1)

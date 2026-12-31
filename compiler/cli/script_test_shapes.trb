@@ -1,5 +1,5 @@
 import { go_source_string } from go_data
-import { mir_test_inspection_plan } from mir/analysis/test_inspection
+import { mir_test_inspection_node, mir_test_inspection_plan } from mir/analysis/test_inspection
 import { mir_object_id } from mir/model/objects
 import { mir_type_integer } from mir/model/type_ids
 import { package_json_quote } from project/package_json
@@ -77,6 +77,22 @@ def script_test_shapes(mut state: CompilerState, roots: Array<Integer>, ruby: Bo
 		mut shape := "['" + node.kind + "', " + identity + ", " + integer_string(child) + ", [" + variants.join(", ") + "]]"
 		if node.kind == "alias"
 			shape = "test_shape(" + integer_string(child) + ")"
+		elsif node.kind == "tagged"
+			# TypeScript erases tags. Only scalar alternatives can be inspected
+			# without selecting a layout for an object or collection. The
+			# inspection plan visits nested tags separately, including in Any.
+			if !ruby
+				node.value.children.each do |alternative|
+					mut item := mir_test_inspection_node(m, alternative)
+					while item.kind == "alias" || item.kind == "nullable"
+						item = mir_test_inspection_node(m, item.value.children[0])
+					end
+					if !["nil", "boolean", "string", "integer", "tagged"].include?(item.kind)
+						diagnostic(state, "TRBN4004", 1, "source test inspection does not support tagged " + item.kind)
+						return ""
+					end
+				end
+			end
 		elsif !["nil", "boolean", "string", "integer", "bytes", "callable", "nullable", "array", "hash"].include?(node.kind) && variants.size() == 0
 			diagnostic(state, "TRBN4004", 1, "source test inspection does not support " + node.kind)
 			return ""

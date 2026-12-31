@@ -104,6 +104,7 @@ record CompilerParsedProgram
 	catch_syntax: Array<CatchSyntax>
 	catch_origins: IntegerStorage
 	statement_finishes: IntegerStorage
+	literal_receivers: IntegerStorage
 	loop_finishes: IntegerStorage
 	controls: Array<ControlSyntax>
 	# Positive rows identify parsed controls; typed facts live in CheckedBody.
@@ -164,6 +165,7 @@ def compiler_parsed_program_new(capacity: Integer): CompilerParsedProgram
 		tests: [],
 		attributes: [],
 		catch_syntax: [], catch_origins: integer_storage(capacity),
+		literal_receivers: integer_storage(capacity),
 		statement_finishes: integer_storage(capacity), loop_finishes: integer_storage(capacity),
 		controls: [], control_origins: integer_storage(capacity),
 		default_initializers: [], default_functions: [],
@@ -188,6 +190,7 @@ def compiler_parsed_program_fork(parsed: CompilerParsedProgram): CompilerParsedP
 		tests: parsed.tests,
 		attributes: parsed.attributes,
 		catch_syntax: parsed.catch_syntax, catch_origins: parsed.catch_origins,
+		literal_receivers: parsed.literal_receivers,
 		statement_finishes: parsed.statement_finishes, loop_finishes: parsed.loop_finishes,
 		controls: parsed.controls, control_origins: parsed.control_origins,
 		default_initializers: default_initializers, default_functions: default_functions,

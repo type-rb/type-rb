@@ -147,7 +147,7 @@ end
 
 # JSON.parse supplies the browser grammar. Rebuild the checked JSON::Value
 # tree so that the ordinary generated decoder still owns the schema.
-def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer): String
+def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer, float_at: Integer): String
 	result := mir_enum_id(m, mir_test_value_id(m, sig.result_type))
 	ok := script_variant_id(m, result, "Ok")
 	err := script_variant_id(m, result, "Err")
@@ -175,20 +175,30 @@ def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer): Strin
 	end
 	return [
 		"type Value = Enum" + integer_string(owner) + ";",
+		"const steps: string[] = [];",
 		"function convert(x: unknown, path: string): Value {",
 		"  if (x === null) return {kind:" + tags["Null"] + "};",
 		"  if (typeof x === 'boolean') return {kind:" + tags["Boolean"] + ", value:x};",
 		"  if (typeof x === 'string') return {kind:" + tags["String"] + ", value:x};",
 		"  if (typeof x === 'number') {",
 		"    if (!Number.isFinite(x)) throw new Error((path || '/') + ': JSON number is not finite');",
-		"    if (!Number.isInteger(x)) return {kind:" + tags["Float"] + ", value:x};",
+		"    if (!Number.isInteger(x) || (!Number.isSafeInteger(x) && " + source_operand(float_at) + "(steps))) return {kind:" + tags["Float"] + ", value:x};",
 		"    if (!Number.isSafeInteger(x)) throw new Error((path || '/') + ': JSON integer is outside the portable range');",
 		"    return {kind:" + tags["Integer"] + ", value:x};",
 		"  }",
-		"  if (Array.isArray(x)) return {kind:" + tags["Array"] + ", value:x.map((v,i) => convert(v, path + '/' + i))};",
+		"  if (Array.isArray(x)) {",
+		"    steps.push('');",
+		"    const items = x.map((v,i) => convert(v, path + '/' + i));",
+		"    steps.pop();",
+		"    return {kind:" + tags["Array"] + ", value:items};",
+		"  }",
 		"  if (typeof x !== 'object') throw new Error('unsupported JSON value');",
 		"  const fields = new Map<string, Value>();",
-		"  for (const [k,v] of Object.entries(x)) fields.set(k, convert(v, path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
+		"  for (const [k,v] of Object.entries(x)) {",
+		"    steps.push('.' + k);",
+		"    fields.set(k, convert(v, path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
+		"    steps.pop();",
+		"  }",
 		"  return {kind:" + tags["Object"] + ", value:fields};",
 		"}",
 		"try { return {kind:'Ok',value:convert(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(" + source_operand(input) + ")), '')}; }",
@@ -223,19 +233,25 @@ def script_browser_stringify(m: MirModule, sig: MirSignature, input: Integer): S
 		end
 		tags[name] = "'" + name + "'"
 	end
+	# Write sorted entries directly. A JavaScript object would enumerate
+	# integer-like property names first, regardless of insertion order.
 	return [
-		"function plain(v: Enum" + integer_string(owner) + "): unknown {",
+		"function encode(v: Enum" + integer_string(owner) + "): string {",
 		"  switch (v.kind) {",
-		"    case " + tags["Null"] + ": return null;",
-		"    case " + tags["Integer"] + ": if (!Number.isSafeInteger(v.value)) throw new Error('JSON integer is outside the portable range'); return v.value;",
-		"    case " + tags["Float"] + ": if (!Number.isFinite(v.value)) throw new Error('JSON Float must be finite'); return v.value;",
-		"    case " + tags["Boolean"] + ": case " + tags["String"] + ": return v.value;",
-		"    case " + tags["Array"] + ": return v.value.map(plain);",
-		"    case " + tags["Object"] + ": return Object.fromEntries(Array.from(v.value, ([key, item]) => [key, plain(item)]));",
+		"    case " + tags["Null"] + ": return 'null';",
+		"    case " + tags["Integer"] + ": if (!Number.isSafeInteger(v.value)) throw new Error('JSON integer is outside the portable range'); return String(v.value);",
+		"    case " + tags["Float"] + ": if (!Number.isFinite(v.value)) throw new Error('JSON Float must be finite'); return String(v.value);",
+		"    case " + tags["Boolean"] + ": case " + tags["String"] + ": return JSON.stringify(v.value);",
+		"    case " + tags["Array"] + ": return '[' + v.value.map(encode).join(',') + ']';",
+		"    case " + tags["Object"] + ": {",
+		"      const entries = Array.from(v.value);",
+		"      entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);",
+		"      return '{' + entries.map(([key, item]) => JSON.stringify(key) + ':' + encode(item)).join(',') + '}';",
+		"    }",
 		"  }",
 		"  throw new Error('JSON encoding produced no value');",
 		"}",
-		"try { return {kind:'Ok',value:JSON.stringify(plain(" + source_operand(input) + "))}; }",
+		"try { return {kind:'Ok',value:encode(" + source_operand(input) + ")}; }",
 		"catch (e) { return {kind:'Err',error:e instanceof Error ? e.message : String(e)}; }",
 	].join("\n")
 end

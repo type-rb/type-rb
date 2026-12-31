@@ -9,6 +9,26 @@ def script_string_helper(mut helpers: Array<String>, source: String)
 	end
 end
 
+def script_float_parser(ruby: Boolean): String
+	pattern := "[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?"
+	if ruby
+		return [
+			"def float_parts(text)",
+			"  return [1, 0.0] unless /\\A" + pattern + "\\z/.match?(text)",
+			"  n = text.sub(/[.](?=[eE])/, '.0').to_f",
+			"  n.finite? ? [0, n] : [2, 0.0]",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function float_parts(text: string): [number, number] {",
+		"  if (!/^" + pattern + "$/.test(text)) return [1, 0];",
+		"  const n = Number(text);",
+		"  return Number.isFinite(n) ? [0, n] : [2, 0];",
+		"}",
+	].join("\n")
+end
+
 def script_integer_parser(ruby: Boolean): String
 	if ruby
 		return [
@@ -128,11 +148,11 @@ def script_string_expression(op: MirInstruction, value: String, pattern: String,
 		end
 		return "float_integer(" + value + ")"
 	elsif op.kind == mir_op_scalar_conversion() && op.payload == mir_convert_string_to_float()
-		pattern := "[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?"
+		script_string_helper(helpers, script_float_parser(ruby))
 		if ruby
-			script_string_helper(helpers, "def parse_float(text)\n  raise ArgumentError, 'invalid Float' unless /\\A" + pattern + "\\z/.match?(text)\n  n = text.sub(/[.](?=[eE])/, '.0').to_f\n  raise RangeError, 'Float is outside the portable range' unless n.finite?\n  n\nend")
+			script_string_helper(helpers, "def parse_float(text)\n  status, n = float_parts(text)\n  raise ArgumentError, 'invalid Float' if status == 1\n  raise RangeError, 'Float is outside the portable range' if status == 2\n  n\nend")
 		else
-			script_string_helper(helpers, "function parse_float(text: string): number {\n  if (!/^" + pattern + "$/.test(text)) throw new Error('invalid Float');\n  const n = Number(text);\n  if (!Number.isFinite(n)) throw new RangeError('Float is outside the portable range');\n  return n;\n}")
+			script_string_helper(helpers, "function parse_float(text: string): number {\n  const [status, n] = float_parts(text);\n  if (status === 1) throw new Error('invalid Float');\n  if (status === 2) throw new RangeError('Float is outside the portable range');\n  return n;\n}")
 		end
 		return "parse_float(" + value + ")"
 	elsif op.kind == mir_op_string_slice()

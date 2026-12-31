@@ -26,6 +26,7 @@ def cli_script_command(source: String, command: String, options: CliOptions, mod
 		return cli_script_project(source, options, mode == "ruby", command, runtime)
 	end
 	mut state := cli_load_compile_source(source)
+	state.module_graph.typescript_target[0] = mode == "typescript"
 	if !has_diagnostic(state)
 		resolve(state)
 	end
