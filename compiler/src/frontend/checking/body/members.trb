@@ -55,7 +55,7 @@ import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression, checked_scope_at } from frontend/checking/body/expressions
 import { checked_hash_index } from frontend/checking/body/collections
-import { check_call, check_callable_call, check_method_call, check_record_new } from frontend/checking/body/calls
+import { check_call, check_callable_call, check_method_call, check_record_new, checked_field_use, checked_member_use } from frontend/checking/body/calls
 import { check_transform } from frontend/checking/body/iteration
 
 def check_never_postfix(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, value: CheckedValue): CheckedValue
@@ -136,6 +136,7 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 		end
 		field := find_field(state, owner, member)
 		if field >= 0 && callable_parts(load_string(state.declarations.field_types, field)).size() > 0
+			checked_field_use(state, position[0] - 1, owner)
 			return mir_checked_record_field(state, locals, value, field, load_string(state.declarations.field_types, field), position[0] - 1)
 		end
 	end
@@ -205,6 +206,7 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 				if binding >= 0 && load_integer(state.module_graph.import_targets, binding) == load_integer(state.declarations.record_modules, record_index) && load_string(state.module_graph.import_declarations, binding) == name
 					store_integer(state.module_graph.import_used, binding, 1)
 				end
+				checked_field_use(state, position[0] - 1, record_index)
 				record_receiver := value
 				value = mir_checked_record_field(state, locals, record_receiver, field_index, load_string(state.declarations.field_types, field_index), position[0] - 1)
 				if record_receiver.nullable_binding != -1
@@ -685,6 +687,13 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 	end
 	declaring_owner := object_function_owner(state, function)
 	declaring := state.nominal.objects[declaring_owner]
+	if state.callables.scope_queries.size() > 0
+		mut qualifier := declaring.name
+		if class_member
+			qualifier += "::self"
+		end
+		checked_member_use(state, origin - 1, declaring.source_id, qualifier, false)
+	end
 	if !namespace_member_access(state, declaring.source_id, declaring.name + "::" + member, origin)
 		return checked_value("Invalid", checked_category_value(), origin, 0)
 	end

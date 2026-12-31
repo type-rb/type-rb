@@ -835,7 +835,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut receivers: Array<CheckedReceiver> := []
 	mut parameters: Array<CheckedParameter> := []
 	if target >= 0 && (!signature || member)
-		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, count: count, receiver: receivers, parameters: parameters))
+		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, identifiers: [], members: [], count: count, receiver: receivers, parameters: parameters))
 	end
 	mut state := lsp_query_state(workspace, path, original, buffer, queries)
 	incomplete := has_diagnostic(state)

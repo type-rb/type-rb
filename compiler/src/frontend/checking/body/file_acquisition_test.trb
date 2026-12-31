@@ -88,7 +88,7 @@ describe("Public structured File acquisition") do
 	test("exposes only the supported file acquisition parameters at the call") do
 		mut state := logical_checked_source(public_file_program("not-opened", "try file.read_text(max_bytes: 32)"))
 		path := load_string(state.module_graph.module_files, state.module_graph.entry_module[0])
-		query := CheckedScopeQuery.new(path: path, line: 6, column: 17, bindings: [], count: [0], receiver: [], parameters: [])
+		query := CheckedScopeQuery.new(path: path, line: 6, column: 17, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
 		state.callables.scope_queries.push(query)
 		expect(check(state)).to_be_true()
 		expect(query.parameters.size()).to_equal(2)

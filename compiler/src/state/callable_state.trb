@@ -1,6 +1,6 @@
 import { checking_discovery, checking_single_pass } from state/checking_phases
 import { CallBlockSyntax, CheckedFileBody, CheckedLambda, LambdaSyntax } from frontend/types/callable_types
-import { CheckedPresentation } from state/source_state
+import { CheckedIdentifier, CheckedPresentation } from state/source_state
 import { CheckedBody, checked_body_new } from state/checked_body
 import { IntegerStorage, integer_storage } from support/storage
 
@@ -18,6 +18,17 @@ record CheckedReceiver
 	variants: Boolean
 end
 
+# An authored member or argument label resolved during checking. The declared
+# module and qualified owner are stable across generic specializations,
+# even when several declarations share a line.
+record CheckedMemberUse
+	source_id: Integer
+	origin: Integer
+	owner: Integer
+	qualifier: String
+	parameter: Boolean
+end
+
 # An optional query for the visible bindings at one authored token. Ordinary
 # checking and speculative inference leave this collection empty.
 record CheckedScopeQuery
@@ -25,6 +36,8 @@ record CheckedScopeQuery
 	line: Integer
 	column: Integer
 	bindings: Array<CheckedPresentation>
+	identifiers: Array<CheckedIdentifier>
+	members: Array<CheckedMemberUse>
 	count: Array<Integer>
 	receiver: Array<CheckedReceiver>
 	parameters: Array<CheckedParameter>
