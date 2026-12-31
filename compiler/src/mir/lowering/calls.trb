@@ -1,3 +1,5 @@
+import { mir_adapter_cli_finish } from mir/model/call_kinds
+import { standard_cli } from frontend/resolution/cli_intrinsics
 import { string_starts_with } from support/path
 import { math_adapter, math_parameters } from mir/model/math_contract
 import { mir_adapter_web_log_observe, mir_signature_typescript } from mir/model/call_kinds
@@ -90,6 +92,15 @@ def mir_declare_signatures(mut state: CompilerState)
 			kind = mir_signature_standard()
 			adapter = mir_adapter_web_log_observe()
 			name = "trb/internal/web/logger._observe"
+		end
+		cli := standard_cli(state, index)
+		if cli != mir_adapter_none()
+			kind = mir_signature_standard()
+			adapter = cli
+			name = "trb/cli.fail"
+			if cli == mir_adapter_cli_finish()
+				name = "trb/cli._cli_finish"
+			end
 		end
 		if standard_runtime_fail(state, index)
 			kind = mir_signature_standard()

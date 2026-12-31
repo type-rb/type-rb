@@ -200,6 +200,8 @@ def script_array_text(m: MirModule, id: Integer, operand: String, ruby: Boolean,
 	mut item := "String(" + payload + ")"
 	if mir_element_type(m, element) > 0
 		item = script_array_text(m, element, payload, ruby, functions)
+	elsif mir_storage_type_name(m, element) == "Array<Never>"
+		item = "\"[]\""
 	elsif element == mir_type_float()
 		script_string_helper(functions.string_helpers, script_decimal(ruby))
 		item = "decimal(" + payload + ")"

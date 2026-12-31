@@ -1,0 +1,124 @@
+import { go_source_type } from go_types
+import { GoSourceSupport, go_require } from go_strings
+import { MirInstruction, MirModule } from mir/model/module
+import { source_operand, source_operands } from source_operands
+import { integer_string } from support/literals
+
+# The verified File scope owns the descriptor. A deferred close runs even
+# when an application failure escapes through the callback. A body error
+# wins over a later close error, as in the Native resource stack.
+def go_file_scope(m: MirModule, op: MirInstruction, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
+	go_file_runtime(support)
+	scope := m.file_scopes[op.payload]
+	body := m.signatures[scope.body]
+	result := go_source_type(m, body.result_type, layouts)
+	if result == ""
+		return ""
+	end
+	path := source_operand(op.first)
+	mode := source_operand(op.second)
+	error := "function" + integer_string(scope.error)
+	mut args := source_operands(m, scope.argument_start, scope.argument_count)
+	args.push("file")
+	return [
+		"func() (result " + result + ") {",
+		"    file, status := typeRBOpenFile(" + path + ", " + mode + ")",
+		"    if status != 0 { return " + error + "(" + path + ", 0, status) }",
+		"    defer func() {",
+		"        if err := file.Close(); err != nil && result != nil && result.tag != " + integer_string(scope.error_variant) + " {",
+		"            result = " + error + "(" + path + ", 1, typeRBFileStatus(err))",
+		"        }",
+		"    }()",
+		"    return function" + integer_string(scope.body) + "(" + args.join(", ") + ")",
+		"}()",
+	].join("\n")
+end
+
+def go_file_call(kind: Integer, values: Array<String>, mut support: GoSourceSupport): String
+	go_file_runtime(support)
+	if kind == 0
+		return "typeRBFileRead(" + values.join(", ") + ", nil)"
+	elsif kind == 1
+		return "typeRBFileRead(" + values[0] + ", " + values[1] + ", nil, " + values[2] + ")"
+	elsif kind == 2 || kind == 3
+		return "typeRBFileWrite(" + values[0] + ", []byte(" + values[1] + "))"
+	elsif kind == 4
+		return values[0] + ".Name()"
+	elsif kind == 5
+		return "typeRBFileErrorKind(" + values[0] + ")"
+	end
+	return "typeRBFileErrorMessage(" + values[0] + ")"
+end
+
+# Keep the adapter on the existing filesystem ABI. The ordinary checked
+# FileHost source constructs Result, Path and FileSystemError values.
+def go_file_runtime(mut support: GoSourceSupport)
+	["errors", "io", "os", "strings", "syscall", "unicode/utf8"].each do |path|
+		go_require(support.imports, path)
+	end
+	go_require(support.helpers, [
+			"func typeRBFileStatus(err error) typeRBInt {",
+			"    if err == nil { return 0 }",
+			"    var code syscall.Errno",
+			"    if errors.As(err, &code) { return typeRBInt(code) }",
+			"    return typeRBInt(syscall.EIO)",
+			"}",
+			"func typeRBOpenFile(path string, mode typeRBInt) (*os.File, typeRBInt) {",
+			"    if path == \"\" || typeRBStrings.IndexByte(path, 0) >= 0 { return nil, -1 }",
+			"    flags := os.O_RDONLY",
+			"    switch mode {",
+			"    case 0:",
+			"    case 1: flags = os.O_WRONLY | os.O_CREATE",
+			"    case 2: flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL",
+			"    default: return nil, -4",
+			"    }",
+			"    f, err := os.OpenFile(path, flags | syscall.O_NONBLOCK | syscall.O_NOCTTY, 0o644)",
+			"    if err != nil { return nil, typeRBFileStatus(err) }",
+			"    info, err := f.Stat()",
+			"    if err == nil && !info.Mode().IsRegular() { f.Close(); return nil, -2 }",
+			"    if err == nil && mode == 1 { err = f.Truncate(0) }",
+			"    if err != nil { f.Close(); return nil, typeRBFileStatus(err) }",
+			"    return f, 0",
+			"}",
+			"func typeRBFileWrite(f *os.File, data []byte) typeRBInt {",
+			"    _, err := f.Write(data)",
+			"    return typeRBFileStatus(err)",
+			"}",
+			"func typeRBFileRead(f *os.File, limit typeRBInt, raw *[][]byte, text *[]string) typeRBInt {",
+			"    if limit < 0 { return -5 }",
+			"    data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))",
+			"    if err != nil { return typeRBFileStatus(err) }",
+			"    if int64(len(data)) > int64(limit) { return -6 }",
+			"    if raw != nil { (*raw)[0] = data; return 0 }",
+			"    if !typeRBUtf8.Valid(data) { return -7 }",
+			"    (*text)[0] = string(data)",
+			"    return 0",
+			"}",
+			"func typeRBFileErrorKind(status typeRBInt) typeRBInt {",
+			"    switch status {",
+			"    case typeRBInt(syscall.EEXIST): return 1",
+			"    case typeRBInt(syscall.ENOENT): return 2",
+			"    case typeRBInt(syscall.EPERM), typeRBInt(syscall.EACCES): return 3",
+			"    case -1: return 4",
+			"    case -5: return 5",
+			"    case -6: return 6",
+			"    case -7: return 7",
+			"    case -3: return 8",
+			"    }",
+			"    return 0",
+			"}",
+			"func typeRBFileErrorMessage(status typeRBInt) string {",
+			"    if status > 0 { return syscall.Errno(status).Error() }",
+			"    switch status {",
+			"    case -1: return \"path must be nonempty and contain no NUL\"",
+			"    case -2: return \"opened handle is not a regular file\"",
+			"    case -3: return \"filesystem platform is unavailable\"",
+			"    case -4: return \"invalid filesystem operation\"",
+			"    case -5: return \"max_bytes must be non-negative\"",
+			"    case -6: return \"file exceeds max_bytes\"",
+			"    case -7: return \"file is not valid UTF-8\"",
+			"    }",
+			"    return \"filesystem operation failed\"",
+			"}",
+		].join("\n"))
+end
