@@ -116,6 +116,14 @@
       "native_status": "supported"
     },
     {
+      "id": "generic-call-spacing",
+      "source": "puts(pick<Integer?> (nil))\nputs(pick<Array<Integer?>> ([1, nil]))\nputs(pick<Array<Array<Integer>>> ([[1]]))\nputs(a > (b + c))\nputs(LIMIT > (b + c))\nputs(a < b && c > (a + b))\nputs(a < b || c > (a + b))\n",
+      "reference_status": 0,
+      "formatted": "puts(pick<Integer?>(nil))\nputs(pick<Array<Integer?>>([1, nil]))\nputs(pick<Array<Array<Integer>>>([[1]]))\nputs(a > (b + c))\nputs(LIMIT > (b + c))\nputs(a < b && c > (a + b))\nputs(a < b || c > (a + b))\n",
+      "reference_error": "",
+      "native_status": "supported"
+    },
+    {
       "id": "nested-generics",
       "source": "value:Hash<String,Array<Integer>> :={}\n",
       "reference_status": 0,

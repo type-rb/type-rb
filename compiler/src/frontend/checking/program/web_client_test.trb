@@ -84,9 +84,9 @@ describe("Checked Web browser client generation") do
 	end
 
 	test("preserves formatter boundaries around nullable and nested type calls") do
-		expect(browser_client_decode_call("String?")).to_equal("raw.json<String?> ()")
+		expect(browser_client_decode_call("String?")).to_equal("raw.json<String?>()")
 		expect(browser_client_decode_call("Array<String?>")).to_equal("raw.json<Array<String?>>()")
-		expect(browser_client_decode_call("Array<Array<String>>")).to_equal("raw.json<Array<Array<String>>> ()")
+		expect(browser_client_decode_call("Array<Array<String>>")).to_equal("raw.json<Array<Array<String>>>()")
 		expect(browser_client_decode_call("Array<Array<Array<String>>>")).to_equal("raw.json<Array<Array<Array<String>>>>()")
 	end
 end
