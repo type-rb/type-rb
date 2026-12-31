@@ -2,7 +2,7 @@ import { CompletionImport } from completion_imports
 import { completion_import_choices, completion_import_site } from completion_import_syntax
 import { compiler_new } from state/state
 import { token_kind_end_of_input } from state/token_kinds
-import { completion_context, completion_type_prefix } from completion_context
+import { completion_call_follows, completion_context, completion_type_prefix } from completion_context
 import { enum_uppercase } from frontend/types/enum_types
 import { ReplCandidates, repl_candidate, repl_checked_candidates, repl_scope_candidates } from repl/completion
 import { ReplSession, repl_input_imports } from repl/submission
@@ -491,9 +491,14 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 		end
 	end
 	editing.suggestions[0] = candidates
-	variants := word >= 2 && editor.text[0][word - 2] == ":" && editor.text[0][word - 1] == ":"
-	if variants || word > 0 && editor.text[0][word - 1] == "."
-		members := repl_checked_candidates(session, compiler_source_slice(context.source, 0, word), true, candidates, allow_imports)
+	# Only trim the lookup input. The edit still starts at the word.
+	mut access := word
+	while access > 0 && (source[access - 1] == " " || source[access - 1] == "\t")
+		access -= 1
+	end
+	variants := access >= 2 && source[access - 2] == ":" && source[access - 1] == ":"
+	if variants || access > 0 && source[access - 1] == "."
+		members := repl_checked_candidates(session, compiler_source_slice(context.source, 0, access), true, candidates, allow_imports)
 		# A failed member lookup must not fall back to unrelated global
 		# names. Standard modules use the same checked access as aliases.
 		editing.suggestions[0] = members
@@ -1029,16 +1034,12 @@ end
 
 def repl_editor_accept(mut editor: ReplEditor, start: Integer, finish: Integer, insertion: String, statement: String)
 	mut text := insertion
-	if finish < editor.text[0].size()
-		if editor.text[0][finish] == "("
-			mut index := 0
-			while index < text.size()
-				if text[index] == "("
-					text = compiler_source_slice(text, 0, index)
-				end
-				index += 1
-			end
+	if completion_call_follows(editor.text[0], finish)
+		mut index := 0
+		while index < text.size() && text[index] != "("
+			index += 1
 		end
+		text = compiler_source_slice(text, 0, index)
 	end
 	if statement != "" && !repl_input_imports(editor.text[0]).include?(statement + "\n")
 		# Prepending the import and completing the word are a single undo.

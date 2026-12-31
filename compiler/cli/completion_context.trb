@@ -12,6 +12,14 @@ record CompletionContext
 	blocked: Boolean
 end
 
+# Preserve an argument list on this line, including any space before it.
+def completion_call_follows(source: String, mut finish: Integer): Boolean
+	while finish < source.size() && (source[finish] == " " || source[finish] == "\t")
+		finish += 1
+	end
+	return finish < source.size() && source[finish] == "("
+end
+
 # Some nominal roots only resolve through a constructor. Keep the normal
 # lookup first because an uppercase receiver can also be a constant.
 def completion_constructor_target(tokens: CompilerState, dot: Integer): Boolean

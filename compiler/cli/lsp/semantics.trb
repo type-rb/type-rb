@@ -6,7 +6,7 @@ import { CompletionLabel, completion_call_open, completion_labels } from complet
 import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
-import { completion_blank, completion_constructor_target, completion_context, completion_qualifier, completion_type_parameters, completion_type_position } from completion_context
+import { completion_blank, completion_call_follows, completion_constructor_target, completion_context, completion_qualifier, completion_type_parameters, completion_type_position } from completion_context
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display } from frontend/resolution/type_resolution
@@ -960,7 +960,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	range := lsp_range(original, cursor.start - header.size(), cursor.finish - header.size())
 	if completion
 		prefix := compiler_source_slice(source, cursor.start, offset)
-		called := cursor.finish < source.size() && source[cursor.finish] == "("
+		called := completion_call_follows(source, cursor.finish)
 		labels := completion_labels(state, cursor.tokens, cursor.offsets, opening, cursor.start, parameters)
 		declarations := completion_declarations(state, owner)
 		mut missing: Array<CompletionImport> := []

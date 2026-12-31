@@ -829,6 +829,18 @@ def member_session(executable, configured):
             # The pinned CLI predates live iteration and index receivers.
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
                 instance_member_checks(query)
+                # Keep an existing argument list and the spacing around it.
+                for access, gap in [(".", " "), (" .  ", "\t"), (" .\t", "  ")]:
+                    expr = '"Ada"' + access
+                    choices = query(expr + "upc‸ase" + gap + "()")["items"]
+                    edit = next(item for item in choices if item["label"] == "upcase")["textEdit"]
+                    assert edit["newText"] == "upcase", edit
+                    assert edit["range"] == {
+                        "start": {"line": 1, "character": 1 + len(expr)},
+                        "end": {"line": 1, "character": 1 + len(expr) + len("upcase")},
+                    }, edit
+                choices = query('"Ada" . upc‸\n\t("next")')["items"]
+                assert any(i["textEdit"]["newText"] == "upcase()" for i in choices), choices
                 triggers = info["capabilities"]["completionProvider"]["triggerCharacters"]
                 assert {".", ":", "/", "@"} <= set(triggers), triggers
                 assert not query("puts(4 /‸2)", trigger="/")["items"]
