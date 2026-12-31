@@ -19,7 +19,7 @@ const staticDocumentationTools = new Set([
   'tools/benchmark-pages/stage.py',
   'tools/benchmark-pages/test_publish.py',
 ]);
-const documentation = path => staticDocumentationTools.has(path) || path.endsWith('.md') ||
+const documentation = path => path === 'llms.txt' || staticDocumentationTools.has(path) || path.endsWith('.md') ||
   ['.agents/', '.github/ISSUE_TEMPLATE/', 'docs/', 'results/'].some(prefix => path.startsWith(prefix));
 // These exact files are exercised by the unconditional planning job. They do
 // not build or execute the compiler. Execution workflows/controllers are not

@@ -239,6 +239,22 @@ test('documentation-only PRs do not run compiler matrices', () => {
     memory: false, draft: false, tooling: false, cli: false, complete: false, registry_only: false });
   assert.deepEqual(acceptance(results(plan)), []);
 });
+test('only the root llms.txt is a static Pages index', () => {
+  for (const gate of ['tiered', 'complete']) {
+    const plan = classify(['llms.txt'], false, gate);
+    assert.deepEqual(plan, classify(['README.md'], false, gate));
+    const needs = results(plan);
+    assert.deepEqual(acceptance(needs), []);
+    needs.documentation.result = 'skipped';
+    assert.notDeepEqual(acceptance(needs), []);
+    for (const other of ['tools/llms.txt', 'llms.txt.sh', 'other.txt', 'compiler/src/compiler.trb']) {
+      const mixed = classify(['llms.txt', other], false, gate);
+      assert.equal(mixed.code, true);
+      assert.deepEqual(mixed, classify(['README.md', other], false, gate));
+    }
+  }
+});
+
 test('ordinary language cases use a separate reference oracle and Go-free CLI checks', () => {
   const entry = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
   const cli = readFileSync(new URL('../.github/workflows/native-cli.yml', import.meta.url), 'utf8');
