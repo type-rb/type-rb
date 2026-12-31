@@ -888,11 +888,17 @@ receivers, failure order and examples.
   not perform those rewrites for a non-root-stable target, and never converts
   between `import` and `activate`.
 - External TypeRB packages declare a canonical identity in
-  `trbpackage.json`. A project lock may map an explicit short import to that
+  `trbpackage.jsonc`. A project lock may map an explicit short import to that
   identity. Alias mappings are scoped to the application or declaring package,
   so two dependencies may use the same short name for different packages.
   Package source passes through the ordinary parser, checker, typed IR, and
   selected backend.
+  Project configuration, manifests and locks follow the
+  [package metadata contract](guides/package-metadata.md): exact schema keys,
+  duplicate-key and invalid-Unicode rejection, explicit semantic checksum models,
+  RFC 8785 canonical bytes and deterministic lock writing. Both `trbconfig.jsonc`
+  and `trbpackage.jsonc` allow comments between tokens and reject trailing
+  commas. The lock file `trb.lock` requires strict JSON.
 - A REPL may add hidden imports for public declarations whose names resolve to
   exactly one project module, and for public types exported by portable
   standard packages. Ambiguous declarations still require an explicit import.

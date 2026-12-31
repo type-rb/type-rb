@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "429e7fd27b658eef82e11bedebde19c9095bf8a842556a2d7f8cafee985d24f3",
+  "catalogSHA256": "baaf07f21543dbb0ab3aa2696e84800158435b789452ad43ff2451a9c04810eb",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
@@ -1828,7 +1828,8 @@
       "failure": "Reject invalid types, visibility, arguments and unsupported target operations with the specified category/origin; retain defined runtime errors and cleanup. Known disagreements require a specification decision, not changed expectations.",
       "surfaces": [
         "document:docs/standard-library.md#json-and-jsonc",
-        "package:trb/std/json"
+        "package:trb/std/json",
+        "tests:internal/jsonwire"
       ],
       "implementations": [
         "go",
@@ -3047,7 +3048,7 @@
     {
       "id": "cli.packages",
       "title": "Project and dependency commands",
-      "contract": "Preserve init/add/remove/update/sync/install, trbconfig/trb.lock, local/remote/official dependencies, integrity/frozen/offline behavior and deterministic configuration edits.",
+      "contract": "Preserve init/add/remove/update/sync/install, strict trbconfig.jsonc and trbpackage.jsonc input, normalized checksums and deterministic trb.lock bytes, local/remote/official dependencies, integrity/frozen/offline behavior and deterministic configuration edits.",
       "failure": "Reject invalid types, visibility, arguments and unsupported target operations with the specified category/origin; retain defined runtime errors and cleanup. Known disagreements require a specification decision, not changed expectations.",
       "surfaces": [
         "command:add",
@@ -3057,6 +3058,11 @@
         "command:sync",
         "command:update",
         "document:docs/cli.md#projects-and-dependencies",
+        "document:docs/guides/package-metadata.md#checksum-bytes",
+        "document:docs/guides/package-metadata.md#input-profile",
+        "document:docs/guides/package-metadata.md#lock-representation",
+        "document:docs/guides/package-metadata.md#package-metadata-contract",
+        "document:docs/guides/package-metadata.md#semantic-normalization",
         "document:docs/guides/packages.md#declaration-adapters",
         "document:docs/guides/packages.md#experimental-bundled-call-specialization",
         "document:docs/guides/packages.md#experimental-bundled-declaration-providers",
@@ -3076,6 +3082,7 @@
         "flags:runInstall",
         "flags:runRemove",
         "flags:runSync",
+        "tests:internal/metadata",
         "tests:internal/packages"
       ],
       "implementations": [
@@ -3596,6 +3603,7 @@
         "protocol:internal/project/config.go:Config",
         "protocol:internal/project/config.go:DBSqldefConfig",
         "protocol:internal/project/config.go:DatabaseConfig",
+        "protocol:internal/project/config.go:DatabaseSource",
         "protocol:internal/project/config.go:GoConfig",
         "protocol:internal/project/config.go:JobsConfig",
         "protocol:internal/project/config.go:LintConfig",

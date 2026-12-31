@@ -70,7 +70,7 @@ reports the existing incompatible-requirements error instead of choosing a
 version implicitly.
 
 `trb adapter check` runs from a TypeRB package root by default, or accepts one
-explicit package-root directory. It validates `trbpackage.json`, every
+explicit package-root directory. It validates `trbpackage.jsonc`, every
 configured `declarationAdapters.<mode>` catalog and paired
 `runtimeAdapters.<mode>` mapping, native-dependency ownership,
 catalog-internal export/supporting-record conflicts, bridge kinds, runtime
