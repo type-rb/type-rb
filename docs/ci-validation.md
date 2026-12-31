@@ -140,15 +140,19 @@ adapter restores the core lanes.
 
 The planner sets `focused_darwin` only for ready tiered PRs that modify
 existing portable inputs identified by `portableDarwinInput`. Each executable
-path needs a matching Git modification. Edits to known platform markers or
-external QBE calls, binary changes and patches over 1 MiB keep the detailed
-checks even in an otherwise portable file. Platform contracts, process and worker
+path needs a matching Git modification. The planner checks the full file at
+the PR head for platform markers, including unchanged branches. Removed
+markers, edits to external QBE calls, binary changes and patches over 1 MiB
+also keep the detailed checks. Platform contracts, process and worker
 code, CI, recovery, bootstrap, registry edits and unknown or mixed inputs keep
 detailed Darwin coverage. Main and standalone CLI validation always use it.
 
 Both hosts verify fixed points, relocated HTTP and crypto linking and execution,
 link failures, runtime branches, filesystem behavior, time services under
-forced collection, terminal restoration, interrupts and child cleanup.
+forced collection, terminal restoration, interrupts and child cleanup. Focused
+Darwin runs the CLI interruption, REPL, Git child and time probes directly
+instead of invoking them through the full CLI suite. The ordinary relocated
+HTTP server test checks worker signals, restart and process groups.
 Darwin retains the Native worker lifecycle suite, including stack overflow in
 forked handlers. Its grouped job still checks filesystem ABI, Float arithmetic,
 host time and complete compiler units. The CLI controller checks actual step
@@ -237,8 +241,9 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    A focused PR uses two macOS allocations so the Darwin CLI can run alongside
    compiler units. A complete PR or main run can also require Intel archives
    and Native verification, for at most four allocations per attempt.
-   When memory is planned, Linux runs independently. PR and main acceptance
-   check both targets' run, revision, profile and reference revision before
+   When memory is planned, Linux runs independently. PR and main require a
+   separate Linux comparison job after both hosts succeed. It checks the
+   run, revision, profile and reference revision of both targets before
    comparing the compiler and workload QBE byte for byte and recording the
    combined stripped size. A failed comparison blocks automatic runner retries.
    Standalone worker validation still runs on both hosts and performs its own

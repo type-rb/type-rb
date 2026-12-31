@@ -40,20 +40,11 @@ test('only jobs that never started and carry the acquisition annotation are unac
   }
 });
 
-test('a worker comparison failure is independent of unrelated unassigned jobs', async () => {
-  const name = 'Compare Darwin and Linux worker evidence';
-  for (const [source, gate] of [['push-validation', 'Main validation acceptance'],
-    ['pull-request', 'Native CI acceptance']]) {
-    assert(workflow(source).includes('- name: ' + name + '\n'));
-    for (const conclusion of ['failure', 'cancelled', 'success', 'skipped', null]) {
-      const steps = [{ name, status: 'completed', conclusion }];
-      const failed = ['success', 'skipped'].includes(conclusion) ? [] : [gate];
-      for (const status of ['in_progress', 'completed']) {
-        const jobs = [waiting(1, 'native / verify'), job(2, gate, 'failure', { steps, status })];
-        assert.deepEqual(await inspect(jobs, messages({ 1: [lost] })), { unacquired: ['native / verify'], failed });
-      }
-    }
-  }
+test('an unrelated runner shortage cannot hide a failed worker comparison', async () => {
+  const jobs = [waiting(1, 'native / verify'), job(2, 'comparison', 'failure')];
+  const result = await inspect(jobs, messages({ 1: [lost] }));
+  assert.deepEqual(result, { unacquired: ['native / verify'], failed: ['comparison'] });
+  assert.equal(runnerNote(result, 1), '');
 });
 
 test('a rerun requires the newest failed attempt with no other failure', () => {

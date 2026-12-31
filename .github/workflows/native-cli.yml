@@ -154,11 +154,11 @@ jobs:
           python3 tools/native-network-distribution-test.py bin/trbn --libraries bin/network \
             --receipt "$RUNNER_TEMP/network-distribution.json"
           python3 tools/native-crypto-test.py bin/trbn --libraries bin/crypto --receipt "$RUNNER_TEMP/crypto.json"
+          python3 tools/native-web-network-test.py bin/trbn --libraries bin/network
       - name: Exercise real HTTP transport and forced collection
         id: transport
         if: matrix.focused != true
         run: |
-          python3 tools/native-web-network-test.py bin/trbn --libraries bin/network
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network --gc-stress
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network --host localhost
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network --host ::1
@@ -264,6 +264,8 @@ jobs:
           python3 tools/bootstrap-module-cycles.py --compiler .trb/bootstrap/core/compiler \
             --qbe bin/qbe --profile "$PLATFORM-v0" --evidence "$RUNNER_TEMP/module-cycles"
       - name: Verify the shared package metadata corpus
+        id: metadata
+        if: matrix.focused != true
         env:
           PLATFORM: ${{ matrix.platform }}
         run: python3 tools/package-metadata-contract-test.py .trb/bootstrap/core/compiler --qbe bin/qbe --profile "$PLATFORM-v0"
@@ -284,6 +286,16 @@ jobs:
           path: ${{ runner.temp }}/native-cli-key.json
           if-no-files-found: error
           retention-days: 30
+      # The full CLI suite invokes these probes through its own entry points.
+      - name: Exercise interrupts, process groups and time on a focused host
+        id: host_cli
+        if: matrix.focused == true
+        run: |
+          python3 tools/native_cli_interrupts.py bin/trbn
+          python3 tools/native-repl-flow-test.py bin/trbn
+          python3 tools/native-callable-test.py bin/trbn
+          python3 tools/native-git-package-test.py bin/trbn --native
+          python3 tools/native-time-test.py bin/trbn
       - name: Exercise CLI, REPL, terminal editing and project configuration
         id: cli
         if: matrix.focused != true

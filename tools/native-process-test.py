@@ -23,24 +23,6 @@ def checked(command, cwd, env, source=None, expected=None):
     return result
 
 
-def verify_run_interrupt(binary, root):
-    env = dict(os.environ, TRBN_HISTORY=str(root / 'history.json'), TERM='xterm', NO_COLOR='1')
-    hello = root / 'hello world.trb'
-    hello.write_text('def main()\nputs("program ready")\nwhile true\nend\nend\n')
-    child = subprocess.Popen([str(binary), 'run', str(hello)], cwd=root, env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        assert select.select([child.stdout], [], [], 20)[0], 'program did not start'
-        assert child.stdout.readline() == 'program ready\n'
-        child.send_signal(signal.SIGINT)
-        stdout, stderr = child.communicate(timeout=10)
-        assert child.returncode == 130, (child.returncode, stdout, stderr)
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.communicate()
-
-
 def verify(binary):
     with tempfile.TemporaryDirectory(prefix='native-process-cases-') as temporary, ExitStack() as cleanup:
         root = Path(temporary).resolve()
@@ -308,7 +290,5 @@ if __name__ == '__main__':
     parser.add_argument('binary', type=Path)
     binary = str(parser.parse_args().binary.resolve(strict=True))
     verify(binary)
-    with tempfile.TemporaryDirectory(prefix='native-run-interrupt-') as temp:
-        verify_run_interrupt(binary, Path(temp))
     with tempfile.TemporaryDirectory(prefix='native-process-interrupt-') as temp:
         verify_resources(binary, Path(temp))

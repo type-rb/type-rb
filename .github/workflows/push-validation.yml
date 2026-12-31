@@ -112,10 +112,18 @@ jobs:
     if: needs.plan.outputs.documentation == 'true'
     uses: ./.github/workflows/documentation.yml
 
+  comparison:
+    needs: [macos, memory]
+    if: needs.macos.result == 'success' && needs.memory.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ci-worker-compare
+
   acceptance:
     name: Main validation acceptance
     if: ${{ !cancelled() }}
-    needs: [plan, native, targets, cli, macos, memory, documentation]
+    needs: [plan, native, targets, cli, macos, memory, documentation, comparison]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -129,14 +137,9 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v5
-      - name: Compare Darwin and Linux worker evidence
-        id: worker_compare
-        if: ${{ !cancelled() && needs.macos.result == 'success' && needs.memory.result == 'success' }}
-        uses: ./.github/actions/ci-worker-compare
       - name: Require every planned main authority
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          WORKER_COMPARISON: ${{ steps.worker_compare.outcome }}
         run: node tools/ci-plan.mjs accept-main
       - name: Name the jobs that never received a runner
         id: runners

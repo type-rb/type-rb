@@ -147,19 +147,24 @@ function portableDarwinInput(path) {
   return /^compiler\/src\/(frontend|mir|state|support|testing|tests)\/[a-z0-9_/-]+\.trb$/.test(path) ||
     /^compiler\/cli\/format\/[a-z_]+\.trb$/.test(path) ||
     /^compiler\/cli\/(cli_checksum|declaration_adapters|go_exports|script_exports|script_source|script_typescript)\.trb$/.test(path) ||
-    /^tools\/native-(callable|diagnostics|enum|hash|hash-range|interpolation|jsx|script-project|string-transforms)-test\.py$/.test(path);
+    /^tools\/native-(diagnostics|enum|hash|hash-range|interpolation|jsx|script-project|string-transforms)-test\.py$/.test(path);
 }
 
 // A portable file may acquire a platform branch or change a native call.
 // Inspect both sides of edits. Unreadable and oversized patches stay detailed.
 function portablePatch(base, head, paths) {
+  const inputs = paths.filter(portableDarwinInput);
+  const system = /darwin|macos|linux|x86_64|amd64|aarch64|arm64|posix|pthread|sys\.platform|platform\.|os\.(uname|kill|stat|fork|wait)|pty\.fork|signal\.SIG|send_signal|termios\./i;
+  // An edit inside a platform branch may leave the condition outside the diff.
+  // Inspect the committed files, even when the local checkout has moved on.
+  const markers = spawnSync('git', ['grep', '-qiE', system.source, head, '--', ...inputs]);
+  if (markers.error || markers.status !== 1) return false;
   const diff = spawnSync('git', [
     'diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '-U0',
-    base + '...' + head, '--', ...paths.filter(portableDarwinInput),
+    base + '...' + head, '--', ...inputs,
   ], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
   if (diff.status !== 0 || diff.error || !diff.stdout.includes('\n@@ ') ||
       /^(Binary files |old mode |new mode )/m.test(diff.stdout) || diff.stdout.includes('\uFFFD')) return false;
-  const system = /darwin|macos|linux|x86_64|amd64|aarch64|arm64|posix|pthread|sys\.platform|platform\.|os\.(uname|kill|stat)/i;
   const boundary = /(^|[^a-z0-9])(abi|arch|host|platform|fork|errno|execve|ioctl|mmap|sigaction|socket|termios|tty|waitpid)([^a-z0-9]|$)/i;
   return diff.stdout.split('\n').every(line => !/^[+-]/.test(line) ||
     !(system.test(line) || boundary.test(line) || /call\s+\$(?!trbn_)/.test(line)));
@@ -243,7 +248,7 @@ const macChecks = Object.keys(macFollowups);
 export const hostSteps = ['fixed_point', 'filesystem', 'time_service', 'relocated', 'link',
   'branches', 'key_reader', 'process', 'children', 'terminal', 'reuse'];
 export const additionalSteps = ['project_tests', 'transport', 'oidc', 'go', 'http2', 'deadlines',
-  'conformance', 'cli', 'diagnostics', 'go_jobs', 'sqlite', 'submission', 'language', 'representative',
+  'conformance', 'metadata', 'cli', 'diagnostics', 'go_jobs', 'sqlite', 'submission', 'language', 'representative',
   'projects', 'package'];
 
 export function cliCoverage({ platform, focused, event, scope, steps }) {
@@ -253,8 +258,11 @@ export function cliCoverage({ platform, focused, event, scope, steps }) {
   }
   const hostOnly = platform === 'darwin-arm64' && focused === 'true';
   const errors = [];
-  for (const id of [...hostSteps, ...additionalSteps]) {
-    const expected = hostOnly && additionalSteps.includes(id) ? 'skipped' : 'success';
+  // The full CLI suite already exercises the interruption cases. Only the
+  // focused Darwin row needs to run them directly.
+  for (const id of [...hostSteps, ...additionalSteps, 'host_cli']) {
+    const required = id === 'host_cli' ? hostOnly : !hostOnly || hostSteps.includes(id);
+    const expected = required ? 'success' : 'skipped';
     const outcome = steps[id]?.outcome ?? 'missing';
     if (outcome !== expected) errors.push(id + ': expected ' + expected + ', got ' + outcome);
   }
@@ -315,7 +323,11 @@ function macAcceptance(job, plan, main) {
 
 function checkJobs(needs, required, main) {
   const errors = macAcceptance(needs.macos, needs.plan.outputs, main);
-  for (const [job, enabled] of Object.entries(required)) {
+  // The comparison runs only after both producers finish. Keep its result
+  // separate so a missing runner cannot hide a skipped or failed comparison.
+  const compare = required.memory === 'true' && needs.macos?.result === 'success' &&
+    needs.memory?.result === 'success';
+  for (const [job, enabled] of Object.entries({ ...required, comparison: String(compare) })) {
     const expected = enabled === 'true' ? 'success' : 'skipped';
     const actual = needs[job]?.result ?? 'missing';
     if (actual !== expected) errors.push(`${job}: expected ${expected}, got ${actual}`);
@@ -422,10 +434,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (process.argv[2] === 'accept' || process.argv[2] === 'accept-main') {
     const needs = JSON.parse(process.env.NEEDS_JSON ?? '{}');
     const errors = process.argv[2] === 'accept' ? acceptance(needs) : mainAcceptance(needs);
-    if (needs.memory?.result === 'success' && needs.macos?.result === 'success' &&
-        process.env.WORKER_COMPARISON !== 'success') {
-      errors.push('Worker QBE and size comparison did not succeed');
-    }
     for (const error of errors) console.error(error);
     const outputs = needs.plan?.outputs ?? {};
     const message = errors.length || process.argv[2] !== 'accept' ? '' :

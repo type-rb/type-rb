@@ -266,10 +266,18 @@ jobs:
       cost_mode: mir-migration
       grouped_macos: true
 
+  comparison:
+    needs: [macos, memory]
+    if: needs.macos.result == 'success' && needs.memory.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ci-worker-compare
+
   acceptance:
     name: Native CI acceptance
     if: always()
-    needs: [plan, quick, macos, documentation, native, targets, memory, cli]
+    needs: [plan, quick, macos, documentation, native, targets, memory, cli, comparison]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -277,14 +285,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
-      - name: Compare Darwin and Linux worker evidence
-        id: worker_compare
-        if: ${{ !cancelled() && needs.macos.result == 'success' && needs.memory.result == 'success' }}
-        uses: ./.github/actions/ci-worker-compare
       - name: Require all applicable authorities, not skipped-job success
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          WORKER_COMPARISON: ${{ steps.worker_compare.outcome }}
         run: node tools/ci-plan.mjs accept
       - name: Name the jobs that never received a runner
         id: runners

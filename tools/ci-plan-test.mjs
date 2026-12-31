@@ -54,7 +54,7 @@ function results(plan) {
       Object.entries(plan).map(([key, value]) => [key, String(value)])) },
     ...Object.fromEntries(Object.entries({ quick: plan.quick,
       documentation: plan.documentation, native: !plan.draft && plan.code && plan.complete, targets: !plan.draft && plan.code,
-      memory: !plan.draft && plan.memory,
+      memory: !plan.draft && plan.memory, comparison: !plan.draft && plan.memory,
       cli: !plan.draft && plan.cli,
     }).map(([key, value]) => [key, { result: value ? 'success' : 'skipped' }])),
   };
@@ -182,7 +182,7 @@ test('compatibility checks remain in quick and standalone validation', () => {
       `${job} should start alongside quick after planning`);
   }
   assert(workflow.includes('  macos:\n    needs: plan\n'));
-  assert(workflow.includes('needs: [plan, quick, macos, documentation, native, targets, memory, cli]'),
+  assert(workflow.includes('needs: [plan, quick, macos, documentation, native, targets, memory, cli, comparison]'),
     'acceptance must still require quick and all complete authorities');
 });
 
@@ -398,7 +398,7 @@ test('draft development defers expensive authorities without relaxing ready acce
   }
 });
 test('failed, cancelled, skipped, missing and pending required jobs reject acceptance', () => {
-  for (const job of ['quick', 'documentation', 'native', 'targets', 'memory', 'macos', 'cli']) {
+  for (const job of ['quick', 'documentation', 'native', 'targets', 'memory', 'macos', 'cli', 'comparison']) {
     for (const state of ['failure', 'cancelled', 'skipped', 'pending', undefined]) {
       const needs = results(classify(['compiler/gate4/src/compiler.trb', 'README.md'], false));
       needs[job] = state ? { result: state } : undefined;
@@ -566,7 +566,7 @@ test('synthetic tooling tests have an executable authority without compiler rebu
   assert(!native.includes('Verify bootstrap seed tooling'));
   const entry = readFileSync(new URL('../.github/workflows/pull-request.yml', import.meta.url), 'utf8');
   assert(!entry.includes('  performance:'), 'strict comparative measurement is retired');
-  assert(entry.includes('needs: [plan, quick, macos, documentation, native, targets, memory, cli]'));
+  assert(entry.includes('needs: [plan, quick, macos, documentation, native, targets, memory, cli, comparison]'));
 });
 
 test('daily measurement controllers use their dedicated tooling suite', () => {
@@ -591,7 +591,7 @@ test('main uses the same complete path classifier and Pages PR checks are not du
   assert(main.includes('node tools/ci-plan.mjs "$BASE_SHA" "$HEAD_SHA" false push'));
   assert(main.includes('BASE_SHA: ${{ steps.base.outputs.sha }}'));
   assert(!main.includes('github.event.before'), 'main compares against its last fully validated commit');
-  for (const job of ['native', 'targets', 'cli', 'memory', 'macos', 'documentation']) assert(main.includes(`  ${job}:`));
+  for (const job of ['native', 'targets', 'cli', 'memory', 'macos', 'documentation', 'comparison']) assert(main.includes(`  ${job}:`));
   for (const name of ['native-validation', 'runtime-worker-memory', 'documentation']) {
     const source = readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
     assert(!source.includes('  push:'), `${name} must not independently rerun the same main validation`);
@@ -834,7 +834,7 @@ test('PR workflows pass the tiered scope while main runs every complete lane', (
   assert(main.includes('--workflow push-validation.yml') && main.includes('--status success'));
   assert(main.includes('git merge-base --is-ancestor "$sha" "$GITHUB_SHA"'));
   assert(main.includes('git hash-object -t tree /dev/null'), 'no validated ancestor plans everything');
-  assert(main.includes('needs: [plan, native, targets, cli, macos, memory, documentation]'));
+  assert(main.includes('needs: [plan, native, targets, cli, macos, memory, documentation, comparison]'));
   assert(main.includes('node tools/ci-plan.mjs accept-main'));
   assert(main.includes('gh issue create') && main.includes('gh issue close'));
 });
@@ -844,18 +844,18 @@ test('main acceptance requires every lane planned for changes since the last val
   const needs = {
     plan: { result: 'success', outputs: Object.fromEntries(Object.entries(lanes).map(([k, v]) => [k, String(v)])) },
     macos: { result: 'success', outputs: { checks: 'memory,tooling,network,cache' } },
-    ...Object.fromEntries(['native', 'targets', 'cli', 'memory', 'documentation']
+    ...Object.fromEntries(['native', 'targets', 'cli', 'memory', 'documentation', 'comparison']
       .map(job => [job, { result: 'success' }])),
   };
   assert.deepEqual(mainAcceptance(needs), []);
-  for (const job of ['native', 'targets', 'cli', 'memory', 'macos', 'documentation']) {
+  for (const job of ['native', 'targets', 'cli', 'memory', 'macos', 'documentation', 'comparison']) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
       assert.notDeepEqual(mainAcceptance({ ...needs, [job]: { result } }), [], `${job}: ${result}`);
     }
   }
   const documentation = structuredClone(needs);
   for (const key of ['code', 'memory', 'tooling', 'cli']) documentation.plan.outputs[key] = 'false';
-  for (const job of ['native', 'targets', 'cli', 'memory', 'macos']) documentation[job].result = 'skipped';
+  for (const job of ['native', 'targets', 'cli', 'memory', 'macos', 'comparison']) documentation[job].result = 'skipped';
   documentation.macos.outputs.checks = '';
   assert.deepEqual(mainAcceptance(documentation), []);
   documentation.native.result = 'success';
@@ -905,22 +905,27 @@ test('the planner CLI reads the PR gate, ignores it on main and reports deferred
     const focused = (from, to) => plan([from, to, 'false'], 'tiered').focused_darwin;
     assert.equal(focused(before, normal), 'true');
     for (const source of ['if darwin_arm64\n', 'call $pow(d %left, d %right)\n', 'raw\0data\n',
+      'child.send_signal(signal.SIGINT)\n', 'os.fork()\n', 'termios.tcgetattr(fd)\n',
       'x'.repeat(1024 * 1024)]) {
       const sensitive = change(source);
       assert.equal(focused(normal, sensitive), 'false');
       assert.equal(focused(sensitive, change('parse_expression\n')), 'false');
     }
+    const branch = change('if darwin_arm64\n  parse_expression\nend\n');
+    const constant = change('if darwin_arm64\n  parse_atom\nend\n');
+    change('parse_atom\n');
+    assert.equal(focused(branch, constant), 'false', 'an unchanged platform branch still selects detailed coverage');
 
     const summary = join(directory, 'summary.md');
     const needs = results(classify(['compiler/src/compiler.trb'], false, 'tiered'));
     const output = execFileSync(process.execPath, [planner, 'accept'], {
-      encoding: 'utf8', env: { ...process.env, NEEDS_JSON: JSON.stringify(needs), WORKER_COMPARISON: 'success', GITHUB_STEP_SUMMARY: summary },
+      encoding: 'utf8', env: { ...process.env, NEEDS_JSON: JSON.stringify(needs), GITHUB_STEP_SUMMARY: summary },
     });
     assert.match(output, /Pre-merge lanes passed/);
     assert.match(readFileSync(summary, 'utf8'), /run on main after merge/);
     const complete = results(classify(['compiler/src/compiler.trb'], false));
     assert.doesNotMatch(execFileSync(process.execPath, [planner, 'accept'], {
-      encoding: 'utf8', env: { ...process.env, NEEDS_JSON: JSON.stringify(complete), WORKER_COMPARISON: 'success', GITHUB_STEP_SUMMARY: '' },
+      encoding: 'utf8', env: { ...process.env, NEEDS_JSON: JSON.stringify(complete), GITHUB_STEP_SUMMARY: '' },
     }), /Pre-merge lanes passed/);
     assert.throws(() => execFileSync(process.execPath, [planner, 'accept-main'], {
       encoding: 'utf8', stdio: 'pipe', env: { ...process.env, NEEDS_JSON: '{}' },
@@ -974,6 +979,7 @@ test('only known portable edits may focus Darwin with no other change to the PR 
     'compiler/src/mir/lowering/darwin_arm64.trb', 'compiler/src/frontend/providers/jobs_dialect.trb',
     'compiler/src/testing/unknown.py', 'compiler/cli/repl/editor.trb', 'trbn', 'tools/native-cli-key-test.py',
     'tools/native-process-test.py', 'tools/native-worker-lifecycle-test.py', 'tools/build-native.sh',
+    'tools/native-callable-test.py', 'tools/native_cli_interrupts.py',
     'tools/ci-plan.mjs', '.github/workflows/native-cli.yml', 'recovery/src/compiler/layout.trb',
     'tools/native-language-cases.json', 'TYPE_RB_REVISION', 'unknown']) {
     assert.equal(plan([source, path]).focused_darwin, false, path);
@@ -1013,14 +1019,24 @@ test('both CLI hosts require the host checks and only a focused Darwin PR can de
   assert(build.includes('platform: linux-arm64\n            focused: false'));
   assert.match(build, /Require the selected CLI coverage\n        if: always\(\)[^]*?node tools\/ci-plan.mjs check-cli/);
   const blocks = build.split('\n      - name: ');
-  const ids = [...hostSteps, ...additionalSteps];
+  const ids = [...hostSteps, ...additionalSteps, 'host_cli'];
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) {
     const block = blocks.filter(step => step.includes('\n        id: ' + id + '\n'));
     assert.equal(block.length, 1, id);
     assert.equal(block[0].includes('if: matrix.focused != true'), additionalSteps.includes(id), id);
   }
+  const subset = blocks.find(step => step.includes('\n        id: host_cli\n'));
+  assert(subset.includes('if: matrix.focused == true'));
+  for (const test of ['native_cli_interrupts.py', 'native-repl-flow-test.py', 'native-callable-test.py',
+    'native-git-package-test.py', 'native-time-test.py']) {
+    assert(subset.includes('python3 tools/' + test + ' bin/trbn'), test);
+  }
+  const full = readFileSync(new URL('./native-cli-test.py', import.meta.url), 'utf8');
+  assert(full.includes('verify_run_interrupt(binary, root, env)'));
+  assert(full.includes('verify_terminal(binary, root, env, version)'));
   const host = blocks.filter(step => hostSteps.some(id => step.includes('\n        id: ' + id + '\n'))).join('\n');
+  assert(host.includes('python3 tools/native-web-network-test.py bin/trbn --libraries bin/network\n'));
   for (const probe of ['./trbn --version', 'native-network-distribution-test.py', 'native-crypto-test.py',
     'native-process-test.py', 'native-cli-key-test.py', 'native-repl-editor-test.py', 'native-repl-usability-test.py',
     'native-time-service-test.py', 'native-filesystem-test.py', 'native-filesystem-check-test.py',
@@ -1029,8 +1045,10 @@ test('both CLI hosts require the host checks and only a focused Darwin PR can de
   for (const platform of ['linux-arm64', 'darwin-arm64']) {
     for (const focused of ['true', 'false']) {
       const skip = focused === 'true' && platform === 'darwin-arm64';
-      const steps = Object.fromEntries(ids.map(id =>
-        [id, { outcome: skip && additionalSteps.includes(id) ? 'skipped' : 'success' }]));
+      const steps = Object.fromEntries(ids.map(id => {
+        const omitted = id === 'host_cli' ? !skip : skip && additionalSteps.includes(id);
+        return [id, { outcome: omitted ? 'skipped' : 'success' }];
+      }));
       const plan = { platform, focused, event: 'pull_request', scope: 'pull-request', steps };
       assert.deepEqual(cliCoverage(plan), []);
       for (const id of ids) {
@@ -1298,10 +1316,12 @@ test('worker memory uses one Darwin allocation and preserves manual oracles and 
     assert(source.includes('memory: ${{ ' + selected + ' }}\n      cost_mode: mir-migration'));
     assert(source.includes('  memory:\n    needs: plan\n    if: ' + selected +
       '\n    uses: ./.github/workflows/runtime-worker-memory.yml\n    with:\n      cost_mode: mir-migration\n      grouped_macos: true'));
-    const gate = source.split('\n  acceptance:\n')[1];
-    assert(gate.includes("id: worker_compare\n        if: ${{ !cancelled() && needs.macos.result == 'success' && needs.memory.result == 'success' }}\n" +
-      '        uses: ./.github/actions/ci-worker-compare'));
-    assert(gate.includes('WORKER_COMPARISON: ${{ steps.worker_compare.outcome }}'));
+    const comparison = source.split('\n  comparison:\n')[1].split('\n  acceptance:\n')[0];
+    assert(comparison.includes('needs: [macos, memory]'));
+    assert(comparison.includes("if: needs.macos.result == 'success' && needs.memory.result == 'success'"));
+    assert(comparison.includes('runs-on: ubuntu-24.04'));
+    assert(comparison.includes('uses: ./.github/actions/ci-worker-compare'));
+    assert(!comparison.includes('continue-on-error'));
   }
   assert.equal(macWorkflow.match(/runs-on: macos-15/g).length, 1);
   assert(macWorkflow.includes('NATIVE_MIR_COST_MODE: ${{ inputs.cost_mode }}'));
@@ -1337,12 +1357,27 @@ test('both gates reject missing or unsuccessful cross-target comparison even aft
   for (const command of ['accept', 'accept-main']) {
     const needs = results(plan);
     if (command === 'accept-main') needs.macos.outputs.checks = 'memory,tooling,network,cache';
-    const run = outcome => execFileSync(process.execPath, [script, command], {
-      stdio: 'pipe', env: { ...process.env, NEEDS_JSON: JSON.stringify(needs), WORKER_COMPARISON: outcome },
-    });
+    const run = result => {
+      const jobs = { ...needs, comparison: result === undefined ? undefined : { result } };
+      return execFileSync(process.execPath, [script, command], {
+        stdio: 'pipe', env: { ...process.env, NEEDS_JSON: JSON.stringify(jobs) },
+      });
+    };
     run('success');
     for (const missing of ['failure', 'skipped', 'cancelled', '', undefined]) {
-      assert.throws(() => run(missing), error => /Worker QBE and size comparison/.test(error.stderr));
+      assert.throws(() => run(missing), error => /comparison: expected success/.test(error.stderr));
+    }
+    // The runner exception uses exactly the same main acceptance check.
+    if (command === 'accept-main') {
+      const jobs = { ...needs, native: { result: 'abandoned' } };
+      const shortage = mainAcceptance(jobs);
+      assert.deepEqual(shortage, ['native: expected success, got abandoned']);
+      for (const comparison of [undefined, { result: 'skipped' }, { result: 'failure' }]) {
+        const errors = mainAcceptance({ ...jobs, comparison });
+        assert(errors.some(error => error.startsWith('comparison: expected success')));
+      }
+      const lost = mainAcceptance({ ...needs, memory: { result: 'abandoned' }, comparison: { result: 'skipped' } });
+      assert.deepEqual(lost, ['memory: expected success, got abandoned']);
     }
     needs.macos.outputs.checks = needs.macos.outputs.checks.replace('memory,', '');
     assert.throws(() => run('success'), error => /macos: expected success/.test(error.stderr));
