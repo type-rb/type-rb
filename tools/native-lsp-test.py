@@ -1769,6 +1769,45 @@ def shadowing(executable):
             local, = edit(5, 18, "display")["documentChanges"]
             assert local["textDocument"] == dict(document, version=4)
             assert lines(local) == [0, 5]
+
+            # Leading underscores waive required use, not lexical identity.
+            # Renaming the outer parameter must leave both occurrences inside
+            # the iterator alone, even if the result would still type-check.
+            for version, (header, outer) in enumerate([
+                    ("def show(_person: Integer)\n", 0),
+                    ("def show()\n _person := 1\n", 1)], 5):
+                source = (header + ' ["Ada"].each do |_person|\n  puts(_person)\n end\n'
+                          ' puts(_person)\nend\n\ndef main()\nend\n')
+                client.send("textDocument/didChange", {"textDocument": dict(document, version=version),
+                    "contentChanges": [{"text": source}]})
+                assert not client.diagnostics(main.as_uri(), version)
+                for selected, expected in [(outer, [outer, outer + 4]), (outer + 4, [outer, outer + 4]),
+                                           (outer + 1, [outer + 1, outer + 2]), (outer + 2, [outer + 1, outer + 2])]:
+                    column = source.splitlines()[selected].index("_person") + 1
+                    changed, = edit(selected, column, "renamed")["documentChanges"]
+                    assert changed["textDocument"] == dict(document, version=version)
+                    assert lines(changed) == expected, (selected, changed)
+
+            # The capture inside fn points to the iterator, including when
+            # an outer function parameter has the same spelling.
+            for version, name in enumerate(["person", "_person"], 7):
+                source = (f"def show({name}: Integer)\n"
+                          f' ["Ada"].each do |{name}|\n'
+                          "  label := fn(): String\n"
+                          f"   return {name}\n"
+                          "  end\n"
+                          f"  puts(label() + {name})\n"
+                          " end\n"
+                          f" puts({name})\n"
+                          "end\n\ndef main()\n show(3)\nend\n")
+                client.send("textDocument/didChange", {"textDocument": dict(document, version=version),
+                    "contentChanges": [{"text": source}]})
+                assert not client.diagnostics(main.as_uri(), version)
+                for selected in (0, 1, 3, 5, 7):
+                    column = source.splitlines()[selected].index(name) + 1
+                    changed, = edit(selected, column, "renamed")["documentChanges"]
+                    expected = [0, 7] if selected in (0, 7) else [1, 3, 5]
+                    assert lines(changed) == expected, (selected, changed)
             assert main.read_text() == VALID
         print("Shadowing, aliases and versioned edits passed")
 
