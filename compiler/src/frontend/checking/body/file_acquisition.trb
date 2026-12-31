@@ -46,7 +46,7 @@ def check_file_acquisition(mut state: CompilerState, mut position: Array<Integer
 	if scope_query_matches(state, origin)
 		checked_scope_at(state, locals, origin)
 		mut parameters := state.callables.scope_queries[0].parameters
-		if parameters.empty?()
+		if parameters.size() == 0
 			parameters.push(CheckedParameter.new(name: "path", type_name: path_type, named: false, optional: false))
 			parameters.push(CheckedParameter.new(name: "mode", type_name: mode_type, named: true, optional: true))
 		end

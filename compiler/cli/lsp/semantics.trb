@@ -100,7 +100,9 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 	catalog := state.declarations
 	type_position := completion_type_position(cursor.tokens, cursor.previous)
 	if member
-		if lsp_syntax_token(cursor, cursor.previous, "::")
+		# An expression may construct a record through either separator.
+		# An annotation always spells a qualified type with a double colon.
+		if !type_position || lsp_syntax_token(cursor, cursor.previous, "::")
 			completion_nested_types(state, receiver.namespace_id).each do |item|
 				lsp_candidate(items, item.name, lsp_declaration_kind(item.kind), item.detail, item.name, range, prefix)
 			end
@@ -621,7 +623,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 		return "null"
 	end
 	mut detail := lsp_hover_detail(state, owner, types, member, receiver, target != dot, lsp_spelling(cursor, cursor.word))
-	if detail == "" && lsp_syntax_token(cursor, dot, "::")
+	if detail == "" && receiver.namespace_id >= 0
 		completion_nested_types(state, receiver.namespace_id).each do |item|
 			if item.name == lsp_spelling(cursor, cursor.word)
 				detail = item.detail

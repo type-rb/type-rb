@@ -1630,7 +1630,7 @@ end
 def check_scope_program(mut state: CompilerState): CompilerState
 	mut queried: Array<CompilerState> := []
 	check_program(state, queried)
-	if !queried.empty?()
+	if queried.size() > 0
 		return queried[0]
 	end
 	return state
@@ -1658,7 +1658,7 @@ def check_program(mut state: CompilerState, mut queried: Array<CompilerState>): 
 	if !check_generic_templates(state, queried)
 		return false
 	end
-	if !queried.empty?()
+	if queried.size() > 0
 		return true
 	end
 	if !check_declaration_attributes(state)

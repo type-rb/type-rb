@@ -627,7 +627,16 @@ def member_session(executable, configured):
                 process = query('Process.‸', declarations='import trb/std/process\n')
                 members = {item['label'] for item in process['items']}
                 assert {'argv', 'environment', 'run', 'working_directory'} <= members, members
-                assert not {'_run', 'new', 'Output', 'Error'} & members, members
+                assert {'Output', 'Error'} <= members, members
+                assert not {'_run', 'new'} & members, members
+                for separator in (".", "::"):
+                    output = "Runner" + separator + "Output"
+                    choices = query("Runner" + separator + "Ou‸", declarations=alias)["items"]
+                    assert [(item["textEdit"]["newText"], item["kind"]) for item in choices] == [("Output", 7)], choices
+                    choices = query(output + ".new(stdou‸)", declarations=alias)["items"]
+                    assert any(item["textEdit"]["newText"] == "stdout: " for item in choices), choices
+                    hover = query("Runner" + separator + "Ou‸tput.new()", "hover", alias)
+                    assert "record Process::Output" in hover["contents"]["value"], hover
                 hover = query('pu‸ts("Ada")', "hover")
                 assert "puts(value:" in hover["contents"]["value"], hover
                 help_ = query('puts("Ada".replace_all("a,", ‸"b"))', "signatureHelp")

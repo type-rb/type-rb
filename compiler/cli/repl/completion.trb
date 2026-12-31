@@ -139,7 +139,7 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 	else
 		qualifier := completion_qualifier(tokens, target)
 		receiver := receivers.empty?() ? completion_namespace_receiver(completion_namespace(state, state.module_graph.entry_module[0], qualifier)) : receivers[receivers.size() - 1]
-		if qualifier != ""
+		if !type_position || qualifier != ""
 			completion_nested_types(state, receiver.namespace_id).each do |item|
 				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_type())
 			end

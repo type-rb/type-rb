@@ -203,6 +203,9 @@ def member_scenarios(binary):
             terminal.send('\x03')
             terminal.evaluate('Mat\t.sq\t9.0)', '3 : Float')
             terminal.evaluate(':type Proc\t.arg\t', 'Array<String>')
+            for separator in ('.', '::'):
+                terminal.evaluate('Process' + separator + 'Ou\t.ne\tstatus: 0, stdou\t"ok", '
+                                  'stderr: "", success: true).stdou\t', '"ok" : String')
             terminal.send(':type IO.pu\t')
             terminal.wait(lambda: 'no completions' in terminal.display, 'no unbound IO in a type query')
             terminal.send('\x03')
