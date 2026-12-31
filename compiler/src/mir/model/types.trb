@@ -7,7 +7,7 @@ import { mir_type_kind_string_builder } from mir/model/type_kinds
 import { mir_type_composite_start, mir_type_float_array, mir_type_integer_array, mir_type_none, mir_type_string } from mir/model/type_ids
 import { mir_type_kind_any, mir_type_kind_array, mir_type_kind_bytes, mir_type_kind_callable, mir_type_kind_class, mir_type_kind_empty_array, mir_type_kind_empty_hash, mir_type_kind_enum, mir_type_kind_hash, mir_type_kind_interface, mir_type_kind_literal, mir_type_kind_newtype, mir_type_kind_nil, mir_type_kind_none, mir_type_kind_nullable, mir_type_kind_range, mir_type_kind_record, mir_type_kind_union } from mir/model/type_kinds
 import { MirObject, MirObjectField } from frontend/types/object_model
-import { object_initializer_function, object_instance_type } from frontend/types/object_types
+import { object_initializer_functions, object_instance_type } from frontend/types/object_types
 import { mir_object_types_error } from mir/model/objects
 import { type_display } from frontend/resolution/type_resolution
 import { literal_type_base } from frontend/types/literal_types
@@ -248,6 +248,7 @@ def mir_declare_types(mut state: CompilerState)
 		native_module.types.push(MirType.new(kind: mir_type_kind_newtype(), name: newtype_type(owner), element: mir_type_none(), key: mir_type_none(), declaration: owner))
 		native_module.newtypes.push(MirNewtype.new(declaration: owner, type_id: id, name: definition.name, source_id: definition.source_id, line: definition.line, representation: mir_type_none(), closed: definition.closed))
 	end
+	initializers := object_initializer_functions(state)
 	declaration = 0
 	state.nominal.object_instances.each do |instance|
 		definition := state.nominal.objects[instance.definition]
@@ -265,7 +266,7 @@ def mir_declare_types(mut state: CompilerState)
 		end
 		name := object_instance_type(state, declaration)
 		native_module.types.push(MirType.new(kind: kind, name: name, element: mir_type_none(), key: mir_type_none(), declaration: declaration))
-		native_module.objects.push(MirObject.new(resource_kind: resource_kind, initializer: object_initializer_function(state, declaration), declaration: declaration, type_id: id, name: type_display(state, name), arguments: [], source_id: definition.source_id, line: definition.line, interface_type: definition.interface_type, superclass: -1, interfaces: [], fields: []))
+		native_module.objects.push(MirObject.new(resource_kind: resource_kind, initializer: initializers[declaration], declaration: declaration, type_id: id, name: type_display(state, name), arguments: [], source_id: definition.source_id, line: definition.line, interface_type: definition.interface_type, superclass: -1, interfaces: [], fields: []))
 		declaration += 1
 	end
 	mir_declare_enums(state)

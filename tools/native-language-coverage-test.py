@@ -127,6 +127,35 @@ class LanguageCoverageTests(unittest.TestCase):
             self.assertEqual(coverage.main(), 1)
             output.assert_any_call("Language case mismatches (1): integer", file=sys.stderr)
 
+    def test_cli_worker_counts_preserve_order_errors_and_case_isolation(self):
+        from threading import Barrier, Event
+        for workers in (3, 4):
+            with self.subTest(workers=workers):
+                cases = self.document["cases"][:workers]
+                ready = Barrier(workers, timeout=10)
+                later = Event()
+                roots = []
+
+                def collect(case, native, reference, root):
+                    roots.append(root)
+                    (root / "native-history.json").write_text(case["id"])
+                    ready.wait()
+                    self.assertEqual((root / "native-history.json").read_text(), case["id"])
+                    if case is cases[0]:
+                        self.assertTrue(later.wait(timeout=10))
+                        raise ValueError("missing executable")
+                    later.set()
+                    return {"native": case["native"]}
+
+                with patch.object(coverage, "collect", side_effect=collect):
+                    results = coverage.run_cases(cases, Path("native"), None, workers)
+                self.assertEqual([case for case, _ in results], cases)
+                self.assertEqual(results[0][1], {"error": "missing executable"})
+                self.assertEqual([data["native"] for _, data in results[1:]],
+                                 [case["native"] for case in cases[1:]])
+                self.assertEqual(len(set(roots)), workers)
+                self.assertFalse(any(root.exists() for root in roots))
+
     def test_finished_case_files_are_released_before_the_next_case_even_after_failure(self):
         case = next(case for case in self.document["cases"] if case["id"] == "integer")
         cases = [{**case, "id": f"integer-{index}"} for index in range(4)]

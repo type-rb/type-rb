@@ -292,7 +292,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut bindings: Array<CheckedPresentation> := []
 	mut count := [0]
 	if target >= 0 && method != "textDocument/signatureHelp"
-		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(cursor.tokens.source_tokens.token_lines, target), column: load_integer(cursor.tokens.source_tokens.token_columns, target), bindings: bindings, count: count))
+		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(cursor.tokens.source_tokens.token_lines, target), column: load_integer(cursor.tokens.source_tokens.token_columns, target), bindings: bindings, identifiers: [], members: [], count: count))
 	end
 	mut state := lsp_analyze(workspace, queries)
 	incomplete := has_diagnostic(state)

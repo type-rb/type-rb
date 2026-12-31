@@ -153,7 +153,7 @@ def object_initializer_owner(state: CompilerState, function: Integer): Integer
 			if owner >= 0
 				state.nominal.objects[owner].methods.each do |method|
 					if method.generic_function == instance.definition && method.name == "initialize" && !method.class_member
-						return find_object_type(state, load_string(state.declarations.parameter_types, load_integer(state.declarations.function_parameter_starts, function)))
+						return initializer_receiver(state, function)
 					end
 				end
 			end
@@ -162,13 +162,41 @@ def object_initializer_owner(state: CompilerState, function: Integer): Integer
 	return -1
 end
 
-def object_initializer_function(state: CompilerState, owner: Integer): Integer
-	state.type_resolution.generic_function_instances.each do |instance|
-		if object_initializer_owner(state, instance.function) == owner
-			return instance.function
+def initializer_receiver(state: CompilerState, function: Integer): Integer
+	start := load_integer(state.declarations.function_parameter_starts, function)
+	return find_object_type(state, load_string(state.declarations.parameter_types, start))
+end
+
+# Build this lookup only while declaring MIR objects. Each method has its
+# own template, but its instances can have different concrete receivers.
+def object_initializer_functions(state: CompilerState): Array<Integer>
+	mut functions: Array<Integer> := []
+	while functions.size() < state.nominal.object_instances.size()
+		functions.push(-1)
+	end
+	if functions.size() == 0
+		return functions
+	end
+	mut initializers: Array<Boolean> := []
+	while initializers.size() < state.type_resolution.generic_functions.size()
+		initializers.push(false)
+	end
+	state.nominal.objects.each do |definition|
+		definition.methods.each do |method|
+			if method.generic_function >= 0 && method.name == "initialize" && !method.class_member
+				initializers[method.generic_function] = true
+			end
 		end
 	end
-	return -1
+	state.type_resolution.generic_function_instances.each do |instance|
+		if initializers[instance.definition]
+			owner := initializer_receiver(state, instance.function)
+			if owner >= 0 && functions[owner] == -1
+				functions[owner] = instance.function
+			end
+		end
+	end
+	return functions
 end
 
 def object_field_index(state: CompilerState, owner: Integer, name: String): Integer
