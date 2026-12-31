@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the pull request quick checks that need only the pinned reference
-# compiler, cheapest first, and stop at the first failure. The CI planner
+# compiler, cheapest first, and stop at the first failed stage. The CI planner
 # selects documentation-only checks when no code or CLI input changed.
 #
 # usage: tools/preflight.sh /path/to/pinned/trb [--full]
@@ -26,7 +26,12 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 log=$(mktemp "${TMPDIR:-/tmp}/native-preflight.XXXXXX")
-trap 'rm -f "$log" "$log.json"' 0
+cli_pid=
+cleanup() {
+	if [ -n "$cli_pid" ]; then wait "$cli_pid" || :; fi
+	rm -f "$log" "$log.json" "$log.cli"
+}
+trap cleanup 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -39,7 +44,7 @@ step() {
 	if ! "$@" > "$log" 2>&1; then
 		cat "$log" >&2
 		printf 'preflight: failed: %s\n' "$name" >&2
-		exit 1
+		return 1
 	fi
 	printf 'ok  %-40s %ss\n' "$name" "$(( $(date +%s) - started ))"
 }
@@ -85,11 +90,21 @@ step "pinned official source bytes" python3 tools/official-sources.py \
 step "Unicode data" sh -c 'python3 tools/unicode-identifier-data.py --check && python3 tools/unicode-case-data.py --check && python3 tools/json-diagnostic-data.py --check'
 step "formatting" "$reference" fmt --check recovery compiler corpus tools benchmarks
 step "recovery types" "$reference" check --config recovery/trbconfig.jsonc
-step "compiler types" "$reference" check --config compiler/trbconfig.jsonc
-step "CLI and core closure" sh tools/check-native-cli.sh "$reference"
+# CLI staging and the snapshot use separate temporary trees. Keep at most
+# two compilers active and join the CLI check before any later stage.
+(
+	log=$log.cli
+	step "CLI and core closure" sh tools/check-native-cli.sh "$reference"
+) &
+cli_pid=$!
+failed=0
+step "compiler types" "$reference" check --config compiler/trbconfig.jsonc &&
+	step "bootstrap snapshot v4 closure" sh tools/check-bootstrap-snapshot.sh "$reference" || failed=1
+wait "$cli_pid" || failed=1
+cli_pid=
+if [ "$failed" != 0 ]; then exit 1; fi
 step "reference formatter observations" python3 tools/native-format-test.py --reference-only --reference "$reference"
 step "reference language server editing" python3 tools/native-lsp-test.py "$reference"
-step "bootstrap snapshot v4 closure" sh tools/check-bootstrap-snapshot.sh "$reference"
 step "browser client reference contracts" python3 tools/native-web-client-test.py "$reference" --reference --browser-check --browser-runtime "$(command -v node)"
 step "Web request logging reference" python3 tools/native-web-logger-test.py "$reference" --reference "$reference" --reference-only
 step "HTTP server reference contracts" python3 tools/native-web-network-test.py "$reference" --reference
