@@ -427,6 +427,7 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 		if environment.flow[repl_flow_kind_slot()] != repl_flow_normal()
 			return repl_reference(environment.flow[repl_flow_value_slot()])
 		end
+		skip_newlines(state, position)
 		position[0] += 1
 		return result
 	end
@@ -855,10 +856,12 @@ def repl_postfix(mut state: CompilerState, mut position: Array<Integer>, mut sto
 				plan := checked_hash_plan(state, position[0])
 				repl_set_type(store, result.value, plan.type_name)
 				position[0] += 1
+				skip_newlines(state, position)
 				key := repl_expression(state, position, store, environment, 1, plan.key_type)
 				if environment.flow[repl_flow_kind_slot()] != repl_flow_normal()
 					return repl_reference(environment.flow[repl_flow_value_slot()])
 				end
+				skip_newlines(state, position)
 				position[0] += 1
 				if plan.kind == hash_action_index_write()
 					result = ReplReference.new(value: 0, binding: -1, container: result.value, slot: key.value)
@@ -868,10 +871,12 @@ def repl_postfix(mut state: CompilerState, mut position: Array<Integer>, mut sto
 				next
 			end
 			position[0] += 1
+			skip_newlines(state, position)
 			requested := repl_expression(state, position, store, environment, 1, "Integer")
 			if environment.flow[repl_flow_kind_slot()] != repl_flow_normal()
 				return repl_reference(environment.flow[repl_flow_value_slot()])
 			end
+			skip_newlines(state, position)
 			position[0] += 1
 			mut length := value.children.size()
 			if value.type_name == "String"

@@ -334,7 +334,9 @@ def check_postfix(
 					receiver_id := checked_mir_value(value)
 					concurrent_borrowed := value.concurrent_borrowed
 					advance(position)
+					skip_newlines(state, position)
 					index := check_expression(state, position, locals, 1, "Integer")
+					skip_newlines(state, position)
 					if index.type_name == "Never"
 						expect(state, position, "]")
 						value = index

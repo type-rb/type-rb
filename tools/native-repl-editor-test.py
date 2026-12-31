@@ -211,6 +211,14 @@ def indentation_scenarios(binary):
             terminal.send('\rend\r')
             terminal.evaluate('lookup(["Grace"])', '"GRACE" : String')
 
+            terminal.evaluate('mut names := ["Ada"]', '["Ada"] : Array<String>')
+            terminal.evaluate('names[\r0\r] = "Grace"', '"Grace" : String')
+            terminal.evaluate('(\rnames[\r0\r]\r).upc\t', '"GRACE" : String')
+            terminal.evaluate('"Ada"[\r1\r].upc\t', '"D" : String')
+            terminal.evaluate('mut row := {(\rlabel\r): "Ada"}', '{"label": "Ada"} : Hash<String, String>')
+            terminal.evaluate('row[\r"label"\r] = "Ruby"', '"Ruby" : String')
+            terminal.evaluate('row[\r"label"\r]', '"Ruby" : String')
+
             terminal.send('def format_name(name: String)\rputs("  if  end  "); puts(name) # keep  if\rputs(name)')
             line('puts(name)', 2)
             assert 'puts("  if  end  "); puts(name) # keep  if' in terminal.display

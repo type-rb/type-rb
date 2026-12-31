@@ -857,6 +857,7 @@ def guarded_transfer_checks(query):
     for guard in [
         'return "yes" if ok',
         'return name.upcase() if ok',
+        'return (\n name.upcase()\n ) if ok',
         'while ok\n  break if ok\n end',
         'while ok\n  next if ok\n end',
         'while ok\n  break if ok',
@@ -867,6 +868,13 @@ def guarded_transfer_checks(query):
         assert any(i["label"] == "upcase" and i["textEdit"]["newText"] == "upcase()" for i in items), (source, items)
     for body in ['return if ok\n puts(name.upc‸)', 'value := if ok\n  name.upc‸']:
         source = "def render(name: String, ok: Boolean)\n " + body
+        items = query(None, declarations=source, expect_diagnostic=True)["items"]
+        assert any(i["label"] == "upcase" for i in items), (source, items)
+
+
+def multiline_closer_checks(query):
+    for value in ['(\n name\n )', '[name][\n 0\n ]', '(\n [name][\n 0\n ]\n )']:
+        source = 'def display(name: String): String\n return ' + value + '.upc‸'
         items = query(None, declarations=source, expect_diagnostic=True)["items"]
         assert any(i["label"] == "upcase" for i in items), (source, items)
 
@@ -1013,6 +1021,7 @@ def member_session(executable, configured):
                 instance_member_checks(query)
                 binding_hover_checks(query)
                 guarded_transfer_checks(query)
+                multiline_closer_checks(query)
                 unfinished_case_checks(query)
                 payload_pattern_checks(query)
                 argument_position_checks(query)
