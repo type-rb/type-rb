@@ -190,7 +190,12 @@ def lsp_available_imports(mut workspace: LspWorkspace, state: CompilerState, own
 	return items
 end
 
-def lsp_import_edit(source: String, edits: LspImportEdits, item: CompletionImport): String
+record LspImportInsertion
+	at: Integer
+	text: String
+end
+
+def lsp_import_insertion(source: String, edits: LspImportEdits, item: CompletionImport): LspImportInsertion
 	mut text := item.statement + edits.ending
 	mut at := edits.anchor
 	if edits.named.key?(item.path)
@@ -207,7 +212,15 @@ def lsp_import_edit(source: String, edits: LspImportEdits, item: CompletionImpor
 		separator := string_starts_with(previous, "import ") ? " " : edits.ending + compiler_source_slice(source, start, first)
 		text = "," + separator + item.owner
 	end
-	return ",\"additionalTextEdits\":[{\"range\":" + lsp_range(source, at, at) + ",\"newText\":" + package_json_quote(text) + "}]"
+	return LspImportInsertion.new(at: at, text: text)
+end
+
+def lsp_import_text_edit(source: String, insertion: LspImportInsertion): String
+	return "{\"range\":" + lsp_range(source, insertion.at, insertion.at) + ",\"newText\":" + package_json_quote(insertion.text) + "}"
+end
+
+def lsp_import_edit(source: String, edits: LspImportEdits, item: CompletionImport): String
+	return ",\"additionalTextEdits\":[" + lsp_import_text_edit(source, lsp_import_insertion(source, edits, item)) + "]"
 end
 
 record LspCompletionScope

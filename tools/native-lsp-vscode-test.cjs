@@ -127,6 +127,24 @@ exports.run = async function () {
 			assert.equal(item.additionalTextEdits?.length ?? 0, 0);
 			return true;
 		});
+		const resolved = document.getText();
+		const dateHeader = "import { Date } from trb/std/time\n";
+		const offset = resolved.indexOf(dateHeader);
+		assert.ok(offset >= 0);
+		const remove = new vscode.WorkspaceEdit();
+		remove.delete(uri, new vscode.Range(document.positionAt(offset), document.positionAt(offset + dateHeader.length)));
+		assert.ok(await vscode.workspace.applyEdit(remove));
+		await waitFor(folder + " missing Date", () => vscode.languages.getDiagnostics(uri)
+			.some((d) => d.message.includes("Date") && document.getText(d.range) === "Date"));
+		const atDate = document.positionAt(document.getText().indexOf("Date.new") + 2);
+		const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider",
+			uri, new vscode.Range(atDate, atDate), vscode.CodeActionKind.QuickFix.value);
+		const quickFix = actions.find((entry) => entry.title === "Add import for Date");
+		assert.ok(quickFix?.edit);
+		assert.ok(await vscode.workspace.applyEdit(quickFix.edit));
+		assert.equal(document.getText(), resolved);
+		await waitFor(folder + " quick fix clears the error", () => vscode.languages.getDiagnostics(uri).length === 0);
+		assert.equal(await readFile(uri.fsPath, "utf8"), original);
 		const revert = new vscode.WorkspaceEdit();
 		revert.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
 		assert.ok(await vscode.workspace.applyEdit(revert));

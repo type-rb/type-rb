@@ -501,6 +501,101 @@ def project_import_checks(client, main, query):
     assert helper.read_text() == saved
 
 
+def import_action_session(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="trb-actions-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, configured)
+        doc = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            assert info["capabilities"]["codeActionProvider"]
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=1, languageId="trb", text=VALID)})
+            client.diagnostics(doc["uri"], 1, nonempty=False)
+            version = 1
+
+            def update(text, invalid=True):
+                nonlocal version
+                version += 1
+                changes = [text] if isinstance(text, dict) else [{"text": text}]
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": changes})
+                return client.diagnostics(doc["uri"], version, nonempty=invalid)
+
+            def actions(selection, diagnostics=(), only=None):
+                context = {"diagnostics": diagnostics}
+                if only is not None:
+                    context["only"] = only
+                return client.request("textDocument/codeAction", {
+                    "textDocument": doc, "range": selection, "context": context}, 200 + version)
+
+            def point(text, at):
+                pos = document_point(text, at)
+                return {"start": pos, "end": pos}
+
+            def repair(text, target, insertion, at=0):
+                errors = update(text)
+                start = text.index(target)
+                expected = {"start": document_point(text, start),
+                            "end": document_point(text, start + len(target))}
+                assert errors[0]["range"] == expected, (text, errors)
+                fix, = actions(expected, errors)
+                edit = {"range": point(text, at), "text": insertion}
+                assert fix == {"title": "Add import for " + target.split("::")[0], "kind": "quickfix",
+                    "edit": {"changes": {doc["uri"]: [{"range": edit["range"], "newText": insertion}]}}}, fix
+                assert actions(point(text, start + len(target)), only=["quickfix"]) == [fix]
+                assert not actions(point(text, start - 1), errors)
+                assert not actions(expected, errors, ["source.organizeImports"])
+                assert not actions(expected, errors, [])
+                assert not update(edit, False)
+                assert not actions(expected, errors), "stale diagnostic recreated a resolved import"
+                assert main.read_text() == VALID
+
+            repair("def display(out: Process::Output)\n\tputs(out.stdout)\nend\n",
+                   "Process::Output", "import trb/std/process\n")
+            header = "# calendar\r\n"
+            repair(header + 'def main()\r\n\tputs("📆" + Date.new(2025, 1, 2).year().to_s())\r\nend\r\n',
+                   "Date", "import { Date } from trb/std/time\r\n", len(header))
+            header = "import {\n  TimeOfDay as Clock,\n} from trb/std/time\n"
+            repair(header + "def display(day: Date, clock: Clock)\n\tputs(day.year())\nend\n",
+                   "Date", ",\n  Date", header.index("Clock,") + len("Clock"))
+            repair("def ok(): Result<Integer, String>\n\treturn Result<Integer, String>::Ok(1)\nend\n",
+                   "Result", "import trb/std/result\n")
+            repair("def display(days: Array<Date>)\n\tputs(days.size())\nend\n",
+                   "Date", "import { Date } from trb/std/time\n")
+            repair("def main()\n\tnow()\nend\n", "now", "import { now } from trb/std/time\n")
+            source = "def display(day: Date)\n\tmissing(day)\nend\n"
+            errors = update(source)
+            fix, = actions(errors[0]["range"])
+            assert fix["title"] == "Add import for Date", fix
+            later = update("import { Date } from trb/std/time\n" + source)
+            assert "missing" in later[0]["message"], later
+            for invalid in ('def main()\n\tDate.new("Ada")\nend\n',
+                            'def main()\n\tputs("Date".missing()) # Date\nend\n',
+                            "def display(out: Process::Missing)\nend\n",
+                            "import { Date as Day } from trb/std/time\ndef f(day: Date)\nend\n"):
+                errors = update(invalid)
+                assert not actions(errors[0]["range"], errors), (invalid, errors)
+            if configured:
+                overlay = helper.read_text() + "record Account\n\tid: Integer\nend\n"
+                client.send("textDocument/didOpen", {"textDocument": {
+                    "uri": helper.as_uri(), "version": 1, "languageId": "trb", "text": overlay}})
+                client.diagnostics(helper.as_uri(), 1)
+                repair("def display(row: Account)\n\tputs(row.id)\nend\n",
+                       "Account", "import { Account } from helper\n")
+                assert "Account" not in helper.read_text()
+                (main.parent / "another.trb").write_text("record Account\n\tid: Integer\nend\n")
+                errors = update("def display(row: Account)\n\tputs(row.id)\nend\n")
+                assert not actions(errors[0]["range"], errors), "ambiguous project import"
+            client.request("shutdown", None, 999)
+            client.send("exit", None)
+            assert client.proc.wait(timeout=5) == 0
+        print(("project" if configured else "standalone") + " import quick fixes passed")
+
+
 def member_session(executable, configured):
     with tempfile.TemporaryDirectory(prefix="trb-members-") as tmp:
         root = Path(tmp).resolve()
@@ -993,6 +1088,7 @@ if __name__ == "__main__":
         exercise(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
         member_session(args.executable.resolve(), configured)
+        import_action_session(args.executable.resolve(), configured)
     discovery_session(args.executable.resolve())
     if args.vscode:
         extension_host(args.executable.resolve(), args.vscode.resolve(), args.extension.resolve())

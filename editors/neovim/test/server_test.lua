@@ -72,6 +72,33 @@ local function check_import_completion(buf, client)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
 end
 
+local function check_import_action(buf, client)
+	local previous = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+		"def display(out: Process::Output)", "\tputs(out.stdout)", "end", "", "def main()", "end",
+	})
+	assert(vim.wait(10000, function()
+		for _, diagnostic in ipairs(vim.diagnostic.get(buf)) do
+			if diagnostic.message:find("Process::Output", 1, true) then
+				return true
+			end
+		end
+	end), "missing diagnostic for Process::Output")
+	local cursor = { line = 0, character = #"def display(out: Process::Out" }
+	local response, err = client:request_sync("textDocument/codeAction", {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		range = { start = cursor, ["end"] = cursor },
+		context = { only = { "quickfix" }, diagnostics = {} },
+	}, 10000, buf)
+	assert(response and not response.err, vim.inspect(err or response))
+	local action = response.result[1]
+	assert(action and action.title == "Add import for Process", vim.inspect(response))
+	vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
+	assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "import trb/std/process")
+	assert(vim.wait(10000, function() return #vim.diagnostic.get(buf) == 0 end), "import did not clear diagnostics")
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, previous)
+end
+
 local function exercise(configured)
 	local project = vim.fs.joinpath(root, configured and "project" or "standalone")
 	local dir = configured and vim.fs.joinpath(project, "src") or project
@@ -104,6 +131,7 @@ local function exercise(configured)
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
 	check_import_completion(buf, client)
+	check_import_action(buf, client)
 	assert(#vim.fn.readfile(file) == 2, "completion wrote the file")
 	if configured then
 		check_terminal(buf, file)

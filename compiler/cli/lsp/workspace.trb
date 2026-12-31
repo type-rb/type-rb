@@ -15,7 +15,7 @@ import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
 import { path_directory, string_ends_with, string_starts_with } from support/path
-import { load_integer, load_string, sparse_integer_at } from support/storage
+import { load_integer, load_string } from support/storage
 
 record LspWorkspace
 	imports: Array<CompletionImport>
@@ -124,32 +124,6 @@ def lsp_files(workspace: LspWorkspace): String
 	mut quoted: Array<String> := []
 	workspace.files.each { |path| quoted.push(package_json_quote(path)) }
 	return "[" + quoted.join(",") + "]"
-end
-
-def lsp_diagnostics(workspace: LspWorkspace, state: CompilerState, path: String): String
-	if !has_diagnostic(state)
-		return "[]"
-	end
-	owner := load_integer(state.diagnostics.modules, 0)
-	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
-		return "[]"
-	end
-	source := lsp_source(workspace, path)
-	line := load_integer(state.diagnostics.lines, 0)
-	column := sparse_integer_at(state.diagnostics.columns, 0)
-	mut start := lsp_offset(source, line - 1, 0)
-	if start < 0
-		start = source.size()
-	end
-	mut finish := start
-	if column > 0
-		token := lsp_token(source, -1, line, column, "")
-		if token.start >= 0
-			start = token.start
-			finish = token.finish
-		end
-	end
-	return "[{\"range\":" + lsp_range(source, start, finish) + ",\"severity\":1,\"code\":" + package_json_quote(load_string(state.diagnostics.codes, 0)) + ",\"source\":\"trbn\",\"message\":" + package_json_quote(load_string(state.diagnostics.messages, 0)) + "}]"
 end
 
 # Parse the active document independently so a type error elsewhere in the

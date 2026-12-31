@@ -1436,6 +1436,10 @@ and `Error`. The editor preserves an existing nullable suffix and uses
 the local name of an aliased import. When a missing declaration has
 one known source, the editor can add its standard or project import as
 part of [accepting completion](editor-support.md#complete-a-missing-import).
+For a name already written, place the cursor on the unresolved name and
+choose **Quick Fix**. The server checks the proposed import in a temporary
+copy of the current buffer, including changes to other open files. It
+offers the edit for the first reported error when that use resolves.
 
 The language server can still complete a member when a later call is
 unfinished or one unrelated line fails to check. It checks a temporary

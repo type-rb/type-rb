@@ -65,6 +65,11 @@ modules export the same name, import the desired declaration explicitly.
 For an existing alias such as `import { Date as Day } from trb/std/time`,
 start with `Day.new`. The editor keeps that spelling and its import.
 
+When a name is already in the file, use **Quick Fix** on the missing name.
+For example, either part of `Process::Output` in a parameter type can
+offer **Add import for Process**. The edit changes only the import list.
+An unknown nested type or an ambiguous declaration has no automatic fix.
+
 ## Portable syntax highlighting
 
 TypeRB also publishes a canonical TextMate grammar for compatible editors and
