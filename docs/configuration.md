@@ -312,7 +312,7 @@ generated imports are loaded:
 ```jsonc
 {
   "ruby": {
-    "version": "4.0.10",
+    "version": "4.1.0",
     "loader": "zeitwerk"
   }
 }
