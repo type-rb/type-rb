@@ -6,7 +6,7 @@ import { compiler_source_slice } from frontend/syntax/lexer
 import { LspToken, lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { lsp_field, lsp_integer } from lsp/protocol
 import { lsp_available_imports, lsp_import_type_root, lsp_missing_name, lsp_import_edits, lsp_import_insertion, lsp_import_text_edit, lsp_query_state } from lsp/semantics
-import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { LspWorkspace, lsp_analyze, lsp_document_edit, lsp_owns, lsp_source, lsp_workspace_edit } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { repl_syntax } from repl/syntax
 import { CompilerState, has_diagnostic } from state/state
@@ -126,7 +126,7 @@ end
 # The client's diagnostic list may refer to a previous buffer. Only suggest
 # an import for the current unresolved token, using the same catalog and
 # insertion as completion. Check an isolated overlay before offering the edit.
-def lsp_import_actions(mut workspace: LspWorkspace, path: String, params: JSON::Value): String
+def lsp_import_actions(mut workspace: LspWorkspace, path: String, params: JSON::Value, versioned: Boolean): String
 	if !lsp_wants_quick_fix(params) || !workspace.text.key?(path) || !lsp_owns(workspace, path)
 		return "[]"
 	end
@@ -193,8 +193,8 @@ def lsp_import_actions(mut workspace: LspWorkspace, path: String, params: JSON::
 				end
 			end
 			title := package_json_quote("Add import for " + name)
-			uri := package_json_quote(lsp_document_uri(workspace, path))
-			return "[{\"title\":" + title + ",\"kind\":\"quickfix\",\"edit\":{\"changes\":{" + uri + ":[" + lsp_import_text_edit(source, insertion) + "]}}}]"
+			edit := lsp_document_edit(workspace, path, [lsp_import_text_edit(source, insertion)], versioned)
+			return "[{\"title\":" + title + ",\"kind\":\"quickfix\",\"edit\":" + lsp_workspace_edit([edit], versioned) + "}]"
 		end
 		i += 1
 	end

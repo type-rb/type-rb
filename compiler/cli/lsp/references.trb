@@ -3,7 +3,7 @@ import { compiler_source_slice } from frontend/syntax/lexer
 import { LspDocument, document_token, index_document, lsp_keyword, name_range, name_start, word } from lsp/document
 import { outline } from lsp/outline
 import { lsp_offset } from lsp/positions
-import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { LspWorkspace, lsp_analyze, lsp_document_edit, lsp_document_uri, lsp_owns, lsp_source, lsp_workspace_edit } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState, has_diagnostic } from state/state
@@ -376,12 +376,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 		end
 		if !changes.empty?()
 			overlay[doc.path] = text + compiler_source_slice(doc.source, previous, doc.source.size())
-			if versioned
-				version := workspace.versions.key?(doc.path) ? integer_string(workspace.versions[doc.path]) : "null"
-				edits.push("{\"textDocument\":{\"uri\":" + uri + ",\"version\":" + version + "},\"edits\":[" + changes.join(",") + "]}")
-			else
-				edits.push(uri + ":[" + changes.join(",") + "]")
-			end
+			edits.push(lsp_document_edit(workspace, doc.path, changes, versioned))
 		end
 		i += 1
 	end
@@ -391,10 +386,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 			errors.push(reason)
 			return "null"
 		end
-		if versioned
-			return "{\"documentChanges\":[" + edits.join(",") + "]}"
-		end
-		return "{\"changes\":{" + edits.join(",") + "}}"
+		return lsp_workspace_edit(edits, versioned)
 	end
 	return "[" + edits.join(",") + "]"
 end

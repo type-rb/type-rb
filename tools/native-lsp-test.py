@@ -1424,7 +1424,8 @@ def test_document_session(executable):
         test.write_text(valid)
         doc = {"uri": test.as_uri()}
         with server([executable, "lsp", *args], root) as client:
-            info = client.request("initialize", {"capabilities": {}}, 1)
+            info = client.request("initialize", {"capabilities": {
+                "workspace": {"workspaceEdit": {"documentChanges": True}}}}, 1)
             if info.get("serverInfo", {}).get("name") != "TypeRB Native":
                 return
             client.send("initialized", {})
@@ -1479,8 +1480,18 @@ def test_document_session(executable):
             items = client.request("textDocument/codeAction", {"textDocument": doc,
                 "range": errors[0]["range"], "context": {"diagnostics": errors}}, 500)
             assert len(items) == 1, items
-            edits = items[0]["edit"]["changes"][doc["uri"]]
-            assert [item["newText"] for item in edits] == [calendar], edits
+            edit = items[0]["edit"]
+            assert "changes" not in edit, edit
+            entry, = edit["documentChanges"]
+            assert entry["textDocument"] == dict(doc, version=version), entry
+            assert [item["newText"] for item in entry["edits"]] == [calendar], entry
+            # A newly requested fix must refer to the new version even when
+            # the diagnostic and the proposed import have not moved.
+            errors = change(source + "\n")
+            refreshed, = client.request("textDocument/codeAction", {"textDocument": doc,
+                "range": errors[0]["range"], "context": {"diagnostics": errors}}, 501)
+            current, = refreshed["edit"]["documentChanges"]
+            assert current == dict(entry, textDocument=dict(doc, version=version)), current
             assert not change(calendar + source)
             assert test.read_text() == valid and main.read_text() == VALID
         print("Configured test document queries and import quick fixes passed")

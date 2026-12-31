@@ -1481,7 +1481,9 @@ The server checks the proposed edits against a copy of the current buffers.
 It refuses the rename if the project has errors, the new name conflicts
 with another declaration or the uses no longer resolve together. Resolve
 diagnostics in test files as well as application files before renaming.
-Clients that support versioned edits also receive the open document versions.
+For renames and import quick fixes, clients that support versioned edits
+receive the open document versions. This lets the editor reject stale edits
+when a buffer changes before the user accepts the suggestion.
 
 Use **Go to Implementation** on an interface to find classes that
 declare `implements` for that interface. On an interface method or a

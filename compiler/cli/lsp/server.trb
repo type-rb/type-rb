@@ -226,7 +226,7 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			if path == ""
 				ok = lsp_error(id, -32602, "expected a local file URI")
 			elsif method == "textDocument/codeAction"
-				ok = lsp_result(id, lsp_import_actions(workspace, path, params))
+				ok = lsp_result(id, lsp_import_actions(workspace, path, params, versioned))
 			elsif method == "textDocument/codeLens"
 				ok = lsp_result(id, runnable ? lsp_run_lens(workspace, path, uri) : "[]")
 			else

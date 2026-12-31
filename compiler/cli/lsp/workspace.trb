@@ -15,6 +15,7 @@ import { parse_project_config } from project/config
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
+import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with, string_without_suffix } from support/path
 import { load_integer, load_string } from support/storage
 
@@ -178,6 +179,26 @@ end
 
 def lsp_document_uri(workspace: LspWorkspace, path: String): String
 	return workspace.uris.key?(path) ? workspace.uris[path] : lsp_file_uri(path)
+end
+
+# A client can receive a fix or rename after typing again. Identify the
+# buffer used to compute each edit, including version zero. A closed file
+# has no in-memory version and is checked against the on-disk contents.
+def lsp_document_edit(workspace: LspWorkspace, path: String, changes: Array<String>, versioned: Boolean): String
+	uri := package_json_quote(lsp_document_uri(workspace, path))
+	edits := "[" + changes.join(",") + "]"
+	if versioned
+		version := workspace.versions.key?(path) ? integer_string(workspace.versions[path]) : "null"
+		return "{\"textDocument\":{\"uri\":" + uri + ",\"version\":" + version + "},\"edits\":" + edits + "}"
+	end
+	return uri + ":" + edits
+end
+
+def lsp_workspace_edit(edits: Array<String>, versioned: Boolean): String
+	if versioned
+		return "{\"documentChanges\":[" + edits.join(",") + "]}"
+	end
+	return "{\"changes\":{" + edits.join(",") + "}}"
 end
 
 def lsp_files(workspace: LspWorkspace): String
