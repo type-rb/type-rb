@@ -60,6 +60,8 @@ def go_type_name(native_module: MirModule, name: String, mut layouts: Array<Inte
 		return "any"
 	elsif name == "Nil" && !public_api
 		return "*struct{}"
+	elsif name == "Array<Never>" && !public_api
+		return "*[]struct{}"
 	elsif name == "StringBuilder"
 		return "*typeRBBuilder"
 	elsif name == "Bytes"

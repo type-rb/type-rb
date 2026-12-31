@@ -1636,6 +1636,10 @@ def check(mut state: CompilerState): Boolean
 				diagnostic(state, "TRBN4004", line, "Hash requires key and value type arguments")
 				return false
 			end
+			if load_string(state.source_tokens.token_texts, annotation.origin) == "Never"
+				diagnostic(state, "TRBN4004", line, "Never is an internal flow type")
+				return false
+			end
 			diagnostic(state, "TRBN4004", line, "Nil is an internal flow type; use an explicit nullable type annotation")
 			return false
 		end

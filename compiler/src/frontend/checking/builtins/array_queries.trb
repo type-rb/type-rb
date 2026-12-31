@@ -153,6 +153,11 @@ def mir_array_query(mut state: CompilerState, mut locals: CheckedLocals, kind: I
 		return checked_value(receiver.type_name, checked_category_value(), origin, 1)
 	end
 	result := mir_checked_array_operation(state, locals, mir_op_array_new(), -1, -1, 0, receiver.type_name, origin)
+	if receiver.type_name == "Array<Never>"
+		# The checked operands are both empty. Keep the fresh identity
+		# without synthesizing an element read or write.
+		return result
+	end
 	mir_array_append_all(state, locals, receiver, result, kind == array_method_uniq(), origin)
 	if kind == array_method_concat()
 		mir_array_append_all(state, locals, argument, result, false, origin)

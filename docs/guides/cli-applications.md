@@ -125,6 +125,12 @@ also covers package-scope binding and constant initializers, including failures
 reached through a helper before `main`, plus field and parameter defaults when
 construction or a call evaluates them. Keep application work in `main`.
 
+If a `map` block always calls `fail`, an empty input still returns an empty
+array. Its inferred type has no writable elements. Searching the array with
+`find` returns `nil` and execution continues. Give that result a nullable
+annotation such as `found: String?` when binding it to a variable. With a
+nonempty input, the first call to `fail` ends the command.
+
 Call `run` and `fail` directly. To pass either operation as a callback, use a
 typed `fn` that makes the call.
 

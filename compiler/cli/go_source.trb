@@ -132,6 +132,8 @@ def go_print_array(m: MirModule, id: Integer, operand: String, mut support: GoSo
 		item = "fmt.Print(typeRBFloatString(item))"
 	elsif mir_element_type(m, element) > 0
 		item = go_print_array(m, element, "item", support)
+	elsif mir_storage_type_name(m, element) == "Array<Never>"
+		item = "fmt.Print(*item)"
 	end
 	if optional > 0
 		item = "if item == nil { fmt.Print(\"nil\") } else { item := *item; " + item + " }"

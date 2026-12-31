@@ -80,6 +80,14 @@ def transform_syntax_valid(plan: TransformSyntax, origin: Integer, token_count: 
 	return plan.accumulator_origin == -1
 end
 
+def transform_find_type(element_type: String): String
+	# No element can satisfy the predicate in an Array<Never>.
+	if element_type == "Never"
+		return "Nil"
+	end
+	return nullable_type(element_type)
+end
+
 def mir_transform_valid(plan: MirTransform, origin: Integer, token_count: Integer, element_type: String): Boolean
 	if !transform_syntax_valid(plan.syntax, origin, token_count)
 		return false
@@ -118,7 +126,7 @@ def mir_transform_valid(plan: MirTransform, origin: Integer, token_count: Intege
 	if plan.syntax.kind >= transform_any() && plan.syntax.kind <= transform_none() && plan.type_name != "Boolean"
 		return false
 	end
-	if plan.syntax.kind == transform_find() && plan.type_name != nullable_type(element_type)
+	if plan.syntax.kind == transform_find() && plan.type_name != transform_find_type(element_type)
 		return false
 	end
 	if plan.syntax.kind == transform_find_index() && plan.type_name != "Integer?"

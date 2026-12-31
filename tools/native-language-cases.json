@@ -24,6 +24,7 @@
         "cli-record-defaults",
         "cli-missing-command",
         "cli-application-failure",
+        "cli-diverging-map",
         "cli-reserved-option"
       ],
       "pending": [
@@ -4487,6 +4488,57 @@
           "code": 0,
           "stdout": "next submission\n",
           "stderr": "(trb):2: error: intrinsic trb.cli.fail has no REPL runtime adapter\n"
+        }
+      }
+    },
+    {
+      "id": "cli-diverging-map",
+      "title": "A map that always calls fail returns an empty array for empty input",
+      "declarations": "import { fail } from trb/cli\ndef report(items: Array<String>)\nvalues := items.map do |item|\nfail(item)\nend\nputs(values)\nputs(values.size())\nend\n",
+      "body": "report([])\nreport([\"first\", \"second\"])\nputs(\"next submission\")",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 1,
+          "stdout": "[]\n0\n",
+          "stderr": "first\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[]\n0\nnext submission\n",
+          "stderr": "(trb):4:1: error: intrinsic trb.cli.fail is type-checked for mode go but has no REPL runtime adapter\n"
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 1,
+          "stdout": "[]\n0\n",
+          "stderr": "first\n"
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[]\n0\nnext submission\n",
+          "stderr": "(trb):10: error: intrinsic trb.cli.fail has no REPL runtime adapter\n"
         }
       }
     },

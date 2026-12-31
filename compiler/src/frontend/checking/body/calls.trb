@@ -71,6 +71,9 @@ def checked_puts_type(state: CompilerState, type_name: String, nested: Boolean):
 	if type_name == "String" || type_name == "Integer" || type_name == "Float" || type_name == "Boolean" || type_name == "Nil" || type_name == "Any"
 		return true
 	end
+	if type_name == "Array<Never>"
+		return true
+	end
 	if !nested && (type_name == "Bytes" || type_name == "StringBuilder" || type_name == "Never")
 		return true
 	end

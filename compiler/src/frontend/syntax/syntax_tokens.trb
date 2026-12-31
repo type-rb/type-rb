@@ -149,7 +149,7 @@ def parse_type_atom(mut state: CompilerState, mut position: Array<Integer>): Str
 		advance(position)
 		name += "::" + expect_identifier(state, position)
 	end
-	if name == "Nil" || (name == "Hash" && !token_is(state, position[0], "<"))
+	if name == "Nil" || name == "Never" || (name == "Hash" && !token_is(state, position[0], "<"))
 		state.source_tokens.internal_type_annotations.push(InternalTypeAnnotation.new(source_id: state.module_graph.active_module[0], origin: type_origin))
 	end
 	if token_is(state, position[0], "<")

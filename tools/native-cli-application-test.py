@@ -317,6 +317,30 @@ def stop(): Array<String>
 	end
 end
 
+def report(items: Array<String>)
+	values := items.map do |item|
+		puts("visiting " + item)
+		fail(item)
+	end
+	puts(values)
+	puts([values, values])
+	puts(values.size())
+	puts(values.dup().empty?())
+	puts(values.reverse().slice(0...0).size())
+	puts(values.concat(values).size())
+	found: String? := values.find do |_item|
+		true
+	end
+	puts(found == nil)
+	values.each do |_item|
+		puts("unreachable element")
+	end
+	keys := values.map do |_item|
+		"unreachable key"
+	end
+	puts(keys.size())
+end
+
 def main()
 	args := run<Args>(name: "stop")
 	if args.kind == "reduce"
@@ -324,6 +348,15 @@ def main()
 		puts(fold([1]))
 	elsif args.kind == "map"
 		puts(stop().size())
+	elsif args.kind == "map-fail"
+		report([])
+		report(["first", "last"])
+	elsif args.kind == "map-index"
+		items: Array<String> := []
+		mut values := items.map do |item|
+			fail(item)
+		end
+		values[0] = fail("unreachable write")
 	elsif args.kind == "loop"
 		while fail("condition")
 			puts("body")
@@ -344,6 +377,10 @@ end
     success(root, compiler, "build", "--compile", "--outfile", binary)
     expect(root, binary, ["reduce"], "7\n", "8\n", 1)
     expect(root, binary, ["map"], stderr="source\n", status=1)
+    expect(root, binary, ["map-fail"], "[]\n[[], []]\n0\ntrue\n0\n0\ntrue\n0\nvisiting first\n", "first\n", 1)
+    result = invoke(root, binary, "map-index")
+    assert result.returncode == 2 and "index is out of bounds" in result.stderr, result
+    assert result.stdout == "" and "unreachable write" not in result.stderr, result
     expect(root, binary, ["loop"], stderr="condition\n", status=1)
     expect(root, binary, ["safe"], "true\ntrue\n", "present\n", 1)
     expect(root, binary, ["member"], stderr="receiver\n", status=1)
