@@ -465,17 +465,17 @@ end
 # The interactive editor needs the layout before a submission will parse.
 # A partial quote or JSX element can span lines. Leave it untouched until
 # the lexer can distinguish its contents from indentation.
-def format_reindent(source: String, indentation: String): String
+def format_reindent(source: String, indentation: String, from_line: Integer = 0): String
 	lexed := format_lex(source)
 	if lexed.error != ""
-		return source
+		return compiler_source_slice(source, from_line, source.size())
 	end
-	return format_print(lexed.tokens, indentation, source)
+	return format_print(lexed.tokens, indentation, source, from_line)
 end
 
-def format_print(tokens: Array<FormatToken>, indentation: String, original: String = ""): String
+def format_print(tokens: Array<FormatToken>, indentation: String, original: String = "", from_line: Integer = 0): String
 	preserve := original != ""
-	mut copied := 0
+	mut copied := from_line
 	mut line_start := 0
 	mut levels := [0, 0, 0]
 	mut statement: Array<FormatToken> := []
@@ -505,7 +505,7 @@ def format_print(tokens: Array<FormatToken>, indentation: String, original: Stri
 				if !preserve
 					prefix := format_indentation(level, indentation)
 					output += prefix + format_line(statement, prefix, indentation, false) + "\n"
-				elsif line_start >= 0
+				elsif line_start >= from_line
 					# Copy everything between leading whitespace runs verbatim,
 					# including inline separators, comments and literal contents.
 					output += compiler_source_slice(original, copied, line_start) + format_indentation(level, indentation)

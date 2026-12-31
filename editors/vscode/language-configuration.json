@@ -3,7 +3,7 @@
 		"lineComment": "#"
 	},
 	"indentationRules": {
-		"increaseIndentPattern": "^(?:\\s*(?:(?:return\\s+|(?:mut\\s+)?[\\w@]+(?:\\s*:\\s*[^#=]+)?\\s*:?=\\s*)(?:if|case|fn(?=\\s*\\())|def|class|record|module|enum|interface|if|elsif|else|while|case|when)\\b(?!.*\\bend\\s*(?:#.*)?$)|[^#\\r\\n]*\\s(?:do|catch)\\b\\s*(?:\\|[^|]*\\|)?\\s*(?:#.*)?$)",
+		"increaseIndentPattern": "^(?:\\s*(?:(?:return\\s+(?!if\\b)|(?:mut\\s+)?[\\w@]+(?:\\s*:\\s*[^#=]+)?\\s*:?=\\s*)(?:if|case|fn(?=\\s*\\())|def|class|record|module|enum|interface|if|elsif|else|while|case|when)\\b(?!.*\\bend\\s*(?:#.*)?$)|[^#\\r\\n]*\\s(?:do|catch)\\b\\s*(?:\\|[^|]*\\|)?\\s*(?:#.*)?$)",
 		"decreaseIndentPattern": "^\\s*(?:end|else|elsif|when)\\b"
 	},
 	"brackets": [

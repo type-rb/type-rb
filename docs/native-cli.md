@@ -1496,6 +1496,12 @@ and file runs use the ordinary `test --reporter json` command. Native
 supports file and directory selection. Test-name selection is
 [deferred for v0.5](https://github.com/type-rb/type-rb-native/issues/643).
 
+With **Editor: Format On Type** enabled for TypeRB, Enter and a leading
+`)`, `]` or `}` ask the server for the current line’s indentation. The reply
+changes only the leading whitespace and uses the editor’s tab or space
+settings. For example, a multiline function declaration indents its
+parameters one level further than the function body.
+
 Format Document applies the same formatter as `trbn fmt` to the editor
 buffer. An incomplete expression or an already formatted document produces
 no edit. Saving a document or changing a watched source on disk refreshes
@@ -1516,8 +1522,11 @@ preserving comments, quoted text and escapes. It verifies the formatted syntax
 and normalized token stream before accepting a result. It does not execute
 input, resolve imported modules, or require expressions to type-check.
 Unsupported or incomplete input is rejected before that file is written; in the
-editor it remains unchanged for normal diagnostics. File indentation uses tabs;
-the REPL uses two spaces.
+editor it remains unchanged for normal diagnostics. File indentation uses tabs.
+The REPL displays two spaces per level, including a `catch` body and a
+continued expression. A trailing `if` on `return`, `break` or `next` needs no
+extra `end`. You can continue a parenthesized expression or an index on
+the next line and complete a method immediately after the closing delimiter.
 
 Full reference formatting remains incomplete: project-aware import
 canonicalization, native-language islands, percent and heredoc literals and

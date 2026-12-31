@@ -14,6 +14,33 @@ async function waitFor(description, check) {
 	throw new Error("Timed out waiting for " + description);
 }
 
+async function checkTyping(document) {
+	const replace = async (text) => {
+		const edit = new vscode.WorkspaceEdit();
+		edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), text);
+		assert.ok(await vscode.workspace.applyEdit(edit));
+	};
+	const editor = await vscode.window.showTextDocument(document);
+	const command = vscode.commands.executeCommand;
+	const incomplete = "def greet(\n";
+	await replace(incomplete);
+	const start = document.positionAt(incomplete.length);
+	const edits = await command("vscode.executeFormatOnTypeProvider", document.uri, start, "\n",
+		{ tabSize: 2, insertSpaces: true });
+	assert.equal(edits?.length, 1);
+	assert.equal(edits[0].newText, "    ");
+	assert.ok(edits[0].range.isEqual(new vscode.Range(start, start)));
+
+	const prefix = "def main()\n\ttransform := ";
+	await replace(prefix);
+	const point = document.positionAt(prefix.length);
+	editor.selection = new vscode.Selection(point, point);
+	await command("editor.action.insertSnippet", { langId: "trb", name: "Function literal" });
+	await command("type", { text: "word" });
+	await command("leaveSnippet");
+	assert.match(document.getText(), /fn\(word: String\): String\n[ \t]+return word\n[ \t]+end/);
+}
+
 exports.run = async function () {
 	const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
 	const extension = vscode.extensions.getExtension("type-rb.typerb");
@@ -255,6 +282,7 @@ exports.run = async function () {
 			return vscode.workspace.applyEdit(formatted);
 		});
 		assert.ok(document.getText().includes("row := Greeting.new"));
+		await checkTyping(document);
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
 		console.log(folder + " extension-host navigation, implementation lookup, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
 	}

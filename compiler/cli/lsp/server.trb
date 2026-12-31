@@ -1,6 +1,7 @@
 import trb/std/json
 import { compiler_file_exists, compiler_read_source, project_join } from compiler
 import { format_source } from format/source
+import { format_indentation, format_reindent } from format/printer
 import { compiler_source_slice } from frontend/syntax/lexer
 import { cli_absolute, cli_error, cli_find_config } from main
 import { native_cli_cwd } from host
@@ -102,6 +103,58 @@ def lsp_format(workspace: LspWorkspace, path: String): String
 	return "[{\"range\":" + lsp_range(source, 0, source.size()) + ",\"newText\":" + package_json_quote(formatted.text) + "}]"
 end
 
+# Editing a partial buffer changes leading whitespace on the active
+# line only. The client can request spaces for display, independently
+# of canonical whole-file formatting.
+def lsp_on_type(workspace: LspWorkspace, path: String, line: Integer, column: Integer, params: JSON::Value): String
+	if line == 0 || !workspace.text.key?(path) || !lsp_owns(workspace, path)
+		return "[]"
+	end
+	source := workspace.text[path]
+	start := lsp_offset(source, line, 0)
+	if start < 0
+		return "[]"
+	end
+	mut body := start
+	while body < source.size() && (source[body] == " " || source[body] == "\t")
+		body += 1
+	end
+	trigger := lsp_text(lsp_field(params, "ch"))
+	if trigger == "\n"
+		if column > body - start
+			return "[]"
+		end
+	elsif ![")", "]", "}"].include?(trigger) || body >= source.size() || source[body] != trigger || column != body - start + 1
+		return "[]"
+	end
+	options := lsp_field(params, "options")
+	mut indentation := "\t"
+	if requested(lsp_field(options, "insertSpaces"))
+		width := lsp_integer(lsp_field(options, "tabSize"))
+		if width < 1 || width > 64
+			return "[]"
+		end
+		indentation = format_indentation(width, " ")
+	end
+	mut finish := body
+	while finish < source.size() && source[finish] != "\n" && source[finish] != "\r"
+		finish += 1
+	end
+	# A temporary token gives a blank line the same level as a new
+	# statement. No placeholder or suffix enters the returned edit.
+	prefix := compiler_source_slice(source, 0, finish) + (finish == body ? "0" : "")
+	formatted := format_reindent(prefix, indentation, start)
+	mut length := 0
+	while length < formatted.size() && (formatted[length] == " " || formatted[length] == "\t")
+		length += 1
+	end
+	replacement := compiler_source_slice(formatted, 0, length)
+	if compiler_source_slice(source, start, body) == replacement
+		return "[]"
+	end
+	return "[{\"range\":" + lsp_range(source, start, body) + ",\"newText\":" + package_json_quote(replacement) + "}]"
+end
+
 def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::Value): Boolean
 	if method == "workspace/didChangeWatchedFiles"
 		case lsp_field(params, "changes")
@@ -172,7 +225,7 @@ def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::
 end
 
 def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
-	position_methods := ["textDocument/definition", "textDocument/implementation", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp"]
+	position_methods := ["textDocument/definition", "textDocument/implementation", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp", "textDocument/onTypeFormatting"]
 	mut initialized := false
 	mut versioned := false
 	mut definition_links := false
@@ -204,7 +257,7 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			definition_links = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "textDocument"), "definition"), "linkSupport"))
 			versioned = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "workspace"), "workspaceEdit"), "documentChanges"))
 			lens := runnable ? "\"codeLensProvider\":{\"resolveProvider\":false}," : ""
-			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\",\"@\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"implementationProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
+			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\",\"@\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"implementationProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"documentOnTypeFormattingProvider\":{\"firstTriggerCharacter\":\"\\n\",\"moreTriggerCharacter\":[\")\",\"]\",\"}\"]}},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
 		elsif !initialized
 			ok = lsp_error(id, -32002, "server is not initialized")
 		elsif shutdown || method == "initialize"
@@ -242,6 +295,8 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			column := lsp_integer(lsp_field(position, "character"))
 			if path == "" || line < 0 || column < 0
 				ok = lsp_error(id, -32602, "expected a local file URI and document position")
+			elsif method == "textDocument/onTypeFormatting"
+				ok = lsp_result(id, lsp_on_type(workspace, path, line, column, params))
 			elsif method == "textDocument/definition" || method == "textDocument/implementation"
 				ok = lsp_result(id, checked_navigation(workspace, path, line, column, definition_links, method == "textDocument/implementation"))
 			else

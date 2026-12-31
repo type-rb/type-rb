@@ -33,6 +33,7 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 	assert.deepEqual(manifest.contributes.configuration.properties["typerb.standalone.mode"].enum, ["go", "ruby", "typescript", "trb"]);
 	assert.equal(manifest.contributes.configuration.properties["typerb.standalone.typescript.runtime"].default, "node");
 	assert.deepEqual(manifest.contributes.configurationDefaults["[trb]"], {
+		"editor.insertSpaces": false,
 		"editor.quickSuggestions": { other: "on", comments: "off", strings: "off" },
 		"editor.suggestOnTriggerCharacters": true,
 	});
@@ -67,10 +68,15 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 test("offers entry point, control flow and receiver-relative collection snippets", async () => {
 	const snippets = JSON.parse(await readFile(path.join(extensionRoot, "snippets/typerb.json"), "utf8"));
 	const bodies = new Map(Object.values(snippets).map(({ prefix, body }) => [prefix, body]));
-	for (const name of ["main", "module", "if", "ifelse", "each"]) {
+	for (const name of ["main", "module", "if", "ifelse", "case", "while", "fn", "each"]) {
 		assert.equal(bodies.get(name).at(-1), "end", name);
 	}
 	assert.equal(bodies.get("main")[0], "def main()");
+	assert.match(bodies.get("case")[1], /^when /);
+	assert.deepEqual(bodies.get("when"), ['when ${1:"other"}', "\t${0:puts($1)}"]);
+	assert.equal(bodies.get("while")[1], "\t${0:break}");
+	assert.equal(bodies.get("interface")[2], "end");
+	assert.equal(bodies.get("fn")[1], "\treturn ${0:$1}");
 	assert.match(bodies.get("each")[0], /^each do \|/);
 	assert.match(bodies.get("map"), /^map \{ \|/);
 });
@@ -82,14 +88,14 @@ test("indents TypeRB declarations, blocks and branches without matching modifier
 	for (const line of ["def main()", "\tclass Box<T>", "record Person", "module Hello", "enum State",
 		"interface Display", "if ok", "while enabled", "case state", "rows.each do |row| # visit",
 		"newtype Name = String do", "find(name) catch |err|", "result := if enabled", "return case value",
-		"mut result: String := if ok", "callback := fn(value: Integer): String", "return if enabled"]) {
+		"mut result: String := if ok", "callback := fn(value: Integer): String", "return fn(name: String): String"]) {
 		assert.ok(increase.test(line) && !decrease.test(line), line);
 	}
 	for (const line of ["else", "  elsif ready", "when State::Ready"]) {
 		assert.ok(increase.test(line) && decrease.test(line), line);
 	}
 	assert.ok(decrease.test("\tend # done"));
-	for (const line of ["end", "next if done", "  # rows.each do", "puts(\"if\")", "name := \"do\"",
+	for (const line of ["end", "next if done", "return if enabled", "  return  if active", "  # rows.each do", "puts(\"if\")", "name := \"do\"",
 		"if ready then return true end", "value := if ok then 1 else 2 end", "return value if ok",
 		"flag := iffy()", "name := \"return case value\"", "name := \"Ada\" # do", "  endif"]) {
 		assert.ok(!increase.test(line), line);

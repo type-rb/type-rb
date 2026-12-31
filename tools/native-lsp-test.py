@@ -217,6 +217,62 @@ def document_point(text, offset):
     return {"line": len(lines) - 1, "character": len(lines[-1].encode("utf-16-le")) // 2}
 
 
+def on_type_session(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="trb-indent-") as tmp:
+        root = Path(tmp).resolve()
+        main, _, args = fixture(root, configured)
+        doc = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            provider = info["capabilities"].get("documentOnTypeFormattingProvider")
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native" and not provider:
+                return  # The pinned reference does not advertise this method.
+            assert provider, info
+            assert provider["firstTriggerCharacter"] == "\n", provider
+            assert set(provider["moreTriggerCharacter"]) == {")", "]", "}"}, provider
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(doc, version=1, languageId="trb", text=VALID)})
+
+            def check(version, marked, trigger, expected, spaces=True, width=2):
+                prefix, suffix = marked.split("‸")
+                source = prefix + suffix
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": [{"text": source}]})
+                params = {"textDocument": doc, "position": document_point(source, len(prefix)), "ch": trigger,
+                          "options": {"insertSpaces": spaces, "tabSize": width}}
+                actual = client.request("textDocument/onTypeFormatting", params, version)
+                wanted = []
+                if expected is not None:
+                    start = prefix.rfind("\n") + 1
+                    body = len(source) - len(source[start:].lstrip(" \t"))
+                    wanted.append({"range": {"start": document_point(source, start), "end": document_point(source, body)},
+                                   "newText": expected})
+                assert actual == wanted, (marked, trigger, actual, wanted)
+
+            check(2, 'def main()\n‸', "\n", "\t", False)
+            check(3, 'def main()\r\n\tputs("🍐")\r\n ‸# keep  this\r\nend\r\n', "\n", "    ", True, 4)
+            check(4, 'def show(\n  ‸name: String,\n): String', "\n", "    ")
+            check(5, 'def show(\nname: String,\n    )‸: String', ")", "  ")
+            check(6, 'def main()\n  items := [\n    "Ada",\n]‸\nend', "]", "  ")
+            check(7, 'def main()\n  row := {\n    name: "Ada",\n   }‸', "}", "  ")
+            check(8, 'def show(ok: Boolean)\nreturn if ok\n‸', "\n", "  ")
+            check(9, 'def main()\n name := "a" + # suffix\n‸', "\n", "    ")
+            check(10, 'def main()\n  if true\n  puts("x")\n    ‸else', "\n", "  ")
+            check(11, 'def main()\n  ‸', "\n", None)
+            check(12, 'def main()\n  puts(")")‸', ")", None)
+            check(13, 'def main()\n  value := "literal\n     ‸', "\n", None)
+            check(14, 'def main()\n   )‸', "]", None)
+            check(15, 'def main()\n ‸', "\n", None, True, 0)
+            check(16, 'def main()\n‸', "x", None)
+            check(17, 'def main()\n  # }‸', "}", None)
+            check(18, 'def main()\n  if true\n     ‸', "\n", "\t\t", False)
+            client.send("textDocument/didClose", {"textDocument": doc})
+            client.request("shutdown", None, 19)
+            client.send("exit", None)
+            assert client.proc.wait(timeout=5) == 0
+        assert main.read_text(encoding="utf-8") == VALID
+
+
 def retry_response(check, expected):
     deadline = time.monotonic() + 5
     while True:
@@ -2306,6 +2362,7 @@ if __name__ == "__main__":
         exercise(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
         member_session(args.executable.resolve(), configured)
+        on_type_session(args.executable.resolve(), configured)
         import_action_session(args.executable.resolve(), configured)
     shadowing(args.executable.resolve())
     payload_navigation(args.executable.resolve())

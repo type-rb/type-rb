@@ -74,6 +74,7 @@
 		],
 		"configurationDefaults": {
 			"[trb]": {
+				"editor.insertSpaces": false,
 				"editor.quickSuggestions": {
 					"other": "on",
 					"comments": "off",
