@@ -302,9 +302,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Verify ordinary language coverage without a reference compiler
+        env:
+          # Keep one case per hosted CPU within the harness limit.
+          LANGUAGE_WORKERS: ${{ runner.os == 'macOS' && 3 || 4 }}
         run: |
           python3 tools/native-language-coverage-test.py
-          python3 tools/native-language-coverage.py --native bin/trbn --jobs 2 \
+          time python3 tools/native-language-coverage.py --native bin/trbn --jobs "$LANGUAGE_WORKERS" \
             > "$RUNNER_TEMP/native-language.json"
       - name: Verify Linux resource attribution and controller failures
         if: runner.os == 'Linux'

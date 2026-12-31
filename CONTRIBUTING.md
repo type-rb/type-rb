@@ -45,10 +45,6 @@ revision that contains it.
 
 Keep implementation drafts in the quick-feedback stage. After focused local
 proof and negative-case review, mark cohesive PRs ready for complete correctness.
-During basic-language completion, organize changes by complete language families:
-syntax, checking, MIR ownership, execution, REPL and shared conformance belong
-in the same integration candidate. Large PRs are appropriate when they close
-that coherent contract; keep their commits and acceptance evidence reviewable.
 Merge each coherent PR once its tiered acceptance passes rather than stacking
 dependent PRs behind a long validation run. Measure progress by completed
 language contracts and remaining gaps, not PR count.
@@ -138,8 +134,10 @@ reference compiler:
 TYPE_RB_CHECKOUT=/path/to/type-rb tools/preflight.sh /path/to/pinned/trb
 ```
 
-It repeats the quick checks that need only that compiler, cheapest first, and
-stops at the first failure: whitespace, generated coverage views, reference
+It repeats the quick checks that need only that compiler and stops at the
+first failed stage. The CLI closure runs alongside the compiler type and
+snapshot checks. Both paths finish before later checks start.
+The stages cover whitespace, generated coverage views, reference
 identity, recovery layout, planner tests, Unicode data, formatting, root and
 compiler types, the CLI and core closure, the recovery snapshot subset and the
 project scenarios. A documentation-only change set stops after the generated

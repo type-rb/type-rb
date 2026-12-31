@@ -98,7 +98,7 @@ prerequisite success is not Native qualification.
 
 | Changed surface | Required PR validation |
 | --- | --- |
-| Markdown, development metadata, static documentation, registered results and exact documentation generators | Planning and documentation |
+| Markdown, development metadata, static documentation including the root `llms.txt` Pages index, registered results and exact documentation generators | Planning and documentation |
 | The two exact planning files | Their unconditional planning tests and documentation |
 | Exact synthetic tool-test files listed in `toolingTests` | Planning and macOS tooling; project/policy shell tests also run Linux quick tooling |
 | Existing compiler unit-test modules listed in `compilerTestInputs` | Complete compiler units, quick, Native, CLI, tooling and target correctness; no unchanged-binary worker-memory measurements |
