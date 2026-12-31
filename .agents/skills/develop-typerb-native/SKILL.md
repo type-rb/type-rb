@@ -98,9 +98,11 @@ After changing checked binding or diagnostic behavior, run
 ordinary Native build for a quick conformance source scan. This script uses
 the core compiler's `--source-content` protocol; the `bin/trbn` CLI does not
 implement that protocol. Keep the full recovery run as the authority.
-For basic-language coverage, combine syntax, checking, MIR, execution and REPL
-into a coherent family rather than opening a PR for each internal step. A larger
-PR with reviewable commits and complete acceptance evidence is appropriate.
+Follow the PR scope guidance in `CONTRIBUTING.md`. Pick one independently
+testable behavior and include its tests and documentation. Check every
+affected layer, including syntax, checking, MIR, execution and REPL.
+Keep dependent implementation steps together. Submit independent fixes as
+soon as they are ready.
 When probing reference language semantics, run the exact `TYPE_RB_REVISION`
 compiler used by compatibility checks; an installed `trb` may be a different
 release and can disagree on check, generated code, or execution.

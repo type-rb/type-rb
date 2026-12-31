@@ -48,9 +48,12 @@ failures that need only the reference compiler surface locally first.
 During alpha development the PR gate is tiered: merge once PR acceptance passes;
 `Main validation` then runs the deferred complete lanes. When it is red, fixing
 or reverting main comes before merging more feature PRs. Run full local recovery
-only to diagnose a recovery or platform failure. Until basic-language coverage is
-complete, prefer coherent language families in reviewable PRs over separate PRs
-for each implementation step; follow `CONTRIBUTING.md` for the cadence.
+only to diagnose a recovery or platform failure.
+
+Scope each PR to one independently useful behavior or maintenance change.
+Include the tests and documentation for that change. Keep the compiler and
+runtime changes it needs together. Send unrelated changes separately.
+See [PR scope](CONTRIBUTING.md#pr-scope).
 
 ## Public repository boundary
 

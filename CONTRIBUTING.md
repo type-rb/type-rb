@@ -43,19 +43,26 @@ or test-by-test inventories that the code, tests or generated views already
 state. When a section only describes history, remove it and link the immutable
 revision that contains it.
 
-Keep implementation drafts in the quick-feedback stage. After focused local
-proof and negative-case review, mark cohesive PRs ready for complete correctness.
-During basic-language completion, organize changes by complete language families:
-syntax, checking, MIR ownership, execution, REPL and shared conformance belong
-in the same integration candidate. Large PRs are appropriate when they close
-that coherent contract; keep their commits and acceptance evidence reviewable.
-Merge each coherent PR once its tiered acceptance passes rather than stacking
-dependent PRs behind a long validation run. Measure progress by completed
-language contracts and remaining gaps, not PR count.
+## PR scope
+
+Choose one behavior or maintenance change that can be reviewed, tested and
+reverted independently. Include its regression tests and any documentation
+updates. A single bug fix can stand on its own even when other work in the
+same language family remains open.
+
+For example, a fix for an incorrect diagnostic can ship with its regression
+test. A new expression needs all the changes required to use it, including
+syntax, checking, MIR, execution, REPL and shared conformance where applicable.
+Keep those changes together so every merged revision works on its own.
+
+Keep drafts in the quick-feedback stage. After focused local checks and
+negative-case review, mark the PR ready for all applicable checks. Follow
+the [project workflow](docs/project-workflow.md) for merge authorization and
+the [CI validation stages](docs/ci-validation.md) for required checks.
+Measure progress by completed language contracts and remaining gaps.
+
 During MIR consolidation, detailed comparative cost qualification belongs at
-milestones; costs observed during migration do not establish qualification. See the
-[CI validation stages](docs/ci-validation.md) for routing, manual runs, and
-the fail-closed merge-acceptance check.
+milestones. Costs observed during migration do not establish qualification.
 
 ## Correctness
 
@@ -159,9 +166,9 @@ TYPE_RB_NATIVE_ROOT="$PWD" TYPE_RB_NATIVE_QBE=/path/to/qbe \
 
 Use the matching test name for another feature family. Run formatting, type
 checking, reference/Native behavior cases and the ordinary Native fixed point
-as the batch becomes coherent; leave the cross-platform recovery, target, CLI
-and memory authorities to hosted CI. Start the next local batch while a PR
-validates instead of waiting for each hosted job to finish.
+when the change is ready. Leave cross-platform recovery, target, CLI and
+memory checks to hosted CI. Start the next independent change while the PR
+validates.
 Use an ordinary Native compiler built from the active worktree for differential
 probes; a core artifact in another checkout may predate the source under test.
 For newly accepted syntax, compare check, build, execution and REPL against the
