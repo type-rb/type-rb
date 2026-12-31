@@ -12,6 +12,12 @@ record CompletionContext
 	blocked: Boolean
 end
 
+# The checker also records discarded values and iteration temporaries.
+# Only source bindings can be read at the cursor.
+def completion_visible_local(name: String): Boolean
+	return name != "" && name != "_" && !name.include?("$")
+end
+
 # Preserve an argument list on this line, including any space before it.
 def completion_call_follows(source: String, mut finish: Integer): Boolean
 	while finish < source.size() && (source[finish] == " " || source[finish] == "\t")

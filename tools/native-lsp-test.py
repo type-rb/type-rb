@@ -958,6 +958,17 @@ def member_session(executable, configured):
                         'name := 42\n\tname.upc‸\n\tputs(']:
                     assert not query(body)["items"], body
                 names = 'names := ["Ada", "Grace"]\n\t'
+                for body, visible in [
+                        ('names.map { |_| ‸ }', set()),
+                        ('names.map { |_word| ‸ }', {'_word'}),
+                        ('names.each.with_index { |word, i| ‸ }', {'word', 'i'}),
+                        ('{"key" => "Ada"}.each { |key, word| ‸ }', {'key', 'word'}),
+                        ('names.map { |word| puts("🍐 #{‸}") }', {'word'}),
+                        ('(‸)', set()), ('puts((‸))', set()), ('puts(‸, "next")', set())]:
+                    choices = query(names + body)["items"]
+                    labels = {item["label"] for item in choices}
+                    assert visible | {"names"} <= labels, (body, labels)
+                    assert not any(not s or s == "_" or "$" in s for s in labels), (body, labels)
                 for body, label, insertion in [
                         (names + 'names.map { |name| name.upc‸ }', 'upcase', 'upcase()'),
                         (names + 'names.map { |name| name.upc‸', 'upcase', 'upcase()'),

@@ -6,7 +6,7 @@ import { CompletionLabel, completion_call_open, completion_labels } from complet
 import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
-import { completion_blank, completion_call_follows, completion_constructor_target, completion_context, completion_qualifier, completion_type_parameters, completion_type_position } from completion_context
+import { completion_blank, completion_call_follows, completion_constructor_target, completion_context, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display } from frontend/resolution/type_resolution
@@ -635,7 +635,9 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 		start = cursor.start
 		finish = cursor.finish
 		replacement = lsp_syntax_token(cursor, cursor.previous, "::") ? "CompletionProbe" : (constructor ? "new" : "completion_probe")
-	elsif completion && cursor.word >= 0
+	elsif completion
+		# A grouped expression or missing argument can have no word yet.
+		# Fill its zero-width range so checking reaches the opening token.
 		start = cursor.start
 		finish = cursor.finish
 		replacement = "nil"
@@ -951,7 +953,9 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut types: Hash<String, String> := {}
 	mut slot := 0
 	while slot < count[0]
-		types[bindings[slot].name] = bindings[slot].type_name
+		if completion_visible_local(bindings[slot].name)
+			types[bindings[slot].name] = bindings[slot].type_name
+		end
 		slot += 1
 	end
 	if signature
