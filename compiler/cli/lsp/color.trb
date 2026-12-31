@@ -1,0 +1,89 @@
+import { LspDocument, lsp_keyword, upper_name, word } from lsp/document
+import { find_visible_function } from frontend/resolution/declaration_lookup
+import { CompilerState } from state/state
+import { token_kind_identifier, token_kind_number, token_kind_string, token_kind_interpolation } from state/token_kinds
+import { integer_string } from support/literals
+
+# Keep this order aligned with the semantic token classification below.
+def token_capability(): String
+	return "\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"type\",\"variable\",\"string\",\"number\",\"comment\",\"function\",\"method\",\"keyword\"],\"tokenModifiers\":[\"readonly\"]},\"full\":true}"
+end
+
+def color_kind(mut state: CompilerState, doc: LspDocument, i: Integer): Integer
+	kind := doc.kinds[i]
+	if kind == token_kind_number()
+		return 3
+	elsif kind == token_kind_string() || kind == token_kind_interpolation()
+		return 2
+	elsif kind != token_kind_identifier()
+		return -1
+	end
+	name := word(doc, i)
+	previous := word(doc, i - 1)
+	if lsp_keyword(name)
+		return 7
+	elsif previous == "def"
+		return 5
+	elsif previous == "." || previous == "&."
+		return 6
+	elsif doc.owner >= 0 && find_visible_function(state, doc.owner, name) >= 0
+		return 5
+	elsif upper_name(name)
+		return name == name.upcase() ? 1 : 0
+	elsif previous == "::"
+		return 1
+	elsif word(doc, i + 1) == "("
+		return 5
+	end
+	return -1
+end
+
+def color_span(doc: LspDocument, start: Integer, finish: Integer, kind: Integer, mut last: Array<Integer>, mut rows: Array<String>)
+	mut i := start
+	while i < finish
+		mut limit := i
+		while limit < finish && doc.source[limit] != "\n" && doc.source[limit] != "\r"
+			limit += 1
+		end
+		if limit > i
+			delta := doc.rows[i] - last[0]
+			column := delta == 0 ? doc.columns[i] - last[1] : doc.columns[i]
+			rows.push(integer_string(delta) + "," + integer_string(column) + "," + integer_string(doc.columns[limit] - doc.columns[i]) + "," + integer_string(kind) + (kind == 1 ? ",1" : ",0"))
+			last[0] = doc.rows[i]
+			last[1] = doc.columns[i]
+		end
+		i = limit + 1
+	end
+end
+
+def semantic_tokens(mut state: CompilerState, doc: LspDocument): String
+	mut rows: Array<String> := []
+	mut last := [0, 0]
+	mut start := 0
+	mut i := 0
+	# The compiler drops comments. Only gaps between tokens can contain them.
+	while i <= doc.starts.size()
+		limit := i < doc.starts.size() ? doc.starts[i] : doc.source.size()
+		while start < limit
+			if doc.source[start] == "#"
+				mut finish := start
+				while finish < limit && doc.source[finish] != "\n"
+					finish += 1
+				end
+				color_span(doc, start, finish, 4, last, rows)
+				start = finish
+			else
+				start += 1
+			end
+		end
+		if i < doc.starts.size()
+			kind := color_kind(state, doc, i)
+			if kind >= 0
+				color_span(doc, limit, doc.ends[i], kind, last, rows)
+			end
+			start = doc.ends[i]
+		end
+		i += 1
+	end
+	return "{\"data\":[" + rows.join(",") + "]}"
+end
