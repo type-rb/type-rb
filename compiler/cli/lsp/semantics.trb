@@ -10,6 +10,7 @@ import { completion_blank, completion_constructor_target, completion_context, co
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display } from frontend/resolution/type_resolution
+import { index_document } from lsp/document
 import { lsp_offset, lsp_range } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
@@ -681,14 +682,58 @@ def lsp_isolated_member(state: CompilerState, path: String, source: String, curs
 	return lsp_repair_expression(masked, cursor, offset, true, true)
 end
 
-def lsp_query_state(mut workspace: LspWorkspace, path: String, original: String, text: String, queries: Array<CheckedScopeQuery>): CompilerState
-	if text == original
+# A syntax error in another editor stops the loader before the receiver
+# can be checked. Skip just the unfinished top-level declaration in a
+# temporary buffer, retaining complete declarations and their imports.
+def lsp_recover_sibling(mut temporary: LspWorkspace, state: CompilerState, path: String): Boolean
+	if !has_diagnostic(state)
+		return false
+	end
+	code := load_string(state.diagnostics.codes, 0)
+	owner := load_integer(state.diagnostics.modules, 0)
+	if (code != "TRBN4001" && code != "TRBN4002") || owner < 0 || owner >= state.module_graph.module_count[0]
+		return false
+	end
+	file := load_string(state.module_graph.module_files, owner)
+	if file == path || !temporary.text.key?(file) || !lsp_owns(temporary, file)
+		return false
+	end
+	source := temporary.text[file]
+	doc := index_document(file, source, owner)
+	row := load_integer(state.diagnostics.lines, 0) - 1
+	mut start := -1
+	mut finish := source.size()
+	mut i := 0
+	while i < doc.starts.size()
+		if doc.parent[i] == -1 && doc.kinds[i] != token_kind_newline() && (i == 0 || doc.kinds[i - 1] == token_kind_newline())
+			if doc.rows[doc.starts[i]] > row
+				finish = doc.starts[i]
+				break
+			end
+			start = doc.starts[i]
+		end
+		i += 1
+	end
+	if start < 0 || start >= finish
+		return false
+	end
+	temporary.text[file] = compiler_source_slice(source, 0, start) + completion_blank(source, start, finish) + compiler_source_slice(source, finish, source.size())
+	return true
+end
+
+def lsp_query_state(mut workspace: LspWorkspace, path: String, original: String, text: String, queries: Array<CheckedScopeQuery>, completion: Boolean = false): CompilerState
+	editing := completion && workspace.config != "" ? path : ""
+	if text == original && editing == ""
 		return lsp_analyze(workspace, queries)
 	end
 	mut overlay := workspace.text.dup()
 	overlay[path] = text
 	mut temporary := LspWorkspace.new(imports: workspace.imports, typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
-	return lsp_analyze(temporary, queries)
+	state := lsp_analyze(temporary, queries, false, editing)
+	if editing != "" && lsp_recover_sibling(temporary, state, path)
+		return lsp_analyze(temporary, queries, false, editing)
+	end
+	return state
 end
 
 def lsp_import_candidates(mut workspace: LspWorkspace, path: String, source: String, site: CompletionImportSite): String
@@ -701,7 +746,7 @@ def lsp_import_candidates(mut workspace: LspWorkspace, path: String, source: Str
 		# An unfinished import cannot be loaded. Mask only this statement
 		# in the temporary document before collecting other project exports.
 		repaired := compiler_source_slice(source, 0, site.begin_at) + completion_blank(source, site.begin_at, site.end_at) + compiler_source_slice(source, site.end_at, source.size())
-		state := lsp_query_state(workspace, path, source, repaired, [])
+		state := lsp_query_state(workspace, path, source, repaired, [], true)
 		mut owner := 0
 		while owner < state.module_graph.module_count[0] && load_string(state.module_graph.module_files, owner) != path
 			owner += 1
@@ -837,22 +882,22 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	if target >= 0 && (!signature || member)
 		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, identifiers: [], members: [], count: count, receiver: receivers, parameters: parameters))
 	end
-	mut state := lsp_query_state(workspace, path, original, buffer, queries)
+	mut state := lsp_query_state(workspace, path, original, buffer, queries, completion)
 	incomplete := has_diagnostic(state)
 	if incomplete && receivers.empty?() && (completion && count[0] == 0 || signature)
 		annotation := completion && load_string(state.diagnostics.codes, 0) == "TRBN4002"
 		repaired_text := lsp_repair_expression(buffer, probe, offset, completion, member, false, annotation)
 		if repaired_text != buffer
-			state = lsp_query_state(workspace, path, original, repaired_text, queries)
+			state = lsp_query_state(workspace, path, original, repaired_text, queries, completion)
 		end
 		if completion && member && receivers.empty?() && completion_constructor_target(cursor.tokens, dot)
 			constructor_text := lsp_repair_expression(context.source, cursor, offset, completion, member, true)
-			state = lsp_query_state(workspace, path, original, constructor_text, queries)
+			state = lsp_query_state(workspace, path, original, constructor_text, queries, completion)
 		end
 		if completion && member && receivers.empty?()
 			isolated := lsp_isolated_member(state, path, buffer, probe, line + (header == "" ? 0 : 1), offset)
 			if isolated != "" && isolated != repaired_text
-				state = lsp_query_state(workspace, path, original, isolated, queries)
+				state = lsp_query_state(workspace, path, original, isolated, queries, completion)
 			end
 		end
 	end

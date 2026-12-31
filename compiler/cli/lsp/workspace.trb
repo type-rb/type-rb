@@ -15,7 +15,7 @@ import { parse_project_config } from project/config
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
-import { path_directory, string_ends_with, string_starts_with } from support/path
+import { path_directory, string_ends_with, string_starts_with, string_without_suffix } from support/path
 import { load_integer, load_string } from support/storage
 
 record LspWorkspace
@@ -51,7 +51,42 @@ def lsp_owns(workspace: LspWorkspace, path: String): Boolean
 	return !path.include?("/.trb/") && !path.include?("/.git/") && !path.include?("/node_modules/")
 end
 
-def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean): CompilerState
+# A file and its index form cannot both own an import root. Keep the
+# current document for local bindings but never suggest either conflicting
+# export. Diagnostics and refactorings still see the complete project.
+def lsp_query_sources(paths: Array<String>, sources: Array<String>, editing: String): CompilerProjectSources
+	if editing == ""
+		return CompilerProjectSources.new(paths: paths, sources: sources, error: "")
+	end
+	mut present: Hash<String, Boolean> := {}
+	paths.each { |path| present[path] = true }
+	mut blocked: Hash<String, Boolean> := {}
+	paths.each do |path|
+		if string_ends_with(path, "/index.trb")
+			peer := string_without_suffix(path, "/index.trb") + ".trb"
+			if present.key?(peer)
+				blocked[path] = true
+				blocked[peer] = true
+			end
+		end
+	end
+	if blocked.empty?()
+		return CompilerProjectSources.new(paths: paths, sources: sources, error: "")
+	end
+	mut files: Array<String> := []
+	mut contents: Array<String> := []
+	mut i := 0
+	while i < paths.size()
+		if paths[i] == editing || !blocked.key?(paths[i])
+			files.push(paths[i])
+			contents.push(sources[i])
+		end
+		i += 1
+	end
+	return CompilerProjectSources.new(paths: files, sources: contents, error: "")
+end
+
+def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, editing: String): CompilerState
 	config := parse_project_config(compiler_read_source(workspace.config))
 	if config.error != ""
 		return project_error_state(workspace.config, config.error_line, config.error)
@@ -94,14 +129,14 @@ def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean): Compile
 	packages := load_project_packages(config, workspace.config)
 	mut imports := typescript_imports(workspace.typescript_cache)
 	cli_typescript_inputs(imports, config, packages, path_directory(workspace.config))
-	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, CompilerProjectSources.new(paths: paths, sources: sources, error: ""), false, false, tests, packages, imports)
+	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, lsp_query_sources(paths, sources, editing), false, false, tests, packages, imports)
 end
 
-def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false): CompilerState
+def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, editing: String = ""): CompilerState
 	mut paths := workspace.text.keys()
 	mut sources: Array<String> := []
 	paths.each { |path| sources.push(workspace.text[path]) }
-	mut state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests)
+	mut state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, editing)
 	if !has_diagnostic(state)
 		if workspace.config == ""
 			while !workspace.files.empty?()

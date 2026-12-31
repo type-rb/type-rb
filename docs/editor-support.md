@@ -67,6 +67,11 @@ menu closed. You can choose a local alias after `as`.
 In a configured project, the Native server also considers public declarations
 in other project files, including open buffers with unsaved changes. If two
 modules export the same name, import the desired declaration explicitly.
+If a move leaves both `values.trb` and `values/index.trb` in the project,
+the editor hides their conflicting exports until you finish the move.
+You can still complete unrelated names while another open file contains
+an unfinished declaration. The original diagnostic stays visible.
+
 For an existing alias such as `import { Date as Day } from trb/std/time`,
 start with `Day.new`. The editor keeps that spelling and its import.
 

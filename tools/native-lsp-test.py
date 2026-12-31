@@ -500,6 +500,51 @@ def project_import_checks(client, main, query):
     assert not query("LocalDr‸")["items"]
     assert helper.read_text() == saved
 
+    # While moving a module between the two legal root layouts, neither
+    # ambiguous export may be offered. Other modules must stay usable.
+    index = src / "values/index.trb"
+    sibling = src / "values.trb"
+    for path, contents in [(index, index.read_text()),
+                           (sibling, "record SameRoot\n\tlabel: String\nend\n")]:
+        client.send("textDocument/didOpen", {"textDocument": dict(
+            uri=path.as_uri(), version=1, languageId="trb", text=contents)})
+    conflict = client.receive(lambda msg: msg.get("method") == "textDocument/publishDiagnostics"
+        and msg["params"]["uri"] in {index.as_uri(), sibling.as_uri()}
+        and msg["params"]["diagnostics"])["params"]["diagnostics"]
+    assert conflict[0]["code"] == "TRBN4003" and "same import root" in conflict[0]["message"], conflict
+
+    def unaffected():
+        for body, label in [("Gree‸", "Greeting"), ("Greeting.ne‸", "new"),
+                            ('name := "Ada"\n\tname.upc‸', "upcase"), ("Date.ne‸", None)]:
+            items = query(body)["items"]
+            if label is None:
+                assert not items, (body, items)
+            else:
+                assert label in {item["label"] for item in items}, (body, items)
+        items = query("", declarations="import { Gree‸ } from helper\n")["items"]
+        assert "Greeting" in {item["label"] for item in items}, items
+
+    unaffected()
+    for body in ["ValueR‸", "SameR‸"]:
+        assert not query(body)["items"], body
+    for path in [sibling, index]:
+        client.send("textDocument/didClose", {"textDocument": {"uri": path.as_uri()}})
+    assert any(i["label"] == "ValueRow" for i in query("ValueR‸")["items"])
+
+    # Retain completed declarations above an unfinished one in a separate
+    # editor. Published diagnostics must still report that unfinished code.
+    draft = src / "draft.trb"
+    broken = "record PendingRow\n\tlabel: String\nend\n\ndef unfinished("
+    client.send("textDocument/didOpen", {"textDocument": dict(
+        uri=draft.as_uri(), version=1, languageId="trb", text=broken)})
+    assert client.diagnostics(draft.as_uri(), 1, nonempty=True)[0]["code"] == "TRBN4002"
+    unaffected()
+    assert any(i["label"] == "PendingRow" for i in query("PendingR‸")["items"])
+    assert any(i["label"] == "new" for i in query("PendingRow.ne‸")["items"])
+    client.send("textDocument/didClose", {"textDocument": {"uri": draft.as_uri()}})
+    assert not query("PendingR‸")["items"]
+    assert not sibling.exists() and not draft.exists()
+
 
 def import_action_session(executable, configured):
     with tempfile.TemporaryDirectory(prefix="trb-actions-") as tmp:
