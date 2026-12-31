@@ -41,7 +41,7 @@ def project(root, mode):
     return config
 
 
-def compare(compiler, root, mode):
+def compare(compiler, root, mode, *, reference=False):
     config = project(root, mode)
     # Exercise ** without a managed manifest colliding with generated output.
     config["packageManagement"] = "external"
@@ -113,10 +113,14 @@ def compare(compiler, root, mode):
         configure(root, config, disabled)
         build(compiler, root)
         assert not (out / "index.html").exists()
-    for value in (42, "index.html", True, {}, [None], ["index.html", 7]):
-        configure(root, config, value)
+    for value in (42, "index.html", True, {}, None, [None], ["index.html", 7]):
+        put(root / "trbconfig.jsonc", json.dumps(dict(config, copyFiles=value)).encode())
         result = build(compiler, root, fail=True)
-        assert "copyFiles must be an array of strings" in result.stderr, (value, result)
+        expected = "copyFiles must be an array of strings"
+        if reference and value == [None]:
+            # The metadata reader rejects null elements before decoding patterns.
+            expected = "$.copyFiles[0] must not be null"
+        assert expected in result.stderr, (value, result)
     configure(root, config, ["index.html"])
     for option in ("--no-copy=true", "--no-copy=false", "--no-copy="):
         build(compiler, root, option, fail=True)
@@ -366,7 +370,7 @@ def probe_project_files(root, native, reference=None):
         compare(native, root / mode, mode)
         if reference:
             generated_directory(reference, root / ("generated-ref-" + mode), mode, True)
-            compare(reference, root / ("reference-" + mode), mode)
+            compare(reference, root / ("reference-" + mode), mode, reference=True)
     if reference:
         replacements(reference, root / "reference-replace", True)
     replacements(native, root / "replace", True)
