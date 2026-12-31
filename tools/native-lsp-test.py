@@ -853,6 +853,24 @@ def binding_hover_checks(query):
     assert not query("", "hover", "def show(te‸xt: )\nend\n", expect_diagnostic=True)
 
 
+def guarded_transfer_checks(query):
+    for guard in [
+        'return "yes" if ok',
+        'return name.upcase() if ok',
+        'while ok\n  break if ok\n end',
+        'while ok\n  next if ok\n end',
+        'while ok\n  break if ok',
+        'if ok\n  return name\n end',
+    ]:
+        source = "def render(name: String, ok: Boolean): String\n " + guard + "\n return name.upc‸"
+        items = query(None, declarations=source, expect_diagnostic=True)["items"]
+        assert any(i["label"] == "upcase" and i["textEdit"]["newText"] == "upcase()" for i in items), (source, items)
+    for body in ['return if ok\n puts(name.upc‸)', 'value := if ok\n  name.upc‸']:
+        source = "def render(name: String, ok: Boolean)\n " + body
+        items = query(None, declarations=source, expect_diagnostic=True)["items"]
+        assert any(i["label"] == "upcase" for i in items), (source, items)
+
+
 def unfinished_case_checks(query):
     for header, pattern in [
         ("def show(entry: Integer | String): String\n", "String(label)"),
@@ -972,7 +990,8 @@ def member_session(executable, configured):
             def query(body, method="completion", declarations="", expect_diagnostic=False, trigger=None):
                 nonlocal version
                 version += 1
-                prefix, suffix = (declarations + "def main()\n\t" + body + "\nend\n").split("‸")
+                marked = declarations if body is None else declarations + "def main()\n\t" + body + "\nend\n"
+                prefix, suffix = marked.split("‸")
                 source = prefix + suffix
                 client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
                     "contentChanges": [{"text": source}]})
@@ -993,6 +1012,7 @@ def member_session(executable, configured):
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
                 instance_member_checks(query)
                 binding_hover_checks(query)
+                guarded_transfer_checks(query)
                 unfinished_case_checks(query)
                 payload_pattern_checks(query)
                 argument_position_checks(query)

@@ -179,6 +179,47 @@ def shared_scenarios(binary, reference=False):
             terminal.close()
 
 
+def indentation_scenarios(binary):
+    with tempfile.TemporaryDirectory(prefix='native-repl-indent-') as directory:
+        terminal = Terminal(binary, Path(directory), color=False)
+        try:
+            def line(text, spaces):
+                terminal.wait(lambda: terminal.screen.display[terminal.screen.cursor.y].rstrip().endswith(text),
+                              "current input: " + text)
+                current = terminal.screen.display[terminal.screen.cursor.y].rstrip()
+                assert current == "...> " + " " * spaces + text, (current, text, spaces)
+
+            terminal.send('def label(name: String, ready: Boolean): String\rreturn "yes" if ready\r')
+            terminal.send('return name.upc\t')
+            line('return name.upcase()', 2)
+            terminal.send('\rend\r')
+            terminal.evaluate('label("Ada", false)', '"ADA" : String')
+
+            terminal.send('def render(name: String, ready: Boolean)\rwhile ready\rbreak if ready\rend\r')
+            terminal.send('puts(name.upc\t')
+            line('puts(name.upcase()', 2)
+            terminal.send(')\rreturn if ready\rnext_line := "a" + # continue\r"b"')
+            line('"b"', 4)
+            terminal.send('\rputs(next_line)')
+            line('puts(next_line)', 2)
+            terminal.send('\x03')
+
+            terminal.send('def lookup(names: Array<String>): String\rname := names.try_fetch(0) catch |err|\rerr.message')
+            line('err.message', 4)
+            terminal.send('\rend\rreturn name.upc\t')
+            line('return name.upcase()', 2)
+            terminal.send('\rend\r')
+            terminal.evaluate('lookup(["Grace"])', '"GRACE" : String')
+
+            terminal.send('def format_name(name: String)\rputs("  if  end  "); puts(name) # keep  if\rputs(name)')
+            line('puts(name)', 2)
+            assert 'puts("  if  end  "); puts(name) # keep  if' in terminal.display
+            terminal.send('\x03')
+            terminal.finish()
+        finally:
+            terminal.close()
+
+
 def member_scenarios(binary):
     with tempfile.TemporaryDirectory(prefix='native-repl-members-') as directory:
         terminal = Terminal(binary, Path(directory))
@@ -581,6 +622,7 @@ if __name__ == '__main__':
     subprocess.run([sys.executable, str(Path(__file__).with_name("unicode-grapheme-data.py")),
                     "--check", "--test", str(arguments.binary)], check=True)
     shared_scenarios(arguments.binary)
+    indentation_scenarios(arguments.binary)
     member_scenarios(arguments.binary)
     import_scenarios(arguments.binary)
     project_import_scenarios(arguments.binary)

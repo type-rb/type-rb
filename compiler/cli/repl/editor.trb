@@ -13,7 +13,8 @@ import { string_starts_with } from support/path
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { integer_string } from support/literals
 import { native_cli_terminal_start, native_cli_terminal_end, native_cli_terminal_size, native_cli_key, native_cli_byte, native_cli_character, native_cli_write } from host
-import { repl_escape, repl_color, repl_syntax, repl_indent, repl_word, repl_glyph, repl_previous, repl_next, repl_incomplete } from repl/syntax
+import { repl_escape, repl_color, repl_syntax, repl_word, repl_glyph, repl_previous, repl_next, repl_incomplete } from repl/syntax
+import { format_reindent } from format/printer
 import { format_source } from format/source
 
 record ReplDraft
@@ -761,7 +762,7 @@ def repl_editor_edit(mut editor: ReplEditor, mut editing: ReplEditing, key: Stri
 	code := repl_editor_code(key)
 	if code == 13
 		if repl_incomplete(editor.text[0])
-			prefix := repl_indent(compiler_source_slice(editor.text[0], 0, editor.cursor[0]) + "\n")
+			prefix := format_reindent(compiler_source_slice(editor.text[0], 0, editor.cursor[0]) + "\n", "  ")
 			repl_editor_replace(editor, 0, editor.cursor[0], prefix)
 		else
 			formatted := format_source(editor.text[0], "(trb)", "  ")

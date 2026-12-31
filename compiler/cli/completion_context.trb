@@ -2,7 +2,7 @@ import { compiler_source_slice, interpolation_end, interpolation_quote_end, lex_
 import { token_is } from frontend/syntax/syntax_tokens
 import { enum_uppercase } from frontend/types/enum_types
 import { repl_style_comment, repl_style_incomplete, repl_style_string } from repl/display_kinds
-import { repl_block_open, repl_syntax } from repl/syntax
+import { repl_syntax } from repl/syntax
 import { CompilerState, compiler_new } from state/state
 import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { load_integer, load_string } from support/storage
@@ -14,6 +14,40 @@ end
 
 def completion_case_branch(closing: String = "end"): String
 	return "\nelse\nnil\n" + closing
+end
+
+# A transfer can have an if guard without opening a block. Scan back
+# over a complete return value, including calls that span several lines.
+def completion_opens_block(tokens: CompilerState, origin: Integer, word: String): Boolean
+	if word != "if"
+		return ["def", "record", "class", "module", "enum", "interface", "while", "case", "do", "fn", "catch"].include?(word)
+	end
+	mut depth := 0
+	mut index := origin - 1
+	while index >= 0
+		kind := load_integer(tokens.source_tokens.token_kinds, index)
+		if kind == token_kind_symbol() && (token_is(tokens, index, ")") || token_is(tokens, index, "]") || token_is(tokens, index, "}"))
+			depth += 1
+		elsif kind == token_kind_symbol() && (token_is(tokens, index, "(") || token_is(tokens, index, "[") || token_is(tokens, index, "{"))
+			if depth == 0
+				break
+			end
+			depth -= 1
+		elsif depth == 0
+			if kind == token_kind_newline() || token_is(tokens, index, ";")
+				break
+			elsif kind == token_kind_identifier()
+				if token_is(tokens, index, "return") || token_is(tokens, index, "next") || token_is(tokens, index, "break")
+					return false
+				end
+				if token_is(tokens, index, "if") || token_is(tokens, index, "do") || token_is(tokens, index, "fn")
+					break
+				end
+			end
+		end
+		index -= 1
+	end
+	return true
 end
 
 # Complete a case in the query buffer only. The checker validates all
@@ -31,7 +65,7 @@ def completion_block(mut stack: Array<String>, tokens: CompilerState, index: Int
 		stack[last] = "\nend"
 	elsif word == "case" && before_cursor
 		stack.push(completion_case_branch())
-	elsif repl_block_open(word) || word == "catch"
+	elsif completion_opens_block(tokens, index, word)
 		stack.push("\nend")
 	end
 	return false
@@ -219,7 +253,7 @@ def completion_type_parameters(tokens: CompilerState, previous: Integer): Array<
 			word := load_string(tokens.source_tokens.token_texts, i)
 			if word == "end"
 				depth += 1
-			elsif repl_block_open(word) || word == "catch"
+			elsif completion_opens_block(tokens, i, word)
 				if depth > 0
 					depth -= 1
 				elsif word == "def" || word == "class" || word == "record" || word == "enum" || word == "interface"
