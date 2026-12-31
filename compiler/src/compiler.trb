@@ -1069,7 +1069,7 @@ def compiler_load_locked_package(mut packages: ProjectPackages, locked: LockedPa
 	end
 	manifest := package_manifest_parse(compiler_read_source(manifest_path))
 	if manifest.error != ""
-		project_packages_fail(packages, manifest.error)
+		project_packages_fail(packages, "TypeRB package " + locked.name + ": " + manifest_path + ": " + manifest.error)
 		return
 	end
 	if locked.path != "" && manifest.checksum != locked.manifest_checksum

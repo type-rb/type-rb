@@ -14,7 +14,8 @@ def literal(value):
 
 
 # Compile in the compiler module so byte handling uses the ordinary runtime.
-IMPORTS = """import { compiler_literal_byte } from frontend/syntax/string_escapes
+IMPORTS = """import { unicode_identifier_point } from support/unicode_identifiers
+import { compiler_literal_byte } from frontend/syntax/string_escapes
 import { package_json_encode, package_json_quote, package_metadata_parse } from project/package_json
 import { PackageManifest, package_manifest_model } from project/package_manifest
 import { project_packages_lock } from project/packages
@@ -43,6 +44,9 @@ def probe(corpus):
         lines.append(f"\tputs(package_json_quote({expression}))")
         expected.append((name, value))
 
+    for code in [*range(32), 127]:
+        observe(f"integer_string(unicode_identifier_point(compiler_literal_byte({code})))",
+                str(code), f"control character U+{code:04X}")
     for i, case in enumerate(corpus["configs"]):
         lines.append(f'\tc{i} := parse_project_config({literal(case["input"])})')
         observe(f"c{i}.error", "", case["name"])

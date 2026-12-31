@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 
-def verify(binary):
+def verify(binary, *, native):
     count = 0
     with tempfile.TemporaryDirectory(prefix="package install ") as temporary:
         root = Path(temporary).resolve()
@@ -69,8 +69,20 @@ def verify(binary):
         write_manifest(dependent, dependency)
         for options in [("--frozen",), ("--offline", "--frozen")]:
             run("install", *options, success=False, unchanged=True)
+
+        def check_manifest_error(name):
+            bad_manifest = package / "trbpackage.jsonc"
+            bad_manifest.write_text('{"formatVersion":1,}')
+            error = run("install", "--offline", success=False, unchanged=True).stderr
+            assert str(bad_manifest) in error, error
+            if native:
+                assert "TypeRB package " + name + ":" in error, error
+            write_manifest()
+
+        check_manifest_error("local/value")
         run("install", "--offline")
         assert lock.exists()
+        check_manifest_error(manifest["name"])
         # Semantic equality accepts reordered/whitespace-different JSON, but
         # frozen installation must not normalize or replace those bytes.
         lock.write_text(json.dumps(json.loads(lock.read_text()), sort_keys=True, indent=4) + "\n\n")
@@ -139,8 +151,8 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
-    count = verify(args.binary.resolve())
+    count = verify(args.binary.resolve(), native=True)
     if args.reference:
-        assert verify(args.reference.resolve()) == count
+        assert verify(args.reference.resolve(), native=False) == count
     print(f"PASS {count} frozen/offline local package checks" +
           (" for Native and pinned reference" if args.reference else ""))
