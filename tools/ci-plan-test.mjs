@@ -1255,14 +1255,21 @@ test('compiler preflight joins both paths and stops on either failure', t => {
   mkdirSync(join(root, 'tools'));
   writeFileSync(join(root, 'tools/preflight.sh'),
     readFileSync(new URL('./preflight.sh', import.meta.url)));
+  mkdirSync(join(root, 'fixtures/projects'), { recursive: true });
+  writeFileSync(join(root, 'TYPE_RB_REVISION'), 'synthetic\n');
+  writeFileSync(join(root, 'fixtures/projects/package-metadata.json'), '{}\n');
   const stub = (name, body) => writeFileSync(join(root, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
-  stub('git', 'echo synthetic');
+  stub('git', `case "$3:$4" in
+    show:synthetic:internal/packages/testdata/metadata/contract.json)
+      if [ "$FAIL" = metadata ]; then echo '[]'; else echo '{}'; fi ;;
+    *) echo synthetic ;;
+  esac`);
   stub('node', 'echo code');
   stub('python3', 'exit 0');
   stub('reference', 'if [ "$3" = compiler/trbconfig.jsonc ]; then echo types; test "$FAIL" != types; fi');
   stub('tools/check-native-cli.sh', 'echo cli; test "$FAIL" != cli');
   stub('tools/check-bootstrap-snapshot.sh', 'echo snapshot; test "$FAIL" != snapshot');
-  for (const failure of ['', 'types', 'cli', 'snapshot']) {
+  for (const failure of ['', 'metadata', 'types', 'cli', 'snapshot']) {
     const env = { ...process.env, PATH: root + ':' + process.env.PATH, FAIL: failure };
     const run = () => execFileSync('sh', ['tools/preflight.sh', './reference'],
       { cwd: root, env, stdio: 'pipe', encoding: 'utf8', timeout: 10000 });
@@ -1276,7 +1283,12 @@ test('compiler preflight joins both paths and stops on either failure', t => {
     } else {
       assert.throws(run, error => {
         assert.equal(error.status, 1);
-        assert.match(error.stderr, new RegExp('^' + failure + '$', 'm'));
+        if (failure === 'metadata') {
+          assert.match(error.stderr, /preflight: failed: pinned package metadata corpus/);
+          assert.doesNotMatch(error.stdout, /compiler types|CLI and core closure/);
+        } else {
+          assert.match(error.stderr, new RegExp('^' + failure + '$', 'm'));
+        }
         assert.doesNotMatch(error.stdout, /reference formatter observations|preflight: passed/);
         return true;
       });
