@@ -66,7 +66,7 @@ def main()
   puts(text(choose("hello")))
 end
 ''')
-    save(adapter / "trbpackage.json",
+    save(adapter / "trbpackage.jsonc",
          {"name": "example/kit", "formatVersion": 1, "version": "1.0.0", "modes": ["typescript"],
           "nativeDependencies": {"typescript": {"demo-kit": "1.0.0"}},
           "declarationAdapters": {"typescript": "types.json"}})

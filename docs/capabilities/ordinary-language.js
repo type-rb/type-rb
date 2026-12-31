@@ -2,7 +2,7 @@
 export const ordinaryLanguage = {
   "schemaVersion": 1,
   "registrySha256": "3097aea0636e108478ae45572e737498eaeec46c9838cda1e0329a254f32b933",
-  "referenceRevision": "be3bb42927e28b95da2bee9691ff06d3c30a1629",
+  "referenceRevision": "a2c07a37d9d09fea81ec393597ccd9e0f1265233",
   "features": [
     {
       "id": "process",

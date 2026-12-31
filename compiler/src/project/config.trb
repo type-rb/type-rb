@@ -1,3 +1,6 @@
+import { unicode_whitespace_data } from project/unicode_package_tables
+import { unicode_identifier_contains, unicode_identifier_point } from support/unicode_identifiers
+import { package_json_utf8 } from project/package_json
 import { ascii_code } from support/literals
 import { project_json_advance, project_json_array, project_json_ascii_character, project_json_boolean, project_json_has_key, project_json_literal_at, project_json_object_after_value, project_json_object_key, project_json_object_open, project_json_set_error, project_json_skip_ignored, project_json_skip_value, project_json_string, project_json_string_map } from project/config_json
 
@@ -93,7 +96,7 @@ def parse_project_go_config(
 	mut done := [false]
 	mut key_line := [0]
 	while !done[0]
-		key := project_json_object_key(source, position, line, error, error_line, seen, "go configuration", true, done, key_line)
+		key := project_json_object_key(source, position, line, error, error_line, seen, "go configuration", done, key_line)
 		if !done[0]
 			if key == "module"
 				module_name = project_json_string(source, position, line, error, error_line)
@@ -110,7 +113,7 @@ def parse_project_go_config(
 				mut sqldef_done := [false]
 				mut sqldef_key_line := [0]
 				while !sqldef_done[0]
-					field := project_json_object_key(source, position, line, error, error_line, sqldef_seen, "go.sqldef configuration", true, sqldef_done, sqldef_key_line)
+					field := project_json_object_key(source, position, line, error, error_line, sqldef_seen, "go.sqldef configuration", sqldef_done, sqldef_key_line)
 					if !sqldef_done[0]
 						if field == "command"
 							sqldef_command = project_json_string(source, position, line, error, error_line)
@@ -119,7 +122,7 @@ def parse_project_go_config(
 						elsif field == "schema"
 							sqldef_schema = project_json_string(source, position, line, error, error_line)
 						elsif field == "arguments"
-							project_json_array(source, position, line, error, error_line, true)
+							project_json_array(source, position, line, error, error_line, true, 3)
 						else
 							project_json_set_error(error, error_line, "unsupported go.sqldef configuration field " + field, sqldef_key_line[0])
 						end
@@ -167,7 +170,7 @@ def parse_project_package_requirement(
 		mut done := [false]
 		mut key_line := [0]
 		while !done[0]
-			key := project_json_object_key(source, position, line, error, error_line, seen, "package requirement", true, done, key_line)
+			key := project_json_object_key(source, position, line, error, error_line, seen, "package requirement", done, key_line)
 			if !done[0]
 				if key == "source"
 					requirement_source = project_json_string(source, position, line, error, error_line)
@@ -177,6 +180,9 @@ def parse_project_package_requirement(
 					path = project_json_string(source, position, line, error, error_line)
 				else
 					project_json_set_error(error, error_line, "unsupported package requirement field " + key, key_line[0])
+				end
+				if (key == "source" && requirement_source == "") || (key == "path" && path == "") || (key == "version" && version == "")
+					project_json_set_error(error, error_line, "package requirement " + key + " must not be empty", key_line[0])
 				end
 				project_json_object_after_value(source, position, line, error, error_line, "package requirement")
 			end
@@ -198,21 +204,10 @@ def parse_project_packages(
 	mut done := [false]
 	mut key_line := [0]
 	while !done[0]
-		name := project_json_object_key(source, position, line, error, error_line, seen, "packages", false, done, key_line)
+		name := project_json_object_key(source, position, line, error, error_line, seen, "packages", done, key_line)
 		if !done[0]
 			requirement := parse_project_package_requirement(source, position, line, error, error_line, name)
-			mut index := 0
-			mut replaced := false
-			while index < packages.size()
-				if packages[index].name == name
-					packages[index] = requirement
-					replaced = true
-				end
-				index += 1
-			end
-			if !replaced
-				packages.push(requirement)
-			end
+			packages.push(requirement)
 			project_json_object_after_value(source, position, line, error, error_line, "packages")
 		end
 	end
@@ -244,7 +239,7 @@ def parse_project_string_section(
 	mut done := [false]
 	mut key_line := [0]
 	while !done[0]
-		key := project_json_object_key(source, position, line, error, error_line, seen, context + " configuration", true, done, key_line)
+		key := project_json_object_key(source, position, line, error, error_line, seen, context + " configuration", done, key_line)
 		if !done[0]
 			mut matched := false
 			mut index := 0
@@ -287,7 +282,7 @@ def parse_project_database(
 	mut done := [false]
 	mut key_line := [0]
 	while !done[0]
-		key := project_json_object_key(source, position, line, error, error_line, seen, "db configuration", true, done, key_line)
+		key := project_json_object_key(source, position, line, error, error_line, seen, "db configuration", done, key_line)
 		if !done[0]
 			if key == "adapter"
 				adapter = project_json_string(source, position, line, error, error_line)
@@ -308,7 +303,7 @@ def parse_project_database(
 					mut database_done := [false]
 					mut database_key_line := [0]
 					while !database_done[0]
-						field := project_json_object_key(source, position, line, error, error_line, database_seen, "db.database", true, database_done, database_key_line)
+						field := project_json_object_key(source, position, line, error, error_line, database_seen, "db.database", database_done, database_key_line)
 						if !database_done[0]
 							if field == "environment"
 								environment = project_json_string(source, position, line, error, error_line)
@@ -328,12 +323,12 @@ def parse_project_database(
 				mut sqldef_done := [false]
 				mut sqldef_key_line := [0]
 				while !sqldef_done[0]
-					field := project_json_object_key(source, position, line, error, error_line, sqldef_seen, "db.sqldef configuration", true, sqldef_done, sqldef_key_line)
+					field := project_json_object_key(source, position, line, error, error_line, sqldef_seen, "db.sqldef configuration", sqldef_done, sqldef_key_line)
 					if !sqldef_done[0]
 						if field == "command" || field == "version"
 							project_json_string(source, position, line, error, error_line)
 						elsif field == "arguments"
-							project_json_array(source, position, line, error, error_line, true)
+							project_json_array(source, position, line, error, error_line, true, 3)
 						else
 							project_json_set_error(error, error_line, "unsupported db.sqldef configuration field " + field, sqldef_key_line[0])
 						end
@@ -371,7 +366,7 @@ def parse_project_lint(
 	mut done := [false]
 	mut key_line := [0]
 	while !done[0]
-		key := project_json_object_key(source, position, line, error, error_line, seen, "lint configuration", true, done, key_line)
+		key := project_json_object_key(source, position, line, error, error_line, seen, "lint configuration", done, key_line)
 		if !done[0]
 			if key == "preset"
 				preset = project_json_string(source, position, line, error, error_line)
@@ -387,23 +382,13 @@ def parse_project_lint(
 end
 
 def project_config_blank(value: String): Boolean
-	mut index := 0
-	while index < value.size()
-		character := value[index]
-		mut whitespace := character == " "
-		if character == "\t"
-			whitespace = true
-		end
-		if character == "\r"
-			whitespace = true
-		end
-		if character == "\n"
-			whitespace = true
-		end
-		if !whitespace
+	mut position := 0
+	while position < value.size()
+		point := unicode_identifier_point(value[position])
+		if !unicode_identifier_contains(point, unicode_whitespace_data())
 			return false
 		end
-		index += 1
+		position += 1
 	end
 	return true
 end
@@ -676,13 +661,16 @@ def parse_project_config(source: String): ProjectConfig
 	mut no_rules: Array<String> := []
 	mut no_levels: Array<String> := []
 	mut lint := ProjectLintSection.new(preset: "", rules: no_rules, levels: no_levels)
+	if !package_json_utf8(source)
+		project_json_set_error(error, error_line, "metadata JSON must be valid UTF-8 without a BOM", 1)
+	end
 	project_json_skip_ignored(source, position, line, error, error_line)
 	project_json_object_open(source, position, line, error, error_line)
 	mut seen: Array<String> := []
 	mut done := [false]
 	mut key_line := [0]
 	while !done[0]
-		key := project_json_object_key(source, position, line, error, error_line, seen, "project configuration", true, done, key_line)
+		key := project_json_object_key(source, position, line, error, error_line, seen, "project configuration", done, key_line)
 		if !done[0]
 			if key == "$schema"
 				project_json_string(source, position, line, error, error_line)
@@ -715,10 +703,10 @@ def parse_project_config(source: String): ProjectConfig
 				mut option_done := [false]
 				mut option_key_line := [0]
 				while !option_done[0]
-					option := project_json_object_key(source, position, line, error, error_line, option_seen, "packageOptions", false, option_done, option_key_line)
+					option := project_json_object_key(source, position, line, error, error_line, option_seen, "packageOptions", option_done, option_key_line)
 					if !option_done[0]
 						mut start := position[0]
-						project_json_skip_value(source, position, line, error, error_line)
+						project_json_skip_value(source, position, line, error, error_line, 2)
 						if option == "trb/orm"
 							orm_options = ""
 							while start < position[0]
@@ -801,11 +789,9 @@ def parse_project_config(source: String): ProjectConfig
 		if error[0] == "" && !project_config_valid_package_name(requirement.name)
 			project_json_set_error(error, error_line, "invalid TypeRB package name " + requirement.name, 1)
 		end
-		if error[0] == "" && !project_config_blank(requirement.path)
-			if !project_config_blank(requirement.source) || !project_config_blank(requirement.version)
-				project_json_set_error(error, error_line, "TypeRB package " + requirement.name + " path cannot be combined with source or version", 1)
-			end
-		elsif error[0] == "" && project_config_blank(requirement.version)
+		if requirement.path != "" && (requirement.source != "" || requirement.version != "")
+			project_json_set_error(error, error_line, "TypeRB package " + requirement.name + " path cannot be combined with source or version", 1)
+		elsif project_config_blank(requirement.path) && project_config_blank(requirement.version)
 			project_json_set_error(error, error_line, "TypeRB package " + requirement.name + " requires a version or path", 1)
 		end
 		package_index += 1

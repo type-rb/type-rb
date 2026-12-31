@@ -1,3 +1,4 @@
+import { unicode_identifier_point } from support/unicode_identifiers
 import { json_array, json_boolean, json_null, json_number, json_object, json_string } from project/json_kinds
 import { compiler_string_bytes } from support/compiler_bytes
 import { compiler_literal_byte, escape_digit } from frontend/syntax/string_escapes
@@ -30,7 +31,7 @@ def package_json_space(source: String, mut position: Array<Integer>)
 	end
 end
 
-def package_json_value(mut document: PackageJson, source: String, mut position: Array<Integer>, depth: Integer): Integer
+def package_json_value(mut document: PackageJson, source: String, mut position: Array<Integer>, depth: Integer, metadata: Boolean): Integer
 	id := document.nodes.size()
 	document.nodes.push(PackageJsonNode.new(kind: json_null(), text: "null", keys: [], children: []))
 	package_json_space(source, position)
@@ -60,7 +61,7 @@ def package_json_value(mut document: PackageJson, source: String, mut position: 
 		while !done && document.error[0] == ""
 			mut key := ""
 			if kind == json_object()
-				key = package_json_read_string(document, source, position)
+				key = package_json_read_string(document, source, position, metadata)
 				package_json_space(source, position)
 				if position[0] >= source.size() || source[position[0]] != ":"
 					package_json_fail(document, "expected JSON colon")
@@ -71,7 +72,7 @@ def package_json_value(mut document: PackageJson, source: String, mut position: 
 			if document.error[0] != ""
 				return id
 			end
-			child := package_json_value(document, source, position, depth + 1)
+			child := package_json_value(document, source, position, depth + 1, metadata)
 			mut previous := -1
 			mut index := 0
 			while index < keys.size()
@@ -81,7 +82,11 @@ def package_json_value(mut document: PackageJson, source: String, mut position: 
 				index += 1
 			end
 			if kind == json_object() && previous >= 0
-				children[previous] = child
+				if metadata
+					package_json_fail(document, "duplicate JSON key " + package_json_quote(key))
+				else
+					children[previous] = child
+				end
 			else
 				if kind == json_object()
 					keys.push(key)
@@ -106,7 +111,7 @@ def package_json_value(mut document: PackageJson, source: String, mut position: 
 		end
 	elsif character == "\""
 		kind = json_string()
-		value = package_json_read_string(document, source, position)
+		value = package_json_read_string(document, source, position, metadata)
 	else
 		mut scanning := true
 		while position[0] < source.size() && scanning
@@ -183,9 +188,24 @@ def package_json_number(value: String): Boolean
 end
 
 def package_json_parse(source: String): PackageJson
+	return package_json_decode(source, false, false)
+end
+
+def package_metadata_parse(source: String, comments: Boolean): PackageJson
+	return package_json_decode(source, true, comments)
+end
+
+def package_json_decode(input: String, metadata: Boolean, comments: Boolean): PackageJson
 	mut document := PackageJson.new(nodes: [], error: [""])
 	mut position := [0]
-	package_json_value(document, source, position, 0)
+	mut source := input
+	if metadata && !package_json_utf8(input)
+		package_json_fail(document, "metadata JSON must be valid UTF-8 without a BOM")
+		source = ""
+	elsif comments
+		source = package_json_config_source(document, input)
+	end
+	package_json_value(document, source, position, 0, metadata)
 	package_json_space(source, position)
 	if position[0] != source.size()
 		package_json_fail(document, "trailing JSON content")
@@ -221,6 +241,14 @@ def package_json_string_field(mut document: PackageJson, id: Integer, key: Strin
 end
 
 def package_json_quote(value: String): String
+	return package_json_quoted(value, false)
+end
+
+def package_metadata_quote(value: String): String
+	return package_json_quoted(value, true)
+end
+
+def package_json_quoted(value: String, metadata: Boolean): String
 	mut result := "\""
 	mut index := 0
 	while index < value.size()
@@ -234,9 +262,9 @@ def package_json_quote(value: String): String
 			result += "\\r"
 		elsif character == "\t"
 			result += "\\t"
-		elsif bytes.size() == 3 && bytes[0] == 226 && bytes[1] == 128 && bytes[2] == 168
+		elsif !metadata && bytes.size() == 3 && bytes[0] == 226 && bytes[1] == 128 && bytes[2] == 168
 			result += "\\u2028"
-		elsif bytes.size() == 3 && bytes[0] == 226 && bytes[1] == 128 && bytes[2] == 169
+		elsif !metadata && bytes.size() == 3 && bytes[0] == 226 && bytes[1] == 128 && bytes[2] == 169
 			result += "\\u2029"
 		elsif bytes.size() == 1 && bytes[0] == 8
 			result += "\\b"
@@ -268,12 +296,29 @@ def package_name_less(left: String, right: String): Boolean
 end
 
 def package_sorted_indices(names: Array<String>): Array<Integer>
+	return package_order_indices(names, false)
+end
+
+def package_metadata_indices(names: Array<String>): Array<Integer>
+	return package_order_indices(names, true)
+end
+
+def package_order_indices(names: Array<String>, metadata: Boolean): Array<Integer>
 	mut order: Array<Integer> := []
 	mut index := 0
 	while index < names.size()
 		order.push(index)
 		mut position := order.size() - 1
-		while position > 0 && package_name_less(names[order[position]], names[order[position - 1]])
+		while position > 0
+			left := names[order[position]]
+			right := names[order[position - 1]]
+			if metadata
+				if !package_metadata_less(left, right)
+					break
+				end
+			elsif !package_name_less(left, right)
+				break
+			end
 			previous := order[position - 1]
 			order[position - 1] = order[position]
 			order[position] = previous
@@ -284,11 +329,14 @@ def package_sorted_indices(names: Array<String>): Array<Integer>
 	return order
 end
 
-# Canonical object order is shared by lock comparisons and package manifest checksums.
 def package_json_canonical(document: PackageJson, id: Integer): String
+	return package_json_encode(document, id, false)
+end
+
+def package_json_encode(document: PackageJson, id: Integer, metadata: Boolean): String
 	node := document.nodes[id]
 	if node.kind == json_string()
-		return package_json_quote(node.text)
+		return package_json_quoted(node.text, metadata)
 	end
 	if node.kind != json_object() && node.kind != json_array()
 		return node.text
@@ -299,7 +347,7 @@ def package_json_canonical(document: PackageJson, id: Integer): String
 	if node.kind == json_object()
 		result = "{"
 		finish = "}"
-		order = package_sorted_indices(node.keys)
+		order = package_order_indices(node.keys, metadata)
 	else
 		mut index := 0
 		while index < node.children.size()
@@ -314,9 +362,9 @@ def package_json_canonical(document: PackageJson, id: Integer): String
 		end
 		selected := order[index]
 		if node.kind == json_object()
-			result += package_json_quote(node.keys[selected]) + ":"
+			result += package_json_quoted(node.keys[selected], metadata) + ":"
 		end
-		result += package_json_canonical(document, node.children[selected])
+		result += package_json_encode(document, node.children[selected], metadata)
 		index += 1
 	end
 	return result + finish
@@ -350,7 +398,7 @@ def package_json_hex(source: String, start: Integer): Integer
 	return result
 end
 
-def package_json_read_string(mut document: PackageJson, source: String, mut position: Array<Integer>): String
+def package_json_read_string(mut document: PackageJson, source: String, mut position: Array<Integer>, metadata: Boolean): String
 	if position[0] >= source.size() || source[position[0]] != "\""
 		package_json_fail(document, "expected JSON string")
 		return ""
@@ -397,10 +445,17 @@ def package_json_read_string(mut document: PackageJson, source: String, mut posi
 					if low >= 56320 && low <= 57343
 						point = 65536 + (point - 55296) * 1024 + low - 56320
 						position[0] += 6
+					elsif metadata
+						package_json_fail(document, "isolated Unicode surrogate")
+						return result
 					else
 						point = 65533
 					end
 				elsif point >= 56320 && point <= 57343
+					if metadata
+						package_json_fail(document, "isolated Unicode surrogate")
+						return result
+					end
 					point = 65533
 				end
 				decoded := package_json_scalar(point)
@@ -423,5 +478,124 @@ def package_json_read_string(mut document: PackageJson, source: String, mut posi
 		end
 	end
 	package_json_fail(document, "unterminated JSON string")
+	return result
+end
+
+# Validate bytes before String indexing can decode malformed sequences.
+def package_json_utf8(source: String): Boolean
+	bytes := compiler_string_bytes(source)
+	if bytes.size() >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191
+		return false
+	end
+	mut index := 0
+	while index < bytes.size()
+		first := bytes[index]
+		mut count := 1
+		mut point := first
+		mut minimum := 0
+		if first >= 194 && first <= 223
+			count = 2
+			point = first - 192
+			minimum = 128
+		elsif first >= 224 && first <= 239
+			count = 3
+			point = first - 224
+			minimum = 2048
+		elsif first >= 240 && first <= 244
+			count = 4
+			point = first - 240
+			minimum = 65536
+		elsif first >= 128
+			return false
+		end
+		if index + count > bytes.size()
+			return false
+		end
+		mut part := 1
+		while part < count
+			byte := bytes[index + part]
+			if byte < 128 || byte > 191
+				return false
+			end
+			point = point * 64 + byte - 128
+			part += 1
+		end
+		if point < minimum || point > 1114111 || (point >= 55296 && point <= 57343)
+			return false
+		end
+		index += count
+	end
+	return true
+end
+
+# JCS compares keys by UTF-16 code units. For valid UTF-8 the only change
+# from byte order is that supplementary scalars precede U+E000..U+FFFF.
+def package_metadata_less(left: String, right: String): Boolean
+	mut i := 0
+	while i < left.size() && i < right.size()
+		if left[i] != right[i]
+			a := unicode_identifier_point(left[i])
+			b := unicode_identifier_point(right[i])
+			if a >= 65536 && b >= 57344 && b < 65536
+				return true
+			end
+			if b >= 65536 && a >= 57344 && a < 65536
+				return false
+			end
+			return a < b
+		end
+		i += 1
+	end
+	return left.size() < right.size()
+end
+
+# Mask comments rather than deleting them, preserving lines and token boundaries.
+def package_json_config_source(mut document: PackageJson, source: String): String
+	mut result := ""
+	mut index := 0
+	mut quoted := false
+	mut escaped := false
+	while index < source.size()
+		character := source[index]
+		if quoted
+			result += character
+			if escaped
+				escaped = false
+			elsif character == "\\"
+				escaped = true
+			elsif character == "\""
+				quoted = false
+			end
+		elsif character == "\""
+			quoted = true
+			result += character
+		elsif character == "/" && index + 1 < source.size() && source[index + 1] == "/"
+			while index < source.size() && source[index] != "\n" && source[index] != "\r"
+				result += " "
+				index += 1
+			end
+			index -= 1
+		elsif character == "/" && index + 1 < source.size() && source[index + 1] == "*"
+			result += "  "
+			index += 2
+			while index + 1 < source.size() && !(source[index] == "*" && source[index + 1] == "/")
+				if source[index] == "\n" || source[index] == "\r"
+					result += source[index]
+				else
+					result += " "
+				end
+				index += 1
+			end
+			if index + 1 >= source.size()
+				package_json_fail(document, "unterminated JSONC block comment")
+				return result
+			end
+			result += "  "
+			index += 1
+		else
+			result += character
+		end
+		index += 1
+	end
 	return result
 end

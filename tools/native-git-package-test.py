@@ -51,7 +51,7 @@ def verify(binary, *, native=False):
             return directory, manifest
 
         def publish(directory, manifest, tag, source=None):
-            (directory / "trbpackage.json").write_text(json.dumps(manifest))
+            (directory / "trbpackage.jsonc").write_text(json.dumps(manifest))
             if source is not None:
                 (directory / "src/index.trb").write_text(source)
             # Raw bytes and non-ASCII names are part of the content checksum.
@@ -131,6 +131,12 @@ def verify(binary, *, native=False):
         # Only the cache root's .git entry is excluded by the reference hash.
         # A nested directory with that name remains ordinary package content.
         cached_root = cache(first["packages"]["example/value"])
+        cached_manifest = cached_root / "trbpackage.jsonc"
+        original_manifest = cached_manifest.read_bytes()
+        cached_manifest.write_bytes(b"// comment only\n" + original_manifest)
+        run("check", success=False, untouched=True, offline=True)
+        cached_manifest.write_bytes(original_manifest)
+        run("check", untouched=True, offline=True)
         (cached_root / ".git").write_text("ignored root metadata")
         run("check", untouched=True, offline=True)
         (cached_root / ".git").unlink()

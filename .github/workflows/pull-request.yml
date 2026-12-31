@@ -91,7 +91,7 @@ jobs:
         if: needs.plan.outputs.code == 'true' || needs.plan.outputs.cli == 'true'
         with:
           repository: type-rb/type-rb-go
-          ref: be3bb42927e28b95da2bee9691ff06d3c30a1629
+          ref: a2c07a37d9d09fea81ec393597ccd9e0f1265233
           path: .type-rb
       - name: Verify bundled official sources against the pinned reference
         if: needs.plan.outputs.code == 'true' || needs.plan.outputs.cli == 'true'

@@ -82,7 +82,7 @@ types, and failures, rather than the library's popularity.
 
 ## 4. Validate a projection in layers
 
-An adapter package owns its `trbpackage.json`, declaration data, native version
+An adapter package owns its `trbpackage.jsonc`, declaration data, native version
 requirements, and conformance project. Use existing small examples instead of
 copying a complete upstream type surface:
 

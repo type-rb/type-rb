@@ -12,16 +12,9 @@ binary = Path(sys.argv[1]).resolve()
 repository = Path(__file__).resolve().parent.parent
 
 
-def compact(value):
-    # encoding/json.Marshal uses HTML escaping for the reference lock digests.
-    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    return (raw.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
-            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
-
-
-
 def checksum(value):
-    return "sha256:" + hashlib.sha256(compact(value).encode()).hexdigest()
+    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
 with tempfile.TemporaryDirectory(prefix="native packages ") as temporary:
@@ -49,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="native packages ") as temporary:
                     "modes": ["go", "ruby", "typescript", "trb"]}
         if dependencies:
             manifest["packages"] = dependencies
-        (directory / "trbpackage.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (directory / "trbpackage.jsonc").write_text(json.dumps(manifest), encoding="utf-8")
         (directory / source_dir / "index.trb").write_text(source, encoding="utf-8")
         return manifest
 
@@ -69,23 +62,39 @@ with tempfile.TemporaryDirectory(prefix="native packages ") as temporary:
 
     # Native-written locks have the same content and checksums as the pinned
     # reference serialization, including escaped Unicode input and HTML text.
-    directory = root / "path package"
+    directory = root / "path & <package>"
     manifest = package(directory, "acme/widgets", 'def label(): String\nreturn "package"\nend\n',
                        source_dir="src/日本\u2028<&>")
-    requirements = {"local/widgets": {"path": "../path package"}}
+    requirements = {"local/widgets": {"path": "../path & <package>"}}
     config(requirements)
     assert "not installed" in run("check", success=False)
     assert "resolved 1 TypeRB package(s)" in run("install")
     lock_path = app / "trb.lock"
     original = lock_path.read_bytes()
     lock = json.loads(original)
+    normalized = dict(manifest, modes=sorted(manifest["modes"]), packages={}, nativeDependencies={},
+                      declarationAdapters={}, declarationProviders={}, runtimeAdapters={}, adapterTests={})
     assert lock == {
-        "formatVersion": 1, "configChecksum": checksum(requirements),
+        "formatVersion": 1, "configChecksum": checksum({"kind": "project-packages", "packages": requirements}),
         "imports": {"local/widgets": "acme/widgets"},
-        "packages": {"acme/widgets": {"version": "1.0.0", "path": "../path package",
-                                      "manifestChecksum": checksum(manifest)}}}, lock
+        "packages": {"acme/widgets": {"version": "1.0.0", "path": "../path & <package>",
+                                      "manifestChecksum": checksum({"kind": "package-manifest", "manifest": normalized})}}}, lock
     assert stat.S_IMODE(lock_path.stat().st_mode) == 0o644
-    assert original.endswith(b"\n")
+    assert original == (json.dumps(lock, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+    path = directory / "trbpackage.jsonc"
+    path.write_text("// comment\n" + json.dumps(manifest) + "\n")
+    run("install", "--frozen")
+    assert lock_path.read_bytes() == original
+    path.write_text(json.dumps(dict(manifest, modes=list(reversed(manifest["modes"])))) + "/* ok */")
+    run("install", "--frozen", "--offline")
+    assert lock_path.read_bytes() == original
+    for bad in (b'{}', b'// comment\n' + original, b'\xef\xbb\xbf' + original, b'\xff',
+                b'{"unexpected":null,' + original[1:], b'{"imports":{},' + original[1:]):
+        lock_path.write_bytes(bad)
+        for flags in ((), ("--frozen",), ("--offline",)):
+            run("install", *flags, success=False)
+            assert lock_path.read_bytes() == bad
+    lock_path.write_bytes(original)
     assert run("check") == "ok\n"
     assert run("run") == "package\n"
     source_file = directory / manifest["sourceDir"] / "index.trb"
@@ -101,16 +110,16 @@ with tempfile.TemporaryDirectory(prefix="native packages ") as temporary:
     lock_path.write_text(json.dumps(lock, sort_keys=True))
     assert run("check") == "ok\n"
     changed_manifest = dict(manifest, version="1.0.1")
-    (directory / "trbpackage.json").write_text(json.dumps(changed_manifest))
+    (directory / "trbpackage.jsonc").write_text(json.dumps(changed_manifest))
     assert "run trb install" in run("check", success=False)
     run("install")
     saved = lock_path.read_bytes()
-    (directory / "trbpackage.json").write_text(json.dumps(changed_manifest) + "{}")
+    (directory / "trbpackage.jsonc").write_text(json.dumps(changed_manifest) + "{}")
     assert "trailing JSON content" in run("install", success=False)
     assert lock_path.read_bytes() == saved
     assert not list(app.glob("trb.lock.*"))
-    (directory / "trbpackage.json").write_text(json.dumps(changed_manifest))
-    config({"local/renamed": {"path": "../path package"}})
+    (directory / "trbpackage.jsonc").write_text(json.dumps(changed_manifest))
+    config({"local/renamed": {"path": "../path & <package>"}})
     assert "run trb install" in run("check", success=False)
 
     # The root alias wins over the same authored project import path. Alias
