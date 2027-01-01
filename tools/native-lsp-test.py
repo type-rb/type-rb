@@ -2523,6 +2523,24 @@ def unfinished_navigation(executable, configured):
                 src = header + body
                 edit(src)
                 assert files() == {str(main), str(helper)}, files()
+
+                # A quote stops lexing before any statements are parsed.
+                # Keep complete imports, never an unfinished or removed path.
+                for tail in ['def main()\n\tputs("📚 #{row.', 'import { Text } from "./oth']:
+                    src = (header + tail).replace("\n", "\r\n")
+                    problem = edit(src)
+                    assert problem[0]["code"] == "TRBN4001", problem
+                    assert files() == {str(main), str(helper)}, files()
+                src = 'import { Greeting } from "./helper.trb'
+                edit(src)
+                assert files() == {str(main)}, files()
+
+                # A missing second import must not hide the first one's helpers.
+                sibling.write_text('import { Greeting } from "./helper.trb"\n')
+                src = 'import { Greeting } from "./other.trb"\nimport { Text } from "./missing.trb"\n'
+                problem = edit(src)
+                assert problem[0]["code"] == "TRBN4003", problem
+                assert files() == {str(main), str(sibling), str(helper)}, files()
                 sibling.unlink()
             client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
 

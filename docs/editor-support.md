@@ -83,8 +83,8 @@ leaving the dot after `author`. **Go to Definition** on `row` opens
 `|row|`. **Go to Type Definition** on `author` opens `record User`.
 
 If you keep `User` in a separate file, put its import at the top of your
-standalone entry. Leaving a trailing dot in the example keeps that import
-active, so the editor can still follow unsaved changes in the other file.
+standalone entry. The editor keeps tracking unsaved changes to `User` while
+you type a trailing dot or leave a string open in the function.
 
 ## Navigate to an implementation
 
