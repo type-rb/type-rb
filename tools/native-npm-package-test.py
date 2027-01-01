@@ -144,6 +144,88 @@ def exercise(root, compiler, compare_reference):
 
 
 
+def adapter_reports(root, compiler):
+    """Check the public protocol before installing or running package code."""
+    package = root / 'adapter "example"'
+    (package / "src").mkdir(parents=True)
+    marker = root / "unexpected-command"
+    manifest = package / "trbpackage.jsonc"
+    catalog = package / "catalog.json"
+    config = package / "tests.json"
+    save(config, {})
+    metadata = {"formatVersion": 1, "name": "example/tools", "version": "1.0.0",
+                "modes": ["typescript"], "nativeDependencies": {"typescript": {"sample": "1"}}}
+    projected = dict(metadata, declarationAdapters={"typescript": catalog.name},
+                     adapterTests={"typescript": {"config": config.name, "command": ["touch", str(marker)]}})
+    function = {"kind": "function", "type": {"kind": "string", "name": "String"}}
+    record = {"kind": "record", "type": {"kind": "named", "name": "Options"}}
+    module = {"exports": {"label": function}, "records": {"Options": record}}
+    valid = {"protocolVersion": 2, "modules": {"sample": module, "sample/child": {"exports": {
+        "one": function, "two": function}}}}
+    observations = []
+
+    def invoke(*flags, cwd=package):
+        result = subprocess.run([compiler, "adapter", "check", *flags], cwd=cwd,
+                                text=True, capture_output=True, timeout=15)
+        assert not marker.exists() and not (package / "trb.lock").exists(), result
+        return result
+
+    def check(code=None, path=None, counts=(0, 0, 0)):
+        result = invoke("--format", "json")
+        repeated = invoke("--format=json", package.name, cwd=root)
+        assert result.returncode == repeated.returncode == int(code is not None), result
+        assert not result.stderr and not repeated.stderr and result.stdout == repeated.stdout, result
+        report = json.loads(result.stdout)
+        assert report["protocolVersion"] == 2 and report["compilerVersion"]
+        if code == "TRB4000":
+            assert "package" not in report
+        else:
+            assert report["package"] == {"name": metadata["name"], "version": metadata["version"],
+                                         "manifestPath": str(manifest)}
+        modules, exports, records = counts
+        totals = {"modules": modules, "exports": exports, "supportingRecords": records, "runtimeBindings": 0}
+        adapters = []
+        if path == catalog or code is None:
+            adapter = dict(totals, mode="typescript", path=str(catalog), valid=code is None)
+            if modules:
+                adapter["declarationProtocolVersion"] = 2
+            adapters.append(adapter)
+        assert report["adapters"] == adapters, report
+        assert report["summary"] == dict(totals, adapters=len(adapters), validAdapters=int(code is None),
+                                         errors=int(code is not None), warnings=0), report
+        if code:
+            diagnostic, = report["diagnostics"]
+            assert diagnostic["code"] == code and diagnostic["severity"] == "error", diagnostic
+            zero = {"offset": 0, "line": 0, "column": 0}
+            assert diagnostic["location"] == {"path": str(path), "span": {"start": zero, "end": zero}}
+            # Wording belongs to each validator. Compare all structured fields.
+            assert diagnostic.pop("message")
+        else:
+            assert not report["diagnostics"]
+        observations.append(report)
+
+    check("TRB4000", manifest)
+    save(manifest, metadata)
+    check("TRB4001", manifest)
+    save(manifest, projected)
+    check("TRB4000", manifest)
+    catalog.write_text("{")
+    check("TRB4001", catalog)
+    save(catalog, dict(valid, protocolVersion=1))
+    check("TRB4001", catalog)
+    save(catalog, dict(valid, modules={"other": module}))
+    check("TRB4001", catalog, (1, 1, 1))
+    save(catalog, valid)
+    check(counts=(2, 3, 1))
+    human = invoke("--format=human")
+    assert human.returncode == 0 and not human.stderr
+    assert human.stdout == invoke().stdout == "checked 1 declaration adapter(s) for package example/tools\n"
+    for args in [("--format",), ("--format=xml",), ("--format=json", ".", ".")]:
+        problem = invoke(*args)
+        assert problem.returncode == 1 and problem.stderr and not problem.stdout, problem
+    return observations
+
+
 def declarations(root, compiler):
     """An installed package supplies types without a declaration-file export."""
     install_toolchain(root)
@@ -306,6 +388,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="npm package project ") as directory:
         root = Path(directory).resolve()
+        reports = adapter_reports(root / "reports", args.binary.resolve())
+        if args.reference:
+            shutil.rmtree(root / "reports")
+            assert reports == adapter_reports(root / "reports", args.reference.resolve())
         observed = exercise(root / "native", args.binary.resolve(), bool(args.reference))
         declarations(root / "catalog", args.binary.resolve())
         if args.reference:

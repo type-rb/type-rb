@@ -156,7 +156,7 @@ def cli_usage(): Integer
 	puts("  " + tool + " jobs discard ID                  Remove a job unless it is running")
 	puts("  " + tool + " lsp [--config PATH | FILE.trb] Serve the language server on standard I/O")
 	puts("  " + tool + " fmt [--check] [PATHS...] Format source files; use - for stdin")
-	puts("  " + tool + " adapter check [PACKAGE] Validate a TypeScript declaration catalog")
+	puts("  " + tool + " adapter check [--format human|json] [PACKAGE] Validate a TypeScript declaration catalog")
 	puts("  " + tool + " install [--frozen] [--offline] Resolve TypeRB path and Git packages")
 	puts("  " + tool + " add/remove/update       Manage TypeRB package requirements and locks")
 	puts("  " + tool + " repl                   Start a stateful REPL")
@@ -385,6 +385,7 @@ def cli_create_directory(path: String): Boolean
 end
 
 def native_cli_main(): Integer
+	version := "0.5.0-alpha.7"
 	arguments := Process.argv()
 	if arguments.size() > 0 && arguments[0] == "init"
 		return cli_init_command(arguments)
@@ -393,7 +394,7 @@ def native_cli_main(): Integer
 		return cli_lsp_command(arguments)
 	end
 	if arguments.size() > 0 && arguments[0] == "adapter"
-		return cli_declaration_check(arguments)
+		return cli_declaration_check(arguments, version)
 	end
 	if arguments.size() > 0 && arguments[0] == "jobs"
 		return cli_jobs_command(arguments)
@@ -430,7 +431,6 @@ def native_cli_main(): Integer
 	if command == "help"
 		return cli_usage()
 	end
-	version := "0.5.0-alpha.7"
 	if command == "version"
 		puts(cli_name() + " " + version + " (development; default mode: trb)")
 		return 0

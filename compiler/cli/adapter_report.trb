@@ -1,0 +1,69 @@
+import { cli_error } from main
+import { package_json_quote } from project/package_json
+
+record AdapterCatalogCheck
+	decoded: Boolean
+	modules: Integer
+	exports: Integer
+	records: Integer
+	error: String
+end
+
+def invalid_adapter_catalog(message: String): AdapterCatalogCheck
+	return AdapterCatalogCheck.new(decoded: false, modules: 0, exports: 0, records: 0, error: message)
+end
+
+def adapter_check_failure(format: String, version: String, manifest: String, message: String): Integer
+	return adapter_check_report(format, version, manifest, "", "", "", invalid_adapter_catalog(message))
+end
+
+# Package and catalog failures have file-level locations, with no source span.
+def adapter_diagnostic_json(code: String, path: String, message: String): String
+	position := "{\"offset\":0,\"line\":0,\"column\":0}"
+	return "{\"code\":" + package_json_quote(code) + ",\"severity\":\"error\",\"message\":" + package_json_quote(message) + ",\"location\":{\"path\":" + package_json_quote(path) + ",\"span\":{\"start\":" + position + ",\"end\":" + position + "}}}"
+end
+
+def adapter_check_report(format: String, version: String, manifest: String, name: String, package_version: String, path: String, result: AdapterCatalogCheck): Integer
+	if format == "human"
+		if result.error != ""
+			if path != "" && !result.decoded
+				return cli_error("declaration adapter " + name + ": " + result.error)
+			end
+			return cli_error(result.error)
+		end
+		puts("checked 1 declaration adapter(s) for package " + name)
+		return 0
+	end
+	mut report := "{\"protocolVersion\":2,\"compilerVersion\":" + package_json_quote(version)
+	mut code := "TRB4000"
+	if name != ""
+		report += ",\"package\":{\"name\":" + package_json_quote(name) + ",\"version\":" + package_json_quote(package_version) + ",\"manifestPath\":" + package_json_quote(manifest) + "}"
+		code = "TRB4001"
+	end
+	counts := ",\"modules\":" + result.modules.to_s() + ",\"exports\":" + result.exports.to_s() + ",\"supportingRecords\":" + result.records.to_s() + ",\"runtimeBindings\":0"
+	mut location := manifest
+	mut adapters := 0
+	mut valid := 0
+	report += ",\"adapters\":["
+	if path != ""
+		location = path
+		adapters = 1
+		if result.error == ""
+			valid = 1
+		end
+		report += "{\"mode\":\"typescript\",\"path\":" + package_json_quote(path) + ",\"valid\":" + (result.error == "" ? "true" : "false")
+		if result.decoded
+			report += ",\"declarationProtocolVersion\":2"
+		end
+		report += counts + "}"
+	end
+	report += "],\"diagnostics\":["
+	mut errors := 0
+	if result.error != ""
+		report += adapter_diagnostic_json(code, location, result.error)
+		errors = 1
+	end
+	report += "],\"summary\":{\"adapters\":" + adapters.to_s() + ",\"validAdapters\":" + valid.to_s() + counts + ",\"errors\":" + errors.to_s() + ",\"warnings\":0}}"
+	puts(report)
+	return errors
+end
