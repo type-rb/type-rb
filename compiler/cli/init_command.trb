@@ -24,7 +24,6 @@ def init_configuration(name: String, mode: String, go_module: String, runtime: S
 		"  \"mode\": " + package_json_quote(mode) + ",",
 		"  \"sourceDir\": " + package_json_quote(source) + ",",
 		"  \"outDir\": \"build\",",
-		"  \"copyFiles\": true,",
 	]
 	if mode == "trb"
 		lines.push("  \"packageManagement\": \"managed\"")

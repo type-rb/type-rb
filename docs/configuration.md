@@ -35,20 +35,10 @@ and checksum rules.
 
 ## Create a project
 
-Choose one mode and a destination directory. Omit the directory to initialize
-the current directory. For example:
-
-```sh
-trb init --mode trb hello
-trb init --mode go --module example.com/my-app my-app
-trb init --mode ruby ruby-app
-trb init --mode typescript --runtime bun client
-```
-
-The Native CLI creates the configuration and the selected mode's manifests.
-It refuses to overwrite an existing target. Add a `main.trb` at the project
-root and run `trb check` from that directory. Go defaults to the directory
-name as its module path. TypeScript defaults to Node and npm. Selecting
+Run `trb init` to create the configuration and the selected mode's manifests.
+The Native CLI refuses to overwrite an existing target. Add a `main.trb` at the
+project root and run `trb check` from there. Go uses the directory name as
+its default module path. TypeScript defaults to Node and npm. Selecting
 `--runtime bun` also selects Bun as package manager. For a browser project,
 use `--runtime browser`.
 
@@ -57,6 +47,16 @@ The template sets `sourceDir` to `src` and creates an entry point, a JSON
 route and request ID and logging middleware. Run `trb check` in `api`.
 The Native CLI can build the server in Native and Go modes. Ruby and server
 TypeScript can check the template but still lack the server transport.
+
+Omit the destination to initialize the current directory. These examples
+create separate projects.
+
+```sh
+trb init --mode trb hello
+trb init --mode go --module example.com/my-app my-app
+trb init --mode ruby ruby-app
+trb init --mode typescript --runtime bun client
+```
 
 ## Modes
 

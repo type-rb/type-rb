@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="project init ") as temp:
             config = configuration(project)
             assert config["name"] == project.name and config["mode"] == mode
             assert config["version"] == "0.1.0" and config["packageManagement"] == "managed"
-            assert config["outDir"] == "build" and config["copyFiles"] is True
+            assert config["outDir"] == "build" and "copyFiles" not in config
             assert config["sourceDir"] == ("src" if web else ".")
             if mode == "go":
                 assert config["go"]["module"] == "example.com/service"
