@@ -12,7 +12,7 @@ describe("Project configuration") do
 			"  \"m\\u006fde\": \"go\",\n" +
 			"  \"sourceDir\": \"src/./application/../lib\",\n" +
 			"  \"outDir\": \"artifacts/native\",\n" +
-			"  \"copyFiles\": false,\n" +
+			"  \"copyFiles\": [\"index.html\", \"src/**/*.css\"],\n" +
 			"  \"packageManagement\": \"external\",\n" +
 			"  /* the bounded portable Go projection */\n" +
 			"  \"go\": {\n" +
@@ -27,7 +27,7 @@ describe("Project configuration") do
 		expect(config.mode).to_equal("go")
 		expect(config.source_dir).to_equal("src/lib")
 		expect(config.out_dir).to_equal("artifacts/native")
-		expect(config.copy_files).to_be_false()
+		expect(config.copy_files).to_equal(["index.html", "src/**/*.css"])
 		expect(config.package_management).to_equal("external")
 		expect(config.go_config.module_name).to_equal("example.com/configured")
 		expect(config.go_config.version).to_equal("1.28.1")
@@ -41,7 +41,7 @@ describe("Project configuration") do
 		expect(config.version).to_equal("0.1.0")
 		expect(config.source_dir).to_equal(".")
 		expect(config.out_dir).to_equal("build")
-		expect(config.copy_files).to_be_true()
+		expect(config.copy_files.size()).to_equal(0)
 		expect(config.package_management).to_equal("managed")
 		expect(config.go_config.version).to_equal("1.27.5")
 	end
@@ -63,9 +63,9 @@ describe("Project configuration") do
 		expect(unsupported.error).to_equal("unsupported project configuration field unknown")
 
 		wrong_type := parse_project_config(
-			"{\"name\":\"x\",\"mode\":\"go\",\"copyFiles\":\"false\",\"go\":{\"module\":\"example.com/x\"}}",
+			"{\"name\":\"x\",\"mode\":\"go\",\"copyFiles\":\"index.html\",\"go\":{\"module\":\"example.com/x\"}}",
 		)
-		expect(wrong_type.error).to_equal("expected JSON Boolean")
+		expect(wrong_type.error).to_equal("copyFiles must be an array of strings")
 	end
 
 	test("rejects the removed Go root package setting") do

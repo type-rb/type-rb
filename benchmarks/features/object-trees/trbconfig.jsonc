@@ -4,7 +4,6 @@
   "mode": "go",
   "sourceDir": "src",
   "outDir": "build",
-  "copyFiles": false,
   "packageManagement": "managed",
   "go": {
     "module": "github.com/type-rb/type-rb-native/benchmarks/features/object-trees",

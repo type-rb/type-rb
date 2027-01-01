@@ -1,0 +1,69 @@
+import { cli_diagnostic_path } from diagnostics
+import { compiler_file_exists, compiler_read_source } from compiler
+import { cli_error } from main
+import { lsp_token } from lsp/positions
+import { compiler_source_slice } from frontend/syntax/lexer
+import { package_json_quote } from project/package_json
+import { CompilerState, has_diagnostic } from state/state
+import { compiler_string_bytes } from support/compiler_bytes
+import { load_integer, load_string, sparse_integer_at } from support/storage
+
+# The lexer counts non-ASCII identifiers by scalar and quoted text by
+# byte. Resolve the same token as the editor before converting to bytes.
+def check_byte_offset(path: String, line: Integer, column: Integer): Integer
+	if line < 1 || !compiler_file_exists(path)
+		return 0
+	end
+	source := compiler_read_source(path)
+	if column > 0
+		token := lsp_token(source, -1, line, column, "")
+		if token.start >= 0
+			return compiler_string_bytes(compiler_source_slice(source, 0, token.start)).size()
+		end
+	end
+	bytes := compiler_string_bytes(source)
+	mut row := 1
+	mut offset := 0
+	while row < line && offset < bytes.size()
+		if bytes[offset] == 10
+			row += 1
+		end
+		offset += 1
+	end
+	return offset
+end
+
+# The Native frontend retains the first error and its point of origin.
+# A line-only error has column zero. Never invent a token or a range.
+def check_location(path: String, line: Integer, column: Integer): String
+	offset := check_byte_offset(path, line, column)
+	point := "{\"offset\":" + offset.to_s() + ",\"line\":" + line.to_s() + ",\"column\":" + column.to_s() + "}"
+	return ",\"location\":{\"path\":" + package_json_quote(path) + ",\"span\":{\"start\":" + point + ",\"end\":" + point + "}}"
+end
+
+def check_report(code: String, message: String, location: String): Integer
+	mut issue := ""
+	mut errors := 0
+	if code != ""
+		issue = "{\"code\":" + package_json_quote(code) + ",\"severity\":\"error\",\"message\":" + package_json_quote(message) + location + "}"
+		errors = 1
+	end
+	puts("{\"schemaVersion\":1,\"diagnostics\":[" + issue + "],\"summary\":{\"errors\":" + errors.to_s() + ",\"warnings\":0}}")
+	return errors
+end
+
+def check_project_error(json: Boolean, message: String): Integer
+	if json
+		return check_report("TRB4000", message, "")
+	end
+	return cli_error(message)
+end
+
+def check_state_report(state: CompilerState, fallback: String): Integer
+	if !has_diagnostic(state)
+		return check_report("", "", "")
+	end
+	path := cli_diagnostic_path(state, fallback)
+	location := check_location(path, load_integer(state.diagnostics.lines, 0), sparse_integer_at(state.diagnostics.columns, 0))
+	return check_report(load_string(state.diagnostics.codes, 0), load_string(state.diagnostics.messages, 0), location)
+end

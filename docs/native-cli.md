@@ -114,6 +114,7 @@ build may leave a lock that must be inspected before removing it.
 ./trbn install
 ./trbn install --frozen --offline
 ./trbn check examples/main.trb
+./trbn check --diagnostic-format json
 ./trbn build
 ./trbn build --stdout
 ./trbn build --compile
@@ -128,6 +129,18 @@ build may leave a lock that must be inspected before removing it.
 ./trbn web openapi --output docs/openapi.json
 ./trbn web client --name PublicClient --output generated/api_client.trb
 ```
+
+Use `trb check --diagnostic-format json` for a project or add a standalone
+file path. All four modes write one schema version 1 report to stdout.
+The exit status is 0 for a successful check and 1 on failure. The default
+`--diagnostic-format human` keeps the text output. Invalid options use stderr.
+
+The report contains `diagnostics` and a `summary` with error and warning
+counts. Native reports its first error with the same code and message as
+the text diagnostic. Source locations use a point span, a zero-based byte
+offset and the lexer's one-based line and column. A line-only diagnostic uses
+column zero and the line's starting offset. Project errors without a
+source location use `TRB4000` and omit `location`.
 
 In mode `trb`, `build` writes QBE source to the configured `outDir` (default `build`), named
 `<project-name>.ssa`. `build --compile` writes `bin/<project-name>` by default.
@@ -302,28 +315,19 @@ library module without writing the output tree, use
 also supports `trb build --stdout`. An application with a `main()` needs
 the generated entry and uses a tree build.
 
-For Go, Ruby and TypeScript source trees, `copyFiles` defaults to `true`.
-A build copies regular files from the **project root**, keeping relative
-paths, bytes and permission bits. For example, `index.html` goes to
-`dist/index.html` and `src/style.css` goes to `dist/src/style.css` with
-`outDir: "dist"`. Selecting one source still copies the whole file set.
-This includes tests, configuration files and dotfiles such as `.env`.
-Review the output before publishing it. For generated source only, set
-`"copyFiles": false` in the project or use `trb build --copy=false`.
-Use `--copy=true` to enable copying for a single build. `--stdout` does
-not copy files and `--compile` does not accept `--copy`.
+For Go, Ruby and TypeScript source trees, set
+[`copyFiles`](configuration.md#static-project-files) to a list such as
+`["index.html", "public/**", "src/**/*.css"]`. The default is no copies.
+Each pattern must match a file. Wildcards skip hidden names. A selected
+source build includes the entire configured selection. Use `--no-copy`
+to skip the selection once. A full build, including one with copying
+disabled, removes only obsolete copies whose bytes and permissions still
+match the receipt in `.trb`. A selected build keeps obsolete copies.
 
-Native rejects symlinks in the project-relative path to `outDir`.
-A full build can replace a copied file with a directory or the reverse
-when all displaced files match their recorded contents and permissions.
-
-The walk skips the output tree, symlinks, TypeRB sources, Git metadata,
-`.trb`, `node_modules`, and directories starting with `trb-run-` or
-`trb-test-`. Generated paths take priority. A copied file replaces a
-regular file at its destination. Unlike the reference CLI, Native does
-not clear the entire output directory. A full build removes stale copies
-only when their contents and permissions still match the receipt in
-`.trb`. A selected build leaves stale copies alone.
+Native rejects symlinks in the path to `outDir` and collisions with generated
+files. A full build can exchange a copied file and a directory when all
+displaced files match their receipts. A selected asset replaces a regular
+file at its destination.
 
 Generated TypeScript uses plain objects with named fields for records.
 Newtypes use the underlying value and nullable values use `null` for absence.
@@ -1240,8 +1244,17 @@ metadata. Each module must belong to a declared dependency or its subpath.
 Contributions from separate packages can add distinct names to one module.
 Catalogs and optional `adapterTests.typescript.config` must be regular files
 below the package root. Run `trb adapter check [PACKAGE]` to validate an adapter
-without installation. These commands never run the adapter test command.
-The JSON report and explicit adapter test runner remain separate work.
+without installation. Neither installation nor checking runs the package's
+test command. The explicit adapter test runner is still unavailable.
+
+For CI, use `trb adapter check --format json [PACKAGE]`. The default package
+root is the current directory. The command writes one protocol v2 report to
+stdout and exits with status 0 for success or 1 for validation errors.
+Check `summary.validAdapters` and `diagnostics` alongside the counts of
+modules, exports and supporting records. A readable catalog can report counts
+even if a module has no matching dependency. An invalid manifest omits the
+package identity. Invalid command options produce a usage error on stderr.
+Use `--format human` for the default text output.
 
 For example, a catalog for a package depending on `sample-text` can contain
 

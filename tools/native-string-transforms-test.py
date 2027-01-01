@@ -317,7 +317,7 @@ end
         config = project / 'trbconfig.jsonc'
         config.write_text(json.dumps({
             'name': 'string-split-contract', 'version': '0.1.0', 'mode': 'go',
-            'sourceDir': 'src', 'outDir': 'build', 'copyFiles': False,
+            'sourceDir': 'src', 'outDir': 'build',
             'packageManagement': 'managed',
             'go': {'module': 'example.org/string-split-contract', 'version': '1.27'},
         }))

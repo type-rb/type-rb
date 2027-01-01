@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "baaf07f21543dbb0ab3aa2696e84800158435b789452ad43ff2451a9c04810eb",
+  "catalogSHA256": "e64e79a8675757df85a784c4b411d109e74c8c376e5c55ddeb11a88d5fe66c79",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
@@ -2885,11 +2885,12 @@
     {
       "id": "cli.build",
       "title": "Build",
-      "contract": "Preserve target generation, outfile/stdout/project outputs, native dependency setup, compile integration and build failures.",
+      "contract": "Preserve target generation, outfile/stdout/project outputs, native dependency setup, compile integration and build failures. Copy only explicitly selected static files. Reject unmatched patterns and output conflicts. Preserve edited and unrelated files during obsolete copy cleanup.",
       "failure": "Reject invalid types, visibility, arguments and unsupported target operations with the specified category/origin; retain defined runtime errors and cleanup. Known disagreements require a specification decision, not changed expectations.",
       "surfaces": [
         "command:build",
         "document:docs/cli.md#check-build-and-run",
+        "document:docs/configuration.md#static-project-files",
         "flags:runBuild"
       ],
       "implementations": [

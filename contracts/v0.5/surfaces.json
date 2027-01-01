@@ -785,6 +785,14 @@
     ]
   },
   {
+    "id": "document:docs/configuration.md#static-project-files",
+    "kind": "documented contract",
+    "source": "docs/configuration.md",
+    "members": [
+      "Static project files"
+    ]
+  },
+  {
     "id": "document:docs/configuration.md#typerb-packages",
     "kind": "documented contract",
     "source": "docs/configuration.md",
@@ -2276,9 +2284,9 @@
     "members": [
       "compile (Bool, default false)",
       "config (String, default \"\")",
-      "copy (String, default \"\")",
       "debug (Bool, default false)",
       "mode (String, default \"\")",
+      "no-copy (BoolFunc)",
       "o (StringVar, default \"\")",
       "out-dir (String, default \"\")",
       "outfile (String, default \"\")",
@@ -5792,7 +5800,7 @@
     "source": "internal/project/config.go",
     "members": [
       "$schema,omitempty: string",
-      "copyFiles,omitempty: *bool",
+      "copyFiles,omitempty: CopyPatterns",
       "db,omitempty: *DatabaseConfig",
       "dependencies,omitempty: map[string]string",
       "devDependencies,omitempty: map[string]string",
@@ -6620,6 +6628,8 @@
       "TestConstructorInitializationAcrossTargetsAndREPL (internal/cli/class_initialization_test.go)",
       "TestConstructorParameterDefaultRejectsUnavailableReceiverAcrossTargetsAndREPL (internal/cli/constructor_default_receiver_test.go)",
       "TestContinuedOperatorsWithComments (internal/cli/cli_test.go)",
+      "TestCopyFilesPatterns (internal/cli/copy_patterns_test.go)",
+      "TestCopyFilesValidation (internal/cli/copy_patterns_test.go)",
       "TestCopyProjectFilesSkipsLegacyGeneratedWorkspaces (internal/cli/generated_workspace_test.go)",
       "TestCyclicEnumAliasesWaitForDeclarations (internal/cli/module_cycles_test.go)",
       "TestCyclicGenericClassesKeepRuntimeAndTypeIdentities (internal/cli/module_cycles_test.go)",
