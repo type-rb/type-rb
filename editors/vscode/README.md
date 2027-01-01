@@ -17,7 +17,7 @@ for the current Native scope.
 - Checked completion for declarations, instantiated generic and transparent
   alias members, and call arguments
 - Auto-imports for unambiguous declaration roots and exact named declarations
-- Hover information and signature help
+- Hover information, signature help and inlay hints for inferred types
 - Go to Definition from declarations, uses and complete project-import paths
 - Go to Type Definition from checked variables, parameters, fields and call results
 - Implementation navigation, references, symbol rename and project-wide symbol search
@@ -193,6 +193,10 @@ depend on its version. To try member completion, enter
 just after `upc` and accept `upcase`. Hover over the completed call to see
 its return type.
 
+With `editor.inlayHints.enabled` set to `"on"`, the editor shows
+`: Array<String>` beside `names` and `: String` beside the block parameter.
+Explicit annotations take the place of these hints.
+
 TypeRB enables quick suggestions while identifiers are typed. If an inline
 completion provider is configured to hide the suggestion widget whenever
 ghost text is available, keep that behavior for other languages while showing
@@ -251,7 +255,7 @@ python3 tools/native-lsp-test.py bin/trbn --vscode "$VSCODE" --extension editors
 ```
 
 The host test covers standalone and project files, including unsaved edits,
-diagnostics, completion, hover, signature help and formatting. It also runs a
+diagnostics, completion, hover, type hints, signature help and formatting. It also runs a
 REPL in the integrated terminal. The test uses a separate profile and leaves
 your installed extension unchanged.
 

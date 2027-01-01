@@ -1,3 +1,4 @@
+import { type_display_for } from frontend/resolution/type_resolution
 import { completion_declarations, completion_namespace, completion_nested_types, completion_type_kind } from completion_declarations
 import { typescript_omission_only } from frontend/checking/body/calls
 import { nullable_element } from frontend/types/nullable_types
@@ -767,9 +768,16 @@ def repl_keep_history(input: String): Boolean
 	return input != ":exit"
 end
 
+def function_detail_type(state: CompilerState, file: Integer, type_name: String): String
+	if file < 0
+		return repl_type_name(state, type_name)
+	end
+	return type_display_for(state, file, type_name)
+end
+
 # The index describes positional types, without source parameter names.
 # Keep the generated default slots out of hover and completion signatures.
-def repl_package_parameter(state: CompilerState, function: Integer, slot: Integer): String
+def repl_package_parameter(state: CompilerState, function: Integer, slot: Integer, file: Integer): String
 	if function < 0 || sparse_string_at(state.module_graph.typescript_modules, load_integer(state.declarations.function_modules, function)) == ""
 		return ""
 	end
@@ -777,10 +785,10 @@ def repl_package_parameter(state: CompilerState, function: Integer, slot: Intege
 	if typescript_omission_only(state, function, slot)
 		value = nullable_element(value)
 	end
-	return repl_type_name(state, value)
+	return function_detail_type(state, file, value)
 end
 
-def repl_function_detail(state: CompilerState, index: Integer): String
+def repl_function_detail(state: CompilerState, index: Integer, file: Integer = -1): String
 	mut detail := load_string(state.declarations.function_names, index) + "("
 	start := load_integer(state.declarations.function_parameter_starts, index)
 	count := load_integer(state.declarations.function_parameter_counts, index)
@@ -794,9 +802,9 @@ def repl_function_detail(state: CompilerState, index: Integer): String
 			detail += "*, "
 			named = true
 		end
-		native := repl_package_parameter(state, index, start + parameter)
+		native := repl_package_parameter(state, index, start + parameter, file)
 		if native == ""
-			detail += load_string(state.declarations.parameter_names, start + parameter) + ": " + repl_type_name(state, load_string(state.declarations.parameter_types, start + parameter))
+			detail += load_string(state.declarations.parameter_names, start + parameter) + ": " + function_detail_type(state, file, load_string(state.declarations.parameter_types, start + parameter))
 		else
 			detail += native
 		end
@@ -809,7 +817,7 @@ def repl_function_detail(state: CompilerState, index: Integer): String
 	if standard_cli(state, index) == mir_adapter_cli_fail()
 		return detail + "): Never"
 	end
-	return detail + "): " + repl_type_name(state, load_string(state.declarations.function_result_types, index))
+	return detail + "): " + function_detail_type(state, file, load_string(state.declarations.function_result_types, index))
 end
 
 def repl_use_color(): Boolean

@@ -8,7 +8,7 @@ import { CheckedValue, checked_mir_value, checked_view, scalar_mir_convert_float
 import { mir_checked_array_refine } from mir/lowering/arrays
 import { mir_checked_hash_refine } from mir/lowering/hashes
 import { CheckedLocals, local_find } from state/local_state
-import { CompilerState, diagnostic } from state/state
+import { CompilerState, checked_local_type, diagnostic } from state/state
 import { array_element_type, array_type, common_array_element_type } from frontend/resolution/type_resolution
 import { load_integer, load_string, store_integer, store_string } from support/storage
 
@@ -56,7 +56,7 @@ def checked_collection_context(mut state: CompilerState, mut locals: CheckedLoca
 		end
 		record_collection_context(state, locals, value, expected)
 		store_string(locals.types, binding, context)
-		store_string(state.callables.checked[0].local_types, load_integer(locals.hash_declaration_origins, binding) - 1, context)
+		checked_local_type(state, load_integer(locals.hash_declaration_origins, binding) - 1, context)
 		store_integer(locals.hash_inference_regions, binding, 0)
 		checked_hash_publish(state, mir_hash_operation(hash_action_literal(), literal.origin, literal.finish, literal.receiver_origin, context, literal.mutable, literal.entries))
 		mir_checked_hash_refine(state, locals, checked_mir_value(value), context)
@@ -122,7 +122,7 @@ def checked_hash_refine(mut state: CompilerState, mut locals: CheckedLocals, ori
 	end
 	declaration := load_integer(locals.hash_declaration_origins, binding)
 	if declaration > 0
-		store_string(state.callables.checked[0].local_types, declaration - 1, type_name)
+		checked_local_type(state, declaration - 1, type_name)
 	end
 	if state.callables.collection_inference_only[0]
 		return
@@ -148,7 +148,7 @@ def checked_array_refine(mut state: CompilerState, mut locals: CheckedLocals, re
 	end
 	store_string(locals.types, binding, inferred)
 	store_string(state.callables.checked[0].array_literal_types, load_integer(locals.array_literal_origins, binding) - 1, inferred)
-	store_string(state.callables.checked[0].local_types, load_integer(locals.array_declaration_origins, binding) - 1, inferred)
+	checked_local_type(state, load_integer(locals.array_declaration_origins, binding) - 1, inferred)
 	if receiver.type_name == "Array"
 		store_integer(locals.array_inference_regions, binding, collection_inference_region(state, locals, binding))
 	end

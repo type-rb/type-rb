@@ -7,7 +7,6 @@ import { find_object_type, object_instance_type } from frontend/types/object_typ
 import { literal_type_base, literal_type_display } from frontend/types/literal_types
 import { find_newtype_type, newtype_type } from frontend/types/newtype_types
 import { union_parts } from frontend/types/union_types
-import { namespace_parent } from frontend/types/namespace_model
 import { callable_parts } from frontend/types/callable_types
 import { generic_application, generic_arguments, generic_base } from frontend/types/generic_arguments
 import { standard_source_kind } from project/standard_library
@@ -21,7 +20,7 @@ import { path_directory, path_join, string_starts_with } from support/path
 import { parse_project_config } from project/config
 import { enum_type, find_enum_type } from frontend/types/enum_types
 import { standard_package_root, standard_package_target } from frontend/resolution/import_resolution
-import { array_element_type, find_record_type, generic_instance_for_type, record_type } from frontend/resolution/type_resolution
+import { array_element_type, find_record_type, generic_instance_for_type, imported_type_name, local_type_name, record_type } from frontend/resolution/type_resolution
 import { CompilerState, add_module, compiler_new, has_diagnostic } from state/state
 import { load_integer, load_string } from support/storage
 
@@ -286,7 +285,7 @@ def repl_type_name(state: CompilerState, type_name: String): String
 	if instance >= 0
 		row := state.type_resolution.generic_instances[instance]
 		definition := state.type_resolution.generic_definitions[row.definition]
-		mut application_name := repl_visible_type_name(state, definition.source_id, definition.name) + "<"
+		mut application_name := local_type_name(state, state.module_graph.entry_module[0], definition.source_id, definition.name) + "<"
 		mut argument_index := 0
 		row.arguments.each do |argument|
 			if argument_index > 0
@@ -301,7 +300,7 @@ def repl_type_name(state: CompilerState, type_name: String): String
 	if object_index >= 0
 		row := state.nominal.object_instances[object_index]
 		definition := state.nominal.objects[row.definition]
-		name := repl_visible_type_name(state, definition.source_id, definition.name)
+		name := local_type_name(state, state.module_graph.entry_module[0], definition.source_id, definition.name)
 		if row.arguments.size() == 0
 			return name
 		end
@@ -314,7 +313,7 @@ def repl_type_name(state: CompilerState, type_name: String): String
 	newtype_index := find_newtype_type(state, type_name)
 	if newtype_index >= 0
 		definition := state.nominal.newtypes[newtype_index]
-		return repl_visible_type_name(state, definition.source_id, definition.name)
+		return local_type_name(state, state.module_graph.entry_module[0], definition.source_id, definition.name)
 	end
 	mut name := ""
 	mut owner := -1
@@ -330,38 +329,7 @@ def repl_type_name(state: CompilerState, type_name: String): String
 		name = load_string(state.declarations.record_names, record_index)
 		owner = load_integer(state.declarations.record_modules, record_index)
 	end
-	return repl_visible_type_name(state, owner, name)
-end
-
-def repl_visible_type_name(state: CompilerState, owner: Integer, name: String): String
-	if owner == state.module_graph.entry_module[0]
-		return name
-	end
-	visible := repl_imported_name(state, owner, name)
-	if visible != ""
-		return visible
-	end
-	return name
-end
-
-def repl_imported_name(state: CompilerState, owner: Integer, name: String): String
-	start := load_integer(state.module_graph.module_import_starts, state.module_graph.entry_module[0])
-	finish := start + load_integer(state.module_graph.module_import_counts, state.module_graph.entry_module[0])
-	mut index := start
-	while index < finish
-		if load_integer(state.module_graph.import_targets, index) == owner
-			declaration := load_string(state.module_graph.import_declarations, index)
-			mut root := name
-			while root != ""
-				if root == declaration
-					return load_string(state.module_graph.import_symbols, index) + compiler_source_slice(name, root.size(), name.size())
-				end
-				root = namespace_parent(root)
-			end
-		end
-		index += 1
-	end
-	return ""
+	return local_type_name(state, state.module_graph.entry_module[0], owner, name)
 end
 
 # The reference REPL makes these portable declaration roots available by
@@ -417,7 +385,7 @@ def repl_witness_type_name_at(state: CompilerState, type_name: String, blocked: 
 			if definition.source_id == state.module_graph.entry_module[0]
 				visible = definition.name
 			else
-				visible = repl_imported_name(state, definition.source_id, definition.name)
+				visible = imported_type_name(state, state.module_graph.entry_module[0], definition.source_id, definition.name)
 			end
 			if visible != ""
 				if instance.arguments.size() == 0

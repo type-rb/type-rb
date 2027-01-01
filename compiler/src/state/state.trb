@@ -1,7 +1,7 @@
 import { ScopedCallGraph, scoped_call_graph } from mir/analysis/resource_calls
 import { token_kind_end_of_input, token_kind_end_of_module } from state/token_kinds
 import { CheckedBody, checked_body_new } from state/checked_body
-import { CompilerCallableAnalysis, compiler_callable_analysis_new } from state/callable_state
+import { CheckedBindingType, CompilerCallableAnalysis, compiler_callable_analysis_new } from state/callable_state
 import { CompilerGlobalBindings, compiler_global_bindings_new } from state/global_state
 import { CompilerNominalTypes, compiler_nominal_types_new } from state/nominal_state
 import { CheckedLocals, local_bind, local_find, local_require_use } from state/local_state
@@ -180,8 +180,27 @@ end
 
 # Record the declaration itself for hovering over a block or pattern
 # binding. Its type is already known even if no expression reads the name.
+def inferred_binding(mut state: CompilerState, origin: Integer, type_name: String)
+	if state.callables.binding_types.size() == 0 || origin < 0 || type_name == "Array" || type_name == "Hash"
+		return
+	end
+	if load_string(state.source_tokens.token_texts, origin) == "_" || load_string(state.source_tokens.token_texts, origin + 1) == ":"
+		return
+	end
+	state.callables.binding_types[0].push(CheckedBindingType.new(source_id: state.module_graph.active_module[0], origin: origin, type_name: type_name, presentation: ""))
+end
+
+# Empty collections receive their element types at the later inference site.
+def checked_local_type(mut state: CompilerState, origin: Integer, type_name: String)
+	store_string(state.callables.checked[0].local_types, origin, type_name)
+	inferred_binding(state, origin, type_name)
+end
+
 def local_block_binding(mut state: CompilerState, mut locals: CheckedLocals, slot: Integer, name: String, origin: Integer, kind: Integer)
 	local_require_use(locals, slot, name, origin, kind)
+	if state.callables.binding_types.size() > 0
+		inferred_binding(state, origin, load_string(locals.types, slot))
+	end
 	if name == "_" || !scope_query_matches(state, origin)
 		return
 	end

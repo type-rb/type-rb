@@ -152,7 +152,7 @@ def repl_checked_candidates(retained: ReplSession, raw: String, member_access: B
 				repl_candidate(candidates, binding.name, binding.name, repl_type_name(state, binding.type_name), repl_style_plain())
 			end
 			if binding.name == "self"
-				completion_self_members(state, binding.type_name).each do |item|
+				completion_self_members(state, state.module_graph.entry_module[0], binding.type_name).each do |item|
 					repl_candidate(candidates, item.name, completion_insertion(item, true, false), item.detail, item.field ? repl_style_plain() : repl_style_callable())
 				end
 			end
@@ -167,7 +167,7 @@ def repl_checked_candidates(retained: ReplSession, raw: String, member_access: B
 			end
 		end
 		if !type_position
-			completion_members(state, receiver, origin != target, target > 0 && token_is(tokens, target - 1, "self")).each do |member|
+			completion_members(state, state.module_graph.entry_module[0], receiver, origin != target, target > 0 && token_is(tokens, target - 1, "self")).each do |member|
 				repl_candidate(candidates, member.name, completion_insertion(member, true, false), member.detail, member.field ? repl_style_plain() : repl_style_callable(), statement)
 			end
 		end
