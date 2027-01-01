@@ -264,7 +264,7 @@ export const linuxSteps = {
   projects: ['project_tests', 'go', 'scripts', 'cli', 'diagnostics', 'sqlite', 'mysql', 'regressions'],
   services: ['filesystem', 'time_service', 'relocated', 'transport', 'oidc', 'http2', 'deadlines',
     'link', 'branches', 'key_reader', 'process', 'accounting', 'representative'],
-  workers: ['children', 'script_jobs', 'go_jobs', 'mysql_jobs', 'submission', 'terminal'],
+  workers: ['children', 'script_jobs', 'submission', 'go_jobs', 'mysql_jobs', 'terminal'],
   package: ['package'],
 };
 const scripts = ['node', 'bun', 'ruby', 'typescript'];

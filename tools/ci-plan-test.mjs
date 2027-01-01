@@ -1133,6 +1133,14 @@ test('four Linux lanes retain the full suite and Darwin is independent of their 
     for (const tool of setup) assert(selected.includes(tool), lane + ' needs ' + tool);
     assert(workflow.indexOf(tsc) < workflow.indexOf('id: ' + id + '\n'));
   }
+  // A clean worker runner does not inherit downloads from the projects job.
+  for (const lane of ['darwin', 'workers']) {
+    const order = ids.filter(id => cliPlan(plan(lane)).includes(id));
+    const sequence = order.filter(id => ['setup_go', 'submission', 'go_jobs'].includes(id));
+    assert.deepEqual(sequence, ['setup_go', 'submission', 'go_jobs'], lane);
+  }
+  assert.match(blocks.find(step => step.includes('id: submission\n')), /native-orm-schema-test\.py --native bin\/trbn --go-submission/);
+  assert.match(blocks.find(step => step.includes('id: go_jobs\n')), /native-worker-lifecycle-test\.py --native bin\/trbn --go /);
   const linuxTests = tasks.filter(id => !setup.includes(id));
   assert.equal(new Set(linuxTests).size, linuxTests.length);
   const built = ['fixed_point', 'build_http', 'build_sqlite', 'build_oidc', 'reuse'];

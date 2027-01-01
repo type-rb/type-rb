@@ -450,6 +450,12 @@ jobs:
           gem install sqlite3 --version 2.9.5 --no-document
           python3 tools/native-script-jobs-test.py bin/trbn
           python3 tools/native-orm-schema-test.py --native bin/trbn --scripts
+      # Populate the worker job's Go module cache before the lifecycle test
+      # checks that the CLI build produces no stderr, even on a fresh runner.
+      - name: Verify Go report submission and both Go and Native workers
+        id: submission
+        if: steps.suite.outputs.submission == 'true'
+        run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Verify generated Go Jobs execution and joined shutdown
         id: go_jobs
         if: steps.suite.outputs.go_jobs == 'true'
@@ -470,10 +476,6 @@ jobs:
         id: mysql_jobs
         if: steps.suite.outputs.mysql_jobs == 'true'
         run: python3 tools/native-mysql-jobs-test.py --native bin/trbn
-      - name: Verify Go report submission and both Go and Native workers
-        id: submission
-        if: steps.suite.outputs.submission == 'true'
-        run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Retain SQLite Jobs lifecycle and archive observations
         if: always() && steps.suite.outputs.children == 'true'
         uses: actions/upload-artifact@v6
