@@ -1,9 +1,9 @@
 import trb/std/json
 import { binding_type_display } from frontend/resolution/type_resolution
 import { compiler_source_slice } from frontend/syntax/lexer
-import { index_document, word } from lsp/document
+import { index_document, restore_columns, word } from lsp/document
 import { lsp_offset } from lsp/positions
-import { lsp_cursor, lsp_repair_expression, lsp_without_statement } from lsp/semantics
+import { lsp_block_draft, lsp_cursor, lsp_repair_expression, lsp_without_statement } from lsp/semantics
 import { lsp_error, lsp_field, lsp_integer, lsp_result, lsp_send } from lsp/protocol
 import { checked_key, token_key } from lsp/references
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
@@ -46,12 +46,15 @@ def binding_hints(workspace: LspWorkspace, state: CompilerState, path: String): 
 		return []
 	end
 	source := workspace.text[path]
-	finish := lsp_offset(source, load_integer(state.diagnostics.lines, 0) - 1, 0)
+	row := load_integer(state.diagnostics.lines, 0) - 1
+	finish := lsp_offset(source, row, 0)
 	if finish < 0
 		return []
 	end
-	mut projected := ""
-	if load_string(state.diagnostics.codes, 0) == "TRBN4003"
+	code := load_string(state.diagnostics.codes, 0)
+	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0))
+	mut projected := block == nil ? "" : block.text
+	if code == "TRBN4003"
 		projected = lsp_without_statement(source, lsp_cursor(source, source.size(), false), source.size(), finish)
 	end
 	if projected == ""
@@ -64,10 +67,16 @@ def binding_hints(workspace: LspWorkspace, state: CompilerState, path: String): 
 	mut draft := lsp_draft(workspace)
 	draft.text[path] = projected
 	checked := lsp_analyze(draft, [], false, path, false, true)
+	if block != nil
+		if has_diagnostic(checked)
+			return []
+		end
+		return checked_hints(draft, checked, path, source, block.parameter)
+	end
 	return checked_hints(workspace, checked, path)
 end
 
-def checked_hints(workspace: LspWorkspace, state: CompilerState, path: String): Array<TypeHint>
+def checked_hints(workspace: LspWorkspace, state: CompilerState, path: String, original: String = "", parameter: Integer = -1): Array<TypeHint>
 	mut result: Array<TypeHint> := []
 	if !lsp_owns(workspace, path) || state.callables.binding_types.empty?()
 		return result
@@ -103,9 +112,16 @@ def checked_hints(workspace: LspWorkspace, state: CompilerState, path: String): 
 	end
 	# Walk the authored tokens once. The document already has UTF-16
 	# positions, including in interpolated expressions and after emoji.
-	doc := index_document(path, lsp_source(workspace, path), owner, true)
+	mut doc := index_document(path, lsp_source(workspace, path), owner, true)
+	restore_columns(doc, original)
 	i = 0
 	while i < doc.words.size()
+		# A synthetic map result must never supply an inferred type for
+		# the enclosing assignment or for values computed from it.
+		if parameter >= 0 && doc.rows[doc.starts[i]] >= doc.rows[parameter] && doc.starts[i] != parameter
+			i += 1
+			next
+		end
 		key := token_key(doc, i)
 		if labels.key?(key) && labels[key] != "" && word(doc, i) != "_" && word(doc, i + 1) != ":"
 			finish := doc.ends[i]

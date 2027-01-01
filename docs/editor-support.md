@@ -77,6 +77,11 @@ While you type `post.author.na`, you can still jump from `author` to
 `record User` if the rest of the expression checks. The diagnostic for
 `na` stays visible until you finish the name.
 
+To try this inside a string, replace the last `puts` in the example with
+`puts("📚 #{[post].map { |row| row.author.name }[0]}")`. Delete `name`,
+leaving the dot after `author`. **Go to Definition** on `row` opens
+`|row|`. **Go to Type Definition** on `author` opens `record User`.
+
 ## Navigate to an implementation
 
 Place the cursor on `Labeler` in the interface below and choose **Go to

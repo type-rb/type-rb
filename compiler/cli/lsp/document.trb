@@ -208,6 +208,35 @@ def index_document(path: String, source: String, owner: Integer, expressions: Bo
 	return doc
 end
 
+# A read-only repair can change the width of one expression. Keep the
+# compiler's byte coordinates for symbol lookup, but return ranges for
+# the unchanged suffix in the client's original UTF-16 coordinates.
+def restore_columns(mut doc: LspDocument, original: String)
+	if original == "" || original == doc.source
+		return
+	end
+	mut before := original.size()
+	mut after := doc.source.size()
+	while before > 0 && after > 0 && original[before - 1] == doc.source[after - 1]
+		before -= 1
+		after -= 1
+	end
+	if after == doc.source.size()
+		return
+	end
+	mut column := 0
+	while before > 0 && original[before - 1] != "\n"
+		before -= 1
+		column += lsp_width(original[before])
+	end
+	row := doc.rows[after]
+	delta := column - doc.columns[after]
+	while after < doc.columns.size() && doc.rows[after] == row
+		doc.columns[after] += delta
+		after += 1
+	end
+end
+
 def authored_text(doc: LspDocument, first: Integer, last: Integer): String
 	if first > last
 		return ""

@@ -2319,7 +2319,7 @@ def unfinished_navigation(executable, configured):
                 else:
                     client.send("textDocument/didChange", {"textDocument": dict(
                         doc, version=version), "contentChanges": [{"text": text}]})
-                client.diagnostics(doc["uri"], version, nonempty=invalid)
+                return client.diagnostics(doc["uri"], version, nonempty=invalid)
 
             def location(file, text, marker, name):
                 at = text.index(marker)
@@ -2358,6 +2358,73 @@ def unfinished_navigation(executable, configured):
                 if tail == "row.te":
                     assert request("definition", "row.te\r\n", 5) is None
                 rejected_rename(client, at("row.text"), "message", "Fix the project before renaming:")
+
+            def block_info():
+                local = location(main, src, "item|", "item")
+                assert request("definition", "item.") == local
+                assert request("typeDefinition", "item.") == location(helper, original, "Greeting", "Greeting")
+                hover = request("hover", "item.")
+                assert hover and "item: Notice" in hover["contents"]["value"], hover
+                hints = client.request("textDocument/inlayHint", {
+                    "textDocument": doc, "range": {"start": document_point(src, 0),
+                                                   "end": document_point(src, len(src))}}, 109)
+                assert any(h["position"] == local["range"]["end"] and h["label"] == ": Notice"
+                           for h in hints), hints
+                refs = request("references", "item.", context={"includeDeclaration": True})
+                assert refs == [local, location(main, src, "item.", "item")], (src, refs)
+                return hints
+
+            # The inner item shadows the surrounding String. A read-only
+            # check can repair the map, but the next interpolation still
+            # uses the outer item at the original UTF-16 column.
+            block = ('import { Greeting as Notice } from helper\n\n'
+                     'def main()\n\trow := Notice.new(text: "hi")\n\titem := "outer"\n'
+                     '\tputs("📚 #{[row].map { |item| item.text }[0]} #{item}")\nend\n')
+            for member in ["text", "te", "", "text.upc", "text.upc()", "text"]:
+                src = block.replace("item.text", "item." + member).replace("\n", "\r\n")
+                errors = edit(src, member != "text")
+                block_info()
+                assert request("references", "item :=", context={"includeDeclaration": True}) == [
+                    location(main, src, "item :=", "item"), location(main, src, "item}", "item")]
+                if member not in ("text", "text.upc"):
+                    name = {"": ".", "te": "te", "text.upc()": "upc"}[member]
+                    pos = src.index(name, src.index("item.") + len("item"))
+                    assert errors[0]["range"] == {"start": document_point(src, pos),
+                                                  "end": document_point(src, pos + len(name))}, errors
+                    rejected_rename(client, at("item."), "entry", "Fix the project before renaming:")
+                if member.startswith("text.upc"):
+                    assert request("definition", "item.text", 6) == location(helper, original, "text:", "text")
+
+            # Check the same read outside interpolation. The unfinished
+            # expression does not establish an element type for labels.
+            for statement in ['labels := [row].map { |item| item. }\n\tputs(labels.join(", "))',
+                              '[row].each { |item| puts(item.te) }']:
+                src = block[:block.index('item :=')] + statement + "\nend\n"
+                edit(src)
+                hints = block_info()
+                if "labels" in src:
+                    p = document_point(src, src.index("labels") + len("labels"))
+                    assert all(h["position"] != p for h in hints)
+                    assert request("definition", "labels.join") is None
+                    assert request("hover", "labels.join") is None
+
+            for damaged in ["item.te(missing())", "missing(); item.", "item.te + item.text",
+                            "item.te + item.te", "item.text.size()"]:
+                src = block.replace("item.text", damaged)
+                edit(src)
+                assert request("definition", "item.") is None, damaged
+                assert not request("references", "item.", context={"includeDeclaration": True}), damaged
+
+            # Both map and join are calls. Only upc can be the failed
+            # field access on this line, including after an emoji.
+            for value in ['names.map { |name| name.upc }.join(", ")',
+                          '"📚 #{names.map { |name| name.upc }[0]}"']:
+                src = 'def main()\n\tnames := ["Ada"]\n\tputs(' + value + ')\nend\n'
+                errors = edit(src)
+                assert errors[0]["range"] == location(main, src, "upc", "upc")["range"], errors
+                assert request("definition", "name.upc") == location(main, src, "name|", "name")
+                assert "name: String" in request("hover", "name.upc")["contents"]["value"]
+                assert request("typeDefinition", "name.upc") is None
 
             # A second open buffer can move a target during recovery.
             shifted = "# unsaved\n\n" + original
