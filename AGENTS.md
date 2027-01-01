@@ -43,8 +43,8 @@ text and applicable documentation CI. For code, complete the authorities in
 [CI validation](docs/ci-validation.md); avoid redundant runs after they pass
 unless a new change, failure, or unresolved concern warrants them.
 Use focused local proof during development and hosted CI for integration.
-Before pushing code, run `tools/preflight.sh /path/to/pinned/trb` so quick CI
-failures that need only the reference compiler surface locally first.
+Before pushing code, run `tools/preflight.sh /path/to/pinned/trb` as described
+in `CONTRIBUTING.md`.
 During alpha development the PR gate is tiered: merge once PR acceptance passes;
 `Main validation` then runs the deferred complete lanes. Fix or revert a red
 main before further feature merges, subject to the [runner availability

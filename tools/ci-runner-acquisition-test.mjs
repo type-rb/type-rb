@@ -41,6 +41,13 @@ test('only jobs that never started and carry the acquisition annotation are unac
   }
 });
 
+test('an unrelated runner shortage cannot hide a failed worker comparison', async () => {
+  const jobs = [waiting(1, 'native / verify'), job(2, 'comparison', 'failure')];
+  const result = await inspect(jobs, messages({ 1: [lost] }));
+  assert.deepEqual(result, { unacquired: ['native / verify'], failed: ['comparison'] });
+  assert.equal(runnerNote(result, 1), '');
+});
+
 test('a rerun requires the newest failed attempt with no other failure', () => {
   const run = { id: 20, run_attempt: 2, event: 'pull_request', head_sha: 'head' };
   const accepted = { run, attempt: 2, newest: 20, openHeads: ['other', 'head'], unacquired: ['native / verify'], failed: [] };
@@ -211,7 +218,7 @@ function windowFixture(count = 1) {
     } },
     native: { result: 'abandoned' }, targets: { result: 'success' },
     macos: { result: 'skipped' }, cli: { result: 'skipped' },
-    memory: { result: 'skipped' }, documentation: { result: 'skipped' },
+    memory: { result: 'skipped' }, documentation: { result: 'skipped' }, comparison: { result: 'skipped' },
   };
   const checks = [{ name: 'Native CI acceptance', state: 'SUCCESS', workflow: 'Pull request validation' }];
   const github = {

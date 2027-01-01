@@ -134,17 +134,30 @@ reference compiler:
 TYPE_RB_CHECKOUT=/path/to/type-rb tools/preflight.sh /path/to/pinned/trb
 ```
 
-It repeats the quick checks that need only that compiler and stops at the
-first failed stage. The CLI closure runs alongside the compiler type and
-snapshot checks. Both paths finish before later checks start.
-The stages cover whitespace, generated coverage views, reference
-identity, recovery layout, planner tests, Unicode data, formatting, root and
-compiler types, the CLI and core closure, the recovery snapshot subset and the
-project scenarios. A documentation-only change set stops after the generated
-views. `--full` adds the reference language fixtures and the root and compiler
-units. The preflight does not replace the focused checks below or hosted CI.
-The reference checkout must contain the pinned commit for the authoritative
-official-source comparison; when omitted, it defaults to `.type-rb`.
+Preflight examines the working tree against the merge base with
+`origin/main`, including untracked files. Documentation runs whitespace
+and generated view checks. Changes to the planner also run its tests.
+
+For ordinary compiler sources and regression tests, the script keeps pinned
+identities, source bytes, formatting, recovery boundaries, compiler types and
+the snapshot v4 check local. It runs independent formatter, editor, compression,
+crypto, OIDC, time and filesystem probes alongside the compiler. It joins
+both paths and stops on failure.
+
+The required PR jobs cover the planner tests, official source controls,
+CLI and core closure, browser, HTTP, project test and scenario checks.
+Project fixture changes keep the scenarios local too. CLI-only edits that
+skip the macOS tooling job keep Linux setup tests local. Workflow, bootstrap,
+independent recovery, registry-only and unclassified code changes retain
+the broader preflight. Source edits that update the synchronized recovery
+tables still check both tables and the recovery types locally.
+
+A local success fingerprint under `.trb/` lets preflight reuse compiler type
+and snapshot checks for unchanged inputs. Use `--full` for a fresh run of
+all stages plus reference language fixtures and all root and compiler units.
+Focused tests and hosted CI remain independent. The reference checkout must
+contain the pinned commit for the official source comparison. It defaults
+to `.type-rb`.
 
 Keep the edit loop local and narrow. For example, after a MIR Array change,
 run its QBE-backed compiler tests with the pinned reference compiler and QBE:
