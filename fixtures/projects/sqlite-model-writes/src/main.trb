@@ -1,6 +1,6 @@
-import { Item } from models/item
-import { Log } from models/log
-import { Mark } from models/mark
+import models/item
+import models/log
+import models/mark
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 import trb/std/process
 

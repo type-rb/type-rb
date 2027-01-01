@@ -1,3 +1,4 @@
+import models/member
 import { Model, enum_column, has_many, has_one } from trb/orm
 
 enum TeamKind

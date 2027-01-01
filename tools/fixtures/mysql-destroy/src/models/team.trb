@@ -1,14 +1,9 @@
+import memberships/member
 import { Model, belongs_to, has_many } from trb/orm
 
 class Team < Model
 	has_many(Member, dependent: :destroy)
 	has_many(Hold, dependent: :restrict)
-end
-
-class Member < Model
-	belongs_to(Team)
-	has_many(Badge, dependent: :nullify)
-	has_many(Pass, dependent: :delete)
 end
 
 class Badge < Model

@@ -1,3 +1,4 @@
+import models/post
 import { Model, belongs_to } from trb/orm
 
 class Comment < Model

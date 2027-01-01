@@ -389,7 +389,7 @@
           "title": "ORM models, queries, writes, relations, and transactions",
           "status": "partial",
           "scopes": ["applications", "workflow"],
-          "description": "Typed models, associations, preload, locks, batches, writes, transactions, enums, time, and three database systems work across three modes; advanced queries, schema caching, production diagnostics, and compatibility policy remain.",
+          "description": "Models use ordinary imports for associations, including aliases and mutual imports across directories. Preload, locks, batches, writes, transactions, enums and time work across three modes and three databases. Advanced queries and production policy remain.",
           "evidence": { "label": "ORM guide", "source": "guides/orm.md" }
         },
         {

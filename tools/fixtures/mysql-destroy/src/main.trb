@@ -1,4 +1,5 @@
-import { Badge, Hold, Member, Offer, Partner, Pass, Project, Rate, Task, Team } from models/team
+import memberships/member
+import { Badge, Hold, Offer, Partner, Pass, Project, Rate, Task, Team } from models/team
 import { Database, DbError, DbErrorKind, DbResult } from trb/orm
 import trb/std/process
 

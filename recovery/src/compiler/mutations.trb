@@ -429,7 +429,7 @@ def compiler_recovery_mutations(): Array<Array<String>>
 		["mir/analysis/hash_entry_copies", "> 8", "> 9"],
 		["frontend/checking/body/source_debug", "== 0", "== 1"],
 		["project/unicode_package_tables", "\\\"17.0.0\\\"", "\\\"17.0.0~\\\""],
-		["frontend/providers/orm_associations", "\"TRBN4003\"", "\"TRBN4003~\""],
+		["frontend/providers/orm_associations", "\"trb/orm association: \"", "\"trb/orm association: ~\""],
 		["backend/qbe/emit/array_copy_groups", "\"_body\"", "\"_body~\""],
 		["mir/analysis/array_copy_groups", "!= 2", "!= 3"],
 		["frontend/resolution/logger_intrinsics", "\"_observe\"", "\"_observe~\""],

@@ -756,11 +756,15 @@ def publish(title: String): DbResult<Integer>
 end
 ```
 
-For a one-to-many relation, place the two model declarations in the same
-directory. The locked table for the related model must have a foreign key to
+Import related models declared in another file. Models may import each other
+across directories in one compilation unit. Each model class name must be
+unique. A model can refer to itself directly.
+
+For a one-to-many relation, the related model must have a foreign key to
 the owner's key. For example, with `posts.user_id` referencing `users.id`:
 
 ```trb
+import publishing/post
 import { Model, has_many } from trb/orm
 
 class User < Model
@@ -778,15 +782,16 @@ scope. It uses the owner's transaction when the row came from a transaction.
 The supported scope is a chain of named literal equality filters and column
 orders. Use `name`, `foreign_key` and `references` for explicit names.
 
-To read an owner from a post in the same model directory, declare
-`belongs_to` on the model holding the foreign key.
+Declare `belongs_to` on the model holding the foreign key. The alias `Owner`
+selects the `User` declaration, so its default association name is `user`.
 
 ```trb
+import accounts/user as Owner
 import { Model, belongs_to } from trb/orm
 
 class Post < Model
-    belongs_to(User)
-    belongs_to(User, name: :editor, foreign_key: :reviewer_id, references: :id)
+    belongs_to(Owner)
+    belongs_to(Owner, name: :editor, foreign_key: :reviewer_id, references: :id)
 end
 ```
 

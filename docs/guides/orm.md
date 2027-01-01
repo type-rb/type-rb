@@ -75,12 +75,13 @@ by the column declaration, such as `timestamp(6)`.
 Model and table names follow conventions. Fields, nullability, primary keys,
 unique constraints, and foreign keys come from the live schema.
 
-Each source directory is one ORM model group. Models in separate files within
-that directory reference one another in association declarations without
-source imports:
+Import each model declared in another file. You can put these files in
+different directories within the same compilation unit. Models can import one
+another. A self-reference needs no import.
 
 ```trb
-# src/models/user.trb
+# src/accounts/user.trb
+import publishing/post
 import { Model, has_many } from trb/orm
 
 class User < Model
@@ -89,21 +90,24 @@ end
 ```
 
 ```trb
-# src/models/post.trb
+# src/publishing/post.trb
+import accounts/user as Owner
 import { Model, belongs_to } from trb/orm
 
 class Post < Model
-	belongs_to(User, name: :author)
+	belongs_to(Owner)
 end
 ```
 
-The first argument of `belongs_to`, `has_many`, and `has_one` is a
-compiler-resolved declaration reference. This exception does not make the
-target model available to ordinary expressions or type annotations. Import it
-normally when using it as a query root, constructor, parameter, or return type:
+The alias `Owner` refers to the declaration of `User`. The association is
+`user`, and its foreign key is `user_id`. To use `author` and `author_id`
+instead, write `belongs_to(Owner, name: :author, foreign_key: :author_id)`.
+The inverse collection on `User` would also specify `foreign_key: :author_id`.
+Import the final target of a `through:` association in the file that declares
+the association. Inverse and preload paths use association names.
 
 ```trb
-import models/post
+import publishing/post
 import { DbResult } from trb/orm
 
 def recent_posts(): DbResult<Array<Post>>
@@ -111,27 +115,17 @@ def recent_posts(): DbResult<Array<Post>>
 end
 ```
 
-A subdirectory starts another model group. Every model traversed by a direct or
-through association must remain in one group; direct association inverses and
-dependent lifecycle targets follow the same boundary. The compiler reports
-both declarations when that boundary is crossed. Database foreign-key columns
-may still cross groups. Keep the identifier and load the other record through
-an application query or repository instead of ORM object navigation. Model
-class names are currently unique across the project.
-
-Completion, hover, definition, references, and rename understand declaration
-references in association arguments and do not insert target-model imports.
-Generated runnable entrypoints bootstrap Ruby and TypeScript model registration
-without introducing model-to-model initialization imports; Go emits the group
-as one generated package. A model module must not import the runnable
-entrypoint directly or transitively, because the registration bootstrap would
-close an initialization cycle. Move declarations shared with the entrypoint
-into a separate module; the compiler reports the complete cycle.
+Model class names must be unique across the application, even if imports use
+different aliases. A model module must not import the runnable entrypoint
+directly or transitively. Move shared declarations into a separate module.
 
 Use `name`, `foreign_key`, `references`, `inverse`, `through`, and `source`
 only when conventions are insufficient. Association scopes are typed blocks:
 
 ```trb
+import publishing/post
+import { Model, has_many } from trb/orm
+
 class User < Model
 	has_many(Post, name: :published_posts) do |posts|
 		posts.where(published: true).order(created_at: :desc)

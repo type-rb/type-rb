@@ -1,3 +1,4 @@
+import models/team
 import { Model, belongs_to } from trb/orm
 
 class Member < Model

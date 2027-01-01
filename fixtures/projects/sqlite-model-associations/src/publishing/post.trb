@@ -1,0 +1,7 @@
+import models/user as Owner
+import { Model, belongs_to } from trb/orm
+
+class Post < Model
+	belongs_to(Owner)
+	belongs_to(Owner, name: :editor, foreign_key: :reviewer_id, references: :id)
+end
