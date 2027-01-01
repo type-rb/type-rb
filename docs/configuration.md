@@ -74,7 +74,9 @@ Go mode owns `go.mod`, Ruby mode owns `Gemfile` and `.ruby-version`, and
 TypeScript mode owns `package.json`. These files are deterministic views of
 the native `dependencies` and `devDependencies` in `trbconfig.jsonc`. Edit
 native dependencies through the config or the Go companion commands
-`trbg add --native` and `trbg remove --native`, then run `trbg sync`.
+`trbg add --native` and `trbg remove --native`. For managed TypeScript
+projects, run `trb sync` to regenerate `package.json` without installing
+packages. Use `trbg sync` for Go and Ruby projects.
 
 `go.version` must be Go 1.27 or later. Generated Go uses native generic
 methods introduced in Go 1.27, so projects targeting Go 1.26 are rejected.
@@ -333,7 +335,7 @@ generated imports are loaded:
 }
 ```
 
-For a managed Ruby project, `trb sync` writes the configured version to both
+For a managed Ruby project, `trbg sync` writes the configured version to both
 `Gemfile` and `.ruby-version`. Bundler itself uses the version included with
 that Ruby release.
 

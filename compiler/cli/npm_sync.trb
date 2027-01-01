@@ -1,40 +1,17 @@
-import { CompilerProjectSources, compiler_collect_project_sources, compiler_file_exists, compiler_read_source, load_project_packages } from compiler
+import { compiler_file_exists, compiler_read_source, load_project_packages } from compiler
 import { find_declaration_in_module } from frontend/resolution/declaration_lookup
-import { import_path_value } from frontend/resolution/import_resolution
 import { lex } from frontend/syntax/lexer
 import { parse_module } from frontend/syntax/parser
 import { token_is } from frontend/syntax/syntax_tokens
 import { declaration_global } from frontend/types/declaration_kinds
-import { native_cli_directory_stat } from host
+import { npm_project_imports } from npm_index
 import { cli_absolute, cli_error } from main
 import { cli_npm_manifest, cli_npm_sync, cli_react_dependencies } from npm_packages
 import { ProjectConfig } from project/config
 import { PackageNativeDependency } from project/package_manifest
-import { ProjectPackages, package_path_safe } from project/packages
-import { CompilerState, compiler_new } from state/state
+import { ProjectPackages } from project/packages
+import { compiler_new } from state/state
 import { path_directory, path_join, path_normalize } from support/path
-import { load_string } from support/storage
-
-def npm_record_imports(state: CompilerState, mut paths: Hash<String, Boolean>)
-	mut index := 0
-	while index < state.module_graph.import_count[0]
-		path := import_path_value(load_string(state.module_graph.import_paths, index))
-		paths[path] = true
-		index += 1
-	end
-end
-
-# Read imports before npm packages or their declaration files are available.
-# The source collector excludes test files and the configured build directory.
-def npm_scan_sources(bundle: CompilerProjectSources, mut paths: Hash<String, Boolean>)
-	bundle.sources.each do |source|
-		mut state := compiler_new(source.size() * 3 + 16)
-		if lex(state, source)
-			parse_module(state, 0, 0)
-			npm_record_imports(state, paths)
-		end
-	end
-end
 
 def npm_jobs_configuration(root: String, config: ProjectConfig): String
 	if config.jobs_configuration == ""
@@ -53,8 +30,9 @@ def npm_jobs_configuration(root: String, config: ProjectConfig): String
 	if index < 0
 		return "jobs.configuration must define JOBS_ADAPTER: JobAdapter := SQLAdapter.new(...)"
 	end
-	start := state.global_bindings.globals[index].start
-	if !token_is(state, start, "SQLAdapter") || !token_is(state, start + 1, ".") || !token_is(state, start + 2, "new")
+	row := state.global_bindings.globals[index]
+	start := row.start
+	if !row.constant || row.mutable || row.annotation != "JobAdapter" || !token_is(state, start, "SQLAdapter") || !token_is(state, start + 1, ".") || !token_is(state, start + 2, "new") || !token_is(state, start + 3, "(")
 		return "JOBS_ADAPTER must be initialized with SQLAdapter.new(...)"
 	end
 	return ""
@@ -81,35 +59,10 @@ end
 
 def npm_project_dependencies(root: String, config: ProjectConfig, packages: ProjectPackages, mut required: Array<PackageNativeDependency>): String
 	source := path_normalize(cli_absolute(config.source_dir, root))
-	output := path_normalize(cli_absolute(config.out_dir, root))
 	mut paths: Hash<String, Boolean> := {}
-	# A new project can sync its manifest before creating the source directory.
-	mut kind := [0]
-	if native_cli_directory_stat(source, 1, kind) != 2
-		bundle := compiler_collect_project_sources(source, output)
-		if bundle.error != ""
-			return "cannot collect project source " + bundle.error
-		end
-		npm_scan_sources(bundle, paths)
-	end
-	config.local_packages.each do |package|
-		dir := path_normalize(cli_absolute(package.path, root))
-		if !package_path_safe(dir)
-			return "local package path contains NUL"
-		end
-		bundle := compiler_collect_project_sources(dir, output)
-		if bundle.error != "" || bundle.paths.empty?()
-			return "cannot collect sources for local package " + package.name
-		end
-		npm_scan_sources(bundle, paths)
-	end
-	packages.packages.each do |package|
-		dir := path_normalize(path_join(package.root, package.manifest.source_dir))
-		bundle := compiler_collect_project_sources(dir, dir)
-		if bundle.error != "" || bundle.paths.empty?()
-			return "cannot collect sources for TypeRB package " + package.manifest.name
-		end
-		npm_scan_sources(bundle, paths)
+	failure := npm_project_imports(root, config, packages, false, paths)
+	if failure != ""
+		return failure
 	end
 	if paths.key?("trb/jobs/sql")
 		error := npm_jobs_configuration(source, config)

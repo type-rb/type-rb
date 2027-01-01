@@ -13,6 +13,87 @@ def save(path, value):
     path.write_text(json.dumps(value) + "\n")
 
 
+def sync_projects(root, compiler, native):
+    config = {"name": "sample", "mode": "typescript", "sourceDir": "src", "outDir": "src/dist"}
+    root.mkdir()
+    path = root / "trbconfig.jsonc"
+    manifest = root / "package.json"
+    results = []
+
+    def sync(*args, cwd=root, error=False):
+        before = manifest.read_bytes() if manifest.exists() else None
+        result = subprocess.run([compiler, "sync", *args], cwd=cwd, text=True, capture_output=True,
+                                env=dict(os.environ, PATH=""), timeout=30)
+        if error:
+            assert result.returncode and result.stderr, result
+            assert (manifest.read_bytes() if manifest.exists() else None) == before
+            return
+        assert result.returncode == 0 and result.stdout == str(manifest) + "\n", result
+        assert not result.stderr, result
+        results.append(manifest.read_bytes())
+        return json.loads(results[-1])
+
+    save(path, config)
+    sync("--config", path, cwd=root.parent)
+    (root / "src/dist").mkdir(parents=True)
+    (root / "src/dist/ignored.trb").write_text("import trb/orm\n")
+    source = root / "src/main.trb"
+    source.write_text('# import trb/orm\ndef main()\n  puts("import trb/jobs/sql")\nend\n')
+    test = root / "src/main_test.trb"
+    test.write_text("import trb/std/process\n")
+    node = sync(cwd=source.parent)
+    assert node.get("dependencies") == {"koffi": "3.3.7"} and not node.get("devDependencies"), node
+    assert sync("--config=trbconfig.jsonc") == node
+    assert results[-1] == results[-2]
+    if native:
+        subprocess.run([compiler, "check"], cwd=root, check=True, timeout=30)
+        assert manifest.read_bytes() == results[-1]
+    save(path, dict(config, dependencies={"koffi": "1"}))
+    sync(error=True)
+    test.unlink()
+
+    library = root / "lib"
+    library.mkdir()
+    (library / "view.trb").write_text("import trb/platform/typescript/react\n")
+    save(path, dict(config, localPackages={"ui": "lib"}, typescript={"runtime": "browser"}))
+    browser = sync()
+    assert browser["dependencies"] == {"react": "latest", "react-dom": "latest"}, browser
+    assert browser["devDependencies"] == {"@types/react": "latest", "@types/react-dom": "latest"}
+    bun = dict(config, typescript={"runtime": "bun"})
+    save(path, bun)
+    source.write_text("import trb/orm\nimport trb/web/auth/bearer\n")
+    data = sync()
+    assert data["dependencies"] == {"tr46": "6.0.0", "punycode": "2.3.1"}, data
+    assert data["devDependencies"] == {"@types/bun": "latest", "@types/tr46": "5.0.1"}, data
+    source.write_text('import { JobAdapter } from trb/jobs\n'
+                      'import { SQLAdapter, SQLDialect } from trb/jobs/sql\n'
+                      'JOBS_ADAPTER: JobAdapter := SQLAdapter.new(dialect: SQLDialect::SQLite, '
+                      'source_environment: "JOBS_DATABASE_URL")\n')
+    sync(error=True)
+    save(path, dict(bun, jobs={"configuration": "main"}))
+    assert sync()["devDependencies"] == {"@types/bun": "latest"}
+    source.write_text("")
+    save(path, dict(config, packageManagement="external"))
+    sync(error=True)
+    save(path, dict(config, packages={"local/words": {"path": "lib"}}))
+    sync(error=True)
+    if native:
+        for mode in ("go", "ruby", "trb"):
+            save(path, dict(config, mode=mode))
+            sync(error=True)
+        save(path, config)
+        for args in (("--frozen",), ("--offline",), ("extra",)):
+            sync(*args, error=True)
+        target = root / "original.json"
+        manifest.rename(target)
+        manifest.symlink_to(target)
+        sync(error=True)
+        assert manifest.is_symlink()
+    for name in (".trb", "node_modules", "trb.lock", "package-lock.json", "bun.lock"):
+        assert not (root / name).exists(), name
+    return results
+
+
 def install_toolchain(root):
     # Keep the offline package graphs unchanged. Resolve the same TypeScript
     # as the host tsc in a parent directory, outside the managed npm project.
@@ -22,8 +103,9 @@ def install_toolchain(root):
     (directory / "typescript").symlink_to(typescript, target_is_directory=True)
 
 
-def exercise(root, compiler, compare_reference):
+def exercise(root, compiler, compare_reference, native=True):
     install_toolchain(root)
+    synced = sync_projects(root / "sync", compiler, native)
     app = root / "app"
     words = root / "words"
     numbers = words / "numbers"
@@ -82,6 +164,10 @@ def exercise(root, compiler, compare_reference):
     assert manifest["devDependencies"] == dict(development, **{"@types/acme-example": types}), manifest
     for name in ("acme-direct", "acme-nested", "@types/acme-example"):
         assert (app / "node_modules" / name / "package.json").is_file(), name
+    (app / "package.json").unlink()
+    run("sync", cwd=app / "src")
+    assert json.loads((app / "package.json").read_text()) == manifest
+    assert lock.read_bytes() == saved
     run("install", "--frozen", "--offline")
     assert lock.read_bytes() == saved
     run("check")
@@ -96,6 +182,9 @@ def exercise(root, compiler, compare_reference):
 
     altered = dict(child, nativeDependencies={"typescript": {"acme-direct": "2"}})
     save(numbers / "trbpackage.jsonc", altered)
+    before = (app / "package.json").read_bytes()
+    run("sync", error=True)
+    assert (app / "package.json").read_bytes() == before and lock.read_bytes() == saved
     stale = run("install", "--frozen", error=True)
     assert "manifest changed" in stale.stderr, stale
     assert lock.read_bytes() == saved
@@ -140,7 +229,7 @@ def exercise(root, compiler, compare_reference):
         run("install", cwd=app / "src")
         assert (app / "bun.lock").is_file()
         assert json.loads((app / "package.json").read_text())["packageManager"] == "bun"
-    return json.loads(saved), manifest, generated
+    return json.loads(saved), manifest, generated, synced
 
 
 
@@ -309,6 +398,6 @@ if __name__ == "__main__":
         observed = exercise(root / "native", args.binary.resolve(), bool(args.reference))
         declarations(root / "catalog", args.binary.resolve())
         if args.reference:
-            expected = exercise(root / "reference", args.reference.resolve(), True)
+            expected = exercise(root / "reference", args.reference.resolve(), True, native=False)
             assert observed == expected, (observed, expected)
     print("Managed npm package graph, Node execution, lock and failure checks passed")

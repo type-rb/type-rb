@@ -11,7 +11,8 @@ import { native_cli_cwd, native_cli_write } from host
 import { CliOptions, cli_absolute, cli_error } from main
 import { mir_signature_ordinary } from mir/model/call_kinds
 import { cli_npm_manifest, cli_npm_sync, cli_react_dependencies } from npm_packages
-import { npm_import_dependencies, npm_record_imports } from npm_sync
+import { npm_import_dependencies } from npm_sync
+import { npm_project_imports, npm_record_imports } from npm_index
 import { parse_project_config } from project/config
 import { script_check_library_declarations, script_export_name, script_export_signature, script_public_name } from script_exports
 import { ScriptArtifact, script_publish } from script_publish
@@ -128,6 +129,11 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		if config.package_management == "managed"
 			mut paths: Hash<String, Boolean> := {}
 			npm_record_imports(state, paths)
+			# Keep test-only dependencies when refreshing the project manifest.
+			failure := npm_project_imports(root, config, packages, true, paths)
+			if failure != ""
+				return cli_error(failure)
+			end
 			if state.module_graph.react_source[0] >= 0
 				paths["trb/platform/typescript/react"] = true
 			end

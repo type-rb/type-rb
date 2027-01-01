@@ -740,6 +740,28 @@
       "decision": "selected"
     },
     {
+      "id": "typescript-import-dependencies",
+      "name": "TypeScript dependencies selected by imports",
+      "status": "current",
+      "scope": "Generated TypeScript applications",
+      "role": "Declare the packages requested by the process, ORM, SQL Jobs and bearer authentication providers.",
+      "configuration": "Managed projects request koffi 3.3.7 for process support, @types/bun at latest for ORM or SQL Jobs, and tr46 6.0.0, punycode 2.3.1 and @types/tr46 5.0.1 for bearer authentication. The application owns installation and version resolution. The Native compiler bundles none of these packages.",
+      "evidence": [
+        "TYPE_RB_REVISION",
+        "compiler/cli/npm_sync.trb",
+        "tools/native-npm-package-test.py",
+        "docs/native-cli.md"
+      ],
+      "next": "Recheck package selection and versions on reference updates. Qualify generated runtime behavior separately.",
+      "requiredBy": [
+        "package.orm",
+        "package.jobs",
+        "package.web.auth.bearer"
+      ],
+      "referenceBehavior": "Compare generated package.json bytes with the pinned compiler for managed Node, Bun and browser projects.",
+      "decision": "selected"
+    },
+    {
       "id": "typescript-indexer",
       "name": "TypeScript declaration indexer",
       "status": "current",

@@ -111,6 +111,7 @@ build may leave a lock that must be inspected before removing it.
 ## Commands and project configuration
 
 ```sh
+./trbn sync [--config PATH]
 ./trbn install
 ./trbn install --frozen --offline
 ./trbn check examples/main.trb
@@ -1204,7 +1205,15 @@ uses a content-addressed `.trb/packages` cache. Git must be installed and on
 SSH/HTTPS credentials. Password-bearing URLs, URL queries/fragments and
 unsupported version ranges are rejected before acquisition.
 
-For managed TypeScript projects, `trb install` merges the
+In a managed TypeScript project, run `trb sync` to refresh `package.json`
+without invoking npm or Bun. The command prints the manifest path. It finds
+the configuration from the current directory or accepts `--config PATH`.
+It reads project and package imports, including tests, and skips the output
+directory. If declared TypeRB packages need a new lock, run `trb install`
+first. Sync leaves lockfiles and installed packages alone. It rejects
+externally managed projects. Use `trbg sync` for Go and Ruby manifests.
+
+Both `trb sync` and `trb install` merge the
 `nativeDependencies.typescript` requirements of direct and transitive TypeRB
 packages with the project's npm dependencies. Matching versions can be shared.
 A conflicting requirement reports the package name and both versions. Existing
