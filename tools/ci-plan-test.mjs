@@ -2,11 +2,38 @@ import { test } from 'node:test';
 import { profile, coreKey, localPaths } from './preflight.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acceptance, cliCoverage, cliPlan, hostSteps, linuxSteps, changedFiles, changedPaths, classify, macReport, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs, regressionInputs, ormInputs } from './ci-plan.mjs';
+
+// Run these cheap checks in plan, before allocating any target runners.
+// Read the pins from the consumers so updates have only one source of truth.
+test('the Web deadline fixture matches the digest required by the services suite', () => {
+  const suite = readFileSync(new URL('./native-web-deadline-test.py', import.meta.url), 'utf8');
+  const pin = suite.match(/^MANIFEST_SHA256 = ['"]([a-f0-9]{64})['"]$/m);
+  assert(pin, 'missing Web deadline manifest digest');
+  const manifest = readFileSync(new URL('../fixtures/projects/native-web-deadlines.json', import.meta.url));
+  assert.equal(createHash('sha256').update(manifest).digest('hex'), pin[1],
+    'fixtures/projects/native-web-deadlines.json is immutable');
+});
+
+test('the dependency register identifies the site generator checked out by Pages', () => {
+  const pages = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+  const steps = pages.split(/^ +- /m).filter(step => /^ +path: \.site-generator$/m.test(step));
+  assert.equal(steps.length, 1, 'expected one site generator checkout');
+  assert.match(steps[0], /^ +repository: type-rb\/type-rb-go$/m);
+  const pin = steps[0].match(/^ +ref: ([a-f0-9]{40})$/m);
+  assert(pin, 'expected a pinned site generator revision');
+  const register = JSON.parse(readFileSync(new URL('../docs/native-dependencies.json', import.meta.url)));
+  const sites = register.dependencies.filter(entry => entry.id === 'site-generator');
+  assert.equal(sites.length, 1);
+  assert(sites[0].configuration.includes(pin[1]), 'stale site generator revision in configuration');
+  assert(sites[0].evidence.includes('https://github.com/type-rb/type-rb-go/tree/' + pin[1] + '/tools/site'),
+    'stale site generator evidence URL');
+});
 
 test('main recovery selects only changed compiler modules and fails closed on unknown inputs', () => {
   const modules = new Set(['compiler', 'lexer', 'parser', 'mir']);
