@@ -1,3 +1,4 @@
+import { AdapterCatalogCheck, adapter_check_failure, adapter_check_report, invalid_adapter_catalog } from adapter_report
 import { ProjectConfig } from project/config
 import { cli_npm_entries } from npm_packages
 import { TypeScriptEntry, TypeScriptImports } from project/typescript_imports
@@ -56,10 +57,6 @@ def declaration_owned(manifest: PackageManifest, specifier: String): Boolean
 end
 
 def declaration_module(mut doc: PackageJson, id: Integer, specifier: String, manifest: PackageManifest, mut owners: Hash<String, String>)
-	if !declaration_owned(manifest, specifier)
-		package_json_fail(doc, "no matching TypeScript native dependency for " + specifier)
-		return
-	end
 	if !declaration_fields(doc, id, ["exports", "records"])
 		return
 	end
@@ -77,24 +74,39 @@ def declaration_module(mut doc: PackageJson, id: Integer, specifier: String, man
 	end
 end
 
-def declaration_catalog(text: String, manifest: PackageManifest, mut owners: Hash<String, String>): String
+def declaration_catalog(text: String, manifest: PackageManifest, mut owners: Hash<String, String>): AdapterCatalogCheck
 	mut doc := package_json_parse(text)
 	if !declaration_fields(doc, 0, ["protocolVersion", "modules"])
-		return doc.error[0]
+		return invalid_adapter_catalog(doc.error[0])
 	end
 	version := package_json_member(doc, 0, "protocolVersion")
 	if version < 0 || doc.nodes[version].kind != json_number() || doc.nodes[version].text != "2"
-		return "unsupported declaration adapter protocol version, expected 2"
+		return invalid_adapter_catalog("unsupported declaration adapter protocol version, expected 2")
 	end
 	modules := package_json_member(doc, 0, "modules")
 	if modules < 0 || doc.nodes[modules].kind != json_object()
-		return "declaration adapter modules are required"
+		return invalid_adapter_catalog("declaration adapter modules are required")
 	end
+	# Report counts only for a well-formed catalog. Ownership is checked
+	# against the package and can fail even when all declarations decoded.
 	node := doc.nodes[modules]
+	mut exports := 0
+	mut records := 0
+	mut failure := ""
 	package_sorted_indices(node.keys).each do |i|
-		declaration_module(doc, node.children[i], node.keys[i], manifest, owners)
+		id := node.children[i]
+		specifier := node.keys[i]
+		declaration_module(doc, id, specifier, manifest, owners)
+		if doc.error[0] != ""
+			return invalid_adapter_catalog(doc.error[0])
+		end
+		if failure == "" && !declaration_owned(manifest, specifier)
+			failure = "declaration adapter " + manifest.name + " declares " + specifier + " without a matching TypeScript native dependency"
+		end
+		exports += declaration_items(doc, id, "exports", json_object()).size()
+		records += declaration_items(doc, id, "records", json_object()).size()
 	end
-	return doc.error[0]
+	return AdapterCatalogCheck.new(decoded: true, modules: node.keys.size(), exports: exports, records: records, error: failure)
 end
 
 def cli_load_catalogs(packages: ProjectPackages, mut adapters: Array<String>, mut checksums: Hash<String, String>): String
@@ -114,9 +126,12 @@ def cli_load_catalogs(packages: ProjectPackages, mut adapters: Array<String>, mu
 			return path_error
 		end
 		text := compiler_read_source(path_join(package.root, manifest.declaration_catalog))
-		failure := declaration_catalog(text, manifest, owners)
-		if failure != ""
-			return "declaration adapter " + manifest.name + ": " + failure
+		checked := declaration_catalog(text, manifest, owners)
+		if checked.error != ""
+			if checked.decoded
+				return checked.error
+			end
+			return "declaration adapter " + manifest.name + ": " + checked.error
 		end
 		adapters.push(text)
 		checksums[manifest.name + "#typescript"] = cli_checksum(text)
@@ -172,38 +187,65 @@ def declaration_path_error(root: String, manifest: PackageManifest): String
 	return ""
 end
 
-def cli_declaration_check(arguments: Array<String>): Integer
-	if arguments.size() < 2 || arguments[1] != "check" || arguments.size() > 3
+def cli_declaration_check(arguments: Array<String>, version: String): Integer
+	if arguments.size() < 2 || arguments[1] != "check"
 		return cli_error("expected adapter check [PACKAGE]")
 	end
-	mut root := native_cli_cwd()
-	if arguments.size() == 3
-		if string_starts_with(arguments[2], "-")
-			return cli_error("expected adapter check [PACKAGE]")
+	mut format := "human"
+	mut index := 2
+	while index < arguments.size()
+		arg := arguments[index]
+		if arg == "--"
+			index += 1
+			break
+		elsif arg == "--format" || arg == "-format"
+			index += 1
+			if index == arguments.size()
+				return cli_error("missing value for --format")
+			end
+			format = arguments[index]
+		elsif string_starts_with(arg, "--format=")
+			format = arg.slice(9...arg.size())
+		elsif string_starts_with(arg, "-format=")
+			format = arg.slice(8...arg.size())
+		elsif string_starts_with(arg, "-")
+			return cli_error("unknown adapter check option " + arg)
+		else
+			break
 		end
-		root = path_normalize(cli_absolute(arguments[2], root))
+		index += 1
 	end
-	if !declaration_file(root, "trbpackage.jsonc")
-		return cli_error("cannot read package manifest")
+	if format != "human" && format != "json"
+		return cli_error("--format must be human or json; got " + package_json_quote(format))
+	end
+	if arguments.size() - index > 1
+		return cli_error("adapter check accepts at most one package root")
+	end
+	mut root := native_cli_cwd()
+	if root == ""
+		return cli_error("cannot resolve the working directory")
+	end
+	if index < arguments.size()
+		root = path_normalize(cli_absolute(arguments[index], root))
 	end
 	manifest_path := path_join(root, "trbpackage.jsonc")
+	if !declaration_file(root, "trbpackage.jsonc")
+		return adapter_check_failure(format, version, manifest_path, "cannot read package manifest " + manifest_path)
+	end
 	manifest := package_manifest_parse(compiler_read_source(manifest_path))
 	if manifest.error != ""
-		return cli_error(manifest_path + ": " + manifest.error)
+		return adapter_check_failure(format, version, manifest_path, manifest_path + ": " + manifest.error)
 	end
 	if manifest.declaration_catalog == ""
-		return cli_error("package " + manifest.name + " declares no declaration adapters")
+		problem := "package " + manifest.name + " declares no declaration adapters"
+		return adapter_check_report(format, version, manifest_path, manifest.name, manifest.version, "", invalid_adapter_catalog(problem))
 	end
 	path_error := declaration_path_error(root, manifest)
 	if path_error != ""
-		return cli_error(path_error)
+		return adapter_check_failure(format, version, manifest_path, path_error)
 	end
 	mut owners: Hash<String, String> := {}
-	text := compiler_read_source(path_join(root, manifest.declaration_catalog))
-	failure := declaration_catalog(text, manifest, owners)
-	if failure != ""
-		return cli_error("declaration adapter " + manifest.name + ": " + failure)
-	end
-	puts("checked 1 declaration adapter(s) for package " + manifest.name)
-	return 0
+	path := path_join(root, manifest.declaration_catalog)
+	result := declaration_catalog(compiler_read_source(path), manifest, owners)
+	return adapter_check_report(format, version, manifest_path, manifest.name, manifest.version, path, result)
 end

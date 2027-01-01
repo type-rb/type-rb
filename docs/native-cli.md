@@ -1227,8 +1227,17 @@ metadata. Each module must belong to a declared dependency or its subpath.
 Contributions from separate packages can add distinct names to one module.
 Catalogs and optional `adapterTests.typescript.config` must be regular files
 below the package root. Run `trb adapter check [PACKAGE]` to validate an adapter
-without installation. These commands never run the adapter test command.
-The JSON report and explicit adapter test runner remain separate work.
+without installation. Neither installation nor checking runs the package's
+test command. The explicit adapter test runner is still unavailable.
+
+For CI, use `trb adapter check --format json [PACKAGE]`. The default package
+root is the current directory. The command writes one protocol v2 report to
+stdout and exits with status 0 for success or 1 for validation errors.
+Check `summary.validAdapters` and `diagnostics` alongside the counts of
+modules, exports and supporting records. A readable catalog can report counts
+even if a module has no matching dependency. An invalid manifest omits the
+package identity. Invalid command options produce a usage error on stderr.
+Use `--format human` for the default text output.
 
 For example, a catalog for a package depending on `sample-text` can contain
 
