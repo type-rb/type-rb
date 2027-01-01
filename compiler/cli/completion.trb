@@ -1,0 +1,201 @@
+import { CompletionMember, completion_method } from completion_items
+import { completion_nominal } from completion_nominal
+import { checked_category_io, checked_category_math } from frontend/types/value_categories
+import { math_adapter, math_parameter_names } from mir/model/math_contract
+import { CheckedReceiver } from state/callable_state
+import { token_is } from frontend/syntax/syntax_tokens
+import { array_query_comparable } from frontend/checking/builtins/array_queries
+import { literal_scalar_type } from frontend/checking/nominal/literal_cases
+import { array_element_type, type_display } from frontend/resolution/type_resolution
+import { hash_key_type, hash_value_type } from frontend/types/hash_types
+import { literal_type_base } from frontend/types/literal_types
+import { CompilerState } from state/state
+
+def completion_iteration(mut items: Array<CompletionMember>, element: String, array: Boolean)
+	completion_method(items, "each", "Void", [], "value| ...")
+	completion_method(items, "each_slice", "Void", ["size: Integer"], "slice| ...")
+	completion_method(items, "select", "Array<" + element + ">", [], "value| Boolean")
+	completion_method(items, "map", "Array<U>", [], "value| U")
+	completion_method(items, "reduce", "U", ["initial: U"], "accumulator, value| U")
+	completion_method(items, "find", element.end_with?("?") ? element : element + "?", [], "value| Boolean")
+	completion_method(items, "find_index", "Integer?", [], "value| Boolean")
+	["all?", "any?", "none?"].each do |name|
+		completion_method(items, name, "Boolean", [], "value| Boolean")
+	end
+	if array
+		completion_method(items, "concurrent_map", "Array<U>", ["limit: Integer = 8"], "value| U")
+		["sort_by", "sort_by_descending"].each do |name|
+			completion_method(items, name, "Array<" + element + ">", [], "value| ordered key")
+		end
+	end
+end
+
+def completion_sequence(mut items: Array<CompletionMember>, name: String, element: String)
+	completion_method(items, "empty?", "Boolean")
+	completion_method(items, "reverse", name)
+	completion_method(items, "slice", name, ["range: Range<Integer>"])
+	completion_method(items, "try_slice", "Result<" + name + ", SliceRangeError>", ["range: Range<Integer>"])
+	completion_method(items, "try_fetch", "Result<" + element + ", IndexLookupError>", ["index: Integer"])
+end
+
+def completion_array(mut items: Array<CompletionMember>, state: CompilerState, element: String)
+	item := type_display(state, element)
+	array := "Array<" + item + ">"
+	completion_method(items, "size", "Integer")
+	completion_method(items, "push", "Void", ["value: " + item])
+	completion_sequence(items, array, item)
+	completion_method(items, "unshift", "Void", ["value: " + item])
+	["first", "last", "pop", "shift"].each do |name|
+		completion_method(items, name, item)
+	end
+	completion_method(items, "dup", array)
+	completion_method(items, "concat", array, ["right: " + array])
+	if element == "String"
+		completion_method(items, "join", "String", ["separator: String"])
+	end
+	if array_query_comparable(state, element)
+		completion_method(items, "include?", "Boolean", ["value: " + item])
+		completion_method(items, "index", "Integer?", ["value: " + item])
+		completion_method(items, "count", "Integer", ["value: " + item])
+		completion_method(items, "uniq", array)
+	end
+	order := literal_scalar_type(element) == "" ? element : literal_scalar_type(element)
+	if order == "Integer" || order == "Float" || order == "String"
+		completion_method(items, "sort", array)
+		completion_method(items, "sort_descending", array)
+	end
+	completion_iteration(items, item, true)
+end
+
+def completion_hash(mut items: Array<CompletionMember>, key: String, value: String)
+	hash := "Hash<" + key + ", " + value + ">"
+	completion_method(items, "size", "Integer")
+	completion_method(items, "empty?", "Boolean")
+	completion_method(items, "keys", "Array<" + key + ">")
+	completion_method(items, "values", "Array<" + value + ">")
+	completion_method(items, "key?", "Boolean", ["key: " + key])
+	completion_method(items, "fetch", value, ["key: " + key])
+	completion_method(items, "try_fetch", "Result<" + value + ", KeyLookupError>", ["key: " + key])
+	completion_method(items, "delete", value, ["key: " + key])
+	completion_method(items, "dup", hash)
+	completion_method(items, "merge", hash, ["other: " + hash])
+	completion_method(items, "update", "Void", ["other: " + hash])
+	completion_method(items, "each", "Void", [], "key, value| ...")
+end
+
+def completion_string(mut items: Array<CompletionMember>)
+	completion_method(items, "size", "Integer")
+	completion_method(items, "to_i", "Integer")
+	completion_method(items, "to_f", "Float")
+	completion_method(items, "try_to_i", "Result<Integer, NumberParseError>")
+	completion_method(items, "try_to_f", "Result<Float, NumberParseError>")
+	completion_sequence(items, "String", "String")
+	["upcase", "downcase", "strip", "lstrip", "rstrip"].each do |name|
+		completion_method(items, name, "String")
+	end
+	completion_method(items, "include?", "Boolean", ["substring: String"])
+	completion_method(items, "start_with?", "Boolean", ["prefix: String"])
+	completion_method(items, "end_with?", "Boolean", ["suffix: String"])
+	completion_method(items, "index", "Integer?", ["substring: String"])
+	completion_method(items, "rindex", "Integer?", ["substring: String"])
+	completion_method(items, "split", "Array<String>", ["separator: String"])
+	completion_method(items, "replace_all", "String", ["pattern: String", "replacement: String"])
+	completion_method(items, "chars", "Array<String>")
+	completion_method(items, "codepoints", "Array<Integer>")
+	completion_method(items, "to_bytes", "Bytes")
+end
+
+# A partially written iterator suffix has no result type of its own. Ask for
+# the type before the iterator, then admit with_index only on supported types.
+def completion_receiver_dot(tokens: CompilerState, dot: Integer): Integer
+	if dot < 2 || !token_is(tokens, dot, ".")
+		return dot
+	end
+	mut index := dot - 1
+	if token_is(tokens, index, ")")
+		mut depth := 1
+		index -= 1
+		while index >= 0 && depth > 0
+			if token_is(tokens, index, ")")
+				depth += 1
+			elsif token_is(tokens, index, "(")
+				depth -= 1
+			end
+			index -= 1
+		end
+		if index < 1 || !token_is(tokens, index, "each_slice")
+			return dot
+		end
+	elsif !token_is(tokens, index, "map") && !token_is(tokens, index, "select") && !token_is(tokens, index, "each")
+		return dot
+	end
+	if token_is(tokens, index - 1, ".") || token_is(tokens, index - 1, "&.")
+		return index - 1
+	end
+	return dot
+end
+
+def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed: Boolean = false): Array<CompletionMember>
+	mut items: Array<CompletionMember> := []
+	base := literal_type_base(receiver.type_name)
+	type_name := base == "" ? receiver.type_name : base
+	if indexed
+		if type_name == "Range<Integer>" || array_element_type(type_name) != ""
+			completion_method(items, "with_index", "Void", [], "value, index| ...")
+		end
+	elsif receiver.category == checked_category_math()
+		["sqrt", "sin", "cos", "pow", "exp", "log", "log2", "log10"].each do |name|
+			mut parameters: Array<String> := []
+			math_parameter_names(math_adapter(name)).each { |parameter| parameters.push(parameter + ": Float") }
+			completion_method(items, name, "Float", parameters)
+		end
+	elsif receiver.category == checked_category_io()
+		completion_method(items, "puts", "Void", ["value: String | Integer | Boolean"])
+	elsif type_name == "String"
+		completion_string(items)
+	elsif type_name == "Integer"
+		completion_method(items, "to_s", "String")
+		completion_method(items, "to_f", "Float")
+		completion_method(items, "abs", "Integer")
+		completion_method(items, "min", "Integer", ["other: Integer"])
+		completion_method(items, "max", "Integer", ["other: Integer"])
+		completion_method(items, "clamp", "Integer", ["minimum: Integer", "maximum: Integer"])
+		["even?", "odd?", "zero?", "positive?", "negative?"].each do |name|
+			completion_method(items, name, "Boolean")
+		end
+	elsif type_name == "Float"
+		completion_method(items, "to_s", "String")
+		completion_method(items, "abs", "Float")
+		["floor", "ceil", "round", "to_i"].each do |name|
+			completion_method(items, name, "Integer")
+		end
+		["finite?", "infinite?", "nan?"].each do |name|
+			completion_method(items, name, "Boolean")
+		end
+	elsif type_name == "Boolean"
+		completion_method(items, "to_s", "String")
+	elsif type_name == "Bytes"
+		completion_method(items, "to_s", "String")
+		completion_method(items, "size", "Integer")
+		completion_method(items, "valid_utf8?", "Boolean")
+		completion_method(items, "at", "Integer", ["index: Integer"])
+		completion_method(items, "concat", "Bytes", ["right: Bytes"])
+	elsif type_name == "StringBuilder"
+		completion_method(items, "append", "Void", ["value: String"])
+		completion_method(items, "append_codepoint", "Void", ["value: Integer"])
+		completion_method(items, "clear", "Void")
+		completion_method(items, "size", "Integer")
+		completion_method(items, "empty?", "Boolean")
+		completion_method(items, "to_s", "String")
+	elsif type_name == "Range<Integer>"
+		completion_method(items, "to_a", "Array<Integer>")
+		completion_iteration(items, "Integer", false)
+	elsif array_element_type(type_name) != ""
+		completion_array(items, state, array_element_type(type_name))
+	elsif hash_key_type(type_name) != ""
+		completion_hash(items, type_display(state, hash_key_type(type_name)), type_display(state, hash_value_type(type_name)))
+	else
+		completion_nominal(items, state, receiver)
+	end
+	return items
+end

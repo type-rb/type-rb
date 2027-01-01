@@ -30,7 +30,9 @@ import trb/std/result
 def file_scope_mir_fixture(file_path: String): CompilerState
 	source := "import trb/std/file\nimport trb/std/result\ndef body(prefix: String, number: Float, _file: File): Result<String, Integer>\nreturn Result<String, Integer>::Ok(prefix + number.to_s())\nend\ndef error(_path: String, _operation: Integer, status: Integer): Result<String, Integer>\nreturn Result<String, Integer>::Err(status)\nend\ndef scoped(_path: String, _mode: Integer, prefix: String, _number: Float): Result<String, Integer>\nreturn Result<String, Integer>::Ok(prefix)\nend\ndef main()\ncase scoped(\"" + file_path + "\".strip(), 0, \"kept\".upcase(), 2.5)\nwhen Result::Ok(value)\nputs(value)\nwhen Result::Err(error)\nputs(error)\nend\nend\n"
 	mut state := logical_checked_source(source)
-	expect_compiler_phase(state, "generic templates", check_generic_templates(state))
+	mut queried: Array<CompilerState> := []
+	expect_compiler_phase(state, "generic templates", check_generic_templates(state, queried))
+	expect(queried.empty?()).to_be_true()
 	expect_compiler_phase(state, "callable discovery", analyze_callable_bodies(state))
 	mir_declare_types(state)
 	mir_declare_signatures(state)

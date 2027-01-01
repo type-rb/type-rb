@@ -3,10 +3,22 @@ name: macOS validation
 on:
   workflow_call:
     inputs:
+      memory:
+        description: Verify Darwin worker memory before other checks
+        type: boolean
+        default: false
+      cost_mode:
+        description: Cost policy for the worker smoke test
+        type: string
+        default: strict
       tooling:
         type: boolean
         default: false
       network:
+        type: boolean
+        default: false
+      focused_darwin:
+        description: Retain host ABI checks without building distribution archives
         type: boolean
         default: false
       cache:
@@ -26,19 +38,52 @@ permissions:
 jobs:
   verify:
     runs-on: macos-15
-    # Checks 185 minutes, independent uploads 35, checkout and reporting 10.
-    timeout-minutes: 230
+    # Checks 305 minutes, uploads 40, checkouts and reporting 15.
+    timeout-minutes: 360
     outputs:
       checks: ${{ steps.report.outputs.checks }}
     steps:
       - uses: actions/checkout@v5
+      # Measure first, without any other suite running or a warmed build tree.
+      - name: Verify Darwin arm64 persistent worker memory
+        id: memory
+        if: ${{ !cancelled() && inputs.memory }}
+        continue-on-error: true
+        timeout-minutes: 120
+        uses: ./.github/actions/ci-worker-memory
+        env:
+          NATIVE_MIR_COST_MODE: ${{ inputs.cost_mode }}
+        with:
+          target: darwin-arm64
+      - name: Retain Darwin worker evidence
+        id: memory_log
+        if: always() && inputs.memory
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v6
+        with:
+          name: runtime-worker-darwin-arm64
+          path: |
+            ${{ runner.temp }}/worker-memory/qbe-1.3/build-info.json
+            ${{ runner.temp }}/worker-memory/build-evidence
+            ${{ runner.temp }}/worker-memory/release/selection.txt
+            ${{ runner.temp }}/worker-memory/worker-smoke-evidence
+            ${{ runner.temp }}/worker-memory/workflow-evidence
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Restore the candidate checkout after the worker build
+        id: memory_reset
+        if: ${{ !cancelled() && inputs.memory }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/checkout@v5
       - name: Verify CI tooling
         id: tooling
         if: ${{ !cancelled() && inputs.tooling }}
         continue-on-error: true
         timeout-minutes: 10
         uses: ./.github/actions/ci-tooling
-      - name: Qualify Darwin arm64 network artifacts
+      - name: Qualify Darwin arm64 host checks and planned network artifacts
         id: network
         if: ${{ !cancelled() && inputs.network }}
         continue-on-error: true
@@ -46,6 +91,7 @@ jobs:
         uses: ./.github/actions/ci-network
         with:
           platform: darwin-arm64
+          platform_only: ${{ inputs.focused_darwin }}
       # A composite passes its remaining time to every embedded step, even
       # always(). Upload before the next checkout, with fresh timeouts.
       - name: Retain filesystem ABI qualification
@@ -83,7 +129,7 @@ jobs:
           retention-days: 30
       - name: Publish qualified Darwin arm64 network archives
         id: network_archive
-        if: always() && inputs.network && steps.network.outcome == 'success'
+        if: always() && inputs.network && !inputs.focused_darwin && steps.network.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/upload-artifact@v6

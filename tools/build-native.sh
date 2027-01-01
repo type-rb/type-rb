@@ -103,7 +103,24 @@ if test "$mode" = plan; then
 	exit 0
 fi
 for archive in libcrypto.a crypto-identity.o; do
-	test -f "$crypto/$archive" || fail 'REPL requires pinned crypto archives: install bin/crypto or set TRBN_CRYPTO_LIB_DIR'
+	if ! test -f "$crypto/$archive"; then
+		printf 'trbn: missing %s/%s for the checkout REPL\n' "$crypto" "$archive" >&2
+		printf '%s\n' 'To use an installed compiler, run trb repl from PATH.' >&2
+		printf '%s\n' 'To build this checkout, set TRBN_CRYPTO_LIB_DIR to a matching bundle.' >&2
+		if test "$crypto" != "$output/crypto" &&
+			test -f "$output/crypto/libcrypto.a" && test -f "$output/crypto/crypto-identity.o"; then
+			printf '%s\n' 'Or unset TRBN_CRYPTO_LIB_DIR to use bin/crypto.' >&2
+		elif ! test -e "$output/crypto"; then
+			printf '%s\n' 'From the repository root, build the pinned bundle with' >&2
+			printf '%s\n' '  python3 tools/build-crypto-dependencies.py --archives .trb/bootstrap/sources --output bin/crypto' >&2
+			if test "$crypto" != "$output/crypto"; then
+				printf '%s\n' 'Then unset TRBN_CRYPTO_LIB_DIR to use bin/crypto.' >&2
+			fi
+		else
+			printf '%s\n' 'Build into a new directory with tools/build-crypto-dependencies.py and point TRBN_CRYPTO_LIB_DIR there.' >&2
+		fi
+		exit 1
+	fi
 done
 if test "$decision" = cached; then
 	printf '%s\n' "$output/trbn"

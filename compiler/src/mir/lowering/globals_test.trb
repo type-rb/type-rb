@@ -4,6 +4,9 @@ import { control_test_output } from testing/mir/control
 import { intrinsic_mir_erase } from testing/mir/intrinsics
 import { logical_checked_source } from testing/pipeline
 import { logical_run_qbe } from testing/qbe_runner
+import { mir_globals_error } from mir/lowering/globals
+import { MirGlobal } from mir/model/module
+import { mir_type_none } from mir/model/type_ids
 import { verify_mir } from mir/verify/module
 import { load_string } from support/storage
 import { describe, expect, test } from trb/std/test
@@ -11,6 +14,17 @@ import trb/std/process
 import trb/std/result
 
 describe("MIR global bindings") do
+	test("rejects a returning Void body as a non-completing initializer") do
+		mut state := logical_checked_source("def main()\nif true\nreturn\nend\nend\n")
+		expect(check(state)).to_be_true()
+		mut native_module := state.scalar_mir
+		entry := native_module.entry_function[0]
+		body := native_module.signatures[entry]
+		native_module.globals.push(MirGlobal.new(cyclic: false, mutable: false, runtime: true, id: 0, name: "value", source_id: body.source_id, line: body.line, type_id: mir_type_none(), initializer: entry, managed: false))
+		native_module.global_initialization.push(0)
+		expect(mir_globals_error(native_module)).to_equal("MIR non-completing initializer must not return")
+	end
+
 	test("retains module storage through closure shadowing erased source and collection") do
 		mut state := logical_checked_source("mut value := \"first\" + \" value\"\nmut count := 3\ndef replace(): String\nold := value\nvalue = \"last\" + \" value\"\ncount += 2\nreturn old\nend\ndef main()\nsaved := fn(): String; return value; end\nputs(replace())\nvalue := \"local\"\nputs(saved())\nputs(value)\nputs(count)\nend\n")
 		valid := check(state)

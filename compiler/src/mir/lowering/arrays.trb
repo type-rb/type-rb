@@ -5,7 +5,8 @@ import { mir_op_array_copy, mir_op_array_load, mir_op_array_mutate, mir_op_array
 import { mir_nullable_coerce } from mir/lowering/nullable
 import { CheckedValue, checked_bound_value, checked_mir_value, checked_value, mir_checked_value, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
 import { MirBlock, MirFunction, MirIndexedTarget, MirInstruction, MirModule } from mir/model/module
-import { mir_control_active, mir_control_prepare } from mir/build/control
+import { mir_terminator_trap } from mir/model/control
+import { mir_control_active, mir_control_finish, mir_control_prepare } from mir/build/control
 import { MirFlow, mir_flow_type, mir_value_available } from mir/analysis/flow
 import { mir_element_type, mir_semantic_type_id, mir_semantic_type_name } from mir/model/types
 import { CompilerState } from state/state
@@ -18,6 +19,13 @@ import { load_integer } from support/storage
 # and logical index, never an address; a store carries its value in payload.
 def mir_checked_array_operation(mut state: CompilerState, mut locals: CheckedLocals, kind: Integer, first: Integer, second: Integer, payload: Integer, type_name: String, origin: Integer): CheckedValue
 	mir_control_prepare(state, locals)
+	if kind == mir_op_array_load() && type_name == "Never"
+		# Preserve the ordinary bounds error. There is no element value
+		# to materialize on a fallthrough path.
+		mir_checked_array_operation(state, locals, mir_op_array_position(), first, second, 0, "Integer", origin)
+		mir_control_finish(state, locals, mir_terminator_trap(), -1, -1, -1, 0, 0, -1)
+		return checked_value("Never", checked_category_value(), origin, 0)
+	end
 	type_id := mir_semantic_type_id(state.scalar_mir, type_name)
 	if (type_id == mir_type_none() && type_name != "Void") || (kind != mir_op_array_new() && first < 0) || (((kind >= mir_op_array_position() && kind <= mir_op_array_push()) || (kind == mir_op_array_copy() && payload == mir_array_copy_slice()) || (kind == mir_op_array_mutate() && payload == mir_array_mutate_unshift())) && second < 0) || (kind == mir_op_array_store() && payload < 0)
 		scalar_mir_disable(locals)
@@ -69,6 +77,11 @@ def mir_checked_array_index(mut state: CompilerState, mut locals: CheckedLocals,
 	mut position := checked_mir_value(index)
 	if assignment
 		selected := mir_checked_array_operation(state, locals, mir_op_array_position(), owner, position, 0, "Integer", origin)
+		if type_name == "Never"
+			# Selection already fails bounds checking before evaluation
+			# of the RHS. Only a diverging RHS can be well typed here.
+			return checked_bound_value(type_name, checked_category_value(), origin, receiver.mutable, receiver.binding)
+		end
 		position = checked_mir_value(selected)
 		locals.mir_targets.push(MirIndexedTarget.new(origin: origin, owner: owner, index: position))
 	end
@@ -99,6 +112,9 @@ def mir_array_instruction_error(flow: MirFlow, native_module: MirModule, functio
 		if instruction.payload != 0 && (instruction.first < 0 || instruction.payload < 4 || instruction.payload > 9007199254740991)
 			return "MIR Array capacity limit differs"
 		end
+		if instruction.first == -1 && instruction.second == -1 && mir_semantic_type_name(native_module, result) == "Array<Never>"
+			return ""
+		end
 		if mir_element_type(native_module, result) == mir_type_none() || instruction.first < -1 || instruction.second != -1
 			return "MIR Array construction type differs"
 		end
@@ -112,9 +128,14 @@ def mir_array_instruction_error(flow: MirFlow, native_module: MirModule, functio
 	if !mir_value_available(flow, block, index, instruction.first)
 		return "MIR Array owner is undefined"
 	end
-	element := mir_element_type(native_module, mir_flow_type(flow, instruction.first))
+	owner := mir_flow_type(flow, instruction.first)
+	element := mir_element_type(native_module, owner)
 	if element == mir_type_none()
-		return "MIR Array owner type differs"
+		# Empty mapped arrays have an identity and length, but cannot
+		# be read, filled or mutated through any instruction.
+		if mir_semantic_type_name(native_module, owner) != "Array<Never>" || (kind != mir_op_array_size() && kind != mir_op_array_copy() && kind != mir_op_array_position())
+			return "MIR Array owner type differs"
+		end
 	end
 	if kind == mir_op_array_mutate()
 		if instruction.payload == mir_array_mutate_sort_ascending() || instruction.payload == mir_array_mutate_sort_descending()

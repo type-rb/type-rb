@@ -29,8 +29,8 @@ reported as a performance-qualified result.
 `NATIVE_CI_GATE: tiered` in the PR workflow lets ordinary compiler, CLI and
 conformance edits merge after the pre-merge lanes: planning, quick (including
 the snapshot-v4 subset check), complete non-recovery compiler units, documentation,
-tooling, the CLI build on Darwin
-and Linux arm64 (including the conformance source scan), the Ubuntu x64 target
+tooling, the CLI build on Darwin and Linux arm64, the Linux conformance
+source scan, the Ubuntu x64 target
 and memory. Native recovery, CLI cache invalidation and the arm64 regression
 then run in `Main validation`.
 
@@ -42,9 +42,9 @@ scripts, or any unknown path. Main always plans with the complete gate. Set
 `NATIVE_CI_GATE: complete` to restore complete pre-merge validation for every PR.
 
 A red `Main validation` opens or updates the `Main validation is failing` issue
-and closes it after a later run passes. Fix or revert main before merging more
-feature PRs; development on branches continues. Release, seed and milestone
-decisions use a main commit with a passing `Main validation` run.
+and closes it after a later run passes. Fix or revert a test failure before
+merging more feature PRs. Development on branches continues. Release, seed and
+milestone decisions use a main commit with a passing `Main validation` run.
 
 ### Jobs without a runner
 
@@ -63,9 +63,23 @@ never rerun automatically. The workflow runs the default branch's controller
 and does not check out the validated commit.
 
 When missing runners are the only cause on main, the issue reports main as
-incomplete, once per run. Main is still unvalidated, so the same hold on feature
-PRs applies until a run passes. If a newer push run exists, the older run is not
-rerun; the newer one validates every change since the last passing run.
+incomplete once per run. A newer push validates every change since the last
+passing run. The older run is then ineligible for automatic retries.
+
+Only a feature PR with all required checks passing can use a limited exception
+to the merge hold. On an updated, trusted checkout of main, run
+`node tools/ci-main-window.mjs PR_NUMBER` with GitHub CLI access immediately
+before each merge. It reads the main history, each affected validation attempt,
+the runner annotations and the acceptance inputs. A test failure, unknown
+cause, missing result or failed lookup stops the merge. An ordinary running
+validation alone does not require this exception.
+
+Count every first-parent commit after the last validated main, including
+the proposed merge. Allow at most five, and stop 120 minutes after the first
+unvalidated commit, whichever comes first. Retries do not reset either limit.
+Serialize merges and repeat the check if either reported SHA changes or the
+window expires. The result is advisory for that one merge. It never changes
+CI results, marks main validated or applies to releases, seeds or milestones.
 
 For an ordinary main push, the expensive per-module recovery mutations run for
 compiler modules changed since the last passing main validation. The canonical
@@ -98,12 +112,13 @@ prerequisite success is not Native qualification.
 
 | Changed surface | Required PR validation |
 | --- | --- |
-| Markdown, development metadata, static documentation, registered results and exact documentation generators | Planning and documentation |
+| Markdown, development metadata, static documentation including the root `llms.txt` Pages index, registered results and exact documentation generators | Planning and documentation |
 | The two exact planning files | Their unconditional planning tests and documentation |
 | Exact synthetic tool-test files listed in `toolingTests` | Planning and macOS tooling; project/policy shell tests also run Linux quick tooling |
 | Existing compiler unit-test modules listed in `compilerTestInputs` | Complete compiler units, quick, Native, CLI, tooling and target correctness; no unchanged-binary worker-memory measurements |
 | Existing language registry and its two exact generated views, modified in a tiered PR | Planning, reference language quick checks, documentation and unchanged Darwin/Linux CLI builds; no complete compiler units |
-| Exact CLI adapter, launcher, build helper and CLI-test inputs listed in `cliInputs` | Planning, quick, complete compiler units and Darwin/Linux CLI artifacts |
+| Modified scripts in `tools/ci-cli-regressions.json` and reviewed ORM adapters with their generated catalog | Keep the existing quick, compiler unit, CLI, target and memory checks where applicable. On tiered PRs only, defer recovery, CLI cache invalidation and the arm64 regression to main |
+| Exact CLI adapter, launcher, build helper and CLI-test inputs listed in `cliInputs` | Planning, quick, complete compiler units, the full Linux CLI and the planned Darwin CLI checks |
 | Ordinary compiler, conformance, execution workflows and measurement policy | Full applicable correctness, tooling, CLI, target and memory authorities |
 | Other code or unknown files | Complete Native correctness, tooling and CLI/target checks; memory according to the conservative rules in the planner |
 | Mixed changes | The union of applicable authorities, with core changes restoring the core lane |
@@ -129,12 +144,52 @@ production source and measurement policies retain conservative routing. A mixed
 non-exempt code change restores the previous compiler measurement requirements;
 changing routing/execution workflows still exercises the full graph.
 
+The Linux CLI build runs each registered regression group. It checks the
+successful scripts and their hashes against the current registry and compiler.
+A missing group, a child error or a stale result fails the job. The two
+selection tests exercise compiler discovery and filename-only traversal.
+The SQLite and MySQL groups exercise the ORM adapters listed in `ormInputs`.
+Quick also compares their embedded sources with the checked-in catalog.
+Both an adapter and `compiler/src/project/official/orm.trb` must be modified
+for that adapter to qualify. Only Git status `M` qualifies. Unknown scripts,
+additions, deletions, renames, type changes and incomplete inventories keep
+the complete gate. Changing a group definition or its runner also keeps it.
+
 CLI adapters are outside the ordinary compiler source closure. The CLI workflow
-builds the current core from the pinned Native seed, verifies fixed points, runs
-the CLI/REPL test scripts listed in `.github/workflows/native-cli.yml` and
-packages Darwin/Linux artifacts. CLI-only changes still run reference
+builds the current core from the pinned Native seed and verifies fixed points.
+The full CLI steps in `.github/workflows/native-cli.yml` also run the CLI/REPL
+scripts and package the development compiler. CLI-only changes run reference
 formatting/type checks and quick tests; changing core source alongside an
 adapter restores the core lanes.
+
+### Darwin coverage on portable changes
+
+The planner sets `focused_darwin` only for ready tiered PRs that modify
+existing portable inputs identified by `portableDarwinInput`. Each executable
+path needs a matching Git modification. The planner checks the full file at
+the PR head for platform markers, including unchanged branches. Removed
+markers, edits to external QBE calls, binary changes and patches over 1 MiB
+also keep the detailed checks. Platform contracts, process and worker
+code, CI, recovery, bootstrap, registry edits and unknown or mixed inputs keep
+detailed Darwin coverage. Main and standalone CLI validation always use it.
+
+Both hosts verify fixed points, relocated HTTP and crypto linking and execution,
+link failures, runtime branches, filesystem behavior, time services under
+forced collection, terminal restoration, interrupts and child cleanup. Focused
+Darwin runs the CLI interruption, REPL, Git child and time probes directly
+instead of invoking them through the full CLI suite. The ordinary relocated
+HTTP server test checks worker signals, restart and process groups.
+Darwin retains the Native worker lifecycle suite, including stack overflow in
+forked handlers. Its grouped job still checks filesystem ABI, Float arithmetic,
+host time and complete compiler units. The CLI controller checks actual step
+outcomes against the plan. The grouped job reports `platform` and omits archive
+publication on this route.
+
+Linux retains its full CLI suite and both Linux archive targets. On focused
+PRs, the second full language comparison, other CLI and application tests,
+OIDC transport, generated Go workers, development package and Darwin archive
+qualification (including Intel) run on main. A Darwin-specific failure in
+those checks can first appear after merge.
 
 The tiered PR gate has one narrower registry exception. A modification to
 `tools/native-language-cases.json`, alone or with modifications to
@@ -198,19 +253,31 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    PR, including drafts, except for the registry-only route; planning rejects
    missing or malformed routing.
 2. **Shared macOS runner.** `ci-macos.yml` runs the planned checks in order
-   on one `macos-15` runner. The step limits are 10 minutes for tooling,
-   25 for Darwin arm64 network artifacts, 90 for CLI cache invalidation and
-   60 for complete compiler units. Each check's evidence uploads run outside
-   its timeout, before the next checkout. Partial receipts and logs survive
-   a check timeout. Only a successful network check publishes the archives.
-   The job allows 230 minutes including 35 for uploads and 10 for setup and
-   reporting. CLI builds, Intel archives, Native verification and worker
-   memory keep their own runners. A complete PR or main run needs at most
-   five macOS allocations. A retry of this job repeats every selected step,
-   even when only tooling failed.
+   on one `macos-15` runner. Darwin worker memory runs first when selected.
+   It builds the compiler chain in a separate temporary directory and runs
+   the timed smoke test before other suites start. The job uploads the worker
+   evidence and restores the candidate checkout before continuing.
+   The step limits in minutes are 120 for memory, 10 for tooling, 25 for
+   Darwin arm64 network artifacts, 90 for CLI cache invalidation and 60 for
+   complete compiler units. The 360-minute job limit also allows 40 minutes
+   for independent uploads and 15 for checkouts and reporting. Only a
+   successful full network check publishes the archives. A retry repeats
+   every selected step, even when only tooling failed.
+
+   A focused PR uses two macOS allocations so the Darwin CLI can run alongside
+   compiler units. A complete PR or main run can also require Intel archives
+   and Native verification, for at most four allocations per attempt.
+   When memory is planned, Linux runs independently. PR and main require a
+   separate Linux comparison job after both hosts succeed. It checks the
+   run, revision, profile and reference revision of both targets before
+   comparing the compiler and workload QBE byte for byte and recording the
+   combined stripped size. A failed comparison blocks automatic runner retries.
+   Standalone worker validation still runs on both hosts and performs its own
+   comparison, with the manual Linux sanitizer, Valgrind and formal runs.
 
    The caller selects each check separately. Drafts keep applicable tooling
-   and compiler units. Ready CLI changes require network artifacts. Cache
+   and compiler units. Ready CLI changes require either the Darwin host
+   checks or full network artifact qualification. Cache
    invalidation runs on a complete CLI plan. Main omits the PR compiler unit
    step. Standalone CLI validation selects both Darwin arm64 CLI checks.
    Each step can fail without suppressing later checks. The summary records
@@ -229,7 +296,7 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    Development drafts retain source/CLI checks in quick feedback and defer the
    complete jobs.
    The project-test contract runs against the pinned reference in quick feedback
-   and against the ordinary Native compiler in both CLI artifact jobs. Its
+   and against the ordinary Native compiler in each full CLI job. Its
    reviewed manifest preserves exact failure categories and source locations;
    unrelated compilation errors cannot pass negative cases. The approved
    name-filter deferral is reported separately and never counts as passing

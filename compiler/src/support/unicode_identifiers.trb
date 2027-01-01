@@ -50,7 +50,12 @@ def unicode_identifier_point(character: String): Integer
 	if point >= 0
 		return point
 	end
-	return unicode_identifier_decode(compiler_string_bytes(character))
+	# ascii_code covers printable characters and common whitespace only.
+	bytes := compiler_string_bytes(character)
+	if bytes.size() == 1 && bytes[0] < 128
+		return bytes[0]
+	end
+	return unicode_identifier_decode(bytes)
 end
 
 def unicode_identifier_decode(bytes: Array<Integer>): Integer

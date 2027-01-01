@@ -165,7 +165,7 @@ REFERENCE_WORKFLOWS = {
     "native-validation.yml": ("direct", 1),
     "pull-request.yml": ("direct", 1),
     "actions/ci-compiler-units/action.yml": ("direct", 1),
-    "runtime-worker-memory.yml": ("environment", 1),
+    "actions/ci-worker-memory/action.yml": ("derived", 1),
     "benchmarksgame-formal.yml": ("environment", 1),
     "benchmarksgame-build-formal.yml": ("environment", 1),
     "linux-amd64-targets.yml": ("environment", 1),
@@ -276,7 +276,8 @@ def validate_reference_checkouts(root: Path, revision: str) -> dict[str, str]:
                 raise ValidationError(f"reference checkout {name}: post-checkout identity differs")
         if mode in ("direct", "derived", "environment"):
             prefix = ".native-target-candidate/" if name == "linux-amd64-targets.yml" else ""
-            command = f'python3 {prefix}tools/build-reference.py .type-rb "$RUNNER_TEMP/trb"'
+            output = "worker-memory/trb" if name == "actions/ci-worker-memory/action.yml" else "trb"
+            command = f'python3 {prefix}tools/build-reference.py .type-rb "$RUNNER_TEMP/{output}"'
             if name in ("benchmarksgame-formal.yml", "benchmarksgame-build-formal.yml",
                         "daily-performance.yml", "weekly-performance.yml", "cumulative-performance.yml",
                         "representative-performance.yml"):
@@ -314,7 +315,7 @@ def validate_repository_values(
 
     workflows = validate_reference_checkouts(root, type_rb_revision)
     workflow = workflows["native-validation.yml"]
-    for name in ("linux-amd64-targets.yml", "runtime-worker-memory.yml"):
+    for name in ("linux-amd64-targets.yml", "actions/ci-worker-memory/action.yml"):
         versions = re.findall(r"(?m)^ *TYPE_RB_VERSION: *(\S+) *$", workflows[name])
         if versions != [manifest["typeRB"]["version"]]:
             raise ValidationError(f"reference checkout {name}: environment version differs")

@@ -30,7 +30,7 @@ class OfficialSourceTests(unittest.TestCase):
         self.source = self.reference / bundle.SOURCE_ROOT / "trb/sample/src/index.trb"
         self.source.parent.mkdir(parents=True)
         self.source.write_bytes(b"# preserved source\r\ndef sample(): String\n\treturn \"sample\"\nend\n")
-        self.manifest = self.source.parent.parent / "trbpackage.json"
+        self.manifest = self.source.parent.parent / "trbpackage.jsonc"
         self.manifest.write_text('{"name":"trb/sample","module":"trb/sample/index","source":"src/index.trb"}\n')
         url = self.reference / bundle.URL_SOURCE
         url.parent.mkdir(parents=True, exist_ok=True)
@@ -323,9 +323,19 @@ class OfficialSourceTests(unittest.TestCase):
     def admission_body(catalog):
         return catalog.split("def official_source_supported(kind: Integer): Boolean\n", 1)[1].split("\nend\n", 1)[0]
 
+    def test_catalog_manifest_comments(self):
+        name = "trbpackage.jsonc"
+        value = {'url': 'https://example.com/"/*ok*/'}
+        source = '// line\n' + json.dumps(value).replace(': ', ': /* comment */ ')
+        self.assertEqual(bundle.catalog_manifest(name, source.encode()), value)
+        for invalid in (b'{"x":1,}', b'{}/*', b'{"x":1/**/2}', b'{"x":1,"\\u0078":2}',
+                        b'{"x": NaN}', b'\xef\xbb\xbf{}'):
+            with self.subTest(source=invalid), self.assertRaises(bundle.ValidationError):
+                bundle.catalog_manifest(name, invalid)
+
     def test_catalog_preserves_strings_and_manifest_boundaries(self):
         raw = 'puts("#{value} \\\\ 😀")\r\n'
-        files = {'packages/trb/sample/trbpackage.json': json.dumps({
+        files = {'packages/trb/sample/trbpackage.jsonc': json.dumps({
             'name': 'trb/sample', 'aliases': ['trb/old/sample'],
             'module': 'trb/sample/index', 'source': 'src/index.trb'}).encode(),
             'packages/trb/sample/src/index.trb': raw.encode(),
@@ -338,9 +348,9 @@ class OfficialSourceTests(unittest.TestCase):
         for key, value in [('kind', 'platform'), ('targets', ['typescript']),
                            ('semanticProvider', 'provider'), ('typeProvider', 'provider'),
                            ('projectProvider', 'provider')]:
-            manifest = json.loads(files['packages/trb/sample/trbpackage.json'])
+            manifest = json.loads(files['packages/trb/sample/trbpackage.jsonc'])
             manifest[key] = value
-            changed = dict(files, **{'packages/trb/sample/trbpackage.json': json.dumps(manifest).encode()})
+            changed = dict(files, **{'packages/trb/sample/trbpackage.jsonc': json.dumps(manifest).encode()})
             self.assertNotIn('return true', self.admission_body(bundle.catalog_source(changed).decode()))
 
     def test_web_value_source_admission_keeps_other_provider_boundaries(self):
@@ -348,7 +358,7 @@ class OfficialSourceTests(unittest.TestCase):
                     'semanticProvider': 'trb.web', 'typeProvider': 'trb.web',
                     'projectProvider': 'trb.web.routes'}
         raw = 'class Response\nend\n'
-        files = {'packages/trb/web/trbpackage.json': json.dumps(manifest).encode(),
+        files = {'packages/trb/web/trbpackage.jsonc': json.dumps(manifest).encode(),
                  'packages/trb/web/src/index.trb': raw.encode(),
                  **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
                     for name, source in bundle.STDLIB_SOURCES.items()}}
@@ -360,7 +370,7 @@ class OfficialSourceTests(unittest.TestCase):
                            ('targets', ['typescript']), ('semanticProvider', 'unknown'),
                            ('typeProvider', 'unknown'), ('projectProvider', 'unknown')]:
             changed = dict(manifest, **{key: value})
-            candidate = dict(files, **{'packages/trb/web/trbpackage.json': json.dumps(changed).encode()})
+            candidate = dict(files, **{'packages/trb/web/trbpackage.jsonc': json.dumps(changed).encode()})
             self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
 
 
@@ -368,7 +378,7 @@ class OfficialSourceTests(unittest.TestCase):
         name = 'trb/platform/typescript/browser'
         manifest = {'name': name, 'module': name + '/index', 'source': 'src/index.trb', 'kind': 'platform',
                     'targets': ['typescript'], 'semanticProvider': 'trb.typescript.browser'}
-        path = 'packages/' + name + '/trbpackage.json'
+        path = 'packages/' + name + '/trbpackage.jsonc'
         source = b'import { Body, Header, Headers } from trb/http\nclass Response<T>\nend\nclass HttpClient\nend\n'
         files = {path: json.dumps(manifest).encode(), 'packages/' + name + '/src/index.trb': source}
         self.assertIn('return true', self.admission_body(bundle.catalog_source(files).decode()))
@@ -381,13 +391,29 @@ class OfficialSourceTests(unittest.TestCase):
             with self.assertRaises(bundle.ValidationError):
                 bundle.browser_source(invalid, extra)
 
+    def test_cli_admission_requires_the_owned_module_and_both_providers(self):
+        manifest = {'name': 'trb/cli', 'module': 'trb/cli/index', 'aliases': ['trb/platform/go/cli'],
+                    'source': 'src/index.trb', 'kind': 'portable', 'targets': ['go'],
+                    'semanticProvider': 'trb.cli', 'projectProvider': 'trb.cli.schema'}
+        path = 'packages/trb/cli/' + self.manifest.name
+        files = {path: json.dumps(manifest).encode(), 'packages/trb/cli/src/index.trb': b'# CLI\n',
+                 **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
+                    for name, source in bundle.STDLIB_SOURCES.items()}}
+        self.assertIn('return true', self.admission_body(bundle.catalog_source(files).decode()))
+        for change in [{'module': 'other/index'}, {'kind': 'platform'}, {'targets': ['ruby']},
+                       {'semanticProvider': 'other'}, {'projectProvider': 'other'}, {'typeProvider': 'other'},
+                       {'nativeDependencies': {'go': {'dependency': '1'}}},
+                       {'targets': [], 'semanticProvider': '', 'projectProvider': ''}]:
+            candidate = dict(files, **{path: json.dumps(dict(manifest, **change)).encode()})
+            self.assertNotIn('return true', self.admission_body(bundle.catalog_source(candidate).decode()))
+
     def test_react_admission_requires_the_target_providers_and_dependencies(self):
         manifest = {'name': 'trb/platform/typescript/react', 'module': 'trb/platform/typescript/react/index',
                     'source': 'src/index.trb', 'kind': 'platform', 'targets': ['typescript'],
                     'semanticProvider': 'trb.typescript.react', 'typeProvider': 'trb.typescript.react',
                     'nativeDependencies': {'typescript': dict.fromkeys(
                         ('@types/react', '@types/react-dom', 'react', 'react-dom'), 'latest')}}
-        path = 'packages/trb/platform/typescript/react/trbpackage.json'
+        path = 'packages/trb/platform/typescript/react/trbpackage.jsonc'
         files = {path: json.dumps(manifest).encode(),
                  'packages/trb/platform/typescript/react/src/index.trb': b'record ReactNode\\nend\\n',
                  **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()
@@ -403,7 +429,7 @@ class OfficialSourceTests(unittest.TestCase):
         manifest = {'name': 'trb/web/testing', 'module': 'trb/web/testing/index',
                     'source': 'src/index.trb', 'semanticProvider': 'trb.web.testing'}
         raw = 'record _DispatchContract\nend\n'
-        path = 'packages/trb/web/testing/trbpackage.json'
+        path = 'packages/trb/web/testing/trbpackage.jsonc'
         files = {path: json.dumps(manifest).encode(),
                  'packages/trb/web/testing/src/index.trb': raw.encode(),
                  **{'stdlib/' + name + '.go': (self.reference / source).read_bytes()

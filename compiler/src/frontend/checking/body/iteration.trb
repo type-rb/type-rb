@@ -11,12 +11,12 @@ import { mir_op_array_load, mir_op_array_new, mir_op_array_push, mir_op_nullable
 import { mir_checked_nullable, mir_literal_scalar, mir_nullable_coerce } from mir/lowering/nullable
 import { mir_sliced_iteration_begin, mir_sliced_iteration_end } from frontend/checking/collections/sliced_iteration
 import { mir_array_sort_keys } from frontend/checking/builtins/array_sorting
-import { MirTransform } from frontend/types/transform_model
+import { MirTransform, transform_find_type } from frontend/types/transform_model
 import { mir_binding_initialize, mir_binding_read } from mir/build/bindings
 import { binding_scope_check } from frontend/checking/nominal/results
 import { finish_statement, token_is } from frontend/syntax/syntax_tokens
 import { nullable_apply, nullable_finish, nullable_loop_writes, nullable_nil_condition } from frontend/checking/nominal/nullable_flow
-import { nullable_element, nullable_type } from frontend/types/nullable_types
+import { nullable_element } from frontend/types/nullable_types
 import { mir_checked_iteration_begin, mir_checked_iteration_end, mir_transform_search_yield, mir_transform_yield } from mir/build/iteration
 import { mir_checked_array_operation } from mir/lowering/arrays
 import { check_expected, type_diagnostic } from frontend/checking/body/types
@@ -100,7 +100,7 @@ def checked_iteration(mut state: CompilerState, mut position: Array<Integer>, mu
 	checked_iteration_require(state, origin, parent_loop)
 	# A size expression may leave its enclosing function or loop. Still check
 	# the unreachable block, without constructing an iteration or Never operand.
-	if size.type_name == "Never"
+	if size.type_name == "Never" || (element_type == "Never" && shape.slice_start < 0)
 		scalar_mir_disable(locals)
 	end
 	saved := locals.count[0]
@@ -112,6 +112,9 @@ def checked_iteration(mut state: CompilerState, mut position: Array<Integer>, mu
 		local_bind_temporary(locals, "$slice.size", "Integer", 1)
 		local_bind_temporary(locals, "$slice.finished", "Boolean", 1)
 		element = mir_sliced_iteration_begin(state, locals, plan, receiver, size, saved)
+		if element_type == "Never"
+			scalar_mir_disable(locals)
+		end
 	else
 		# Hidden receiver/cursor bindings provide the loop-carried MIR values.
 		local_bind(locals, "$iteration.receiver", receiver.type_name, 1)
@@ -166,7 +169,7 @@ def checked_iteration(mut state: CompilerState, mut position: Array<Integer>, mu
 		mir_checked_iteration_end(state, locals, plan, saved)
 	end
 	locals.count[0] = saved
-	if size.type_name == "Never"
+	if size.type_name == "Never" || element_type == "Never"
 		locals.mir_state[mir_state_enabled_slot()] = saved_mir
 	end
 	if absent >= 0
@@ -193,6 +196,12 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 	shape := syntax.iteration
 	if !checked_transform_shape(state, syntax, origin)
 		return type_diagnostic(state, line, "invalid collection transform syntax")
+	end
+	if receiver.type_name == "Never"
+		# The receiver already terminated this path. There is no element
+		# type to bind and no reachable transform to lower.
+		position[0] = shape.finish
+		return receiver
 	end
 	element_type := iteration_element_type(receiver.type_name)
 	if element_type == "" || hash_key_type(receiver.type_name) != ""
@@ -223,7 +232,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 	if transform_mapping(syntax.kind)
 		output = sparse_string_at(state.callables.checked[0].transform_types, origin)
 	elsif syntax.kind == transform_find()
-		output = nullable_type(element_type)
+		output = transform_find_type(element_type)
 	elsif syntax.kind == transform_find_index()
 		output = "Integer?"
 	elsif syntax.kind >= transform_any() && syntax.kind <= transform_none()
@@ -262,7 +271,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		# hint preserves live traversal and growth when callbacks change the input.
 		mut capacity_owner := -1
 		mut capacity_limit := 0
-		if (transform_mapping(syntax.kind) || syntax.kind == transform_select()) && source_kind == iteration_source_array()
+		if (transform_mapping(syntax.kind) || syntax.kind == transform_select()) && source_kind == iteration_source_array() && element_type != "Never" && output != "Array<Never>"
 			capacity_owner = checked_mir_value(receiver)
 			if syntax.kind == transform_select()
 				# Selection can be sparse. Bound speculative backing to 2 KiB;
@@ -273,6 +282,12 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		initial = mir_checked_array_operation(state, locals, mir_op_array_new(), capacity_owner, -1, capacity_limit, output, origin)
 	end
 	mir_binding_initialize(state, locals, outer, initial, origin)
+	# Array<Never> has no elements. Check its block normally without
+	# inventing an operand or an executable loop body.
+	saved_mir := locals.mir_state[mir_state_enabled_slot()]
+	if element_type == "Never"
+		scalar_mir_disable(locals)
+	end
 	if transform_sorting(syntax.kind)
 		local_bind(locals, "$transform.keys", array_type(key_type), 1)
 		keys := mir_checked_array_operation(state, locals, mir_op_array_new(), -1, -1, 0, array_type(key_type), origin)
@@ -332,7 +347,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 	if has_diagnostic(state)
 		return yielded
 	end
-	if position[0] != shape.body_finish || yielded.type_name == "Void" || yielded.type_name == "Never"
+	if position[0] != shape.body_finish || yielded.type_name == "Void" || (yielded.type_name == "Never" && syntax.kind != transform_reduce() && !transform_mapping(syntax.kind))
 		return type_diagnostic(state, line, "collection block must end with a result expression")
 	end
 	if transform_mapping(syntax.kind)
@@ -356,7 +371,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		store_string(state.callables.checked[0].transform_key_types, origin, key_type)
 	elsif syntax.kind == transform_select() || syntax.kind >= transform_any()
 		check_expected(state, yielded.type_name, "Boolean", line)
-	else
+	elsif yielded.type_name != "Never"
 		check_expected(state, yielded.type_name, output, line)
 		yielded = mir_nullable_coerce(state, locals, yielded, output, origin)
 	end
@@ -373,12 +388,17 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		mir_checked_array_operation(state, locals, mir_op_array_push(), checked_mir_value(keys), checked_mir_value(yielded), 0, "Void", origin)
 	elsif syntax.kind == transform_find() || syntax.kind == transform_find_index()
 		mir_transform_search_yield(state, locals, transformation, outer, element, yielded)
-	else
+	elsif yielded.type_name != "Never"
+		# A diverging map or reduction has no back edge. Empty inputs
+		# still reach the exit with the initial array or accumulator.
 		mir_transform_yield(state, locals, syntax.kind, outer, element, yielded, origin)
 	end
 	mir_checked_iteration_end(state, locals, plan, saved)
+	if element_type == "Never"
+		locals.mir_state[mir_state_enabled_slot()] = saved_mir
+	end
 	mut result := mir_binding_read(state, locals, outer, origin)
-	if transform_sorting(syntax.kind)
+	if transform_sorting(syntax.kind) && element_type != "Never"
 		keys := mir_binding_read(state, locals, outer + 1, origin)
 		result = mir_array_sort_keys(state, locals, result, keys, syntax.kind == transform_sort_by_descending(), origin)
 	end

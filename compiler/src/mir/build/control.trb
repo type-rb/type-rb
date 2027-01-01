@@ -307,13 +307,18 @@ def mir_control_commit_signature(mut state: CompilerState, signature: MirSignatu
 		native_module.calls.push(MirCall.new(callee: call.callee, argument_start: call.argument_start + local_arguments, argument_count: call.argument_count, effects: call.effects))
 	end
 	locals.mir_blocks.each do |block|
+		# Traps have no edges. Both empty spans use the canonical zero start.
+		mut edge_base := local_arguments
+		if block.terminator == mir_terminator_trap()
+			edge_base = 0
+		end
 		native_module.blocks.push(mir_block(
 				block.id, block.source_id, block.line,
 				block.parameter_start + local_arguments, block.parameter_count,
 				block.instruction_start + instruction_base, block.instruction_count,
 				block.terminator, block.condition, block.first_target, block.second_target,
-				block.first_argument_start + local_arguments, block.first_argument_count,
-				block.second_argument_start + local_arguments, block.second_argument_count, block.return_value,
+				block.first_argument_start + edge_base, block.first_argument_count,
+				block.second_argument_start + edge_base, block.second_argument_count, block.return_value,
 			))
 	end
 	native_module.blocks.push(mir_block(locals.mir_state[mir_state_failure_block_slot()], source, line, 0, 0, native_module.instructions.size(), 0, mir_terminator_trap(), -1, -1, -1, 0, 0, 0, 0, -1))

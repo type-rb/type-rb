@@ -1,7 +1,10 @@
+import { standard_cli } from frontend/resolution/cli_intrinsics
+import { mir_adapter_cli_fail } from mir/model/call_kinds
 import { check_jsx, check_react_state } from frontend/checking/body/jsx
 import { token_jsx_open } from state/token_kinds
 import { react_state_function } from frontend/providers/react
-import { CheckedPresentation } from state/source_state
+import { CheckedParameter } from state/callable_state
+import { CheckedIdentifier, CheckedPresentation } from state/source_state
 import { concurrent_read_binding, concurrent_value } from frontend/checking/body/concurrency
 import { test_dsl_function, test_provider_kind } from frontend/providers/test_declarations
 import { check_inferred_test_expectation } from frontend/checking/builtins/test_expectations
@@ -36,7 +39,7 @@ import { enum_argument_bindings, enum_type, find_enum_type, find_enum_variant } 
 import { checked_enum_presentation, checked_submission_result } from frontend/checking/program/submission
 import { nullable_apply, nullable_finish, nullable_logical_condition, nullable_lookup, nullable_nil_condition, nullable_read } from frontend/checking/nominal/nullable_flow
 import { nullable_element } from frontend/types/nullable_types
-import { argument_binding_slot } from frontend/resolution/argument_binding
+import { ArgumentBindings, argument_binding_slot } from frontend/resolution/argument_binding
 import { mir_checked_range_new } from mir/lowering/ranges
 import { binary_result_type, check_expected_argument, numeric_type, operator_diagnostic, type_diagnostic } from frontend/checking/body/types
 import { checked_collection_context } from frontend/checking/collections/inference
@@ -49,16 +52,28 @@ import { mir_checked_string_binary, mir_checked_string_literal } from mir/loweri
 import { binary_operator_id, parse_argument_label, syntax_expression_precedence } from frontend/syntax/syntax_forms
 import { standard_package_import, standard_package_io, standard_package_root } from frontend/resolution/import_resolution
 import { find_record_type, resolve_type_name } from frontend/resolution/type_resolution
-import { CompilerState, has_diagnostic } from state/state
-import { CheckedLocals, local_find } from state/local_state
+import { CompilerState, has_diagnostic, scope_query_matches } from state/state
+import { CheckedLocals, local_declaration_origin, local_find } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer } from support/storage
 import { check_array_literal, checked_hash_literal } from frontend/checking/body/collections
-import { check_newtype_member, check_postfix } from frontend/checking/body/members
+import { check_newtype_member, check_postfix, checked_receiver_at } from frontend/checking/body/members
 import { check_control_value } from frontend/checking/body/control
 
 def checked_scope_at(mut state: CompilerState, locals: CheckedLocals, origin: Integer)
 	mut query := state.callables.scope_queries[0]
-	if load_integer(state.source_tokens.token_lines, origin) != query.line || load_integer(state.source_tokens.token_columns, origin) != query.column || load_string(state.module_graph.module_files, state.module_graph.active_module[0]) != query.path
+	# A project-wide request collects only the binding actually used at each
+	# token. Hover and completion still request all bindings at one position.
+	if query.path == "" && query.line == 0
+		slot := local_find(locals, load_string(state.source_tokens.token_texts, origin))
+		if slot >= 0
+			query.identifiers.push(CheckedIdentifier.new(source_id: state.module_graph.active_module[0], origin: origin, declaration: local_declaration_origin(locals, slot), local: true))
+		elsif token_is(state, origin + 1, ":")
+			# A value before a ternary colon is an expression, not a label.
+			query.identifiers.push(CheckedIdentifier.new(source_id: state.module_graph.active_module[0], origin: origin, declaration: -1, local: false))
+		end
+		return
+	end
+	if !scope_query_matches(state, origin)
 		return
 	end
 	mut bindings := query.bindings
@@ -73,6 +88,34 @@ def checked_scope_at(mut state: CompilerState, locals: CheckedLocals, origin: In
 			bindings.push(binding)
 		end
 		slot += 1
+	end
+	return
+end
+
+# An unfinished argument may fail binding before its expression is checked.
+# Capture the selected call and its lexical scope at the opening parenthesis.
+def checked_arguments_at(mut state: CompilerState, locals: CheckedLocals, origin: Integer, bindings: ArgumentBindings, function: Integer, record_index: Integer, variant: Integer)
+	if !scope_query_matches(state, origin)
+		return
+	end
+	checked_scope_at(state, locals, origin)
+	mut parameters := state.callables.scope_queries[0].parameters
+	if parameters.size() > 0
+		return
+	end
+	catalog := state.declarations
+	mut i := bindings.position[0]
+	while i < bindings.names.size()
+		mut type_name := ""
+		if function >= 0
+			type_name = load_string(catalog.parameter_types, load_integer(catalog.function_parameter_starts, function) + i)
+		elsif record_index >= 0
+			type_name = load_string(catalog.field_types, load_integer(catalog.record_field_starts, record_index) + i)
+		elsif variant >= 0
+			type_name = state.nominal.enum_fields[state.nominal.enum_variants[variant].field_start + i].type_name
+		end
+		parameters.push(CheckedParameter.new(name: bindings.names[i], type_name: type_name, named: bindings.named_only[i], optional: bindings.defaults[i] >= 0))
+		i += 1
 	end
 	return
 end
@@ -159,6 +202,11 @@ def check_primary(
 		value := check_expression_value(state, position, locals, 1, expected)
 		skip_newlines(state, position)
 		expect(state, position, ")")
+		# A grouped generic name keeps its identifier origin. Only the
+		# outermost group owns the type arguments before the direct call.
+		if value.category == checked_category_function() && token_is(state, position[0], "<") && sparse_integer_at(state.parsed.grouped_callees, value.origin) == position[0]
+			position[0] = sparse_integer_at(state.callables.checked[0].generic_application_finishes, value.origin)
+		end
 		return value
 	end
 	if token_is(state, position[0], "!")
@@ -207,7 +255,11 @@ def check_primary(
 				if local_find(locals, load_string(state.source_tokens.token_texts, origin)) >= 0 || find_visible_global(state, state.module_graph.active_module[0], load_string(state.source_tokens.token_texts, origin), origin) >= 0
 					return type_diagnostic(state, line, "local value does not accept type arguments")
 				end
-				position[0] = application_finish
+				if sparse_integer_at(state.parsed.grouped_callees, origin) > 0
+					advance(position)
+				else
+					position[0] = application_finish
+				end
 				return checked_value("", checked_category_function(), origin, 0)
 			end
 			if find_object_type(state, sparse_string_at(state.callables.checked[0].generic_application_types, origin)) >= 0
@@ -314,6 +366,12 @@ def check_primary(
 			end
 			if token_is(state, position[0], "(")
 				return checked_value("", checked_category_function(), origin, 0)
+			end
+			if standard_cli(state, function) == mir_adapter_cli_fail()
+				if sparse_integer_at(state.parsed.grouped_callees, origin) != 0
+					return checked_value("", checked_category_function(), origin, 0)
+				end
+				return type_diagnostic(state, line, "function " + name + " requires an explicit fn wrapper to be used as a value")
 			end
 			if namespace_parent(load_string(state.declarations.function_names, function)) != ""
 				return type_diagnostic(state, line, "module method requires an explicit fn wrapper to be used as a value")
@@ -530,6 +588,9 @@ def check_enum_constructor(mut state: CompilerState, mut position: Array<Integer
 	if owner < 0
 		return type_diagnostic(state, line, "enum constructor requires explicit type arguments")
 	end
+	if state.callables.scope_queries.size() > 0 && token_is(state, position[0], "::")
+		checked_receiver_at(state, position[0], checked_value(enum_type(owner), checked_category_enum(), origin, 0))
+	end
 	if !expect(state, position, "::")
 		return checked_value("Invalid", checked_category_value(), origin, 0)
 	end
@@ -545,6 +606,9 @@ def check_enum_constructor(mut state: CompilerState, mut position: Array<Integer
 		return checked_presentation(mir_enum_construct(state, locals, variant, [], origin), checked_enum_presentation(state, origin))
 	end
 	mut bindings := enum_argument_bindings(state, variant)
+	if state.callables.scope_queries.size() > 0
+		checked_arguments_at(state, locals, position[0], bindings, -1, -1, variant)
+	end
 	if !expect(state, position, "(")
 		return checked_value("Invalid", checked_category_value(), origin, 0)
 	end

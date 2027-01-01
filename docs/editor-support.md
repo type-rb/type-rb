@@ -14,6 +14,29 @@ before configuring an editor.
 The editor-specific guides are the authoritative source for installation,
 configuration, supported features, limitations, and updates.
 
+## Try completion
+
+In a terminal, start `trb repl`. In the VS Code extension built from this
+checkout, use **TypeRB: Start REPL**. Type `name := "Ada"` and press Enter.
+Then type `name.upc` and press Tab. Press Enter to evaluate `name.upcase()`
+and get `"ADA"`. Type `:quit` to exit.
+
+Try the same expression in a `.trb` file. Place the cursor immediately after
+`upc` below, then invoke completion in your editor.
+
+```trb
+def main()
+  names := ["Ada", "Grace"]
+  puts(names.map { |name| name.upc }.join(", "))
+end
+```
+
+Choosing `upcase` completes the call inside the block. The finished program
+prints `ADA, GRACE`. See the [Native editor guide](native-cli.md#editing-in-vs-code)
+for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
+editing. Use the Go implementation's `trbg repl` for projects configured
+for Go, Ruby or TypeScript.
+
 ## Portable syntax highlighting
 
 TypeRB also publishes a canonical TextMate grammar for compatible editors and

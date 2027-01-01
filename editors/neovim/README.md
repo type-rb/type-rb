@@ -1,10 +1,10 @@
 # TypeRB for Neovim
 
-The TypeRB repository is a minimal Neovim plugin for configured projects and
-config-free files. It registers `.trb` files, applies basic buffer options,
-and connects Neovim's native LSP client to `trb lsp`. Parsing, semantic
-highlighting, diagnostics, completion, navigation, rename, and formatting
-remain owned by the TypeRB compiler.
+The TypeRB repository doubles as a Neovim plugin for projects and standalone
+files. It registers `.trb` files and indents declarations, blocks and branches
+as you type. Neovim's built-in LSP client connects to `trb lsp`. The selected
+compiler provides diagnostics, completion, highlighting, navigation and
+formatting.
 
 ## Requirements
 
@@ -64,6 +64,20 @@ The plugin enables its native `typerb` LSP configuration when it loads and
 formats `.trb` buffers before saving by default. No additional configuration
 is required.
 
+To select the Go implementation, set `vim.g.typerb_server_path = "trbg"`
+before loading the plugin. To try a local build, use an absolute path to
+the executable. The same setting applies to projects and standalone files.
+Leave it unset to use `trb` from `PATH`.
+
+Use `:TypeRBRepl` to open a terminal split in the nearest project or the
+current file's directory. The command uses the on-disk configuration.
+It leaves unsaved edits in your buffer. Set `vim.g.typerb_repl_path` to
+choose a separate executable for the terminal. Otherwise the command
+uses `vim.g.typerb_server_path` if configured, then `trbg` for Go, Ruby and
+TypeScript projects or `trb` for Native projects and standalone files.
+Type `name := "Ada"`, press Enter, then type `name.upc` and press Tab.
+Use `:quit` in the REPL to finish.
+
 The defaults can be disabled before loading the plugin:
 
 | Behavior | `init.vim` | `init.lua` |
@@ -78,7 +92,7 @@ Open any `.trb` file. Below a `trbconfig.jsonc`, Neovim starts one `typerb`
 client for the nearest project root and reuses it for other files in that
 project. Without a project configuration, it starts an independent
 `typerb-standalone` client with the equivalent of `trb lsp FILE.trb`. The
-standalone session uses Go mode by default, matching the CLI.
+standalone session uses the selected compiler's default mode.
 
 Check activation with:
 
@@ -89,8 +103,10 @@ Check activation with:
 
 The expected file type is `trb`, and the health report should list either the
 `typerb` or `typerb-standalone` client as attached. Neovim's standard LSP
-mappings provide hover, navigation, references, and rename. Invoke completion
-with `<C-x><C-o>` and format the current buffer with:
+mappings use the capabilities advertised by the selected server. To try
+completion, enter `name := "Ada"` inside `def main()`. On the next line type
+`name.upc`, then press `<C-x><C-o>` in Insert mode and select `upcase`.
+Format the current buffer manually with:
 
 ```vim
 :lua vim.lsp.buf.format()
@@ -119,16 +135,26 @@ Review the proposed plugin update, write the confirmation buffer with
 `:write`, and restart Neovim. Use the corresponding update command when the
 plugin is owned by another manager.
 
+## Testing a checkout
+
+From the repository root, run the plugin tests and exercise a built server
+in standalone and project buffers. The second command checks unsaved
+completion edits, Tab in a project REPL and formatting on save.
+
+```sh
+nvim --headless -u NONE -i NONE -n -l editors/neovim/test/plugin_test.lua
+nvim --headless -u NONE -i NONE -n -l editors/neovim/test/server_test.lua bin/trbn
+```
+
 ## Scope
 
 The initial plugin intentionally does not include a Vim syntax file, a
-Tree-sitter parser, snippets, run or test commands, or debugging. Semantic
-tokens and formatting come from `trb lsp`, so language changes do not require
-a parallel Neovim grammar.
+Tree-sitter parser, snippets, run or test commands, or debugging. The selected
+language server supplies the supported semantic features and formatting.
 
 Each config-free file is treated as an independent entry. Its own open-buffer
-edits receive diagnostics, semantic highlighting, completion, hover,
-navigation, rename, and formatting. The language server can read explicit
+edits receive diagnostics, completion, hover, navigation and formatting.
+The language server can read explicit
 local imports from disk, but the plugin does not route unsaved edits from a
 separately opened imported buffer back to every entry that imports it. It also
 does not arbitrate overlapping diagnostics when multiple standalone entries

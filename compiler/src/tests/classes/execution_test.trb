@@ -1,4 +1,5 @@
 import { check } from compiler
+import { object_initializer_owner } from frontend/types/object_types
 import { compiler_test_instruction_with_cell } from testing/compiler
 import { instantiate_generic_function } from frontend/resolution/generic_functions
 import { logical_checked_source } from testing/pipeline
@@ -33,6 +34,19 @@ describe("Object executable MIR") do
 	test("runs construction instance calls private self calls and default arguments") do
 		mut state := object_execution_state("class Answer\ndef initialize(*, value: Integer = 7)\nputs(value)\nend\ndef _base(): Integer\nreturn 40\nend\ndef value(*, extra: Integer = 2): Integer\nreturn _base() + extra\nend\nend\ndef main()\nvalue := Answer.new()\nputs(value.value())\nputs(Answer.new(value: 9).value(extra: 3))\nend\n")
 		object_execution_run(state, "7\n42\n9\n43\n")
+	end
+
+	test("binds initializers to concrete receivers and leaves plain classes unbound") do
+		mut state := object_execution_state("class Box<T>\n@value: T\ndef initialize(value: T)\n@value = value\nend\nend\nclass Plain\ndef value(): Integer\nreturn 3\nend\nend\ndef main()\nputs(Box<String>.new(\"one\").value)\nputs(Plain.new().value())\nputs(Box<Integer>.new(2).value)\nend\n")
+		mut bound := 0
+		state.scalar_mir.objects.each do |row|
+			if row.initializer >= 0
+				expect(object_initializer_owner(state, row.initializer)).to_equal(row.declaration)
+				bound += 1
+			end
+		end
+		expect(bound).to_equal(2)
+		object_execution_run(state, "one\n3\n2\n")
 	end
 
 	test("specializes class receivers through concrete generic identities") do
