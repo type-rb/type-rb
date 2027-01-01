@@ -92,6 +92,18 @@ end
 
 # Resolve qualified type tokens in their enclosing module. Reuse the
 # compiler's declaration lookup for aliases and shadowed nested names.
+def navigation_scope(doc: LspDocument, first: Integer): String
+	mut parent := doc.parent[first]
+	mut scope := ""
+	while parent >= 0
+		if["module", "class", "record", "interface"].include?(word(doc, parent))
+			scope = word(doc, parent + 1) + (scope == "" ? "" : "::" + scope)
+		end
+		parent = doc.parent[parent]
+	end
+	return scope
+end
+
 def navigation_object(mut state: CompilerState, doc: LspDocument, token: Integer): String
 	mut name := word(doc, token)
 	if !upper_name(name) || doc.kinds[token] != token_kind_identifier() ||[".", "&.", "from"].include?(word(doc, token - 1))
@@ -102,14 +114,7 @@ def navigation_object(mut state: CompilerState, doc: LspDocument, token: Integer
 		name = word(doc, first - 2) + "::" + name
 		first -= 2
 	end
-	mut parent := doc.parent[first]
-	mut scope := ""
-	while parent >= 0
-		if["module", "class", "record", "interface"].include?(word(doc, parent))
-			scope = word(doc, parent + 1) + (scope == "" ? "" : "::" + scope)
-		end
-		parent = doc.parent[parent]
-	end
+	scope := navigation_scope(doc, first)
 	previous := state.global_bindings.declaration_owner[0]
 	state.global_bindings.declaration_owner[0] = scope
 	owner := find_visible_declaration(state, doc.owner, name, declaration_object())

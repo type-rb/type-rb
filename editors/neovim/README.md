@@ -111,6 +111,10 @@ The expected file type is `trb`, and the health report should list either the
 mappings use the capabilities advertised by the selected server. To try
 completion, enter `name := "Ada"` inside `def main()`. On the next line type
 `name.upc`, then press `<C-x><C-o>` in Insert mode and select `upcase`.
+To open the project type of a variable or field, put the cursor on its
+name and run `:lua vim.lsp.buf.type_definition()`. For example, on `entry`
+in `entry := Entry.new(title: "sample")` this opens the `Entry` declaration.
+
 Format the current buffer manually with:
 
 ```vim

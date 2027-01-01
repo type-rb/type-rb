@@ -18,9 +18,9 @@ for the current Native scope.
   alias members, and call arguments
 - Auto-imports for unambiguous declaration roots and exact named declarations
 - Hover information and signature help
-- Go to definition from declarations, uses, and complete project-import paths;
-  implementation navigation, references, symbol rename, and project-wide
-  symbol search
+- Go to Definition from declarations, uses and complete project-import paths
+- Go to Type Definition from checked variables, parameters, fields and call results
+- Implementation navigation, references, symbol rename and project-wide symbol search
 - Independent language servers for nested projects in monorepo workspaces
 - Checked symbol occurrence highlighting within the current document
 - Syntax-aware expanding and shrinking selections

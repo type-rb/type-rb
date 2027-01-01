@@ -37,6 +37,32 @@ for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
 editing. Use the Go implementation's `trbg repl` for projects configured
 for Go, Ruby or TypeScript.
 
+## Navigate to the type of a value
+
+Open this file and put the cursor on `post` in the last line of `main`.
+Choose **Go to Type Definition** to open `record Post`. Now put the cursor
+on `author`. The same command opens `record User`. **Go to Definition**
+on `author` instead opens the field inside `Post`.
+
+```trb
+record User
+  name: String
+end
+
+record Post
+  author: User
+end
+
+def main()
+  post := Post.new(author: User.new(name: "Ada"))
+  puts(post.author.name)
+end
+```
+
+The language server follows imports, including aliases, to project sources.
+A built-in type such as `String` has no declaration in this project. Fix
+diagnostics before using type navigation.
+
 ## Navigate to an implementation
 
 Place the cursor on `Labeler` in the interface below and choose **Go to

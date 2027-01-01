@@ -66,6 +66,13 @@ exports.run = async function () {
 		const modules = await invoke("executeDefinitionProvider", uri, importPath);
 		assert.ok(modules?.some(item => (item.uri ?? item.targetUri).fsPath === helper.fsPath), modules);
 
+		const typePosition = document.positionAt(original.indexOf("row.text") + 1);
+		const types = await invoke("executeTypeDefinitionProvider", uri, typePosition);
+		assert.equal(types?.length, 1);
+		assert.equal((types[0].uri ?? types[0].targetUri).fsPath, helper.fsPath);
+		const model = await vscode.workspace.openTextDocument(helper);
+		assert.equal(model.getText(types[0].range ?? types[0].targetSelectionRange), "Greeting");
+
 		const protocol = [
 			"interface Labeler", "\tlabel(input: String): String", "end", "",
 			"class Plain implements Labeler", "\t@prefix: String",
@@ -284,7 +291,7 @@ exports.run = async function () {
 		assert.ok(document.getText().includes("row := Greeting.new"));
 		await checkTyping(document);
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
-		console.log(folder + " extension-host navigation, implementation lookup, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
+		console.log(folder + " extension-host navigation, type and implementation lookup, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
 	}
 	const project = path.join(root, "repl project");
 	const source = vscode.Uri.file(path.join(project, "src", "main.trb"));

@@ -23,7 +23,7 @@ import { enum_type } from frontend/types/enum_types
 import { find_result_pattern, find_visible_alias, find_visible_enum } from frontend/resolution/declaration_lookup
 import { nullable_replace } from frontend/checking/nominal/nullable_flow
 import { parse_argument_label } from frontend/syntax/syntax_forms
-import { CompilerState, diagnostic, has_diagnostic, local_block_binding } from state/state
+import { CompilerState, checked_type_at, diagnostic, has_diagnostic, local_block_binding } from state/state
 import { ControlSyntax } from state/source_state
 import { CheckedLocals, local_bind } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer } from support/storage
@@ -81,6 +81,9 @@ def check_enum_patterns(mut state: CompilerState, locals: CheckedLocals, control
 		end
 		seen.push(variant)
 		checked_enum_use(state, position[0] - 1, variant, "")
+		if state.callables.scope_queries.size() > 0
+			checked_type_at(state, position[0] - 1, enum_type(owner))
+		end
 		row := state.nominal.enum_variants[variant]
 		mut bindings := enum_argument_bindings(state, variant)
 		if row.field_count > 0
@@ -98,8 +101,9 @@ def check_enum_patterns(mut state: CompilerState, locals: CheckedLocals, control
 					diagnostic(state, "TRBN4004", line, bindings.error[0])
 					return false
 				end
-				if label != ""
+				if label != "" && state.callables.scope_queries.size() > 0
 					checked_enum_use(state, position[0] - 2, variant, label)
+					checked_type_at(state, position[0] - 2, state.nominal.enum_fields[row.field_start + slot].type_name)
 				end
 				binding := position[0]
 				name := expect_identifier(state, position)

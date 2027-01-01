@@ -1422,6 +1422,11 @@ supplement the extension's syntax highlighting. Use the document outline,
 workspace symbol search, folding and selection expansion to navigate
 the current source.
 
+Use **Go to Type Definition** on a variable, parameter, field or call
+result to open its project type. For example, `post.author` can take you to
+`record Post` or `record User`, depending on the selected name. Try the
+[editor example](editor-support.md#navigate-to-the-type-of-a-value).
+
 The checkout extension provides **TypeRB: Start REPL**. It starts a new
 terminal in the active project or standalone file's directory. It selects
 `trb` for native mode and `trbg` for Go, Ruby and TypeScript projects when

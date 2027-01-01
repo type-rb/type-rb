@@ -151,7 +151,7 @@ def register_local(mut index: ReferenceIndex, target: String, key: String)
 end
 
 def reference_query(): CheckedScopeQuery
-	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
+	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], value_type: [], receiver: [], parameters: [])
 end
 
 def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>, read_path: String = "", line: Integer = -1, column: Integer = -1): ReferenceIndex

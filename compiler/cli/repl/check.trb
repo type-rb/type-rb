@@ -74,7 +74,7 @@ def repl_checked_input(source: String, project: ReplProject, start_line: Integer
 	if !has_diagnostic(state)
 		queries.each do |query|
 			entry := load_string(state.module_graph.module_files, state.module_graph.entry_module[0])
-			state.callables.scope_queries.push(CheckedScopeQuery.new(path: entry, line: query.line, column: query.column, bindings: query.bindings, identifiers: query.identifiers, members: query.members, count: query.count, receiver: query.receiver, parameters: query.parameters))
+			state.callables.scope_queries.push(CheckedScopeQuery.new(path: entry, line: query.line, column: query.column, bindings: query.bindings, identifiers: query.identifiers, members: query.members, count: query.count, value_type: query.value_type, receiver: query.receiver, parameters: query.parameters))
 		end
 		if !queries.empty?()
 			return check_scope_program(state)

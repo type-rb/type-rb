@@ -107,7 +107,7 @@ def check_generic_templates(mut state: CompilerState, mut queried: Array<Compile
 	end
 	if program.callables.scope_queries.size() > 0
 		query := program.callables.scope_queries[0]
-		if query.path != "" && (query.receiver.size() > 0 || query.parameters.size() > 0 || query.count[0] > 0)
+		if query.path != "" && (query.receiver.size() > 0 || query.parameters.size() > 0 || query.count[0] > 0 || !query.value_type.empty?() && query.value_type[0] != "")
 			queried.push(program)
 			return !has_diagnostic(program)
 		end
