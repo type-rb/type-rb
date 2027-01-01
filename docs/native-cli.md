@@ -631,7 +631,7 @@ Projects with asynchronous browser operations expose
 `trb/runtime/cancellation.ts` in the generated tree. Pass an AbortSignal,
 a generated function and its ordinary arguments to `runWithSignal`.
 
-```ts
+```text
 import { runWithSignal } from "./dist/trb/runtime/cancellation.ts"
 import { load } from "./dist/catalog.ts"
 
