@@ -1,11 +1,61 @@
-import { lsp_cursor, lsp_spelling } from lsp/semantics
 import { lsp_width } from lsp/positions
-import { character_in, compiler_source_slice, interpolation_end } from frontend/syntax/lexer
-import { token_kind_attribute, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string } from state/token_kinds
+import { character_in, compiler_source_slice, interpolation_end, lex_source_offsets } from frontend/syntax/lexer
+import { CompilerState, compiler_new } from state/state
+import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string, token_kind_symbol } from state/token_kinds
 import { unicode_identifier_upper } from support/unicode_identifiers
 import { compiler_string_bytes } from support/compiler_bytes
-import { load_integer } from support/storage
+import { load_integer, load_string } from support/storage
 import { integer_string } from support/literals
+
+# Buffer offsets always refer to the requested version of this document.
+record LspCursor
+	offsets: Array<Integer>
+	tokens: CompilerState
+	word: Integer
+	previous: Integer
+	start: Integer
+	finish: Integer
+end
+
+def lsp_cursor(source: String, offset: Integer, completion: Boolean): LspCursor
+	mut tokens := compiler_new(source.size() + 8)
+	mut offsets: Array<Integer> := []
+	lex_source_offsets(tokens, source, token_kind_end_of_input(), offsets, true)
+	mut previous := -1
+	mut word := -1
+	mut start := offset
+	mut finish := offset
+	mut i := 0
+	while i < offsets.size() && offsets[i] <= offset
+		name := load_string(tokens.source_tokens.token_texts, i)
+		last := offsets[i] + name.size()
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		if (kind == token_kind_identifier() || kind == token_kind_attribute()) && (offset < last || completion && offset == last)
+			word = i
+			previous = i - 1
+			start = offsets[i]
+			finish = last
+			break
+		end
+		if offsets[i] < offset
+			previous = i
+		end
+		i += 1
+	end
+	return LspCursor.new(offsets: offsets, tokens: tokens, word: word, previous: previous, start: start, finish: finish)
+end
+
+def lsp_spelling(cursor: LspCursor, index: Integer): String
+	return index >= 0 && index < cursor.offsets.size() ? load_string(cursor.tokens.source_tokens.token_texts, index) : ""
+end
+
+def lsp_syntax_token(cursor: LspCursor, index: Integer, spelling: String): Boolean
+	return index >= 0 && index < cursor.offsets.size() && load_integer(cursor.tokens.source_tokens.token_kinds, index) == token_kind_symbol() && lsp_spelling(cursor, index) == spelling
+end
+
+def lsp_member_access(cursor: LspCursor, index: Integer): Boolean
+	return lsp_syntax_token(cursor, index, ".") || lsp_syntax_token(cursor, index, "&.") || lsp_syntax_token(cursor, index, "::")
+end
 
 # Offsets used by the compiler count scalars. Compute protocol positions once
 # for the exact buffer being indexed, including unsaved changes.
@@ -206,6 +256,35 @@ def index_document(path: String, source: String, owner: Integer, expressions: Bo
 		i += 1
 	end
 	return doc
+end
+
+# A read-only repair can change the width of one expression. Keep the
+# compiler's byte coordinates for symbol lookup, but return ranges for
+# the unchanged suffix in the client's original UTF-16 coordinates.
+def restore_columns(mut doc: LspDocument, original: String)
+	if original == "" || original == doc.source
+		return
+	end
+	mut before := original.size()
+	mut after := doc.source.size()
+	while before > 0 && after > 0 && original[before - 1] == doc.source[after - 1]
+		before -= 1
+		after -= 1
+	end
+	if after == doc.source.size()
+		return
+	end
+	mut column := 0
+	while before > 0 && original[before - 1] != "\n"
+		before -= 1
+		column += lsp_width(original[before])
+	end
+	row := doc.rows[after]
+	delta := column - doc.columns[after]
+	while after < doc.columns.size() && doc.rows[after] == row
+		doc.columns[after] += delta
+		after += 1
+	end
 end
 
 def authored_text(doc: LspDocument, first: Integer, last: Integer): String

@@ -2347,7 +2347,7 @@ def unfinished_navigation(executable, configured):
                 else:
                     client.send("textDocument/didChange", {"textDocument": dict(
                         doc, version=version), "contentChanges": [{"text": text}]})
-                client.diagnostics(doc["uri"], version, nonempty=invalid)
+                return client.diagnostics(doc["uri"], version, nonempty=invalid)
 
             def location(file, text, marker, name):
                 at = text.index(marker)
@@ -2387,6 +2387,134 @@ def unfinished_navigation(executable, configured):
                     assert request("definition", "row.te\r\n", 5) is None
                 rejected_rename(client, at("row.text"), "message", "Fix the project before renaming:")
 
+            def block_info():
+                local = location(main, src, "item|", "item")
+                assert request("definition", "item.") == local
+                assert request("typeDefinition", "item.") == location(helper, original, "Greeting", "Greeting")
+                hover = request("hover", "item.")
+                assert hover and "item: Notice" in hover["contents"]["value"], hover
+                hints = client.request("textDocument/inlayHint", {
+                    "textDocument": doc, "range": {"start": document_point(src, 0),
+                                                   "end": document_point(src, len(src))}}, 109)
+                assert any(h["position"] == local["range"]["end"] and h["label"] == ": Notice"
+                           for h in hints), hints
+                refs = request("references", "item.", context={"includeDeclaration": True})
+                assert refs == [local, location(main, src, "item.", "item")], (src, refs)
+                assert request("references", "item|", context={"includeDeclaration": True}) == refs, src
+                return hints
+
+            # The inner item shadows the surrounding String. A read-only
+            # check can repair the map, but the next interpolation still
+            # uses the outer item at the original UTF-16 column.
+            block = ('import { Greeting as Notice } from helper\n\n'
+                     'def main()\n\trow := Notice.new(text: "hi")\n\titem := "outer"\n'
+                     '\tputs("📚 #{[row].map { |item| item.text }[0]} #{item}")\nend\n')
+            for member in ["text", "te", "", "text.upc", "text.upc()", "text"]:
+                src = block.replace("item.text", "item." + member).replace("\n", "\r\n")
+                errors = edit(src, member != "text")
+                block_info()
+                assert request("references", "item :=", context={"includeDeclaration": True}) == [
+                    location(main, src, "item :=", "item"), location(main, src, "item}", "item")]
+                if member not in ("text", "text.upc"):
+                    name = {"": ".", "te": "te", "text.upc()": "upc"}[member]
+                    pos = src.index(name, src.index("item.") + len("item"))
+                    assert errors[0]["range"] == {"start": document_point(src, pos),
+                                                  "end": document_point(src, pos + len(name))}, errors
+                    rejected_rename(client, at("item."), "entry", "Fix the project before renaming:")
+                if member.startswith("text.upc"):
+                    assert request("definition", "item.text", 6) == location(helper, original, "text:", "text")
+
+            # Check the same read outside interpolation. The unfinished
+            # expression does not establish an element type for labels.
+            for statement in ['labels := [row].map { |item| item. }\n\tputs(labels.join(", "))',
+                              '[row].each { |item| puts(item.te) }',
+                              'labels := [row].map { |item|\n\t\titem.te\n\t}\n\tputs(labels.join(", "))',
+                              'labels := [row].map do |item|\n\t\t"📚 #{item.}"\n\tend\n\tputs(labels.join(", "))',
+                              'labels := [row].map do |item|\n\t\t"📚 #{item.te}"\n\tend\n\tputs(labels.join(", "))',
+                              '[row].each do |item|\n\t\tputs("📚 #{item.te}")\n\tend',
+                              '[row].each { |item|\n\t\tputs(item.text.strip().upc)\n\t}']:
+                src = block[:block.index('item :=')] + statement + "\nend\n"
+                edit(src)
+                hints = block_info()
+                if "labels" in src:
+                    p = document_point(src, src.index("labels") + len("labels"))
+                    assert all(h["position"] != p for h in hints), (statement, hints)
+                    assert request("definition", "labels.join") is None
+                    assert request("hover", "labels.join") is None
+
+            # Keep adjacent interpolations, including another use of the
+            # parameter. Reject the whole draft when a sibling still fails.
+            for body in ['[row].each { |item| puts("📚 #{item.} / #{item.text}") }',
+                         'puts([row].map { |item| "#{item.text} 📚 #{item.te}" }[0])']:
+                src = block[:block.index('item :=')] + body + "\nend\n"
+                edit(src)
+                expected = [location(main, src, "item|", "item")]
+                uses = ["item.}", "item.text}"] if "each" in body else ["item.text}", "item.te}"]
+                expected.extend(location(main, src, name, "item") for name in uses)
+                for name in ["item|", *uses]:
+                    assert request("references", name, context={"includeDeclaration": True}) == expected, src
+                assert request("definition", "item.text}", 6) == location(helper, original, "text:", "text")
+                src = src.replace("item.text}", "missing()}")
+                edit(src)
+                assert not request("references", "item|", context={"includeDeclaration": True})
+
+            # The result of the unfinished map cannot determine the type
+            # of a parameter in a later block in the same interpolation.
+            src = block.replace("item.text }[0]", "item. }.map { |label| label }[0]")
+            edit(src)
+            hints = block_info()
+            assert all(h["position"] != document_point(src, src.index("label|") + len("label"))
+                       for h in hints), hints
+
+            for damaged in ["item.te(missing())", "missing(); item.", "item.te + item.text",
+                            "item.te + item.te", "item.text.strip(missing()).upc", "item.text.size()"]:
+                src = block.replace("item.text", damaged)
+                edit(src)
+                assert request("definition", "item.") is None, damaged
+                assert not request("references", "item.", context={"includeDeclaration": True}), damaged
+
+            # Both map and join are calls. Only upc can be the failed
+            # field access on this line, including after an emoji.
+            for value in ['names.map { |name| name.upc }.join(", ")',
+                          'names.map { |name| name.strip().upc }.join(", ")',
+                          'names.map { |name| "📚 #{name.upc}" }.join(", ")',
+                          '"📚 #{names.map { |name| name.upc }[0]}"']:
+                src = 'def main()\n\tnames := ["Ada"]\n\tputs(' + value + ')\nend\n'
+                errors = edit(src)
+                assert errors[0]["range"] == location(main, src, "upc", "upc")["range"], errors
+                assert request("definition", "name.") == location(main, src, "name|", "name")
+                assert "name: String" in request("hover", "name.")["contents"]["value"]
+                assert request("typeDefinition", "name.") is None
+
+            # An unfinished interpolation can occur outside a block too.
+            # Other expressions in the literal remain live references.
+            for statement in ['puts("📚 #{row.} / #{row.text}")',
+                              'label := "#{row.te} 📚 #{row.text}"\n\tputs(label)']:
+                src = block[:block.index('item :=')] + statement + "\nend\n"
+                edit(src)
+                expected = [location(main, src, marker, "row") for marker in ("row :=", "row.", "row.text")]
+                for use in ("row :=", "row.", "row.text"):
+                    assert request("references", use, context={"includeDeclaration": True}) == expected, (use, src)
+                assert request("typeDefinition", "row.") == location(helper, original, "Greeting", "Greeting")
+                assert request("definition", "row.text", 5) == location(helper, original, "text:", "text")
+                rejected_rename(client, at("row."), "entry", "Fix the project before renaming:")
+
+            for chain in ["name.upc", "name.", "name.strip().upc", "names[0].upc", "names[0]."]:
+                name = "names" if "[" in chain else "name"
+                value = '["Ada"]' if name == "names" else '"Ada"'
+                src = 'def main()\n\t' + name + ' := ' + value + '\n\tputs("📚 #{' + chain + '}")\nend\n'
+                edit(src)
+                decl = location(main, src, name + " :=", name)
+                assert request("definition", chain) == decl
+                assert request("references", chain, context={"includeDeclaration": True}) == [
+                    decl, location(main, src, chain, name)]
+                assert len(request("documentHighlight", chain)) == 2
+
+            for other in ["item", "missing()"]:
+                src = block[:block.index('item :=')] + 'item := "#{row.} #{' + other + '}"\n\tputs(item)\nend\n'
+                edit(src)
+                assert not request("references", "row.", context={"includeDeclaration": True})
+
             # A second open buffer can move a target during recovery.
             shifted = "# unsaved\n\n" + original
             client.send("textDocument/didOpen", {"textDocument": dict(
@@ -2394,6 +2522,54 @@ def unfinished_navigation(executable, configured):
             src = VALID.replace("\nend\n", "\n\trow.\nend\n")
             edit(src)
             assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
+            # An editor uses the file list to decide which open buffers to
+            # share. Keep complete imports visible even if the body stops
+            # parsing. Removing or replacing the import must still take effect.
+            if not configured:
+                def files():
+                    return set(client.request("typerb/fileRootFiles", {}, 110))
+
+                body = ('def main()\n\trows := [Notice.new(text: "hi")]\n'
+                        '\trows.each do |item|\n\t\tputs("📚 #{item.} / #{item.text}")\n\tend\nend\n')
+                header = '# 📚\nimport {\n\tGreeting as Notice,\n} from "./helper.trb"\n\n'
+                src = (header + body).replace("\n", "\r\n")
+                problem = edit(src)
+                assert problem[0]["code"] == "TRBN4002", problem
+                assert files() == {str(main), str(helper)}, files()
+                assert request("typeDefinition", "item.") == location(helper, shifted, "Greeting", "Greeting")
+                assert files() == {str(main), str(helper)}, files()
+                rejected_rename(client, at("item."), "other", "Fix the project before renaming:")
+
+                sibling = main.with_name("other.trb")
+                sibling.write_text(original)
+                src = src.replace("helper.trb", "other.trb")
+                edit(src)
+                assert files() == {str(main), str(sibling)}, files()
+                src = '# import { Greeting } from helper\n' + body
+                edit(src)
+                assert files() == {str(main)}, files()
+                src = header + body
+                edit(src)
+                assert files() == {str(main), str(helper)}, files()
+
+                # A quote stops lexing before any statements are parsed.
+                # Keep complete imports, never an unfinished or removed path.
+                for tail in ['def main()\n\tputs("📚 #{row.', 'import { Text } from "./oth']:
+                    src = (header + tail).replace("\n", "\r\n")
+                    problem = edit(src)
+                    assert problem[0]["code"] == "TRBN4001", problem
+                    assert files() == {str(main), str(helper)}, files()
+                src = 'import { Greeting } from "./helper.trb'
+                edit(src)
+                assert files() == {str(main)}, files()
+
+                # A missing second import must not hide the first one's helpers.
+                sibling.write_text('import { Greeting } from "./helper.trb"\n')
+                src = 'import { Greeting } from "./other.trb"\nimport { Text } from "./missing.trb"\n'
+                problem = edit(src)
+                assert problem[0]["code"] == "TRBN4003", problem
+                assert files() == {str(main), str(sibling), str(helper)}, files()
+                sibling.unlink()
             client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
 
             # Leave the entire receiver in place while the rightmost
