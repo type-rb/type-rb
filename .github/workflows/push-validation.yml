@@ -93,6 +93,8 @@ jobs:
     if: needs.plan.outputs.tooling == 'true' || needs.plan.outputs.cli == 'true'
     uses: ./.github/workflows/ci-macos.yml
     with:
+      memory: ${{ needs.plan.outputs.memory == 'true' }}
+      cost_mode: mir-migration
       tooling: ${{ needs.plan.outputs.tooling == 'true' }}
       network: ${{ needs.plan.outputs.cli == 'true' }}
       cache: ${{ needs.plan.outputs.cli == 'true' }}
@@ -103,16 +105,25 @@ jobs:
     uses: ./.github/workflows/runtime-worker-memory.yml
     with:
       cost_mode: mir-migration
+      grouped_macos: true
 
   documentation:
     needs: plan
     if: needs.plan.outputs.documentation == 'true'
     uses: ./.github/workflows/documentation.yml
 
+  comparison:
+    needs: [macos, memory]
+    if: needs.macos.result == 'success' && needs.memory.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/ci-worker-compare
+
   acceptance:
     name: Main validation acceptance
     if: ${{ !cancelled() }}
-    needs: [plan, native, targets, cli, macos, memory, documentation]
+    needs: [plan, native, targets, cli, macos, memory, documentation, comparison]
     runs-on: ubuntu-latest
     permissions:
       actions: read
