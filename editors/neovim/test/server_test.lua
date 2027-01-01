@@ -1,5 +1,5 @@
 -- Run from the repository root with an isolated Neovim profile and a built server.
-local root = vim.fn.tempname() .. " editor"
+local root = vim.fn.tempname() .. " 95%+ editor"
 local repository = vim.fn.getcwd()
 local executable = arg[1]
 if executable then
@@ -222,13 +222,151 @@ local function exercise(configured)
 	end
 end
 
+local function check_save_as()
+	local project = vim.fs.joinpath(root, "renamed")
+	vim.fn.mkdir(vim.fs.joinpath(project, "src"), "p")
+	vim.fn.writefile({
+		'{"name":"sample","mode":"go","sourceDir":"src","go":{"module":"example.com/sample"}}',
+	}, vim.fs.joinpath(project, "trbconfig.jsonc"))
+	local original = vim.fs.joinpath(root, "before.trb")
+	local lines = { "def main()", '\tname := "Ada"', "\tputs(name)", "end" }
+	vim.fn.writefile(lines, original)
+	vim.cmd("edit " .. vim.fn.fnameescape(original))
+	local buf = vim.api.nvim_get_current_buf()
+	local client = attached(buf, "typerb-standalone")
+	local function save(path, name)
+		local old = client
+		vim.cmd("silent saveas " .. vim.fn.fnameescape(path))
+		client = attached(buf, name)
+		if old.name == "typerb-standalone" then
+			assert(vim.wait(5000, function() return old:is_stopped() end), "old entry is still running")
+		end
+		local response, err = client:request_sync("textDocument/inlayHint", {
+			textDocument = { uri = vim.uri_from_bufnr(buf) },
+			range = { start = { line = 0, character = 0 }, ["end"] = { line = 4, character = 0 } },
+		}, 10000, buf)
+		assert(response and not response.err, vim.inspect(err or response))
+		assert(response.result[1] and response.result[1].label == ": String", vim.inspect(response))
+	end
+	save(vim.fs.joinpath(root, "after.trb"), "typerb-standalone")
+	save(vim.fs.joinpath(project, "src", "main.trb"), "typerb")
+	save(vim.fs.joinpath(root, "back.trb"), "typerb-standalone")
+	assert(vim.deep_equal(vim.fn.readfile(original), lines))
+	vim.cmd("bwipeout!")
+end
+
+local function check_immediate_close()
+	local path = vim.fs.joinpath(root, "short.trb")
+	vim.fn.writefile({ "def main()", "end" }, path)
+	vim.cmd("edit " .. vim.fn.fnameescape(path))
+	local client
+	vim.api.nvim_create_autocmd("LspDetach", {
+		buffer = 0,
+		callback = function(args)
+			client = vim.lsp.get_client_by_id(args.data.client_id)
+		end,
+	})
+	vim.cmd("bwipeout!")
+	assert(client and vim.wait(5000, function() return client:is_stopped() end), "left standalone server running")
+end
+
+local function check_imported_buffers()
+	local dir = vim.fs.joinpath(root, "imports")
+	vim.fn.mkdir(dir, "p")
+	local helper = vim.fs.joinpath(dir, "price.trb")
+	local invalid = { "def price(): Integer", '\treturn "Ada"', "end" }
+	local integer = { "def price(): Integer", "\treturn 42", "end" }
+	local string_price = { "def price(): String", '\treturn "Ada"', "end" }
+	local caller = { 'import { price } from "./price.trb"', "", "def main()", "\tvalue := price()", "\tputs(value)", "end" }
+	vim.fn.writefile(invalid, helper)
+
+	local function open(path)
+		vim.cmd("split " .. vim.fn.fnameescape(path))
+		local buf = vim.api.nvim_get_current_buf()
+		return buf, attached(buf, "typerb-standalone")
+	end
+	local function expect_hint(buf, label)
+		assert(vim.wait(10000, function()
+			for _, item in ipairs(vim.lsp.inlay_hint.get({ bufnr = buf })) do
+				local hint = item.inlay_hint
+				if hint.position.line == 3 and hint.label == label then
+					return true
+				end
+			end
+		end, 25), "missing updated hint " .. label)
+	end
+	local function expect_errors(count)
+		assert(vim.wait(10000, function()
+			local buf = vim.fn.bufnr(helper)
+			return buf > 0 and #vim.diagnostic.get(buf) == count
+		end, 25), "expected " .. count .. " diagnostics for price.trb")
+	end
+
+	local callers = {}
+	for _, name in ipairs({ "first.trb", "second.trb" }) do
+		local path = vim.fs.joinpath(dir, name)
+		vim.fn.writefile(caller, path)
+		local buf = open(path)
+		vim.lsp.inlay_hint.enable(true, { bufnr = buf })
+		expect_hint(buf, ": Integer")
+		table.insert(callers, buf)
+	end
+	expect_errors(1)
+	local buf, client = open(helper)
+	expect_errors(1)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, integer)
+	expect_errors(0)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, string_price)
+	for _, other in ipairs(callers) do
+		expect_hint(other, ": String")
+		assert(#vim.lsp.get_clients({ bufnr = other }) == 1)
+	end
+	assert(#vim.lsp.get_clients({ bufnr = buf }) == 1)
+	assert(vim.deep_equal(vim.fn.readfile(helper), invalid), "saved imported edits")
+
+	-- Reload starts a fresh document version sequence even for the same path.
+	vim.cmd("edit!")
+	buf = vim.api.nvim_get_current_buf()
+	client = attached(buf, "typerb-standalone")
+	expect_hint(callers[1], ": Integer")
+	expect_errors(1)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, string_price)
+	expect_hint(callers[1], ": String")
+	expect_errors(0)
+
+	-- Discover a new file while the caller and both helpers are unsaved.
+	local first = callers[1]
+	vim.api.nvim_buf_set_lines(first, 0, 1, false, { 'import { price } from "./other.trb"' })
+	local other = open(vim.fs.joinpath(dir, "other.trb"))
+	vim.api.nvim_buf_set_lines(other, 0, -1, false, integer)
+	expect_hint(first, ": Integer")
+	expect_hint(callers[2], ": String")
+	assert(vim.fn.filereadable(vim.api.nvim_buf_get_name(other)) == 0)
+	vim.api.nvim_buf_set_lines(first, 0, 1, false, { caller[1] })
+	expect_hint(first, ": String")
+	vim.api.nvim_buf_delete(other, { force = true })
+
+	-- Discarding the helper restores disk contents for both importers.
+	vim.api.nvim_buf_delete(buf, { force = true })
+	assert(vim.wait(5000, function() return client:is_stopped() end))
+	for _, target in ipairs(callers) do
+		expect_hint(target, ": Integer")
+		expect_errors(1)
+		vim.api.nvim_buf_delete(target, { force = true })
+	end
+	expect_errors(0)
+end
+
 local ok, err = xpcall(function()
 	exercise(false)
 	exercise(true)
+	check_save_as()
+	check_immediate_close()
+	check_imported_buffers()
 end, debug.traceback)
 for _, client in ipairs(vim.lsp.get_clients()) do
 	client:stop(true)
 end
 vim.fn.delete(root, "rf")
 assert(ok, err)
-print("Neovim standalone and project completion, inlay hints, type and implementation lookup, REPL and formatting passed")
+print("Neovim standalone imports, project and standalone completion, inlay hints, type and implementation lookup, REPL and formatting passed")

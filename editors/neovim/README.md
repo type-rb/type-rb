@@ -153,7 +153,8 @@ plugin is owned by another manager.
 
 From the repository root, run the plugin tests and exercise a built server
 in standalone and project buffers. The second command checks unsaved
-completion edits, inferred types, Tab in a project REPL and formatting on save.
+completion edits and local imports, inferred types, shared diagnostics, Tab
+in a project REPL and formatting on save.
 
 ```sh
 nvim --headless -u NONE -i NONE -n -l editors/neovim/test/plugin_test.lua
@@ -166,10 +167,13 @@ The initial plugin intentionally does not include a Vim syntax file, a
 Tree-sitter parser, snippets, run or test commands, or debugging. The selected
 language server supplies the supported semantic features and formatting.
 
-Each config-free file is treated as an independent entry. Its own open-buffer
-edits receive diagnostics, completion, hover, navigation and formatting.
-The language server can read explicit
-local imports from disk, but the plugin does not route unsaved edits from a
-separately opened imported buffer back to every entry that imports it. It also
-does not arbitrate overlapping diagnostics when multiple standalone entries
-import the same helper.
+Each config-free file keeps one standalone client for completion, navigation
+and formatting. With a current server, an entry also sees unsaved changes to
+the local files it imports under its directory. You can open a new helper
+before its first save. Closing it with `:bwipeout!` discards the edits and
+restores the caller's view of the file on disk. `:saveas` selects a client
+for the new path, including when moving into or out of a project.
+
+When several entries import the same helper, Neovim shows one set of
+diagnostics. Opening the helper gives its own client priority. Files in
+projects with a `trbconfig.jsonc` use their separate project client.
