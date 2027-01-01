@@ -2372,6 +2372,7 @@ def unfinished_navigation(executable, configured):
                            for h in hints), hints
                 refs = request("references", "item.", context={"includeDeclaration": True})
                 assert refs == [local, location(main, src, "item.", "item")], (src, refs)
+                assert request("references", "item|", context={"includeDeclaration": True}) == refs, src
                 return hints
 
             # The inner item shadows the surrounding String. A read-only
@@ -2398,18 +2399,47 @@ def unfinished_navigation(executable, configured):
             # Check the same read outside interpolation. The unfinished
             # expression does not establish an element type for labels.
             for statement in ['labels := [row].map { |item| item. }\n\tputs(labels.join(", "))',
-                              '[row].each { |item| puts(item.te) }']:
+                              '[row].each { |item| puts(item.te) }',
+                              'labels := [row].map { |item|\n\t\titem.te\n\t}\n\tputs(labels.join(", "))',
+                              'labels := [row].map do |item|\n\t\t"📚 #{item.}"\n\tend\n\tputs(labels.join(", "))',
+                              'labels := [row].map do |item|\n\t\t"📚 #{item.te}"\n\tend\n\tputs(labels.join(", "))',
+                              '[row].each do |item|\n\t\tputs("📚 #{item.te}")\n\tend',
+                              '[row].each { |item|\n\t\tputs(item.text.strip().upc)\n\t}']:
                 src = block[:block.index('item :=')] + statement + "\nend\n"
                 edit(src)
                 hints = block_info()
                 if "labels" in src:
                     p = document_point(src, src.index("labels") + len("labels"))
-                    assert all(h["position"] != p for h in hints)
+                    assert all(h["position"] != p for h in hints), (statement, hints)
                     assert request("definition", "labels.join") is None
                     assert request("hover", "labels.join") is None
 
+            # Keep adjacent interpolations, including another use of the
+            # parameter. Reject the whole draft when a sibling still fails.
+            for body in ['[row].each { |item| puts("📚 #{item.} / #{item.text}") }',
+                         'puts([row].map { |item| "#{item.text} 📚 #{item.te}" }[0])']:
+                src = block[:block.index('item :=')] + body + "\nend\n"
+                edit(src)
+                expected = [location(main, src, "item|", "item")]
+                uses = ["item.}", "item.text}"] if "each" in body else ["item.text}", "item.te}"]
+                expected.extend(location(main, src, name, "item") for name in uses)
+                for name in ["item|", *uses]:
+                    assert request("references", name, context={"includeDeclaration": True}) == expected, src
+                assert request("definition", "item.text}", 6) == location(helper, original, "text:", "text")
+                src = src.replace("item.text}", "missing()}")
+                edit(src)
+                assert not request("references", "item|", context={"includeDeclaration": True})
+
+            # The result of the unfinished map cannot determine the type
+            # of a parameter in a later block in the same interpolation.
+            src = block.replace("item.text }[0]", "item. }.map { |label| label }[0]")
+            edit(src)
+            hints = block_info()
+            assert all(h["position"] != document_point(src, src.index("label|") + len("label"))
+                       for h in hints), hints
+
             for damaged in ["item.te(missing())", "missing(); item.", "item.te + item.text",
-                            "item.te + item.te", "item.text.size()"]:
+                            "item.te + item.te", "item.text.strip(missing()).upc", "item.text.size()"]:
                 src = block.replace("item.text", damaged)
                 edit(src)
                 assert request("definition", "item.") is None, damaged
@@ -2418,13 +2448,15 @@ def unfinished_navigation(executable, configured):
             # Both map and join are calls. Only upc can be the failed
             # field access on this line, including after an emoji.
             for value in ['names.map { |name| name.upc }.join(", ")',
+                          'names.map { |name| name.strip().upc }.join(", ")',
+                          'names.map { |name| "📚 #{name.upc}" }.join(", ")',
                           '"📚 #{names.map { |name| name.upc }[0]}"']:
                 src = 'def main()\n\tnames := ["Ada"]\n\tputs(' + value + ')\nend\n'
                 errors = edit(src)
                 assert errors[0]["range"] == location(main, src, "upc", "upc")["range"], errors
-                assert request("definition", "name.upc") == location(main, src, "name|", "name")
-                assert "name: String" in request("hover", "name.upc")["contents"]["value"]
-                assert request("typeDefinition", "name.upc") is None
+                assert request("definition", "name.") == location(main, src, "name|", "name")
+                assert "name: String" in request("hover", "name.")["contents"]["value"]
+                assert request("typeDefinition", "name.") is None
 
             # A second open buffer can move a target during recovery.
             shifted = "# unsaved\n\n" + original

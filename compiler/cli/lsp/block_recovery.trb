@@ -1,0 +1,197 @@
+import { completion_blank } from completion_context
+import { compiler_source_slice, interpolation_end, interpolation_quote_end } from frontend/syntax/lexer
+import { LspDocument, index_document, word as indexed_word } from lsp/document
+import { lsp_width } from lsp/positions
+import { repl_syntax } from repl/syntax
+import { token_kind_identifier, token_kind_newline } from state/token_kinds
+
+# Some member diagnostics only have a line. Use a token range only when
+# exactly one access matches, including inside an interpolated expression.
+def lsp_problem_dot(doc: LspDocument, row: Integer, code: String, message: String, tail: Boolean = false): Integer
+	missing := code == "TRBN4002" && message == "expected an identifier"
+	if !missing && code != "TRBN4004"
+		return -1
+	end
+	mut found := -1
+	mut i := 0
+	while i < doc.words.size()
+		if doc.rows[doc.starts[i]] == row && (doc.words[i] == "." || doc.words[i] == "&.")
+			mut named := i + 1 < doc.words.size() && doc.kinds[i + 1] == token_kind_identifier()
+			if named
+				# Flattened interpolations can be adjacent in the index.
+				named = compiler_source_slice(doc.source, doc.ends[i], doc.starts[i + 1]).strip() == ""
+			end
+			mut matches := missing && !named
+			if !missing && named
+				name := doc.words[i + 1]
+				following := indexed_word(doc, i + 2)
+				call := following == "(" || following == "{" || following == "do"
+				if call
+					matches = message == "unsupported method " + name
+				elsif !tail || (following != "." && following != "&.")
+					matches = message.start_with?("unknown field " + name + " on ") || message == "field access requires a record value"
+				end
+			end
+			if matches
+				if found >= 0
+					return -1
+				end
+				found = i
+			end
+		end
+		i += 1
+	end
+	return found
+end
+
+record BlockDraft
+	text: String
+	parameter: Integer
+	limit: Integer
+end
+
+# Keep the block parameter and exactly one expression, optionally in
+# puts. Expressions inside strings appear as separate tokens in the
+# index, so locate the surrounding delimiters by source offset.
+def lsp_block_body(doc: LspDocument, receiver: Integer, dot: Integer, start: Integer, finish: Integer, expression: String, outer_end: Integer): BlockDraft?
+	mut left := receiver - 1
+	while left >= 0 && doc.starts[left] >= start
+		left -= 1
+	end
+	mut right := dot + 1
+	while right < doc.starts.size() && doc.starts[right] < finish
+		right += 1
+	end
+	mut first := start
+	mut last := finish
+	if indexed_word(doc, right) == ")"
+		if indexed_word(doc, left) != "(" || indexed_word(doc, left - 1) != "puts"
+			return nil
+		end
+		first = doc.starts[left - 1]
+		last = doc.ends[right]
+		left -= 2
+		right += 1
+	end
+	while left >= 0 && doc.kinds[left] == token_kind_newline()
+		left -= 1
+	end
+	while right < doc.kinds.size() && doc.kinds[right] == token_kind_newline()
+		right += 1
+	end
+	if indexed_word(doc, left) != "|" || indexed_word(doc, left - 1) != doc.words[receiver] || indexed_word(doc, left - 2) != "|"
+		return nil
+	end
+	method := indexed_word(doc, left - 4)
+	if (method != "map" && method != "each") || indexed_word(doc, left - 5) != "."
+		return nil
+	end
+	opening := indexed_word(doc, left - 3)
+	closing := indexed_word(doc, right)
+	if opening == "do"
+		if closing != "end" || doc.closing[left - 3] != right
+			return nil
+		end
+	elsif opening != "{" || closing != "}"
+		return nil
+	end
+	source := doc.source
+	cut := doc.starts[dot]
+	mut parameter := doc.starts[left - 1]
+	mut text := compiler_source_slice(source, 0, first) + completion_blank(source, first, start)
+	if expression != ""
+		text += expression
+	else
+		# A record cannot be printed or interpolated directly. Keep the
+		# chain as a statement and supply a temporary result for map.
+		text += compiler_source_slice(source, start, cut)
+		if method == "map"
+			text += ";\"\""
+			# An enclosing string has a stable result type, but another
+			# block in the same expression may depend on this map.
+			if outer_end > doc.starts[right]
+				tail := compiler_source_slice(source, doc.ends[right], outer_end)
+				if !tail.include?("|") && !tail.include?(":=")
+					parameter = -1
+				end
+			end
+		else
+			text += completion_blank(source, cut, finish)
+		end
+	end
+	text += completion_blank(source, finish, last) + compiler_source_slice(source, last, source.size())
+	# Splitting a literal preserves positions in every interpolation,
+	# including a use of the parameter after the incomplete chain.
+	return BlockDraft.new(text: text, parameter: parameter, limit: expression == "" ? cut : finish)
+end
+
+# Accept one chain on the parameter. Never erase arguments, assignments,
+# a second statement or part of another block.
+def lsp_block_draft(source: String, row: Integer, code: String, message: String): BlockDraft?
+	if (code != "TRBN4002" && code != "TRBN4004") || !source.include?("|")
+		return nil
+	end
+	doc := index_document("", source, -1, true)
+	# The recheck will reject an invalid earlier link in the chain.
+	dot := lsp_problem_dot(doc, row, code, message, true)
+	if dot < 0
+		return nil
+	end
+	mut close := dot + 1
+	if code == "TRBN4004"
+		close += 1
+		if indexed_word(doc, close) == "(" && indexed_word(doc, close + 1) == ")"
+			close += 2
+		end
+	end
+	finish := doc.ends[close - 1]
+	if doc.rows[finish] != row
+		return nil
+	end
+	mut i := dot
+	while i >= 1 && (indexed_word(doc, i) == "." || indexed_word(doc, i) == "&.")
+		if indexed_word(doc, i - 1) == ")" && indexed_word(doc, i - 2) == "("
+			i -= 2
+		end
+		if i < 1 || doc.kinds[i - 1] != token_kind_identifier()
+			return nil
+		end
+		i -= 2
+	end
+	if i + 1 >= dot
+		return nil
+	end
+	receiver := i + 1
+	start := doc.starts[receiver]
+	cut := doc.starts[dot]
+	mut outer_end := -1
+	pending := repl_syntax(compiler_source_slice(source, 0, cut)).pending
+	if !pending.empty?()
+		span := pending[pending.size() - 1]
+		outer_end = interpolation_end(source, source.size(), span.expression)
+		if outer_end < finish
+			return nil
+		end
+		if span.expression <= start && compiler_source_slice(source, span.expression, start).strip() == ""
+			# Split the literal at just this interpolation. This preserves
+			# other expressions and every UTF-16 column in the string.
+			if compiler_source_slice(source, finish, outer_end).strip() != "" || doc.rows[outer_end] != row
+				return nil
+			end
+			quote := interpolation_quote_end(source, source.size(), outer_end + 1, "\"", [false])
+			if quote < 0
+				return nil
+			end
+			mut literal := compiler_source_slice(source, span.quote, span.expression - 2) + "\";"
+			literal += compiler_source_slice(source, span.expression, cut) + ";\""
+			mut p := cut + 1
+			while p < outer_end
+				literal += lsp_width(source[p]) == 2 ? "  " : " "
+				p += 1
+			end
+			literal += compiler_source_slice(source, outer_end + 1, quote + 1)
+			return lsp_block_body(doc, receiver, dot, span.quote, quote + 1, literal, -1)
+		end
+	end
+	return lsp_block_body(doc, receiver, dot, start, finish, "", outer_end)
+end

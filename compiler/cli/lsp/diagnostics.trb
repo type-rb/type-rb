@@ -3,10 +3,11 @@ import { completion_context } from completion_context
 import { completion_declarations } from completion_declarations
 import { CompletionImport, completion_missing_imports } from completion_imports
 import { compiler_source_slice } from frontend/syntax/lexer
+import { lsp_problem_dot } from lsp/block_recovery
 import { index_document } from lsp/document
 import { LspToken, lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { lsp_field, lsp_integer } from lsp/protocol
-import { lsp_available_imports, lsp_import_type_root, lsp_missing_name, lsp_import_edits, lsp_import_insertion, lsp_import_text_edit, lsp_problem_dot, lsp_query_state } from lsp/semantics
+import { lsp_available_imports, lsp_import_type_root, lsp_missing_name, lsp_import_edits, lsp_import_insertion, lsp_import_text_edit, lsp_query_state } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_document_edit, lsp_owns, lsp_source, lsp_workspace_edit } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { repl_syntax } from repl/syntax

@@ -220,6 +220,15 @@ exports.run = async function () {
 		partial.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 8)), expression);
 		assert.ok(await vscode.workspace.applyEdit(partial));
 		const cursor = document.positionAt(start + expression.indexOf("upc") + 3);
+		const use = document.positionAt(start + expression.indexOf("name.upc"));
+		const parameter = document.positionAt(start + expression.indexOf("name|"));
+		await waitFor(folder + " incomplete block diagnostic", () => vscode.languages.getDiagnostics(uri)
+			.some(d => d.range.end.isEqual(cursor) && document.getText(d.range) === "upc"));
+		await waitFor(folder + " incomplete block definition", async () => {
+			const defs = await invoke("executeDefinitionProvider", uri, use);
+			return defs?.some(d => (d.uri ?? d.targetUri).fsPath === uri.fsPath &&
+				(d.range ?? d.targetSelectionRange).start.isEqual(parameter));
+		});
 		await waitFor(folder + " iteration completion in an unsaved expression", async () => {
 			const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", uri, cursor);
 			const item = result?.items.find((entry) => entry.label === "upcase" &&

@@ -1,9 +1,10 @@
 import trb/std/json
 import { binding_type_display } from frontend/resolution/type_resolution
 import { compiler_source_slice } from frontend/syntax/lexer
-import { index_document, restore_columns, word } from lsp/document
+import { lsp_block_draft } from lsp/block_recovery
+import { index_document, lsp_cursor, restore_columns, word } from lsp/document
 import { lsp_offset } from lsp/positions
-import { lsp_block_draft, lsp_cursor, lsp_repair_expression, lsp_without_statement } from lsp/semantics
+import { lsp_repair_expression, lsp_without_statement } from lsp/semantics
 import { lsp_error, lsp_field, lsp_integer, lsp_result, lsp_send } from lsp/protocol
 import { checked_key, token_key } from lsp/references
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
@@ -38,21 +39,26 @@ end
 # Otherwise restrict the check to the unchanged prefix. The editor keeps
 # the original source, token positions and diagnostics.
 def binding_hints(workspace: LspWorkspace, state: CompilerState, path: String): Array<TypeHint>
-	if !state.callables.binding_types.empty?() || !has_diagnostic(state) || !workspace.text.key?(path)
+	if !has_diagnostic(state) || !workspace.text.key?(path)
 		return checked_hints(workspace, state, path)
 	end
 	owner := load_integer(state.diagnostics.modules, 0)
 	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
-		return []
+		return checked_hints(workspace, state, path)
 	end
 	source := workspace.text[path]
 	row := load_integer(state.diagnostics.lines, 0) - 1
 	finish := lsp_offset(source, row, 0)
 	if finish < 0
-		return []
+		return checked_hints(workspace, state, path)
 	end
 	code := load_string(state.diagnostics.codes, 0)
 	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0))
+	# A failed interpolation can still leave partial binding types in
+	# the checker. Apply the same limit as for a rechecked copy.
+	if !state.callables.binding_types.empty?()
+		return checked_hints(workspace, state, path, "", block == nil ? -1 : block.parameter)
+	end
 	mut projected := block == nil ? "" : block.text
 	if code == "TRBN4003"
 		projected = lsp_without_statement(source, lsp_cursor(source, source.size(), false), source.size(), finish)

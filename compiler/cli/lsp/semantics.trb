@@ -7,11 +7,12 @@ import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
 import { completion_blank, completion_block, completion_call_follows, completion_case_branch, completion_constructor_target, completion_context, completion_parameter_list, completion_pattern_list, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
-import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
+import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display, type_display_for } from frontend/resolution/type_resolution
-import { LspDocument, index_document, word as indexed_word } from lsp/document
+import { lsp_block_draft } from lsp/block_recovery
+import { LspCursor, index_document, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token } from lsp/document
 import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
@@ -20,62 +21,12 @@ import { repl_function_detail, repl_package_parameter } from repl/session
 import { repl_keyword } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation } from state/source_state
-import { CompilerState, compiler_new, has_diagnostic } from state/state
-import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { CompilerState, has_diagnostic } from state/state
+import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { compiler_string_bytes } from support/compiler_bytes
 import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
-
-# Buffer offsets always refer to the requested version of this document.
-record LspCursor
-	offsets: Array<Integer>
-	tokens: CompilerState
-	word: Integer
-	previous: Integer
-	start: Integer
-	finish: Integer
-end
-
-def lsp_cursor(source: String, offset: Integer, completion: Boolean): LspCursor
-	mut tokens := compiler_new(source.size() + 8)
-	mut offsets: Array<Integer> := []
-	lex_source_offsets(tokens, source, token_kind_end_of_input(), offsets, true)
-	mut previous := -1
-	mut word := -1
-	mut start := offset
-	mut finish := offset
-	mut i := 0
-	while i < offsets.size() && offsets[i] <= offset
-		name := load_string(tokens.source_tokens.token_texts, i)
-		last := offsets[i] + name.size()
-		kind := load_integer(tokens.source_tokens.token_kinds, i)
-		if (kind == token_kind_identifier() || kind == token_kind_attribute()) && (offset < last || completion && offset == last)
-			word = i
-			previous = i - 1
-			start = offsets[i]
-			finish = last
-			break
-		end
-		if offsets[i] < offset
-			previous = i
-		end
-		i += 1
-	end
-	return LspCursor.new(offsets: offsets, tokens: tokens, word: word, previous: previous, start: start, finish: finish)
-end
-
-def lsp_spelling(cursor: LspCursor, index: Integer): String
-	return index >= 0 && index < cursor.offsets.size() ? load_string(cursor.tokens.source_tokens.token_texts, index) : ""
-end
-
-def lsp_syntax_token(cursor: LspCursor, index: Integer, spelling: String): Boolean
-	return index >= 0 && index < cursor.offsets.size() && load_integer(cursor.tokens.source_tokens.token_kinds, index) == token_kind_symbol() && lsp_spelling(cursor, index) == spelling
-end
-
-def lsp_member_access(cursor: LspCursor, index: Integer): Boolean
-	return lsp_syntax_token(cursor, index, ".") || lsp_syntax_token(cursor, index, "&.") || lsp_syntax_token(cursor, index, "::")
-end
 
 def lsp_candidate(mut items: Hash<String, String>, name: String, kind: Integer, detail: String, insertion: String, range: String, prefix: String, additional: String = "")
 	if name != "" && string_starts_with(name, prefix) && !items.key?(name)
@@ -899,126 +850,6 @@ def lsp_output_chain(cursor: LspCursor, first: Integer, suffix: Integer, last: I
 	return i == suffix + 1
 end
 
-# Some member diagnostics only have a line. Use a token range only when
-# exactly one access matches, including inside an interpolated expression.
-def lsp_problem_dot(doc: LspDocument, row: Integer, code: String, message: String, tail: Boolean = false): Integer
-	missing := code == "TRBN4002" && message == "expected an identifier"
-	if !missing && code != "TRBN4004"
-		return -1
-	end
-	mut found := -1
-	mut i := 0
-	while i < doc.words.size()
-		if doc.rows[doc.starts[i]] == row && (doc.words[i] == "." || doc.words[i] == "&.")
-			mut named := i + 1 < doc.words.size() && doc.kinds[i + 1] == token_kind_identifier()
-			if named
-				# Flattened interpolations can be adjacent in the index.
-				named = compiler_source_slice(doc.source, doc.ends[i], doc.starts[i + 1]).strip() == ""
-			end
-			mut matches := missing && !named
-			if !missing && named
-				name := doc.words[i + 1]
-				following := indexed_word(doc, i + 2)
-				call := following == "(" || following == "{" || following == "do"
-				if call
-					matches = message == "unsupported method " + name
-				elsif !tail || (following != "." && following != "&.")
-					matches = message.start_with?("unknown field " + name + " on ") || message == "field access requires a record value"
-				end
-			end
-			if matches
-				if found >= 0
-					return -1
-				end
-				found = i
-			end
-		end
-		i += 1
-	end
-	return found
-end
-
-record BlockDraft
-	text: String
-	parameter: Integer
-	cut: Integer
-end
-
-# Accept one chain on the parameter, optionally inside puts. Never erase
-# arguments, assignments, a second statement or part of another block.
-def lsp_block_draft(source: String, row: Integer, code: String, message: String): BlockDraft?
-	if (code != "TRBN4002" && code != "TRBN4004") || !source.include?("|")
-		return nil
-	end
-	doc := index_document("", source, -1, true)
-	# The recheck will reject an invalid earlier link in the chain.
-	dot := lsp_problem_dot(doc, row, code, message, true)
-	if dot < 0
-		return nil
-	end
-	mut close := dot + 1
-	if code == "TRBN4004"
-		close += 1
-		if indexed_word(doc, close) == "(" && indexed_word(doc, close + 1) == ")"
-			close += 2
-		end
-	end
-	output := indexed_word(doc, close) == ")"
-	if output
-		close += 1
-	end
-	if indexed_word(doc, close) != "}" || doc.rows[doc.starts[close]] != row
-		return nil
-	end
-	mut i := dot
-	while i >= 1 && (indexed_word(doc, i) == "." || indexed_word(doc, i) == "&.")
-		if doc.kinds[i - 1] != token_kind_identifier()
-			return nil
-		end
-		i -= 2
-	end
-	if i == dot
-		return nil
-	end
-	receiver := i + 1
-	if output
-		if indexed_word(doc, i) != "(" || indexed_word(doc, i - 1) != "puts"
-			return nil
-		end
-		i -= 2
-	end
-	if indexed_word(doc, i) != "|" || indexed_word(doc, i - 1) != doc.words[receiver] || indexed_word(doc, i - 2) != "|"
-		return nil
-	end
-	method := indexed_word(doc, i - 4)
-	if indexed_word(doc, i - 3) != "{" || (method != "map" && method != "each") || indexed_word(doc, i - 5) != "."
-		return nil
-	end
-	cut := doc.starts[dot]
-	mut prefix := compiler_source_slice(source, 0, cut)
-	if output
-		open := doc.starts[receiver - 2]
-		prefix = compiler_source_slice(source, 0, open) + completion_blank(source, open, doc.starts[receiver]) + compiler_source_slice(source, doc.starts[receiver], cut)
-	end
-	# A record cannot be printed or interpolated directly. Retain the
-	# checked chain as a statement and supply a temporary result for map.
-	# Outside a string, the enclosing expression can acquire a different
-	# type. Only the parameter and its own chain are safe to inspect.
-	mut parameter := doc.starts[i - 1]
-	if method == "map"
-		prefix += ";\"\""
-		context := completion_context(source, cut)
-		if !context.blocked && context.source != source && context.source[doc.starts[close]] == "}"
-			parameter = -1
-		end
-	else
-		# Keep the receiver's end distinct from the following brace.
-		prefix += completion_blank(source, cut, doc.ends[close - 1])
-	end
-	text := prefix + compiler_source_slice(source, doc.ends[close - 1], source.size())
-	return BlockDraft.new(text: text, parameter: parameter, cut: cut)
-end
-
 # A read can retry once on a private copy of this version of the document.
 # Keep declarations, assignments, block structure and the requested token
 # intact. The entire projected program must then pass checking. Rename,
@@ -1036,8 +867,8 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 	mut row := load_integer(state.diagnostics.lines, 0) - 1
 	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0))
 	if block != nil
-		at := line == row ? lsp_offset(source, line, column) : -1
-		if at >= block.parameter && at < block.cut
+		at := lsp_offset(source, line, column)
+		if at >= block.parameter && (at < block.limit || block.parameter < 0 && line != row)
 			draft.text[path] = block.text
 			return true
 		end
