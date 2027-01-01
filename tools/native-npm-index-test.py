@@ -419,7 +419,7 @@ def query_screen(root, app, compiler, reference):
     source = app / "src/app.trb"
     text = source.read_text()
     assert text.count("title: String") == 1
-    source.write_text('import { Panel } from "demo-list"\n' +
+    source.write_text('import { Panel, observe, schedule } from "demo-list"\n' +
                       text[:text.index("def Todos")].replace("title: String", "title: String\n\titems: Array<String>") +
                       (fixture / "todos.trb").read_text() + "\n" + text[text.index("def App"):])
     shutil.copy(fixture / "main.trb", app / "src")
@@ -454,7 +454,9 @@ await assert.rejects(options.queryFn(), e => Boolean(e.__trb_message));
             with (app / "options.ts").open("a") as probe:
                 probe.write("""
 import { runWithSignal } from "./build/trb/runtime/cancellation.ts";
+import { observe_title } from "./build/app.tsx";
 const a = new AbortController(), b = new AbortController();
+await runWithSignal(a.signal, observe_title, "title: ");
 const left = await runWithSignal(a.signal, todo_options);
 const right = await runWithSignal(b.signal, todo_options);
 assert.notEqual(left.queryFn, right.queryFn);
@@ -463,6 +465,10 @@ globalThis.fetch = async () => { ++started; return new Response(JSON.stringify(t
 const why = new Error('cancel one consumer');
 a.abort(why);
 await new Promise(resolve => setTimeout(resolve, 0));
+// A completed registration still supplies its signal to nested async work.
+assert.equal(globalThis.formatLabel("one"), "title: one");
+await assert.rejects(globalThis.pending, e => e === why);
+assert.equal(started, 0);
 await assert.rejects(left.queryFn(), e => e === why);
 assert.deepEqual(await right.queryFn(), todo);
 assert.deepEqual(await options.queryFn(), todo);

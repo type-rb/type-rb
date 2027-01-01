@@ -647,7 +647,10 @@ still produces a transport error. File reads can stop waiting but cannot
 interrupt the underlying browser operation.
 
 Generated functions retain their signal across suspension. Outgoing npm
-callbacks capture the signal at registration. A replacement that calls the
+callbacks retain the signal they captured at registration even after the
+registering call finishes. After cancellation, synchronous callbacks can
+still return values and register callbacks. Asynchronous work started in
+that scope rejects with the original reason. A replacement that calls the
 original function synchronously forwards the signal. After the replacement's
 own `await` that propagation is not guaranteed. The same applies to handwritten
 async wrappers. Public function signatures do not include a scope parameter.

@@ -269,9 +269,12 @@ def package_callback(m: MirModule, plan: PackageCodec, target: String, mut codec
 	mut check := "if (typeof v !== 'function') throw new TypeError('expected callback'); "
 	mut cache := "$linksFor(" + key + ")"
 	if outward && codecs.awaited.keys().size() > 0
-		check += "const signal = $scope(); "
+		# A synchronous subscriber can outlive the task that registered it.
+		# Restore its signal without checking it until async work begins.
+		check += "const signal = $active; "
 		cache = "$callbacksFor(signal, " + key + ")"
-		body = "$call(signal, () => " + body + ")"
+		enter := bridge >= 0 ? "$call" : "$enter"
+		body = enter + "(signal, () => " + body + ")"
 	end
 	check += "const cache = " + cache + "; const old = cache.get(v); if (old) return old as " + (outward ? external : target) + "; "
 	finish := "; cache.set(v, fn); $linksFor(" + integer_string(-plan.key) + ").set(fn, v); return fn"
