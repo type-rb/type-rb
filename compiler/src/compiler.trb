@@ -1626,6 +1626,22 @@ def check_function(mut state: CompilerState, function_index: Integer): Boolean
 end
 
 def check(mut state: CompilerState): Boolean
+	mut queried: Array<CompilerState> := []
+	return check_program(state, queried)
+end
+
+# A cursor inside an uninstantiated method or generic function belongs to
+# the detached template program. The caller only reads this result.
+def check_scope_program(mut state: CompilerState): CompilerState
+	mut queried: Array<CompilerState> := []
+	check_program(state, queried)
+	if queried.size() > 0
+		return queried[0]
+	end
+	return state
+end
+
+def check_program(mut state: CompilerState, mut queried: Array<CompilerState>): Boolean
 	mut annotation_index := 0
 	while annotation_index < state.source_tokens.internal_type_annotations.size()
 		annotation := state.source_tokens.internal_type_annotations[annotation_index]
@@ -1648,8 +1664,11 @@ def check(mut state: CompilerState): Boolean
 	if !infer_global_types(state)
 		return false
 	end
-	if !check_generic_templates(state)
+	if !check_generic_templates(state, queried)
 		return false
+	end
+	if queried.size() > 0
+		return true
 	end
 	if !check_declaration_attributes(state)
 		return false

@@ -1,3 +1,4 @@
+import { CheckedScopeQuery } from state/callable_state
 import { discover_web_routes } from project/web_routes
 import { repl_order_projected_globals, repl_project_binding_order } from repl/projection
 import { skip_newlines } from frontend/syntax/syntax_tokens
@@ -6,9 +7,9 @@ import { CompilerState, has_diagnostic, select_checked_body } from state/state
 import { CheckedFlowFact, CheckedPresentation, CheckedSubmission, ProjectedType } from state/source_state
 import { resolve_with_projected_types } from frontend/checking/program/resolution
 import { find_function_in_module } from frontend/resolution/declaration_lookup
-import { check, load_configured_repl, load_file_root_with_mode } from compiler
+import { check, check_scope_program, load_configured_repl, load_file_root_with_mode } from compiler
 import { path_join } from support/path
-import { sparse_integer_at, load_integer, store_integer, string_storage, integer_storage } from support/storage
+import { sparse_integer_at, load_integer, load_string, store_integer, string_storage, integer_storage } from support/storage
 
 # Checking remains shared with ordinary compilation. The projection is attached
 # only to the synthetic entry body at explicit source boundaries.
@@ -16,7 +17,7 @@ def repl_checked(source: String, project: ReplProject): CompilerState
 	return repl_checked_input(source, project, -1, -1, [], [])
 end
 
-def repl_checked_input(source: String, project: ReplProject, start_line: Integer, finish_line: Integer, facts: Array<CheckedFlowFact>, reset_lines: Array<Integer>, captured: Array<String> = [], projected_start: Integer = -1, projected_finish: Integer = -1, inputs: Array<String> = [], active_order: Integer = 0, presentations: Array<CheckedPresentation> = [], projected_types: Array<ProjectedType> = []): CompilerState
+def repl_checked_input(source: String, project: ReplProject, start_line: Integer, finish_line: Integer, facts: Array<CheckedFlowFact>, reset_lines: Array<Integer>, captured: Array<String> = [], projected_start: Integer = -1, projected_finish: Integer = -1, inputs: Array<String> = [], active_order: Integer = 0, presentations: Array<CheckedPresentation> = [], projected_types: Array<ProjectedType> = [], queries: Array<CheckedScopeQuery> = []): CompilerState
 	mut state := load_file_root_with_mode(repl_project_source(source, project.imports), path_join(project.root, "__repl__.trb"), true)
 	if project.configuration != ""
 		state = load_configured_repl(project.configuration, repl_project_source(source, project.imports))
@@ -71,6 +72,13 @@ def repl_checked_input(source: String, project: ReplProject, start_line: Integer
 		state.submissions.push(CheckedSubmission.new(presentations: string_storage(state.source_tokens.token_count[0] + 1), retained_presentations: presentations, start: start[0], finish: finish, before: facts, after: [], types: string_storage(state.source_tokens.token_count[0] + 1), mutable: integer_storage(state.source_tokens.token_count[0] + 1), resets: resets, captured: captured))
 	end
 	if !has_diagnostic(state)
+		queries.each do |query|
+			entry := load_string(state.module_graph.module_files, state.module_graph.entry_module[0])
+			state.callables.scope_queries.push(CheckedScopeQuery.new(path: entry, line: query.line, column: query.column, bindings: query.bindings, identifiers: query.identifiers, members: query.members, count: query.count, receiver: query.receiver, parameters: query.parameters))
+		end
+		if !queries.empty?()
+			return check_scope_program(state)
+		end
 		check(state)
 	end
 

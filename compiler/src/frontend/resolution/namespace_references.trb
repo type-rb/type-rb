@@ -1,7 +1,9 @@
 import { declaration_namespace, declaration_object } from frontend/types/declaration_kinds
 import { find_visible_declaration } from frontend/resolution/declaration_lookup
 import { namespace_parent, namespace_qualify } from frontend/types/namespace_model
-import { CompilerState, diagnostic } from state/state
+import { checked_category_value } from frontend/types/value_categories
+import { CheckedReceiver } from state/callable_state
+import { CompilerState, diagnostic, scope_query_matches } from state/state
 import { load_integer, load_string, sparse_string_at, store_integer, store_string } from support/storage
 import { advance, expect_identifier, token_is } from frontend/syntax/syntax_tokens
 
@@ -42,7 +44,12 @@ end
 def parse_declaration_reference(mut state: CompilerState, mut position: Array<Integer>): String
 	origin := position[0]
 	mut name := parse_namespace_reference(state, position)
-	if find_visible_declaration(state, state.module_graph.active_module[0], name, declaration_namespace()) >= 0 && token_is(state, position[0], ".")
+	namespace_id := find_visible_declaration(state, state.module_graph.active_module[0], name, declaration_namespace())
+	if namespace_id >= 0 && token_is(state, position[0], ".")
+		if scope_query_matches(state, position[0])
+			mut receivers := state.callables.scope_queries[0].receiver
+			receivers.push(CheckedReceiver.new(type_name: "", category: checked_category_value(), namespace_id: namespace_id, variants: false))
+		end
 		advance(position)
 		name = namespace_qualify(name, expect_identifier(state, position))
 		store_string(state.callables.checked[0].resolved_names, origin, name)

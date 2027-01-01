@@ -59,7 +59,7 @@ import { CheckedMemberUse } from state/callable_state
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { CheckedLocals, local_find } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at } from support/storage
-import { check_expression, check_expression_argument, check_expression_value, finish_expression_argument } from frontend/checking/body/expressions
+import { check_expression, check_expression_argument, check_expression_value, checked_arguments_at, finish_expression_argument } from frontend/checking/body/expressions
 import { orm_boundary_value, orm_value_parameter } from frontend/checking/body/orm_values
 import { checked_hash_call } from frontend/checking/body/collections
 import { check_newtype_member } from frontend/checking/body/members
@@ -134,7 +134,7 @@ def typescript_omission_only(state: CompilerState, function: Integer, parameter:
 end
 
 def checked_member_use(mut state: CompilerState, origin: Integer, owner: Integer, qualifier: String, parameter: Boolean)
-	if state.callables.scope_queries.size() > 0 && state.callables.scope_queries[0].path == ""
+	if state.callables.scope_queries.size() > 0 && state.callables.scope_queries[0].path == "" && state.callables.scope_queries[0].line == 0
 		mut query := state.callables.scope_queries[0]
 		query.members.push(CheckedMemberUse.new(source_id: state.module_graph.active_module[0], origin: origin, owner: owner, qualifier: qualifier, parameter: parameter))
 	end
@@ -195,6 +195,9 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 		bindings.values[0] = receiver
 		bindings.provided[0] = true
 		bindings.position[0] = 1
+	end
+	if state.callables.scope_queries.size() > 0
+		checked_arguments_at(state, locals, origin, bindings, function, -1, -1)
 	end
 	if callee_category == checked_category_math()
 		result_type = "Float"
@@ -311,6 +314,9 @@ def check_record_new(mut state: CompilerState, mut position: Array<Integer>, mut
 	end
 	start := load_integer(state.declarations.record_field_starts, record_index)
 	mut bindings := record_argument_bindings(state, record_index)
+	if state.callables.scope_queries.size() > 0
+		checked_arguments_at(state, locals, origin, bindings, -1, record_index, -1)
+	end
 	saved_mir := locals.mir_state[mir_state_enabled_slot()]
 	mut diverged := false
 	mut concurrent_borrowed := false

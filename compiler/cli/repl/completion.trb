@@ -1,0 +1,167 @@
+import { completion_members, completion_receiver_dot } from completion
+import { completion_call_open, completion_labels } from completion_arguments
+import { completion_namespace, completion_namespace_receiver, completion_nested_types } from completion_declarations
+import { completion_constructor_target, completion_qualifier, completion_type_position } from completion_context
+import { completion_insertion } from completion_items
+import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
+import { token_is } from frontend/syntax/syntax_tokens
+import { repl_style_callable, repl_style_plain, repl_style_type } from repl/display_kinds
+import { repl_projected_types, repl_type_name } from repl/project
+import { repl_is_declaration, repl_lines } from repl/projection
+import { ReplSession, repl_check_submission } from repl/submission
+import { repl_block_open } from repl/syntax
+import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
+import { CheckedPresentation, ProjectedType } from state/source_state
+import { compiler_new } from state/state
+import { token_kind_end_of_input, token_kind_identifier, token_kind_symbol } from state/token_kinds
+import { load_integer, load_string } from support/storage
+
+record ReplCandidates
+	labels: Array<String>
+	insertions: Array<String>
+	details: Array<String>
+	kinds: Array<Integer>
+end
+
+def repl_candidate(mut candidates: ReplCandidates, label: String, insertion: String, detail: String, kind: Integer)
+	mut index := 0
+	while index < candidates.labels.size()
+		if candidates.labels[index] == label
+			return
+		end
+		index += 1
+	end
+	candidates.labels.push(label)
+	candidates.insertions.push(insertion)
+	candidates.details.push(detail)
+	candidates.kinds.push(kind)
+	return
+end
+
+# Balance a temporary input up to the fragment being edited. Query the dot
+# for a member or the placeholder itself for visible lexical bindings.
+def repl_checked_candidates(session: ReplSession, text: String, member_access: Boolean, tail: String = ""): ReplCandidates
+	mut candidates := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [])
+	probe := member_access ?(text.end_with?("::") ? "CompletionProbe" : "completion_probe") : "nil"
+	mut input := text + probe
+	mut tokens := compiler_new(input.size() * 3 + 16)
+	mut offsets: Array<Integer> := []
+	lex_source_offsets(tokens, input, token_kind_end_of_input(), offsets, true)
+	mut target := -1
+	mut stack: Array<String> := []
+	mut i := 0
+	while i < offsets.size()
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		word := load_string(tokens.source_tokens.token_texts, i)
+		if offsets[i] == text.size() && word == probe
+			target = member_access ? i - 1 : i
+			break
+		end
+		if kind == token_kind_symbol()
+			if word == "("
+				stack.push(")")
+			elsif word == "["
+				stack.push("]")
+			elsif word == "{"
+				stack.push("}")
+			elsif !stack.empty?() && word == stack[stack.size() - 1]
+				stack.pop()
+			end
+		elsif kind == token_kind_identifier()
+			if word == "end" && !stack.empty?() && stack[stack.size() - 1] == "\nend"
+				stack.pop()
+			elsif(repl_block_open(word) || word == "catch") && !(i > 0 && token_is(tokens, i - 1, ":"))
+				stack.push("\nend")
+			end
+		end
+		i += 1
+	end
+	if target < 0
+		return candidates
+	end
+	opening := member_access ? -1 : completion_call_open(tokens, offsets, text.size(), true)
+	mut origin := member_access ? completion_receiver_dot(tokens, target) : target
+	if opening >= 0
+		origin = opening
+	end
+	if member_access
+		input += "()"
+	end
+	while !stack.empty?()
+		input += stack.pop()
+	end
+	type_position := member_access && completion_type_position(tokens, target)
+	if type_position
+		# An unfinished annotation may contain no expression to query.
+		# Resolve its qualifier against the retained session declarations.
+		input = "nil"
+	end
+	declarations := repl_is_declaration(input)
+	prefix := session.text[0] + session.text[2] + "def main()\n" + session.text[1]
+	line := repl_lines(declarations ? session.text[0] : prefix) + load_integer(tokens.source_tokens.token_lines, origin)
+	mut receivers: Array<CheckedReceiver> := []
+	mut bindings: Array<CheckedPresentation> := []
+	mut parameters: Array<CheckedParameter> := []
+	mut count := [0]
+	query := CheckedScopeQuery.new(path: "", line: line, column: load_integer(tokens.source_tokens.token_columns, origin), bindings: bindings, identifiers: [], members: [], count: count, receiver: receivers, parameters: parameters)
+	mut projected: Array<ProjectedType> := []
+	if session.store.active_program[0] >= 0
+		projected = repl_projected_types(session.store.programs[session.store.active_program[0]])
+	end
+	mut authored := session.submissions.dup()
+	authored.push(input)
+	mut state := repl_check_submission(session, input, prefix, declarations, authored, projected, [query])
+	if member_access && !type_position && receivers.empty?() && completion_constructor_target(tokens, target)
+		input = text + "new" + compiler_source_slice(input, text.size() + probe.size(), input.size())
+		authored[authored.size() - 1] = input
+		state = repl_check_submission(session, input, prefix, declarations, authored, projected, [query])
+	end
+	if !member_access
+		if opening >= 0
+			if tail != ""
+				visible := text + "completion_probe" + tail
+				tokens = compiler_new(visible.size() * 3 + 16)
+				offsets = []
+				lex_source_offsets(tokens, visible, token_kind_end_of_input(), offsets, true)
+			end
+			completion_labels(state, tokens, offsets, opening, text.size(), parameters).each do |label|
+				repl_candidate(candidates, label.name, label.insertion, label.detail, repl_style_plain())
+			end
+		end
+		mut slot := count[0] - 1
+		while slot >= 0
+			binding := bindings[slot]
+			if binding.name != "" && binding.name != "_" && !binding.name.include?("$")
+				repl_candidate(candidates, binding.name, binding.name, repl_type_name(state, binding.type_name), repl_style_plain())
+			end
+			slot -= 1
+		end
+	else
+		qualifier := completion_qualifier(tokens, target)
+		receiver := receivers.empty?() ? completion_namespace_receiver(completion_namespace(state, state.module_graph.entry_module[0], qualifier)) : receivers[receivers.size() - 1]
+		if !type_position || qualifier != ""
+			completion_nested_types(state, receiver.namespace_id).each do |item|
+				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_type())
+			end
+		end
+		if !type_position
+			completion_members(state, receiver, origin != target).each do |member|
+				repl_candidate(candidates, member.name, completion_insertion(member, true, false), member.detail, member.field ? repl_style_plain() : repl_style_callable())
+			end
+		end
+	end
+	return candidates
+end
+
+def repl_scope_candidates(session: ReplSession, text: String, tail: String, fallback: ReplCandidates): ReplCandidates
+	mut scoped := repl_checked_candidates(session, text, false, tail)
+	if scoped.labels.empty?()
+		return fallback
+	end
+	mut i := 0
+	while i < fallback.labels.size()
+		repl_candidate(scoped, fallback.labels[i], fallback.insertions[i], fallback.details[i], fallback.kinds[i])
+		i += 1
+	end
+	return scoped
+end

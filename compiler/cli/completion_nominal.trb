@@ -1,0 +1,249 @@
+import { CompletionMember, completion_field, completion_method } from completion_items
+import { find_record_type, generic_instance_for_type, type_display } from frontend/resolution/type_resolution
+import { compiler_source_slice } from frontend/syntax/lexer
+import { find_enum_type } from frontend/types/enum_types
+import { generic_substitute } from frontend/types/generic_arguments
+import { find_newtype_type } from frontend/types/newtype_types
+import { find_object_type } from frontend/types/object_types
+import { raw_enum_type } from frontend/types/raw_enum_types
+import { scoped_resource_name } from frontend/types/resource_types
+import { checked_category_enum, checked_category_newtype, checked_category_object, checked_category_record } from frontend/types/value_categories
+import { CheckedReceiver } from state/callable_state
+import { standard_source_function, standard_source_root } from state/standard_source_kinds
+import { CompilerState } from state/state
+import { string_starts_with } from support/path
+import { load_integer, load_string, sparse_integer_at, sparse_string_at } from support/storage
+
+def completion_public(name: String): Boolean
+	return name != "" && name[0] != "_" && !name.include?("$") && !name.include?("::")
+end
+
+def completion_record(mut items: Array<CompletionMember>, state: CompilerState, receiver: CheckedReceiver, owner: Integer)
+	catalog := state.declarations
+	start := load_integer(catalog.record_field_starts, owner)
+	mut parameters: Array<String> := []
+	mut i := start
+	while i < start + load_integer(catalog.record_field_counts, owner)
+		name := load_string(catalog.field_names, i)
+		detail := type_display(state, load_string(catalog.field_types, i))
+		if receiver.category == checked_category_record()
+			parameters.push(name + ": " + detail)
+		else
+			completion_field(items, name, detail)
+		end
+		i += 1
+	end
+	if receiver.category == checked_category_record()
+		completion_method(items, "new", type_display(state, receiver.type_name), parameters)
+	end
+end
+
+# Read the declaration template without instantiating a function or changing
+# the checked program. Method parameters beyond the receiver stay generic.
+def completion_template(mut items: Array<CompletionMember>, state: CompilerState, name: String, index: Integer, arguments: Array<String>, constructor: String)
+	if index < 0 || index >= state.type_resolution.generic_functions.size()
+		return
+	end
+	template := state.type_resolution.generic_functions[index]
+	mut actual := arguments.dup()
+	while actual.size() < template.type_parameters.size()
+		actual.push(template.type_parameters[actual.size()])
+	end
+	mut parameters: Array<String> := []
+	mut first_named := -1
+	template.parameters.each do |parameter|
+		if parameter.name != "self"
+			if parameter.named_only != 0 && first_named < 0
+				first_named = parameters.size()
+			end
+			type_name := generic_substitute(parameter.type_name, template.type_parameters, actual)
+			detail := parameter.name + ": " + type_display(state, type_name)
+			parameters.push(parameter.default_start < 0 ? detail : detail + " = ...")
+		end
+	end
+	if constructor != ""
+		completion_method(items, "new", constructor, parameters, "", first_named)
+	else
+		result := generic_substitute(template.result_type, template.type_parameters, actual)
+		completion_method(items, name, type_display(state, result), parameters, "", first_named)
+	end
+end
+
+def completion_object(mut items: Array<CompletionMember>, state: CompilerState, receiver: CheckedReceiver, owner: Integer)
+	static := receiver.category == checked_category_object()
+	resource := scoped_resource_name(state, receiver.type_name)
+	# The checker owns the scoped acquisition. It has no ordinary method
+	# declaration, and an unrelated class named File must not acquire one.
+	if static && resource == "File"
+		completion_method(items, "open", "Result<T, FileSystemError>", ["path: Path", "mode: FileMode = FileMode::Read"], "file| T", 1)
+	end
+	mut current := owner
+	mut remaining := state.nominal.object_instances.size()
+	while current >= 0 && remaining > 0
+		instance := state.nominal.object_instances[current]
+		definition := state.nominal.objects[instance.definition]
+		if current == owner && !static
+			instance.fields.each do |field|
+				if field.name.size() > 1
+					name := compiler_source_slice(field.name, 1, field.name.size())
+					if completion_public(name)
+						completion_field(items, name, type_display(state, field.type_name))
+					end
+				end
+			end
+		end
+		constructible := current == owner && static && !definition.interface_type && resource == "" && sparse_string_at(state.module_graph.typescript_modules, definition.source_id) == ""
+		mut initializer := false
+		definition.methods.each do |method|
+			if method.name == "initialize" && !method.class_member
+				initializer = true
+				if constructible
+					completion_template(items, state, "new", method.generic_function, instance.arguments, type_display(state, receiver.type_name))
+				end
+			elsif method.class_member == static && completion_public(method.name)
+				completion_template(items, state, method.name, method.generic_function, instance.arguments, "")
+			end
+		end
+		if constructible && !initializer
+			completion_method(items, "new", type_display(state, receiver.type_name))
+		end
+		current = instance.superclass
+		remaining -= 1
+	end
+end
+
+# Some standard modules expose file-level functions through a namespace.
+# Use the same export list as declaration resolution for these members.
+def completion_owned_name(qualified: String, prefix: String, standard: Integer): String
+	if string_starts_with(qualified, prefix)
+		return compiler_source_slice(qualified, prefix.size(), qualified.size())
+	end
+	if standard > 0 && standard_source_function(standard, "::" + qualified)
+		return qualified
+	end
+	return ""
+end
+
+def completion_owned_functions(mut items: Array<CompletionMember>, state: CompilerState, source: Integer, owner: String, receiver: String)
+	catalog := state.declarations
+	prefix := owner + "::"
+	owned := sparse_integer_at(state.standard_modules, source)
+	standard := receiver == "" && standard_source_root(owned) == owner ? owned : 0
+	mut function := 0
+	while function < catalog.function_count[0]
+		qualified := load_string(catalog.function_names, function)
+		if load_integer(catalog.function_modules, function) == source && sparse_string_at(state.nominal.function_receivers, function) == receiver
+			name := completion_owned_name(qualified, prefix, standard)
+			if completion_public(name)
+				start := load_integer(catalog.function_parameter_starts, function)
+				mut slot := receiver == "" ? start : start + 1
+				mut parameters: Array<String> := []
+				mut first_named := -1
+				while slot < start + load_integer(catalog.function_parameter_counts, function)
+					if sparse_integer_at(catalog.parameter_named_only, slot) != 0 && first_named < 0
+						first_named = parameters.size()
+					end
+					detail := load_string(catalog.parameter_names, slot) + ": " + type_display(state, load_string(catalog.parameter_types, slot))
+					parameters.push(sparse_integer_at(state.parsed.parameter_defaults, slot) > 0 ? detail + " = ..." : detail)
+					slot += 1
+				end
+				completion_method(items, name, type_display(state, load_string(catalog.function_result_types, function)), parameters, "", first_named)
+			end
+		end
+		function += 1
+	end
+	if receiver == ""
+		mut index := 0
+		state.type_resolution.generic_functions.each do |template|
+			if template.source_id == source && template.receiver_type == ""
+				name := completion_owned_name(template.name, prefix, standard)
+				if completion_public(name)
+					completion_template(items, state, name, index, [], "")
+				end
+			end
+			index += 1
+		end
+	end
+end
+
+def completion_variants(mut items: Array<CompletionMember>, state: CompilerState, owner: Integer, type_name: String)
+	definition := state.nominal.enums[owner]
+	mut i := definition.variant_start
+	while i < definition.variant_start + definition.variant_count
+		row := state.nominal.enum_variants[i]
+		if row.field_count == 0
+			completion_field(items, row.name, type_name + "::" + row.name)
+		else
+			mut parameters: Array<String> := []
+			mut slot := row.field_start
+			while slot < row.field_start + row.field_count
+				field := state.nominal.enum_fields[slot]
+				parameters.push(field.name + ": " + type_display(state, field.type_name))
+				slot += 1
+			end
+			completion_method(items, row.name, type_name, parameters)
+		end
+		i += 1
+	end
+end
+
+def completion_nominal(mut items: Array<CompletionMember>, state: CompilerState, receiver: CheckedReceiver)
+	if receiver.namespace_id >= 0
+		module_row := state.global_bindings.namespaces[receiver.namespace_id]
+		completion_owned_functions(items, state, module_row.source_id, module_row.name, "")
+		return
+	end
+	type_name := receiver.type_name
+	record_id := find_record_type(state, type_name)
+	object_id := find_object_type(state, type_name)
+	newtype_id := find_newtype_type(state, type_name)
+	enum_id := find_enum_type(state, type_name)
+	if record_id >= 0
+		completion_record(items, state, receiver, record_id)
+	elsif object_id >= 0
+		completion_object(items, state, receiver, object_id)
+	elsif newtype_id >= 0
+		definition := state.nominal.newtypes[newtype_id]
+		base := type_display(state, definition.representation)
+		if receiver.category == checked_category_newtype()
+			if !definition.closed
+				completion_method(items, "new", definition.name, ["value: " + base])
+			end
+			completion_owned_functions(items, state, definition.source_id, definition.name, "")
+		else
+			completion_method(items, "value", base)
+			completion_owned_functions(items, state, definition.source_id, definition.name, type_name)
+		end
+	elsif enum_id >= 0
+		definition := state.nominal.enums[enum_id]
+		raw := raw_enum_type(state, enum_id)
+		if receiver.variants
+			completion_variants(items, state, enum_id, type_display(state, type_name))
+		elsif receiver.category == checked_category_enum()
+			if raw != ""
+				completion_method(items, "from_raw", "Result<" + type_display(state, type_name) + ", EnumValueError>", ["value: " + raw])
+			end
+		else
+			if raw != ""
+				completion_method(items, "raw_value", raw)
+			end
+			instance := generic_instance_for_type(state, type_name)
+			if instance < 0
+				completion_owned_functions(items, state, definition.source_id, definition.name, type_name)
+			else
+				row := state.type_resolution.generic_instances[instance]
+				prefix := state.type_resolution.generic_definitions[row.definition].name + "::"
+				mut index := 0
+				state.type_resolution.generic_functions.each do |template|
+					if template.source_id == definition.source_id && template.receiver_type != "" && string_starts_with(template.name, prefix)
+						name := compiler_source_slice(template.name, prefix.size(), template.name.size())
+						if completion_public(name)
+							completion_template(items, state, name, index, row.arguments, "")
+						end
+					end
+					index += 1
+				end
+			end
+		end
+	end
+end

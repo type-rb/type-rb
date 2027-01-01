@@ -1,4 +1,5 @@
-import { find_function_in_module, find_import_binding } from frontend/resolution/declaration_lookup
+import { CheckedReceiver } from state/callable_state
+import { find_function_in_module, find_import_binding, find_visible_record } from frontend/resolution/declaration_lookup
 import { official_source_kind } from project/official_catalog
 import { react_property } from frontend/providers/react
 import { math_adapter } from mir/model/math_contract
@@ -48,8 +49,8 @@ import { hash_key_type } from frontend/types/hash_types
 import { mir_checked_string_operation } from mir/lowering/strings
 import { mir_control_branch, mir_control_enter, mir_control_jump } from mir/build/control
 import { binary_operator_id, parse_argument_label, syntax_iteration_suffix } from frontend/syntax/syntax_forms
-import { array_element_type, find_field, find_record_type, resolve_type_name, type_display } from frontend/resolution/type_resolution
-import { CompilerState, find_module, has_diagnostic } from state/state
+import { array_element_type, find_field, find_record_type, record_type, resolve_type_name, type_display } from frontend/resolution/type_resolution
+import { CompilerState, find_module, has_diagnostic, scope_query_matches } from state/state
 import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression } from frontend/checking/body/expressions
@@ -220,6 +221,30 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 	return value
 end
 
+# Capture the value before dispatch. The member may still be incomplete,
+# but the receiver has already been resolved and narrowed at this position.
+def checked_receiver_at(mut state: CompilerState, origin: Integer, value: CheckedValue)
+	if !scope_query_matches(state, origin)
+		return
+	end
+	mut receivers := state.callables.scope_queries[0].receiver
+	mut type_name := value.type_name
+	optional := nullable_element(value.type_name)
+	if token_is(state, origin, "&.") && optional != ""
+		type_name = optional
+	elsif value.category == checked_category_record()
+		type_name = sparse_string_at(state.callables.checked[0].generic_application_types, value.origin)
+		if type_name == ""
+			index := find_visible_record(state, state.module_graph.active_module[0], checked_reference_name(state, value.origin))
+			if index >= 0
+				type_name = record_type(index)
+			end
+		end
+	end
+	receivers.push(CheckedReceiver.new(type_name: type_name, category: value.category, namespace_id: -1, variants: token_is(state, origin, "::")))
+	return
+end
+
 def check_postfix(
 		mut state: CompilerState,
 		mut position: Array<Integer>,
@@ -231,6 +256,9 @@ def check_postfix(
 	while scanning
 		if value.type_name == "Never"
 			return check_never_postfix(state, position, locals, value)
+		end
+		if state.callables.scope_queries.size() > 0 && (token_is(state, position[0], ".") || token_is(state, position[0], "&."))
+			checked_receiver_at(state, position[0], value)
 		end
 		if syntax_iteration_suffix(state, position[0]) >= 0
 			break

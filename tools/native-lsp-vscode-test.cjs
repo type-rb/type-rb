@@ -89,6 +89,32 @@ exports.run = async function () {
 		await waitFor(folder + " diagnostic clearing", () => vscode.languages.getDiagnostics(uri).length === 0);
 		await waitFor(folder + " restored definition", findTarget);
 		assert.equal(document.getText(), original);
+		const expression = '["Ada"].map { |name| name.upc }.first()';
+		const partial = new vscode.WorkspaceEdit();
+		partial.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 8)), expression);
+		assert.ok(await vscode.workspace.applyEdit(partial));
+		const cursor = document.positionAt(start + expression.indexOf("upc") + 3);
+		await waitFor(folder + " iteration completion in an unsaved expression", async () => {
+			const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", uri, cursor);
+			const item = result?.items.find((entry) => entry.label === "upcase" &&
+				entry.kind === vscode.CompletionItemKind.Method);
+			if (!item) return false;
+			assert.equal(item.insertText, "upcase()");
+			const range = item.range.replacing ?? item.range;
+			assert.equal(document.getText(range), "upc");
+			const accept = new vscode.WorkspaceEdit();
+			accept.replace(uri, range, item.insertText);
+			return vscode.workspace.applyEdit(accept);
+		});
+		assert.ok(document.getText().includes("name.upcase()"));
+		await waitFor(folder + " checked member after completion", async () => {
+			const items = await vscode.commands.executeCommand("vscode.executeHoverProvider", uri, cursor);
+			return items?.some((item) => item.contents.some((entry) => entry.value?.includes("upcase(): String")));
+		});
+		const restore = new vscode.WorkspaceEdit();
+		restore.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
+		assert.ok(await vscode.workspace.applyEdit(restore));
+		assert.equal(document.getText(), original);
 		const binding = original.indexOf("row := ");
 		const compact = new vscode.WorkspaceEdit();
 		compact.replace(uri, new vscode.Range(document.positionAt(binding), document.positionAt(binding + 7)), "row:=");
@@ -104,5 +130,59 @@ exports.run = async function () {
 		assert.ok(document.getText().includes("row := Greeting.new"));
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
 		console.log(folder + " extension-host navigation, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
+	}
+	const project = path.join(root, "repl project");
+	const source = vscode.Uri.file(path.join(project, "src", "main.trb"));
+	const document = await vscode.workspace.openTextDocument(source);
+	await vscode.window.showTextDocument(document);
+	await waitFor("run action for mode trb", async () => {
+		const lenses = await vscode.commands.executeCommand("vscode.executeCodeLensProvider", source);
+		assert.ok(!lenses?.some((lens) => lens.command?.command === "typerb.debugFile"));
+		return lenses?.some((lens) => lens.command?.command === "typerb.runProject");
+	});
+	let output = "";
+	let ran = false;
+	const tracker = vscode.debug.registerDebugAdapterTrackerFactory("typerb", {
+		createDebugAdapterTracker: () => ({
+			onDidSendMessage(message) {
+				if (message.event === "output" && message.body.category === "stdout") output += message.body.output;
+				if (message.event === "terminated") ran = true;
+			},
+		}),
+	});
+	try {
+		await vscode.commands.executeCommand("typerb.runProject", source.toString());
+		await waitFor("native run to exit", () => ran);
+		assert.equal(output.trim(), "run-entry");
+	} finally {
+		tracker.dispose();
+	}
+	const existing = new Set(vscode.window.terminals);
+	await vscode.commands.executeCommand("typerb.startRepl");
+	await waitFor("new integrated terminal", () => vscode.window.terminals.some((item) => !existing.has(item)));
+	const terminal = vscode.window.terminals.find((item) => !existing.has(item));
+	assert.ok(terminal, "the command must open its own REPL");
+	try {
+		assert.deepEqual(terminal.creationOptions.shellArgs, ["repl", "--config", path.join(project, "trbconfig.jsonc")]);
+		await terminal.processId;
+		const accepted = async (text) => {
+			try {
+				const history = JSON.parse(await readFile(path.join(root, "history.json"), "utf8"));
+				return history.includes(text);
+			} catch (err) {
+				if (err.code === "ENOENT" || err instanceof SyntaxError) return false;
+				throw err;
+			}
+		};
+		terminal.sendText('name := "Ada"');
+		await waitFor("first terminal submission", () => accepted('name := "Ada"'));
+		terminal.sendText("name.upc\t");
+		await waitFor("tab completion in the integrated terminal", () => accepted("name.upcase()"));
+		terminal.sendText(":quit");
+		await waitFor("clean REPL exit", () => terminal.exitStatus?.code === 0);
+		assert.equal(document.isDirty, false);
+		console.log("integrated terminal REPL launch and Tab completion passed");
+	} finally {
+		terminal.dispose();
 	}
 };

@@ -183,18 +183,33 @@ def local_bind_temporary(mut locals: CheckedLocals, name: String, type_name: Str
 	return index
 end
 
+# An inherited or exempt name can still have an authored declaration.
+# Keep its token without making the new slot responsible for a use.
+def local_retain_origin(mut locals: CheckedLocals, slot: Integer, origin: Integer)
+	if origin >= 0
+		store_integer(locals.binding_use_obligations, slot, -1 - origin)
+	end
+end
+
 # Only authored bindings have a use obligation. A leading underscore explicitly
 # permits a named discard, except that a Result binding retains must-use policy.
 # Binding kinds and their packed representation are owned by state/binding_kinds.
 def local_require_use(mut locals: CheckedLocals, slot: Integer, name: String, origin: Integer, kind: Integer)
 	if kind != binding_use_result() && (name.size() == 0 || name[0] == "_")
+		if name.size() > 1
+			local_retain_origin(locals, slot, origin)
+		end
 		return
 	end
 	store_integer(locals.binding_use_obligations, slot, (origin + 1) * binding_use_stride() + kind)
 end
 
 def local_declaration_origin(locals: CheckedLocals, slot: Integer): Integer
-	return load_integer(locals.binding_use_obligations, slot) / binding_use_stride() - 1
+	encoded := load_integer(locals.binding_use_obligations, slot)
+	if encoded < 0
+		return -1 - encoded
+	end
+	return encoded / binding_use_stride() - 1
 end
 
 def local_storage_type(locals: CheckedLocals, slot: Integer): String

@@ -84,6 +84,11 @@
 		},
 		"commands": [
 			{
+				"command": "typerb.startRepl",
+				"title": "Start REPL",
+				"category": "TypeRB"
+			},
+			{
 				"command": "typerb.runProject",
 				"title": "Run Project or File",
 				"category": "TypeRB",
@@ -210,6 +215,12 @@
 					"type": "string",
 					"default": "trb",
 					"description": "Path to the trb executable used for language services. Relative paths are resolved from the workspace folder."
+				},
+				"typerb.repl.path": {
+					"type": "string",
+					"default": "",
+					"scope": "resource",
+					"description": "Executable for Start REPL. Uses an explicitly configured server path if set. Otherwise uses trbg for Go, Ruby and TypeScript modes and trb by default."
 				},
 				"typerb.server.config": {
 					"type": "string",

@@ -190,7 +190,7 @@ def index_document(path: String, source: String, owner: Integer, expressions: Bo
 			top = doc.parent[top]
 		elsif doc.kinds[i] == token_kind_identifier() && word(doc, i - 1) != "."
 			mut opens := ["class", "interface", "record", "enum", "module", "if", "case", "while", "do"].include?(name)
-			if name == "def" && word(doc, top) != "interface"
+			if name == "def" && word(doc, top) != "interface" || name == "fn" && word(doc, i + 1) == "("
 				opens = true
 			end
 			if opens

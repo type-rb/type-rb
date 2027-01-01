@@ -4,6 +4,20 @@ import { CheckedIdentifier, CheckedPresentation } from state/source_state
 import { CheckedBody, checked_body_new } from state/checked_body
 import { IntegerStorage, integer_storage } from support/storage
 
+record CheckedParameter
+	name: String
+	type_name: String
+	named: Boolean
+	optional: Boolean
+end
+
+record CheckedReceiver
+	type_name: String
+	category: Integer
+	namespace_id: Integer
+	variants: Boolean
+end
+
 # An authored member or argument label resolved during checking. The declared
 # module and qualified owner are stable across generic specializations,
 # even when several declarations share a line.
@@ -16,7 +30,7 @@ record CheckedMemberUse
 end
 
 # An optional query for the visible bindings at one authored token. Ordinary
-# checking and generic template forks leave this collection empty.
+# checking and speculative inference leave this collection empty.
 record CheckedScopeQuery
 	path: String
 	line: Integer
@@ -25,6 +39,8 @@ record CheckedScopeQuery
 	identifiers: Array<CheckedIdentifier>
 	members: Array<CheckedMemberUse>
 	count: Array<Integer>
+	receiver: Array<CheckedReceiver>
+	parameters: Array<CheckedParameter>
 end
 
 # Debug builds keep the checked lexical bindings at unoptimized MIR positions.

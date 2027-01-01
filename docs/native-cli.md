@@ -46,12 +46,25 @@ database. Record the chosen data source when distributing an application.
 
 ## Build and run from a checkout
 
-On Darwin arm64, install the Xcode command-line tools. On Linux arm64, install
-a C toolchain, `make`, `curl`, `xz`, and `lld`. The contributor crypto source
-build also needs Perl; development CI archives can provide it prebuilt. Then run:
+To try a release already installed on your PATH, use `trb repl`.
+The relative commands `./trb` and `./trbn` build this checkout. They need
+the pinned crypto archives even when the input does not import a crypto
+package. A matching Homebrew installation can supply the archives directly.
 
 ```sh
-python3 tools/build-crypto-dependencies.py --archives /path/to/shared-source-cache --output bin/crypto
+crypto="$(brew --prefix trb)/libexec/crypto"
+python3 tools/crypto_artifacts.py verify "$crypto"
+TRBN_CRYPTO_LIB_DIR="$crypto" ./trb repl
+```
+
+If the installed bundle does not match the checkout, build the pinned
+dependencies from source. On Darwin arm64, install the Xcode command-line
+tools. On Linux arm64, install a C toolchain, `make`, `curl`, `xz` and `lld`.
+The crypto source build also needs Perl. Run the following commands from
+the repository root with a fresh `bin/crypto` destination.
+
+```sh
+python3 tools/build-crypto-dependencies.py --archives .trb/bootstrap/sources --output bin/crypto
 ./trbn --version
 ./trbn run
 ./trbn
@@ -1406,12 +1419,38 @@ positions and incremental edits use UTF-16 units. Semantic tokens supplement the
 syntax highlighting. Use the document outline, workspace symbol search,
 folding and selection expansion to navigate the current source.
 
-Hover over a local binding, a record field, or a visible record or function
-to see its checked type or declaration. Completion offers visible functions,
-records and local bindings, including the fields of a local record after a
-dot. Signature help shows the parameters of a direct function or record
-constructor and follows the active argument in a nested call. These operations
-use the current project and its unsaved buffers. Find References, Rename Symbol
+The checkout extension provides **TypeRB: Start REPL**. It starts a new
+terminal in the active project or standalone file's directory. It selects
+`trb` for native mode and `trbg` for Go, Ruby and TypeScript projects when
+neither `typerb.repl.path` nor `typerb.server.path` is explicitly set.
+**Run** starts a top-level `main()` for a runnable project or standalone
+file. TypeScript browser projects use their browser toolchain. Source
+breakpoints require Go mode.
+
+Completion uses the checked type of the expression before the dot. For
+example, in `names.map { |name| name.upc }` with `names: Array<String>`,
+accepting `upcase` inserts `upcase()` and leaves the closing brace intact.
+It also works after an index or a call such as `names[0].strip().`.
+Use `State::` for enum variants and `State.` for enum class methods.
+With `import trb/std/process`, typing `out: Process::` offers `Output`
+and `Error`. The editor preserves an existing nullable suffix and uses
+the local name of an aliased import.
+
+The language server can still complete a member when a later call is
+unfinished or one unrelated line fails to check. It checks a temporary
+copy of the current buffer and keeps the diagnostic on the original text.
+If it cannot determine the receiver type, it leaves the member list empty.
+
+In a call, completion suggests remaining record fields and named parameters
+once the required positional arguments are present. For example, after the
+path in `File.open` it offers `mode: `. It leaves an existing colon or
+argument list in place.
+Hover shows types and method signatures. Signature help follows the active
+argument of a function, record constructor or supported method, including
+nested calls. These operations use unsaved buffers in the current project
+or standalone file.
+
+Find References, Rename Symbol
 and document highlights use checked bindings and imports. For example,
 renaming a directly imported function updates its declaration, import and
 calls. In configured projects the search includes `*_test.trb` files and
@@ -1425,8 +1464,7 @@ with another declaration or the uses no longer resolve together. Resolve
 diagnostics in test files as well as application files before renaming.
 Clients that support versioned edits also receive the open document versions.
 
-Implementation lookup and quick fixes remain separate work. The Run code
-lens is available for an eligible Go entry point.
+Implementation lookup and quick fixes remain separate work.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project
@@ -1539,6 +1577,13 @@ An interactive terminal provides:
   Resize starts a fresh display region so old terminal reflow cannot corrupt
   cursor placement. Terminal settings are restored before evaluation and exit.
 
+Try entering `name := "Ada"` and pressing Tab after `name.upc`. A single
+match expands to `name.upcase()`. Press Enter to evaluate it. With
+`names := ["Ada", "Grace"]`, try the same operation inside
+`names.map { |name| name.upc`, then finish the block with ` }`. The editor
+checks the unfinished input without running it, so requesting completion
+after a call such as `items.pop().` does not remove an item.
+
 Project history is `.trb/repl_history`; standalone
 history is `~/.cache/trbn/repl_history_trb`. `TRBN_HISTORY` overrides that file.
 History uses the reference REPL's JSON string-array format.
@@ -1550,8 +1595,9 @@ tracking; snapshot/recovery capabilities do not establish ordinary CLI support.
 The ordinary compiler's language and package restrictions still apply.
 Ordinary UTF-8 literals, code-point size/indexing and concatenation work in compiled programs
 and the REPL; invalid source encoding is rejected before token decoding.
-Language-server commands and host-language dependency management remain gaps.
-The editor does not yet provide every readline/vi binding, import-repair and argument-aware completion,
+See [Editing in VS Code](#editing-in-vs-code) for the language server.
+Host-language dependency management remains a gap.
+The editor does not yet provide every readline/vi binding, import repair,
 or full Unicode grapheme-cluster segmentation (for example joined emoji).
 Completion follows the executable Native subset. Submissions are bounded to
 64 KiB, including paste; overflow is rejected without evaluating a prefix.

@@ -152,7 +152,7 @@ end
 
 def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>): ReferenceIndex
 	mut uses: Array<CheckedIdentifier> := []
-	query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: uses, members: [], count: [0])
+	query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: uses, members: [], count: [0], receiver: [], parameters: [])
 	mut state := lsp_analyze(workspace, [query], true)
 	mut index := ReferenceIndex.new(documents: [], identities: {}, definitions: {}, locals: {})
 	if has_diagnostic(state)

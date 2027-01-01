@@ -5,7 +5,7 @@ const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 const { excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths } = require("../project-options");
-const { resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("../server-options");
+const { resolveReplOptions, resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("../server-options");
 const { transitionStandaloneClient } = require("../standalone-client-state");
 
 const extensionRoot = path.resolve(__dirname, "..");
@@ -23,8 +23,9 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 	assert.equal(manifest.contributes.grammars[0].scopeName, "source.trb");
 	assert.deepEqual(
 		manifest.contributes.commands.map((command) => command.command),
-		["typerb.runProject", "typerb.debugFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
+		["typerb.startRepl", "typerb.runProject", "typerb.debugFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
 	);
+	assert.equal(manifest.contributes.configuration.properties["typerb.repl.path"].default, "");
 	assert.equal(manifest.contributes.debuggers[0].type, "typerb");
 	assert.deepEqual(manifest.contributes.debuggers[0].languages, ["trb"]);
 	assert.deepEqual(manifest.contributes.breakpoints, [{ language: "trb" }]);
@@ -61,6 +62,68 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 	const repositoryLicense = await readFile(path.join(repositoryRoot, "LICENSE"));
 	const extensionLicense = await readFile(path.join(extensionRoot, "LICENSE"));
 	assert.deepEqual(extensionLicense, repositoryLicense, "the packaged license must match the repository license");
+});
+
+test("offers entry point, control flow and receiver-relative collection snippets", async () => {
+	const snippets = JSON.parse(await readFile(path.join(extensionRoot, "snippets/typerb.json"), "utf8"));
+	const bodies = new Map(Object.values(snippets).map(({ prefix, body }) => [prefix, body]));
+	for (const name of ["main", "module", "if", "ifelse", "each"]) {
+		assert.equal(bodies.get(name).at(-1), "end", name);
+	}
+	assert.equal(bodies.get("main")[0], "def main()");
+	assert.match(bodies.get("each")[0], /^each do \|/);
+	assert.match(bodies.get("map"), /^map \{ \|/);
+});
+
+test("indents TypeRB declarations, blocks and branches without matching modifiers or comments", async () => {
+	const config = JSON.parse(await readFile(path.join(extensionRoot, "language-configuration.json"), "utf8"));
+	const increase = new RegExp(config.indentationRules.increaseIndentPattern);
+	const decrease = new RegExp(config.indentationRules.decreaseIndentPattern);
+	for (const line of ["def main()", "\tclass Box<T>", "record Person", "module Hello", "enum State",
+		"interface Display", "if ok", "while enabled", "case state", "rows.each do |row| # visit",
+		"newtype Name = String do", "find(name) catch |err|", "result := if enabled", "return case value",
+		"mut result: String := if ok", "callback := fn(value: Integer): String", "return if enabled"]) {
+		assert.ok(increase.test(line) && !decrease.test(line), line);
+	}
+	for (const line of ["else", "  elsif ready", "when State::Ready"]) {
+		assert.ok(increase.test(line) && decrease.test(line), line);
+	}
+	assert.ok(decrease.test("\tend # done"));
+	for (const line of ["end", "next if done", "  # rows.each do", "puts(\"if\")", "name := \"do\"",
+		"if ready then return true end", "value := if ok then 1 else 2 end", "return value if ok",
+		"flag := iffy()", "name := \"return case value\"", "name := \"Ada\" # do", "  endif"]) {
+		assert.ok(!increase.test(line), line);
+	}
+	assert.ok(!decrease.test("  endpoint := 1"));
+});
+
+test("launches a REPL directly with the selected project or standalone directory", () => {
+	const root = path.resolve("Example folder");
+	const config = path.join("project notes", "trbconfig.jsonc");
+	assert.deepEqual(resolveReplOptions({ path: "bin/trb", config, mode: "ruby" }, root), {
+		name: "TypeRB REPL",
+		shellPath: path.join(root, "bin", "trb"),
+		shellArgs: ["repl", "--config", path.join(root, config)],
+		cwd: path.join(root, "project notes"),
+	});
+	const file = path.join(root, "example", "start.trb");
+	assert.deepEqual(resolveReplOptions({ path: "trb", replPath: "trbg", file, mode: "go" }, root), {
+		name: "TypeRB REPL",
+		shellPath: "trbg",
+		shellArgs: ["repl", "--mode", "go"],
+		cwd: path.dirname(file),
+	});
+	assert.deepEqual(resolveReplOptions({ file }, root).shellArgs, ["repl"]);
+	assert.equal(resolveReplOptions({ path: "  ", replPath: " " }).shellPath, "trb");
+	for (const mode of ["go", "ruby", "typescript", "trb"]) {
+		const expected = mode === "trb" ? "trb" : "trbg";
+		const project = resolveReplOptions({ config, mode }, root);
+		assert.equal(project.shellPath, expected);
+		assert.deepEqual(project.shellArgs, ["repl", "--config", path.resolve(root, config)]);
+		const standalone = resolveReplOptions({ file, mode }, root);
+		assert.equal(standalone.shellPath, expected);
+		assert.deepEqual(standalone.shellArgs, ["repl", "--mode", mode]);
+	}
 });
 
 test("runs the project with the configured TypeRB compiler", () => {
@@ -200,11 +263,11 @@ test("derives independent project roots from JSONC configuration", () => {
 	assert.equal(projectForPath([api, web], "/workspace/shared/todo.trb"), undefined);
 });
 
-test("marks trb projects as non-runnable in this implementation", () => {
+test("allows native projects and standalone files to run without the Go debugger", () => {
 	const project = projectPaths("/workspace/apps/native/trbconfig.jsonc", '{"mode":"trb"}');
-	assert.equal(project.runnable, false);
+	assert.equal(project.runnable, true);
 	assert.equal(project.mode, "trb");
-	assert.equal(modeRunnable("trb", "node"), false);
+	assert.equal(modeRunnable("trb", "node"), true);
 	assert.equal(modeRunnable("go"), true);
 	assert.equal(modeRunnable("typescript", "browser"), false);
 	assert.equal(modeRunnable("typescript", "bun"), true);

@@ -81,10 +81,9 @@ function projectPaths(configPath, source) {
 	};
 }
 
-// This implementation builds go, ruby, and typescript. A trb project is
-// analyzed but not run here, and browser TypeScript has no process runtime.
+// Native trb projects have a process runtime. Browser projects run in a page.
 function modeRunnable(mode, typeScriptRuntime) {
-	return mode !== "trb" && (mode !== "typescript" || typeScriptRuntime !== "browser");
+	return mode !== "typescript" || typeScriptRuntime !== "browser";
 }
 
 function containsPath(root, filename) {

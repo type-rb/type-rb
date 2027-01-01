@@ -7,7 +7,12 @@ Language support for [TypeRB](https://github.com/type-rb/type-rb).
 
 ## Features
 
-- Syntax highlighting and declaration snippets
+The installed compiler determines which language services, execution modes
+and debug operations are available. See the [Native editor guide](https://github.com/type-rb/type-rb/blob/main/docs/native-cli.md#editing-in-vs-code)
+for the current Native scope.
+
+- Syntax highlighting, indentation and snippets
+- **TypeRB: Start REPL** in an integrated terminal
 - Project-wide diagnostics and quick fixes
 - Checked completion for declarations, instantiated generic and transparent
   alias members, and call arguments
@@ -49,22 +54,25 @@ sibling files are not compiled, and Go is the default target mode.
 
 Use Visual Studio Code 1.130 or newer.
 
-Use TypeRB 0.4.9 or newer for directory-independent Go builds and deterministic
-module initialization when running, debugging, and testing projects. The extension
-uses the installed compiler; it does not bundle a TypeRB executable.
-
-Install the TypeRB compiler and make `trb` available on `PATH`:
+The extension uses an installed compiler. Install the native compiler on
+`PATH` and check its version.
 
 ```sh
 brew install type-rb/tap/trb
-trb version
+trb --version
 ```
 
 ## Getting started
 
+Use the `main` snippet to create an entry point. The editor indents
+declarations, conditional branches and collection blocks as you type.
+After a collection and its dot, choose the `each` or `map` snippet to insert
+a block with a linked parameter name.
+
 Open or create a `.trb` file. The extension starts a standalone TypeRB language
-server automatically. Opening a folder containing `trbconfig.jsonc` enables
-project-wide analysis instead.
+server automatically. Standalone editing and Run default to Go. To build
+native executables, set `"typerb.standalone.mode": "trb"`. Opening a folder
+containing `trbconfig.jsonc` enables project-wide analysis with its own mode.
 
 Select **▶ Run** above a top-level `main()` to run without debugging. Startup,
 program output, and exit status appear in the Debug Console. Use Visual Studio
@@ -79,9 +87,8 @@ and Debug. A standalone entry additionally provides **Debug** above its
 debug information that refers directly to the original TypeRB source, so
 Visual Studio Code's standard stepping, call stack, variables, watches, and
 debug console are available. Each standalone debug session uses a private
-temporary executable that is removed after the session. Ruby and TypeScript
-programs currently support Run Without Debugging while their source-debugger
-adapters are developed.
+temporary executable that is removed after the session. Use **Run Without
+Debugging** for native, Ruby and server-side TypeScript programs.
 
 Open the Testing view to run every TypeRB test, a nested `describe` suite, or
 one `test` case. The extension also shows **▶ Run Test** above individual test
@@ -90,29 +97,53 @@ or the CodeLens action to stop at `.trb` breakpoints and inspect variables.
 Failures link to the original assertion in the `.trb` source. The project must
 use a process runtime; TypeScript browser test hosting is not yet available.
 
-Create a small Go-targeted project from a terminal with:
+To create a Go project and use its Go-mode REPL, install the Go companion.
 
 ```sh
-trb init --mode go --module example.com/hello hello
+brew install type-rb/tap/trbg
+trbg init --mode go --module example.com/hello hello
 code hello
 ```
 
 See [A Tour of TypeRB](https://type-rb.github.io/tour/) for an introduction to
 the language.
 
+## Interactive terminal
+
+Run **TypeRB: Start REPL** from the Command Palette. An active project file
+selects its project configuration. For a standalone file the command starts
+in its directory. Without an active TypeRB editor, choose a context when
+more than one is available. Each invocation creates a new session. The
+command leaves unsaved edits alone and does not submit the file contents.
+
+Enter `name := "Ada"` and press Enter, then type `name.upc` and press Tab.
+Press Enter to evaluate `name.upcase()`. Use `:quit` to exit.
+
 ## Configuration
 
 - `typerb.server.path` selects the `trb` executable. The default is `trb` from
   `PATH`; relative paths are resolved from the workspace folder.
+- `typerb.repl.path` optionally selects a separate executable for the REPL.
+  The command uses this first, followed by an explicitly set `typerb.server.path`.
+  With neither path set, install `trb` on `PATH` for native mode or `trbg` for
+  Go, Ruby and TypeScript modes. A standalone REPL starts with `trb` unless
+  you select a different mode in `typerb.standalone.mode` or set a path.
 - `typerb.server.config` adds an explicit `trbconfig.jsonc` when automatic
   workspace discovery is not sufficient. Relative paths are resolved from the
   workspace folder.
-- `typerb.standalone.mode` selects `go`, `ruby`, or `typescript` for files
+- `typerb.standalone.mode` selects `trb`, `go`, `ruby`, or `typescript` for files
   outside discovered projects. The default is `go`.
 - `typerb.standalone.typescript.runtime` selects `node` or `bun` for a
   standalone TypeScript-mode file. The default is `node`.
 - `typerb.debug.go.path` selects the Delve executable for Go source debugging.
   The default is `dlv` from `PATH`.
+
+The selected compiler provides the language server. The available features
+depend on its version. To try member completion, enter
+`names := ["Ada", "Grace"]` in a function, then type
+`names.map { |name| name.upc }` on the next line. Invoke **Trigger Suggest**
+just after `upc` and accept `upcase`. Hover over the completed call to see
+its return type.
 
 TypeRB enables quick suggestions while identifiers are typed. If an inline
 completion provider is configured to hide the suggestion widget whenever
@@ -147,61 +178,34 @@ If Visual Studio Code cannot find a Homebrew installation, set
 
 ## Local development
 
-The integration suite builds the extension and compiler from the current
-checkout, then starts an isolated Extension Development Host. It does not
-install or update the Marketplace extension.
-
-For hands-on QA against an application workspace, use the managed local QA
-launcher from the repository root:
+From the repository root, follow the [checkout bootstrap instructions](https://github.com/type-rb/type-rb/blob/main/docs/native-cli.md)
+and build the extension.
 
 ```sh
-./scripts/vscode-local-qa.sh open ~/dev/whc-core-demo
-```
-
-The launcher builds `trb` and the VSIX from the current checkout, installs the
-VSIX into a dedicated extensions directory, writes an isolated VS Code profile
-that points `typerb.server.path` at the local binary, and opens the requested
-workspace. The window title starts with `[TypeRB Local QA]`. Format on save is
-enabled for TypeRB in this profile.
-
-The regular VS Code profile, Marketplace extension, and `trb` on `PATH` are
-never modified. Close the local QA window and either start VS Code normally or
-run the following command to return to the regular profile:
-
-```sh
-./scripts/vscode-local-qa.sh regular ~/dev/whc-core-demo
-```
-
-Use `reset` to remove only the managed isolated profile, its installed local
-extension, and its local compiler. The script refuses to remove a directory
-without its own marker file.
-
-```sh
-./scripts/vscode-local-qa.sh reset
-```
-
-Set `TYPERB_CODE=code-insiders` to use another VS Code CLI. The default QA
-state lives under the ignored `editors/vscode/.vscode-test/local-qa` directory.
-Run the same checks used for local extension QA with one command:
-
-```sh
-./scripts/vscode-local-qa.sh test
-```
-
-```sh
+./trb --version
 npm ci --prefix editors/vscode
+npm run build --prefix editors/vscode
 npm test --prefix editors/vscode
-npm run test:integration --prefix editors/vscode
-npm run test:integration:insiders --prefix editors/vscode
-npm run package --prefix editors/vscode
 ```
 
-The Stable and Insiders suites cover standalone import graphs, unsaved-file
-diagnostics, and execution through the real language-client and debug-adapter
-lifecycle. Focused unit tests cover private Go debug artifact creation and
-cleanup. Pull requests run the Stable suite only when the extension or its CLI
-and language-service boundaries change. Insiders remains a local
-forward-compatibility check.
+For interactive testing, open `editors/vscode` in VS Code and press F5
+with **Launch TypeRB Extension** selected. Open a sample folder in the
+Extension Development Host and set `typerb.server.path` to the absolute
+path of the checkout's `bin/trbn`. The extension runs from the checkout.
+
+To drive the real language client and terminal in a temporary workspace
+with isolated settings, set `VSCODE` to the VS Code application executable.
+On macOS this is normally
+`/Applications/Visual Studio Code.app/Contents/MacOS/Code`.
+
+```sh
+python3 tools/native-lsp-test.py bin/trbn --vscode "$VSCODE" --extension editors/vscode
+```
+
+The host test covers standalone and project files, including unsaved edits,
+diagnostics, completion, hover, signature help and formatting. It also runs a
+REPL in the integrated terminal. The test uses a separate profile and leaves
+your installed extension unchanged.
 
 ## Documentation
 
