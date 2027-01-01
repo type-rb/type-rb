@@ -140,8 +140,23 @@ local handlers = {
 	end,
 }
 
+local start
 local function attach(client, buf)
 	local path = vim.fs.normalize(api.nvim_buf_get_name(buf))
+	if path ~= client.config.cmd[3] then
+		-- :lsp restart can reuse a neighbor by name and root directory.
+		-- Leave its entry intact and reopen this buffer with path matching.
+		vim.schedule(function()
+			if not api.nvim_buf_is_loaded(buf) or not vim.lsp.buf_is_attached(buf, client.id) then
+				return
+			end
+			vim.lsp.buf_detach_client(buf, client.id)
+			if vim.fs.normalize(api.nvim_buf_get_name(buf)) == path and vim.lsp.is_enabled("typerb") then
+				start(buf, path)
+			end
+		end)
+		return
+	end
 	local entry = entries[client.id] or { path = path, client = client, sent = {}, diagnostics = {} }
 	entry.buf = buf
 	entries[client.id] = entry
@@ -241,7 +256,7 @@ api.nvim_create_autocmd("LspDetach", {
 	end,
 })
 
-local function start(bufnr, filename)
+start = function(bufnr, filename)
 	local root_dir = vim.fs.dirname(filename)
 	return vim.lsp.start({
 		name = "typerb-standalone",
@@ -294,8 +309,11 @@ local function setup(buf)
 				vim.lsp.buf_detach_client(buf, id)
 			end
 			id = nil
-			for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf, name = "typerb" })) do
-				vim.lsp.buf_detach_client(buf, client.id)
+			-- Restarting replaces the client id returned by start().
+			for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+				if client.name == "typerb" or client.config.on_attach == attach then
+					vim.lsp.buf_detach_client(buf, client.id)
+				end
 			end
 		end,
 	})

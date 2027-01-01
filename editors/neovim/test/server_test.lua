@@ -247,6 +247,24 @@ local function check_save_as()
 	vim.cmd("edit " .. vim.fn.fnameescape(original))
 	local buf = vim.api.nvim_get_current_buf()
 	local client = attached(buf, "typerb-standalone")
+	-- A restart uses Neovim's default client matching even for manually
+	-- started clients. The entry must remain distinct from its neighbor.
+	local neighbor = vim.fs.joinpath(root, "neighbor.trb")
+	vim.fn.writefile({ "def main()", "\tn := 2", "\tputs(n)", "end" }, neighbor)
+	vim.cmd("vsplit " .. vim.fn.fnameescape(neighbor))
+	local other = vim.api.nvim_get_current_buf()
+	local sibling = attached(other, "typerb-standalone")
+	vim.cmd("wincmd p")
+	assert(vim.api.nvim_get_current_buf() == buf)
+	local old = client
+	vim.cmd("lsp restart")
+	assert(vim.wait(10000, function()
+		local active = vim.lsp.get_clients({ bufnr = buf, name = "typerb-standalone" })
+		return #active == 1 and active[1].id ~= old.id and active[1].id ~= sibling.id
+			and active[1].config.cmd[3] == vim.api.nvim_buf_get_name(buf)
+	end, 25), "restart reused the other standalone entry")
+	client = attached(buf, "typerb-standalone")
+	assert(attached(other, "typerb-standalone").id == sibling.id)
 	local function save(path, name)
 		local old = client
 		vim.cmd("silent saveas " .. vim.fn.fnameescape(path))
@@ -262,6 +280,8 @@ local function check_save_as()
 		assert(response.result[1] and response.result[1].label == ": String", vim.inspect(response))
 	end
 	save(vim.fs.joinpath(root, "after.trb"), "typerb-standalone")
+	assert(attached(other, "typerb-standalone").id == sibling.id)
+	vim.api.nvim_buf_delete(other, { force = true })
 	save(vim.fs.joinpath(project, "src", "main.trb"), "typerb")
 	save(vim.fs.joinpath(root, "back.trb"), "typerb-standalone")
 	assert(vim.deep_equal(vim.fn.readfile(original), lines))

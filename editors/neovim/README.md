@@ -120,6 +120,21 @@ To show inferred types in the current buffer, run
 For `name := "Ada"`, the editor shows `: String` after `name` without
 changing your source. Pass `false` to hide the hints again.
 
+Neovim 0.12 turns hints off when the last provider detaches. To enable
+them each time TypeRB attaches, including after `:lsp restart`, add this
+to `init.lua`.
+
+```lua
+vim.api.nvim_create_autocmd("LspAttach", {
+	callback = function(event)
+		local client = vim.lsp.get_client_by_id(event.data.client_id)
+		if client and (client.name == "typerb" or client.name == "typerb-standalone") then
+			vim.lsp.inlay_hint.enable(true, { bufnr = event.buf })
+		end
+	end,
+})
+```
+
 Format the current buffer manually with:
 
 ```vim
@@ -173,6 +188,8 @@ the local files it imports under its directory. You can open a new helper
 before its first save. Closing it with `:bwipeout!` discards the edits and
 restores the caller's view of the file on disk. `:saveas` selects a client
 for the new path, including when moving into or out of a project.
+Use `:lsp restart` to restart the current entry. Other files in the same
+directory keep their own clients.
 
 Standalone imports start at the entry's directory. If `main.trb` imports
 `lib/prices.trb`, a path in `prices.trb` such as `./tax.trb` resolves next
