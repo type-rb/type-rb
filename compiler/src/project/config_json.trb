@@ -138,25 +138,6 @@ def project_json_literal_at(source: String, position: Integer, literal: String):
 	return true
 end
 
-def project_json_boolean(
-		source: String,
-		mut position: Array<Integer>,
-		line: Integer,
-		mut error: Array<String>,
-		mut error_line: Array<Integer>,
-	): Boolean
-	if project_json_literal_at(source, position[0], "true")
-		project_json_advance(position, 4)
-		return true
-	end
-	if project_json_literal_at(source, position[0], "false")
-		project_json_advance(position, 5)
-		return false
-	end
-	project_json_set_error(error, error_line, "expected JSON Boolean", line)
-	return false
-end
-
 def project_json_has_key(values: Array<String>, value: String): Boolean
 	values.each do |item|
 		if item == value
@@ -280,30 +261,34 @@ def project_json_number_character(character: String): Boolean
 	return false
 end
 
-# Reads a JSON array. Elements are Strings when strings_only is set and are
-# otherwise skipped as opaque values.
+# Read a named array of strings or skip opaque entries for an unnamed array.
 def project_json_array(
 		source: String,
 		mut position: Array<Integer>,
 		mut line: Array<Integer>,
 		mut error: Array<String>,
 		mut error_line: Array<Integer>,
-		strings_only: Boolean,
+		string_field: String,
 		depth: Integer,
-	)
+	): Array<String>
+	mut values: Array<String> := []
 	project_json_expect(source, position, "[", line[0], error, error_line)
 	project_json_skip_ignored(source, position, line, error, error_line)
 	if error[0] != ""
-		return
+		return values
 	end
 	if position[0] < source.size() && source[position[0]] == "]"
 		project_json_advance(position, 1)
-		return
+		return values
 	end
 	mut scanning := true
 	while scanning
-		if strings_only
-			project_json_string(source, position, line, error, error_line)
+		if string_field != ""
+			if position[0] >= source.size() || source[position[0]] != "\""
+				project_json_set_error(error, error_line, string_field + " must be an array of strings", line[0])
+				return values
+			end
+			values.push(project_json_string(source, position, line, error, error_line))
 		else
 			project_json_skip_value(source, position, line, error, error_line, depth + 1)
 		end
@@ -328,7 +313,7 @@ def project_json_array(
 			scanning = false
 		end
 	end
-	return
+	return values
 end
 
 # Skips one JSON value whose content the configuration keeps opaque, such as
@@ -367,7 +352,7 @@ def project_json_skip_value(
 			end
 		end
 	elsif character == "["
-		project_json_array(source, position, line, error, error_line, false, depth)
+		project_json_array(source, position, line, error, error_line, "", depth)
 	elsif project_json_literal_at(source, position[0], "true")
 		project_json_advance(position, 4)
 	elsif project_json_literal_at(source, position[0], "false")

@@ -315,28 +315,19 @@ library module without writing the output tree, use
 also supports `trb build --stdout`. An application with a `main()` needs
 the generated entry and uses a tree build.
 
-For Go, Ruby and TypeScript source trees, `copyFiles` defaults to `true`.
-A build copies regular files from the **project root**, keeping relative
-paths, bytes and permission bits. For example, `index.html` goes to
-`dist/index.html` and `src/style.css` goes to `dist/src/style.css` with
-`outDir: "dist"`. Selecting one source still copies the whole file set.
-This includes tests, configuration files and dotfiles such as `.env`.
-Review the output before publishing it. For generated source only, set
-`"copyFiles": false` in the project or use `trb build --copy=false`.
-Use `--copy=true` to enable copying for a single build. `--stdout` does
-not copy files and `--compile` does not accept `--copy`.
+For Go, Ruby and TypeScript source trees, set
+[`copyFiles`](configuration.md#static-project-files) to a list such as
+`["index.html", "public/**", "src/**/*.css"]`. The default is no copies.
+Each pattern must match a file. Wildcards skip hidden names. A selected
+source build includes the entire configured selection. Use `--no-copy`
+to skip the selection once. A full build, including one with copying
+disabled, removes only obsolete copies whose bytes and permissions still
+match the receipt in `.trb`. A selected build keeps obsolete copies.
 
-Native rejects symlinks in the project-relative path to `outDir`.
-A full build can replace a copied file with a directory or the reverse
-when all displaced files match their recorded contents and permissions.
-
-The walk skips the output tree, symlinks, TypeRB sources, Git metadata,
-`.trb`, `node_modules`, and directories starting with `trb-run-` or
-`trb-test-`. Generated paths take priority. A copied file replaces a
-regular file at its destination. Unlike the reference CLI, Native does
-not clear the entire output directory. A full build removes stale copies
-only when their contents and permissions still match the receipt in
-`.trb`. A selected build leaves stale copies alone.
+Native rejects symlinks in the path to `outDir` and collisions with generated
+files. A full build can exchange a copied file and a directory when all
+displaced files match their receipts. A selected asset replaces a regular
+file at its destination.
 
 Generated TypeScript uses plain objects with named fields for records.
 Newtypes use the underlying value and nullable values use `null` for absence.
