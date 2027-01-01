@@ -8,6 +8,13 @@ end
 vim.opt.runtimepath:prepend(repository)
 vim.cmd("filetype plugin on")
 vim.cmd("runtime plugin/typerb.lua")
+for name, expected in pairs({
+	["trbconfig.jsonc"] = "jsonc",
+	["trbpackage.jsonc"] = "jsonc",
+	["trb.lock"] = "json",
+}) do
+	assert(vim.filetype.match({ filename = name }) == expected, name .. " should open as " .. expected)
+end
 assert(vim.lsp.is_enabled("typerb"), "TypeRB must start without manual LSP configuration")
 
 local function attached(buf, name)
@@ -136,6 +143,12 @@ local function check_inlay_hints(buf, client)
 	assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), original))
 	vim.api.nvim_buf_set_lines(buf, 1, 3, false, { "name := 1", "puts(name)" })
 	expect(": Integer")
+	-- An edit can affect another split while the current buffer has no hints.
+	vim.cmd("new")
+	vim.api.nvim_buf_set_lines(buf, 1, 2, false, { 'name := "Lin"' })
+	expect(": String")
+	vim.cmd("bwipeout!")
+	assert(vim.api.nvim_get_current_buf() == buf)
 	vim.lsp.inlay_hint.enable(false, filter)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, original)
 end

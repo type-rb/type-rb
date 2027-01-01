@@ -2,9 +2,9 @@
 
 The TypeRB repository doubles as a Neovim plugin for projects and standalone
 files. It registers `.trb` files and indents declarations, blocks and branches
-as you type. Neovim's built-in LSP client connects to `trb lsp`. The selected
-compiler provides diagnostics, completion, highlighting, navigation and
-formatting.
+as you type. Neovim opens `trbconfig.jsonc` and `trbpackage.jsonc` as JSONC
+and `trb.lock` as JSON. Its built-in LSP client connects to `trb lsp` for
+diagnostics, completion, highlighting, navigation and formatting.
 
 ## Requirements
 
@@ -173,6 +173,11 @@ the local files it imports under its directory. You can open a new helper
 before its first save. Closing it with `:bwipeout!` discards the edits and
 restores the caller's view of the file on disk. `:saveas` selects a client
 for the new path, including when moving into or out of a project.
+
+Standalone imports start at the entry's directory. If `main.trb` imports
+`lib/prices.trb`, a path in `prices.trb` such as `./tax.trb` resolves next
+to `main.trb`. Opening `prices.trb` as its own entry starts at `lib/`. Use
+a project configuration to give all files the same root.
 
 When several entries import the same helper, Neovim shows one set of
 diagnostics. Opening the helper gives its own client priority. Files in

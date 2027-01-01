@@ -168,7 +168,33 @@ local function detach(id)
 	end
 end
 
+-- In Neovim 0.12 LspNotify uses the current buffer, which can differ
+-- from the edited document after switching windows or applying an edit.
+local function refresh_background_hints(args)
+	local data = args.data
+	if data.method ~= "textDocument/didChange" and data.method ~= "textDocument/didOpen" then
+		return
+	end
+	local client = vim.lsp.get_client_by_id(data.client_id)
+	if not client or (client.name ~= "typerb" and client.name ~= "typerb-standalone") then
+		return
+	end
+	local doc = data.params.textDocument
+	local buf = vim.fn.bufnr(vim.uri_to_fname(doc.uri))
+	if buf == args.buf or not client.attached_buffers[buf] or not api.nvim_buf_is_loaded(buf)
+		or not vim.lsp.inlay_hint.is_enabled({ bufnr = buf }) or not client:supports_method("textDocument/inlayHint", buf) then
+		return
+	end
+	client:request("textDocument/inlayHint", {
+		textDocument = { uri = doc.uri },
+		range = { start = { line = 0, character = 0 }, ["end"] = { line = api.nvim_buf_line_count(buf), character = 0 } },
+	}, nil, buf)
+end
+
 local group = api.nvim_create_augroup("TypeRBStandalone", { clear = true })
+if vim.fn.has("nvim-0.13") == 0 then
+	api.nvim_create_autocmd("LspNotify", { group = group, callback = refresh_background_hints })
+end
 -- :edit! closes and reopens a document with a fresh version sequence.
 local document_events = {
 	["textDocument/didOpen"] = true,
