@@ -3,6 +3,8 @@ import { completion_context } from completion_context
 import { completion_declarations } from completion_declarations
 import { CompletionImport, completion_missing_imports } from completion_imports
 import { compiler_source_slice } from frontend/syntax/lexer
+import { lsp_problem_dot } from lsp/block_recovery
+import { index_document } from lsp/document
 import { LspToken, lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { lsp_field, lsp_integer } from lsp/protocol
 import { lsp_available_imports, lsp_import_type_root, lsp_missing_name, lsp_import_edits, lsp_import_insertion, lsp_import_text_edit, lsp_query_state } from lsp/semantics
@@ -89,7 +91,8 @@ def lsp_diagnostics(mut workspace: LspWorkspace, state: CompilerState, path: Str
 	mut name := lsp_missing_name(workspace, state, owner)
 	message := load_string(state.diagnostics.messages, 0)
 	prefix := "unsupported method "
-	member := load_string(state.diagnostics.codes, 0) == "TRBN4004" && string_starts_with(message, prefix)
+	code := load_string(state.diagnostics.codes, 0)
+	member := code == "TRBN4004" && string_starts_with(message, prefix)
 	if member
 		name = compiler_source_slice(message, prefix.size(), message.size())
 	end
@@ -98,6 +101,15 @@ def lsp_diagnostics(mut workspace: LspWorkspace, state: CompilerState, path: Str
 		if token.start >= 0
 			start = token.start
 			finish = token.finish
+		end
+	end
+	if start == finish && column == 0 && (code == "TRBN4002" || code == "TRBN4004") && source.include?(".")
+		doc := index_document(path, source, owner, true)
+		dot := lsp_problem_dot(doc, line - 1, code, message)
+		if dot >= 0
+			token := code == "TRBN4002" ? dot : dot + 1
+			start = doc.starts[token]
+			finish = doc.ends[token]
 		end
 	end
 	return "[{\"range\":" + lsp_range(source, start, finish) + ",\"severity\":1,\"code\":" + package_json_quote(load_string(state.diagnostics.codes, 0)) + ",\"source\":\"trbn\",\"message\":" + package_json_quote(load_string(state.diagnostics.messages, 0)) + "}]"
