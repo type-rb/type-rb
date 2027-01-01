@@ -46,10 +46,15 @@ Bundles** plugin under **Settings | Plugins | Installed**.
 If an IDE launched from the desktop cannot find `trb`, run `command -v trb`
 in a terminal and replace `trb` in the command with that absolute path.
 
-LSP4IJ exposes compiler-backed diagnostics, completion, hover information,
-navigation, rename, semantic highlighting, formatting, and quick fixes through
-the IDE's ordinary actions. Its LSP console shows server startup and protocol
-errors when troubleshooting is necessary.
+Use the IDE's completion action after `upc` in
+`names.map { |name| name.upc }` with `names := ["Ada"]` in the same function.
+Choose `upcase` and hover over the completed call. The selected compiler
+determines the available language services. The LSP console shows startup
+and protocol errors.
+
+To select the Go implementation, use `trbg` in place of `trb` in the server
+command. In the IDE terminal use `trb repl` for native mode, or `trbg repl`
+for a Go, Ruby or TypeScript project.
 
 ## Scope
 

@@ -134,7 +134,7 @@ remain separate from hosted observations and are not automatically published.
 
 ## Costs during MIR consolidation
 
-[Issue #439](https://github.com/type-rb/type-rb-native/issues/439) owns the
+[Issue #1171](https://github.com/type-rb/type-rb/issues/1171) owns the
 remaining MIR consolidation work and its completion conditions. Until it closes,
 PR and main integration use the `mir-migration` mode described in [CI
 validation](ci-validation.md). Temporary size or speed regressions are recorded

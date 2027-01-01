@@ -25,7 +25,7 @@ def cli_script_command(source: String, command: String, options: CliOptions, mod
 	if command == "build" || command == "check" || (mode == "typescript" && !string_ends_with(source, ".trb"))
 		return cli_script_project(source, options, mode == "ruby", command, runtime)
 	end
-	mut state := cli_load_compile_source(source)
+	mut state := cli_load_compile_source(source, mode)
 	if !has_diagnostic(state)
 		resolve(state)
 	end

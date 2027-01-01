@@ -2,7 +2,10 @@
 
 `trbconfig.jsonc` is the source of truth for the project target, source and
 output directories, TypeRB packages, and native target dependencies. It
-accepts line and block comments. Trailing commas are not allowed.
+accepts line and block comments, as does `trbpackage.jsonc`. Neither file
+allows trailing commas. The generated `trb.lock` requires strict JSON.
+See the [package metadata contract](guides/package-metadata.md) for validation
+and checksum rules.
 
 ## Example
 
@@ -30,12 +33,29 @@ accepts line and block comments. Trailing commas are not allowed.
 }
 ```
 
-Use `trb init` to create a valid starting config:
+## Create a project
+
+Run `trb init` to create the configuration and the selected mode's manifests.
+The Native CLI refuses to overwrite an existing target. Add a `main.trb` at the
+project root and run `trb check` from there. Go uses the directory name as
+its default module path. TypeScript defaults to Node and npm. Selecting
+`--runtime bun` also selects Bun as package manager. For a browser project,
+use `--runtime browser`.
+
+For an HTTP application, run `trb init --mode trb --template web api`.
+The template sets `sourceDir` to `src` and creates an entry point, a JSON
+route and request ID and logging middleware. Run `trb check` in `api`.
+The Native CLI can build the server in Native and Go modes. Ruby and server
+TypeScript can check the template but still lack the server transport.
+
+Omit the destination to initialize the current directory. These examples
+create separate projects.
 
 ```sh
-trb init --mode go --module example.com/my-app .
-trb init --mode ruby .
-trb init --mode typescript .
+trb init --mode trb hello
+trb init --mode go --module example.com/my-app my-app
+trb init --mode ruby ruby-app
+trb init --mode typescript --runtime bun client
 ```
 
 ## Modes
@@ -45,25 +65,23 @@ selects the backend, target toolchain, and package ecosystem. It does not
 select a grammar variant or loosen portable type checking. Target-specific
 capabilities require an explicit `trb/platform/<mode>/*` import.
 
-The `trb` mode produces machine-code executables with the TypeRB runtime. This
-implementation does not build it. In a `trb` project, `check`, `fmt`, `lint`,
-`lsp`, `install`, `update`, and `web` work. `build`, `run`, `test`, `repl`, the
-`jobs` commands, and native package management report that the mode is not
-available. A `trb` project has no host package manifest, and
-`trb init --mode trb` writes only `trbconfig.jsonc`.
+The `trb` mode produces machine-code executables with the TypeRB runtime.
+Use the Native compiler (`trb`) for this output. The Go companion (`trbg`)
+can initialize the configuration but cannot produce a Native executable.
+Without a template, `trb init --mode trb` writes only `trbconfig.jsonc`.
 
 Go mode owns `go.mod`, Ruby mode owns `Gemfile` and `.ruby-version`, and
 TypeScript mode owns `package.json`. These files are deterministic views of
 the native `dependencies` and `devDependencies` in `trbconfig.jsonc`. Edit
-native dependencies through the config or `trb add --native` and
-`trb remove --native`, then run `trb sync`.
+native dependencies through the config or the Go companion commands
+`trbg add --native` and `trbg remove --native`, then run `trbg sync`.
 
 `go.version` must be Go 1.27 or later. Generated Go uses native generic
 methods introduced in Go 1.27, so projects targeting Go 1.26 are rejected.
 
 ## TypeScript toolchain
 
-New managed TypeScript projects created by the Go companion use ESM, npm, and TypeScript 7.0.2:
+By default, new managed TypeScript projects use ESM, npm, and TypeScript 7.0.2:
 
 ```jsonc
 {
@@ -298,7 +316,7 @@ Map a portable source-only directory into the project import graph with
 
 An `index.trb` file is the package entry module. Projects in different modes can
 import the same package without copying its source. New reusable packages
-should instead contain `trbpackage.json` and use a `packages` path requirement,
+should instead contain `trbpackage.jsonc` and use a `packages` path requirement,
 which exercises the same manifest and dependency graph as a remote package.
 
 ## Ruby toolchain and loader
@@ -309,7 +327,7 @@ generated imports are loaded:
 ```jsonc
 {
   "ruby": {
-    "version": "4.0.10",
+    "version": "4.1.0",
     "loader": "zeitwerk"
   }
 }

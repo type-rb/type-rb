@@ -1,9 +1,28 @@
 import { nullable_apply, nullable_fact, nullable_lookup, nullable_replace, nullable_version } from frontend/checking/nominal/nullable_flow
-import { local_bind, local_find, local_identity, local_slot, locals_new } from state/local_state
+import { binding_use_local, binding_use_parameter, binding_use_result } from state/binding_kinds
+import { local_bind, local_declaration_origin, local_find, local_identity, local_require_use, local_slot, locals_new } from state/local_state
 import { load_integer, store_integer } from support/storage
 import { describe, expect, test } from trb/std/test
 
 describe("Native TypeRB frontend") do
+	test("keeps declaration origins for readable underscore bindings without requiring a use") do
+		mut locals := locals_new(4)
+		outer := local_bind(locals, "_name", "Integer", 0)
+		local_require_use(locals, outer, "_name", 0, binding_use_local())
+		inner := local_bind(locals, "_name", "String", 0)
+		local_require_use(locals, inner, "_name", 12, binding_use_parameter())
+		expect(local_declaration_origin(locals, outer)).to_equal(0)
+		expect(local_declaration_origin(locals, inner)).to_equal(12)
+		expect(load_integer(locals.binding_use_obligations, inner) > 0).to_equal(false)
+		discard := local_bind(locals, "_", "Integer", 0)
+		local_require_use(locals, discard, "_", 24, binding_use_parameter())
+		expect(local_declaration_origin(locals, discard)).to_equal(-1)
+		result := local_bind(locals, "_outcome", "Result<Integer, String>", 0)
+		local_require_use(locals, result, "_outcome", 36, binding_use_result())
+		expect(local_declaration_origin(locals, result)).to_equal(36)
+		expect(load_integer(locals.binding_use_obligations, result) > 0).to_equal(true)
+	end
+
 	test("keeps lexical identities and flow facts separate across shadowing and reused slots") do
 		mut locals := locals_new(2)
 		outer := local_bind(locals, "value", "Integer?", 1)

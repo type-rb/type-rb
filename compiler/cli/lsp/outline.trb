@@ -1,0 +1,201 @@
+import trb/std/json
+import { LspDocument, authored_text, document_range, document_token, line_end, name_range, upper_name, word } from lsp/document
+import { lsp_offset } from lsp/positions
+import { lsp_field, lsp_integer } from lsp/protocol
+import { package_json_quote } from project/package_json
+import { integer_string } from support/literals
+import { token_kind_attribute, token_kind_identifier, token_kind_newline } from state/token_kinds
+
+record OutlineItem
+	name: Integer
+	kind: Integer
+	detail: String
+	start: Integer
+	finish: Integer
+	parent: Integer
+end
+
+def symbol_kind(name: String, member: Boolean): Integer
+	if name == "def"
+		return member ? 6 : 12
+	elsif name == "class"
+		return 5
+	elsif name == "module"
+		return 2
+	elsif name == "enum"
+		return 10
+	elsif name == "record"
+		return 23
+	elsif name == "interface"
+		return 11
+	elsif name == "alias" || name == "newtype"
+		return 26
+	end
+	return 0
+end
+
+def outline(doc: LspDocument): Array<OutlineItem>
+	mut result: Array<OutlineItem> := []
+	mut i := 0
+	while i < doc.words.size()
+		parent := doc.parent[i]
+		container := word(doc, parent)
+		if (parent == -1 ||["record", "class", "enum", "module", "interface", "newtype"].include?(container)) && (i == 0 || doc.kinds[i - 1] == token_kind_newline())
+			mut first := i
+			if["mut", "readonly"].include?(word(doc, first))
+				first += 1
+			end
+			head := word(doc, first)
+			kind := symbol_kind(head, parent != -1)
+			if kind != 0 && first + 1 < doc.starts.size()
+				last := line_end(doc, first)
+				mut detail := head
+				mut name := first + 1
+				if head == "def"
+					if name + 2 <= last && word(doc, name) == "self" && word(doc, name + 1) == "."
+						name += 2
+					end
+					detail = authored_text(doc, name + 1, last)
+				elsif kind == 26
+					detail += " " + authored_text(doc, first + 3, last)
+				end
+				finish := doc.closing[first] >= 0 ? doc.closing[first] : last
+				result.push(OutlineItem.new(name: name, kind: kind, detail: detail, start: i, finish: finish, parent: parent))
+			elsif first < doc.kinds.size() && (doc.kinds[first] == token_kind_identifier() || doc.kinds[first] == token_kind_attribute())
+				field := container == "record" || container == "class"
+				if container == "enum" || word(doc, first + 1) == ":" || word(doc, first + 1) == ":="
+					last := line_end(doc, first)
+					mut end_type := first + 2
+					while end_type <= last && ![":=", "="].include?(word(doc, end_type))
+						end_type += 1
+					end
+					mut label := "inferred"
+					if word(doc, first + 1) == ":"
+						label = authored_text(doc, first + 2, end_type - 1)
+					end
+					mut leaf := upper_name(head) ? 14 : 13
+					if container == "enum"
+						leaf = 22
+						label = "enum member"
+					elsif field
+						leaf = 8
+					end
+					result.push(OutlineItem.new(name: first, kind: leaf, detail: label, start: i, finish: last, parent: parent))
+				end
+			end
+		end
+		i += 1
+	end
+	return result
+end
+
+def symbol_label(doc: LspDocument, item: OutlineItem): String
+	return "{\"name\":" + package_json_quote(word(doc, item.name)) + ",\"kind\":" + integer_string(item.kind)
+end
+
+def document_symbols(doc: LspDocument, items: Array<OutlineItem>, parent: Integer): String
+	mut rows: Array<String> := []
+	items.each do |item|
+		if item.parent == parent
+			mut row := symbol_label(doc, item) + ",\"detail\":" + package_json_quote(item.detail) + ",\"range\":" + document_range(doc, doc.starts[item.start], doc.ends[item.finish]) + ",\"selectionRange\":" + name_range(doc, item.name)
+			if doc.closing[item.start] >= 0 && ![6, 12].include?(item.kind)
+				children := document_symbols(doc, items, item.start)
+				if children != "[]"
+					row += ",\"children\":" + children
+				end
+			end
+			rows.push(row + "}")
+		end
+	end
+	return "[" + rows.join(",") + "]"
+end
+
+def search_symbols(doc: LspDocument, uri: String, query: String, mut rows: Hash<String, String>)
+	outline(doc).each do |item|
+		name := word(doc, item.name).downcase()
+		if query == "" || name.include?(query)
+			mut row := symbol_label(doc, item) + ",\"location\":{\"uri\":" + package_json_quote(uri) + ",\"range\":" + name_range(doc, item.name) + "}"
+			mut parent := item.parent
+			mut container := ""
+			while parent >= 0
+				container = word(doc, parent + 1) + (container == "" ? "" : "." + container)
+				parent = doc.parent[parent]
+			end
+			if container != ""
+				row += ",\"containerName\":" + package_json_quote(container)
+			end
+			key := name + "\n" + uri + "\n"
+			if rows.key?(key)
+				rows[key] = rows[key] + "," + row + "}"
+			else
+				rows[key] = row + "}"
+			end
+		end
+	end
+end
+
+def fold_ranges(doc: LspDocument): String
+	mut rows: Array<String> := []
+	mut i := 0
+	while i < doc.closing.size()
+		close := doc.closing[i]
+		if close >= 0
+			start := doc.starts[i]
+			finish := doc.ends[close]
+			if doc.rows[finish] > doc.rows[start]
+				rows.push("{\"startLine\":" + integer_string(doc.rows[start]) + ",\"startCharacter\":" + integer_string(doc.columns[start]) + ",\"endLine\":" + integer_string(doc.rows[finish]) + ",\"endCharacter\":" + integer_string(doc.columns[finish]) + "}")
+			end
+		end
+		i += 1
+	end
+	return "[" + rows.join(",") + "]"
+end
+
+def selection(doc: LspDocument, offset: Integer): String
+	mut spans := [document_range(doc, 0, doc.source.size())]
+	mut start := offset
+	mut finish := offset
+	while start > 0 && doc.source[start - 1] != "\n"
+		start -= 1
+	end
+	while finish < doc.source.size() && doc.source[finish] != "\n"
+		finish += 1
+	end
+	mut i := 0
+	while i < doc.closing.size() && doc.starts[i] <= offset
+		if doc.closing[i] >= 0 && doc.ends[doc.closing[i]] >= offset
+			spans.push(document_range(doc, doc.starts[i], doc.ends[doc.closing[i]]))
+		end
+		i += 1
+	end
+	spans.push(document_range(doc, start, finish))
+	token := document_token(doc, offset)
+	if token >= 0
+		spans.push(name_range(doc, token))
+	end
+	mut value := ""
+	mut previous := ""
+	spans.each do |span|
+		if span != previous
+			value = "{\"range\":" + span + (value == "" ? "" : ",\"parent\":" + value) + "}"
+			previous = span
+		end
+	end
+	return value
+end
+
+def selection_ranges(doc: LspDocument, positions: JSON::Value): String
+	mut rows: Array<String> := []
+	case positions
+	when JSON::Value::Array(items)
+		items.each do |item|
+			offset := lsp_offset(doc.source, lsp_integer(lsp_field(item, "line")), lsp_integer(lsp_field(item, "character")))
+			if offset >= 0
+				rows.push(selection(doc, offset))
+			end
+		end
+	else
+		return "[]"
+	end
+	return "[" + rows.join(",") + "]"
+end

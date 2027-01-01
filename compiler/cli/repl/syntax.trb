@@ -3,7 +3,7 @@ import { format_lex } from format/tokens
 import { repl_style_callable, repl_style_comment, repl_style_incomplete, repl_style_keyword, repl_style_literal, repl_style_plain, repl_style_string, repl_style_type } from repl/display_kinds
 import { token_kind_identifier, token_kind_newline, token_kind_number, token_kind_string } from state/token_kinds
 import { token_is, skip_newlines } from frontend/syntax/syntax_tokens
-import { parse_module } from frontend/syntax/parser
+import { parse_module, starts_import_statement } from frontend/syntax/parser
 import { enum_uppercase } from frontend/types/enum_types
 import { string_starts_with } from support/path
 import { compiler_new, has_diagnostic } from state/state
@@ -15,11 +15,17 @@ import { terminal_style } from terminal
 
 # Display spans preserve whitespace, comments and unfinished input. They do not
 # replace the compiler lexer or decide whether an expression may execute.
+record ReplInterpolation
+	quote: Integer
+	expression: Integer
+end
+
 record ReplSyntax
 	starts: Array<Integer>
 	ends: Array<Integer>
 	kinds: Array<Integer>
 	words: Array<String>
+	pending: Array<ReplInterpolation>
 end
 
 def repl_word(character: String): Boolean
@@ -42,7 +48,7 @@ def repl_keyword(word: String): Boolean
 end
 
 def repl_syntax_flat(source: String): ReplSyntax
-	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [])
+	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [], pending: [])
 	mut interpolation := [false]
 	mut index := 0
 	mut previous := ""
@@ -211,9 +217,13 @@ def repl_string_spans(mut spans: ReplSyntax, source: String, start: Integer, fin
 				if end_index < 0
 					end_index = finish
 					marker_kind = repl_style_incomplete()
+					spans.pending.push(ReplInterpolation.new(quote: start, expression: index + 2))
 				end
 				repl_syntax_span(spans, source, index, index + 2, marker_kind)
 				inner := repl_syntax(compiler_source_slice(source, index + 2, end_index))
+				inner.pending.each do |nested|
+					spans.pending.push(ReplInterpolation.new(quote: index + 2 + nested.quote, expression: index + 2 + nested.expression))
+				end
 				mut part := 0
 				while part < inner.starts.size()
 					repl_syntax_span(spans, source, index + 2 + inner.starts[part], index + 2 + inner.ends[part], inner.kinds[part])
@@ -235,7 +245,7 @@ end
 
 def repl_syntax(source: String): ReplSyntax
 	flat := repl_syntax_flat(source)
-	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [])
+	mut spans := ReplSyntax.new(starts: [], ends: [], kinds: [], words: [], pending: [])
 	mut index := 0
 	while index < flat.starts.size()
 		start := flat.starts[index]
@@ -470,7 +480,7 @@ def repl_incomplete(text: String): Boolean
 	# An incomplete parse still normalizes its successfully consumed prefix.
 	mut first := [0]
 	skip_newlines(state, first)
-	declaration := token_is(state, first[0], "def") || token_is(state, first[0], "class") || token_is(state, first[0], "interface") || token_is(state, first[0], "record") || token_is(state, first[0], "enum") || token_is(state, first[0], "module") || token_is(state, first[0], "alias") || token_is(state, first[0], "newtype") || token_is(state, first[0], "import") || (enum_uppercase(load_string(state.source_tokens.token_texts, first[0])) && (token_is(state, first[0] + 1, ":=") || token_is(state, first[0] + 1, ":")))
+	declaration := token_is(state, first[0], "def") || token_is(state, first[0], "class") || token_is(state, first[0], "interface") || token_is(state, first[0], "record") || token_is(state, first[0], "enum") || token_is(state, first[0], "module") || token_is(state, first[0], "alias") || token_is(state, first[0], "newtype") || starts_import_statement(state, first[0]) || (enum_uppercase(load_string(state.source_tokens.token_texts, first[0])) && (token_is(state, first[0] + 1, ":=") || token_is(state, first[0] + 1, ":")))
 	if !declaration
 		wrapped := "def main()\n" + text + "\nend\n"
 		state = compiler_new(wrapped.size() * 3 + 16)

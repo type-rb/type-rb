@@ -1,3 +1,4 @@
+import { cli_init_command } from init_command
 import { cli_declaration_check } from declaration_adapters
 import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_changes } from script_publish
 import { go_checksums, go_module_text } from go_module
@@ -18,7 +19,7 @@ import { web_client_source } from frontend/checking/program/web_client
 import { web_openapi_document } from frontend/checking/program/web_openapi
 import { load_integer, load_string } from support/storage
 import trb/std/process
-import { compiler_main as core_main, compiler_file_exists, compiler_read_source, load_configured_project, load_configured_project_with_entry, load_file_root, check, emit_program_qbe } from compiler
+import { compiler_main as core_main, compiler_file_exists, compiler_read_source, load_configured_project, load_configured_project_with_entry, load_file_root, load_file_root_for_target, check, emit_program_qbe } from compiler
 import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_project_config, project_config_declared_mode, project_default_go_version } from project/config
 import { path_directory, path_basename, path_join, path_normalize, string_ends_with, string_starts_with, string_without_suffix } from support/path
@@ -140,6 +141,7 @@ def cli_usage(): Integer
 	puts("  " + tool + " -v, --version           Show the compiler version")
 	puts("  " + tool + "                         Start a REPL in an interactive terminal")
 	puts("  " + tool + " FILE.trb [-- ARGS...]    Build and run a file")
+	puts("  " + tool + " init --mode MODE [--module PATH] [--runtime RUNTIME] [--template web] [DIRECTORY]")
 	puts("  " + tool + " check [SOURCE]          Check a file or project")
 	puts("  " + tool + " build [SOURCE]          Emit QBE or Go source for the selected mode")
 	puts("  " + tool + " build --copy=BOOL       Override project copyFiles for source output")
@@ -384,6 +386,9 @@ end
 
 def native_cli_main(): Integer
 	arguments := Process.argv()
+	if arguments.size() > 0 && arguments[0] == "init"
+		return cli_init_command(arguments)
+	end
 	if arguments.size() > 0 && arguments[0] == "lsp"
 		return cli_lsp_command(arguments)
 	end
@@ -618,6 +623,10 @@ def native_cli_main(): Integer
 		return cli_error("no trbconfig.jsonc found; specify a .trb entry file")
 	end
 	if command == "check"
+		if config == "" && (mode == "ruby" || mode == "typescript")
+			mut state := cli_load_compile_source(source, mode)
+			return cli_compile_state(state, source, "check", true, cli_has_entry(state, false))
+		end
 		return compiler_file_main(compiler_read_source(source), source, "check", true)
 	end
 	if cli_both(command == "build", !(options.compile[0] != 0))
@@ -695,10 +704,10 @@ def native_cli_main(): Integer
 	return result
 end
 
-def cli_load_compile_source(path: String): CompilerState
+def cli_load_compile_source(path: String, mode: String): CompilerState
 	source := compiler_read_source(path)
 	if string_ends_with(path, ".trb")
-		return load_file_root(source, path)
+		return load_file_root_for_target(source, path, false, [], [], mode)
 	end
 	return load_configured_project(source, path)
 end
@@ -724,7 +733,7 @@ end
 # executable directly retains its exit status and keeps diagnostics separate
 # from the Go tool. Every invocation owns its temporary module.
 def cli_go_command(source: String, command: String, options: CliOptions, output_root: String, source_output: String, project_name: String, go_module: String, go_version: String): Integer
-	mut state := cli_load_compile_source(source)
+	mut state := cli_load_compile_source(source, "go")
 	if options.debug[0] == 1
 		state.callables.source_debug.push([])
 	end

@@ -47,7 +47,7 @@ class Terminal:
                     os.dup2(errors.fileno(), 2)
             os.chdir(root)
             env = dict(os.environ, TERM=term, LC_ALL='en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8',
-                       TRBN_HISTORY=str(root / 'history.json'),
+                       HOME=str(root), TRBN_HISTORY=str(root / 'history.json'),
                        XDG_CACHE_HOME=str(root / 'cache'))
             env.pop('NO_COLOR', None)
             if not color:
@@ -134,6 +134,8 @@ def shared_scenarios(binary, reference=False):
             assert line[start + 14].fg == 'ffb86c', ('number color', line[start + 14])
             terminal.evaluate('', '4 : Integer')
             terminal.evaluate('app\t', '4 : Integer')
+            terminal.evaluate('name := "Ada"', '"Ada" : String')
+            terminal.evaluate('name.upc\t', '"ADA" : String')
             terminal.evaluate('apples\x1b[D\x1b[D\x1b[D\t', '4 : Integer')
             terminal.evaluate('\x1b[A', '4 : Integer')
 
@@ -176,6 +178,94 @@ def shared_scenarios(binary, reference=False):
             terminal.close()
 
 
+def member_scenarios(binary):
+    with tempfile.TemporaryDirectory(prefix='native-repl-members-') as directory:
+        terminal = Terminal(binary, Path(directory))
+        try:
+            terminal.send('def echo<Element>(value: Elem\t')
+            terminal.wait(lambda: 'value: Element' in terminal.display, 'local type parameter')
+            terminal.send('\x03')
+            terminal.evaluate('true.\t', '"true" : String')
+            terminal.send('def show(entry: Proc::Output' + '\x1b[D' * 8 + '\t')
+            terminal.wait(lambda: 'entry: Process::Output' in terminal.display, 'preserved nested type')
+            assert 'Process::Output::' not in terminal.display
+            terminal.send('\x03')
+            terminal.send('def log_entry(entry: Process::Ou\t')
+            terminal.wait(lambda: 'entry: Process::Output' in terminal.display, 'qualified parameter type')
+            terminal.send('\x03')
+            terminal.send('module Catalog\rrecord Entry\rname: String\rend\rend\r')
+            terminal.send('def show(entry: Cata\t')
+            terminal.wait(lambda: 'entry: Catalog::Entry' in terminal.display, 'qualified type from module prefix')
+            terminal.send('\x03')
+            terminal.send('import trb/std/file\r')
+            terminal.send('_data := File.op\t')
+            terminal.wait(lambda: 'File.open(' in terminal.display, 'scoped file acquisition')
+            terminal.send('\x03')
+            terminal.evaluate('Mat\t.sq\t9.0)', '3 : Float')
+            terminal.evaluate(':type Proc\t.arg\t', 'Array<String>')
+            for separator in ('.', '::'):
+                terminal.evaluate('Process' + separator + 'Ou\t.ne\tstatus: 0, stdou\t"ok", '
+                                  'stderr: "", success: true).stdou\t', '"ok" : String')
+            terminal.send(':type IO.pu\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'no unbound IO in a type query')
+            terminal.send('\x03')
+            terminal.send('import trb/std/io\r')
+            terminal.evaluate(':type IO.pu\t"hi")', 'Void')
+            terminal.evaluate('name := 42', '42 : Integer')
+            terminal.evaluate('names := ["Ada", "Grace"]', 'Array<String>')
+            terminal.evaluate('names.ma\t { |name| name.upc\t }', '["ADA", "GRACE"] : Array<String>')
+            terminal.evaluate('names.map { |word| wo\t.upc\t }', '["ADA", "GRACE"] : Array<String>')
+            terminal.evaluate('"hello #{names[0].upc\t}"', '"hello ADA" : String')
+            terminal.evaluate('names.map { |item| "#{item.upc\t}" }', '["ADA", "GRACE"] : Array<String>')
+            terminal.evaluate('name.pos\t', 'true : Boolean')
+            terminal.evaluate('names[0].downc\t', '"ada" : String')
+            terminal.evaluate('" Ada Lovelace ".strip().upc\t', '"ADA LOVELACE" : String')
+            terminal.evaluate('"😀 Ada".replace_a\t"Ada", "Grace")', '"😀 Grace" : String')
+            terminal.evaluate('names.map do |word|\rword.upc\t\rend', '["ADA", "GRACE"] : Array<String>')
+            terminal.evaluate('names.map.wi\t { |word, i| word.empty?() || i.eve\t }', '[true, false] : Array<Boolean>')
+            terminal.evaluate('names.reduce(0) { |sum, word| sum + word.si\t }', '8 : Integer')
+            terminal.evaluate('mut items := ["sample"]', 'Array<String>')
+            # Requesting and cancelling completion must not evaluate the receiver.
+            terminal.send('items.pop().upc\t')
+            terminal.wait(lambda: 'items.pop().upcase()' in terminal.display, 'checked call result')
+            terminal.send('\x03')
+            terminal.evaluate('items.si\t', '1 : Integer')
+            terminal.evaluate(':type items.pop().upc\t', 'String')
+            terminal.evaluate('items.si\t', '1 : Integer')
+            terminal.evaluate(':type names.map { |word| word.upc\t }', 'Array<String>')
+            terminal.evaluate('names[0].upc()\x1b[D\x1b[D\t', '"ADA" : String')
+            terminal.send('enum State\rReady = "ready"\rDone = "done"\rend\r')
+            terminal.evaluate('Sta\t::Re\t.raw_v\t', '"ready" : String')
+            terminal.send('module Greeter\rdef self.greet(text: String): String\rreturn text\rend\rend\r')
+            terminal.evaluate('Gree\t.gre\t"Ada")', '"Ada" : String')
+            terminal.send('record Person\rdisplay_name: String\ryears: Integer\rend\r')
+            terminal.evaluate('Per\t.n\tdisplay_n\t"Ada", yea\t2).display_name', '"Ada" : String')
+            terminal.send('def greet(text: String, *, prefix: String): String\rreturn prefix + text\rend\r')
+            terminal.evaluate('greet("Ada", pref\t"Hi ")', '"Hi Ada" : String')
+            terminal.evaluate('salutation := "Hi "', 'String')
+            terminal.evaluate('greet("Ada", prefix: salut\t)', '"Hi Ada" : String')
+            terminal.evaluate('false ? "" : salut\t', '"Hi " : String')
+            terminal.send('data: Byt?\x1b[D\t')
+            terminal.wait(lambda: 'data: Bytes?' in terminal.display, 'nullable suffix')
+            terminal.send('\x03')
+            terminal.send('name.upc\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'no stale String methods')
+            terminal.send('\x03')
+            terminal.send('"name.upc\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'unfinished string')
+            terminal.send('\x03')
+            terminal.send('"literal \\#{names.first().upc\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'escaped interpolation')
+            terminal.send('\x03')
+            terminal.send('# names.first().upc\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'comment')
+            terminal.send('\x03')
+            terminal.evaluate('name', '42 : Integer')
+            terminal.finish()
+        finally:
+            terminal.close()
+
+
 def native_scenarios(binary):
     with tempfile.TemporaryDirectory(prefix='native-repl-detail-') as directory:
         root = Path(directory)
@@ -190,7 +280,7 @@ def native_scenarios(binary):
             terminal.send('\r')  # Accept the selected completion without evaluating it.
             terminal.evaluate('', '2 : Integer')
             terminal.send('numbers.\t\t')
-            terminal.wait(lambda: 'push(value)' in terminal.display, 'cycle completion')
+            terminal.wait(lambda: 'push(value: Integer)' in terminal.display, 'cycle completion')
             terminal.send('\x03')
             terminal.send('record Point\rx: Integer\rend\r')
             terminal.pump()
@@ -256,6 +346,12 @@ def native_scenarios(binary):
             terminal.evaluate('', '3 : Integer')
             terminal.evaluate('missing_diagnostic_name', '(trb):2: error[TRBN4003]:')
             assert '\x1b[38;' not in terminal.raw and '\x1b[1;38;' not in terminal.raw
+            terminal.send('import { fail as cli_abort, run as cli_run } from trb/cli\r')
+            terminal.send('cli_\t')
+            terminal.wait(lambda: 'fail(message: String): Never' in terminal.display, 'terminal CLI operation')
+            terminal.send('\t')
+            terminal.wait(lambda: 'run<T>(*, name: String' in terminal.display, 'generic CLI parser')
+            terminal.send('\x03')
             terminal.finish()
         finally:
             terminal.close()
@@ -317,6 +413,7 @@ if __name__ == '__main__':
     parser.add_argument('--reference', type=lambda path: Path(path).resolve())
     arguments = parser.parse_args()
     shared_scenarios(arguments.binary)
+    member_scenarios(arguments.binary)
     native_scenarios(arguments.binary)
     interpolation_scenarios(arguments.binary)
     if arguments.reference:

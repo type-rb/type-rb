@@ -1,3 +1,4 @@
+import { mir_adapter_cli_fail } from mir/model/call_kinds
 import { process_kind } from mir/model/process_contract
 import { filesystem_adapter_start, filesystem_names } from mir/model/filesystem_contract
 import { mir_op_file_scope } from mir/model/instructions
@@ -29,7 +30,7 @@ def mir_resource_standard_call(signature: MirSignature): Boolean
 	if signature.adapter >= filesystem_adapter_start() && signature.adapter < filesystem_adapter_start() + filesystem_names().size()
 		return true
 	end
-	if process_kind(signature.adapter) >= 0 || signature.adapter == mir_adapter_runtime_fail()
+	if process_kind(signature.adapter) >= 0 || signature.adapter == mir_adapter_runtime_fail() || signature.adapter == mir_adapter_cli_fail()
 		return true
 	end
 	if builder_kind(signature.adapter) >= 0

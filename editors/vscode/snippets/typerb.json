@@ -1,4 +1,34 @@
 {
+	"Main function": {
+		"prefix": "main",
+		"body": ["def main()", "\t${0:puts(\"Hello!\")}", "end"],
+		"description": "Define the entry point"
+	},
+	"Module": {
+		"prefix": "module",
+		"body": ["module ${1:Name}", "\t${0}", "end"],
+		"description": "Group declarations in a module"
+	},
+	"Conditional": {
+		"prefix": "if",
+		"body": ["if ${1:condition}", "\t${0}", "end"],
+		"description": "Run a block when a condition is true"
+	},
+	"Conditional with fallback": {
+		"prefix": "ifelse",
+		"body": ["if ${1:condition}", "\t${2}", "else", "\t${0}", "end"],
+		"description": "Choose between two branches"
+	},
+	"Each block": {
+		"prefix": "each",
+		"body": ["each do |${1:item}|", "\t${0:puts($1)}", "end"],
+		"description": "Iterate over a collection after the dot"
+	},
+	"Map block": {
+		"prefix": "map",
+		"body": "map { |${1:item}| ${0:$1} }",
+		"description": "Transform a collection after the dot"
+	},
 	"Function": {
 		"prefix": "def",
 		"body": [

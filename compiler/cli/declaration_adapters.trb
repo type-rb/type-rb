@@ -183,12 +183,13 @@ def cli_declaration_check(arguments: Array<String>): Integer
 		end
 		root = path_normalize(cli_absolute(arguments[2], root))
 	end
-	if !declaration_file(root, "trbpackage.json")
+	if !declaration_file(root, "trbpackage.jsonc")
 		return cli_error("cannot read package manifest")
 	end
-	manifest := package_manifest_parse(compiler_read_source(path_join(root, "trbpackage.json")))
+	manifest_path := path_join(root, "trbpackage.jsonc")
+	manifest := package_manifest_parse(compiler_read_source(manifest_path))
 	if manifest.error != ""
-		return cli_error(manifest.error)
+		return cli_error(manifest_path + ": " + manifest.error)
 	end
 	if manifest.declaration_catalog == ""
 		return cli_error("package " + manifest.name + " declares no declaration adapters")

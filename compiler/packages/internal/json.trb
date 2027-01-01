@@ -99,90 +99,6 @@ def _syntax(mut parser: JsonParser, message: String, location: Integer)
 	parser.failure = PublicJSON::Error.new(kind: PublicJSON::ErrorKind::Syntax, message: message, path: "", line: line, column: column)
 end
 
-def _diagnostic_hex(value: Integer, width: Integer): String
-	mut number := value
-	mut text := ""
-	mut index := 0
-	while index < width
-		text = "0123456789abcdef"[number % 16] + text
-		number /= 16
-		index += 1
-	end
-	return text
-end
-
-def _diagnostic_range(data: String, point: Integer): Boolean
-	mut low := 0
-	mut high := data.size() / 12
-	while low < high
-		middle := low + (high - low) / 2
-		mut start := 0
-		mut finish := 0
-		mut index := 0
-		while index < 6
-			start = start * 16 + _hex(data[middle * 12 + index])
-			finish = finish * 16 + _hex(data[middle * 12 + 6 + index])
-			index += 1
-		end
-		if point < start
-			high = middle
-		elsif point > finish
-			low = middle + 1
-		else
-			return true
-		end
-	end
-	return false
-end
-
-# ASCII properties are checked directly. The generated tables cover other code points.
-def _diagnostic_printable(point: Integer): Boolean
-	if point < 128
-		return point >= 32 && point <= 126
-	end
-	return _diagnostic_range(_diagnostic_printable_data(), point)
-end
-
-def _diagnostic_space(point: Integer): Boolean
-	if point < 128
-		return point == 32 || (point >= 9 && point <= 13)
-	end
-	return _diagnostic_range(_diagnostic_space_data(), point)
-end
-
-def _diagnostic_character(character: String, quote: String): String
-	if !character.to_bytes().valid_utf8?()
-		return "\\x" + _diagnostic_hex(character.to_bytes().at(0), 2)
-	end
-	if character == quote || character == "\\"
-		return "\\" + character
-	end
-	point := character.codepoints()[0]
-	if _diagnostic_printable(point)
-		return character
-	end
-	if point == 7
-		return "\\a"
-	elsif point == 8
-		return "\\b"
-	elsif point == 9
-		return "\\t"
-	elsif point == 10
-		return "\\n"
-	elsif point == 11
-		return "\\v"
-	elsif point == 12
-		return "\\f"
-	elsif point == 13
-		return "\\r"
-	elsif point < 32 || point == 127
-		return "\\x" + _diagnostic_hex(point, 2)
-	elsif point < 65536
-		return "\\u" + _diagnostic_hex(point, 4)
-	end
-	return "\\U" + _diagnostic_hex(point, 8)
-end
-
 def _quoted(character: String): String
 	return "'" + _diagnostic_character(character, "'") + "'"
 end
@@ -195,17 +111,6 @@ def _bad(mut parser: JsonParser, context: String)
 		character := BuilderStorage.snapshot_bytes(parser.bytes, parser.position, parser.position + width)
 		_syntax(parser, "invalid character " + _quoted(character) + " " + context, parser.position + width - 1)
 	end
-end
-
-def _hex(character: String): Integer
-	mut index := 0
-	while index < 16
-		if "0123456789abcdef"[index] == character || "0123456789ABCDEF"[index] == character
-			return index
-		end
-		index += 1
-	end
-	return -1
 end
 
 def _hex_byte(character: Integer): Integer
@@ -685,7 +590,18 @@ def _number_text(parser: JsonParser, start: Integer, finish: Integer): String
 	return BuilderStorage.snapshot_utf8(parser.bytes, start, finish, finish - start)
 end
 
-def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: Boolean): Result<PublicJSON::Value, PublicJSON::Error>
+alias JsonFloatPath = (Array<String>) -> Boolean
+
+# Borrow the live container stacks once per compound document. The scalar
+# path has no parents and does not need to allocate any stacks.
+record JsonDecodeStack
+	float_at: JsonFloatPath
+	pending: Array<JsonNode>
+	objects: Array<Hash<String, PublicJSON::Value>>
+	object_keys: Array<Array<String>>
+end
+
+def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: Boolean, float_root: Boolean, stack: JsonDecodeStack?): Result<PublicJSON::Value, PublicJSON::Error>
 	mut number := 0.0
 	if finite
 		number = BuilderStorage.snapshot_utf8(parser.bytes, start, finish, finish - start).to_f()
@@ -698,6 +614,9 @@ def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: B
 		end
 	end
 	if number < -9007199254740991.0 || number > 9007199254740991.0
+		if float_root || (stack != nil && _float_member(stack))
+			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Float(number))
+		end
 		return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Decode, "JSON integer is outside the portable range", ""))
 	end
 	integer := number.to_i()
@@ -705,6 +624,30 @@ def _number_value(parser: JsonParser, start: Integer, finish: Integer, finite: B
 		return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Integer(integer))
 	end
 	return Result<PublicJSON::Value, PublicJSON::Error>::Ok(PublicJSON::Value::Float(number))
+end
+
+# Reconstruct only the active path, and only for a large number. The next
+# object key is the first one without a completed value. Array indexes use
+# an empty step, distinct from every dot-prefixed object key.
+def _float_member(stack: JsonDecodeStack): Boolean
+	mut path: Array<String> := []
+	pending := stack.pending
+	objects := stack.objects
+	object_keys := stack.object_keys
+	mut object := 0
+	mut i := 0
+	while i < pending.size()
+		case pending[i]
+		when JsonNode::Object(_members)
+			path.push("." + object_keys[object][objects[object].size()])
+			object += 1
+		else
+			path.push("")
+		end
+		i += 1
+	end
+	float_at := stack.float_at
+	return float_at(path)
 end
 
 def _path(parents: Array<Integer>, parts: Array<String>, positions: Array<Integer>, identity: Integer): String
@@ -769,12 +712,12 @@ end
 
 # Only open containers need a stack entry. Each completed child advances
 # its parent's output size by one. Object keys are already unique here.
-def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, PublicJSON::Error>
+def _value(parser: JsonParser, identity: Integer, float_root: Boolean, float_at: JsonFloatPath?): Result<PublicJSON::Value, PublicJSON::Error>
 	root := parser.nodes[identity]
 	if _closing_byte(root) < 0
 		case root
 		when JsonNode::Number(start, finish, finite)
-			return _number_value(parser, start, finish, finite)
+			return _number_value(parser, start, finish, finite, float_root, nil)
 		else
 			return Result<PublicJSON::Value, PublicJSON::Error>::Ok(_simple_value(root))
 		end
@@ -783,6 +726,10 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 	mut arrays: Array<Array<PublicJSON::Value>> := []
 	mut objects: Array<Hash<String, PublicJSON::Value>> := []
 	mut object_keys: Array<Array<String>> := []
+	mut stack: JsonDecodeStack? := nil
+	if float_at != nil
+		stack = JsonDecodeStack.new(float_at: float_at, pending: pending, objects: objects, object_keys: object_keys)
+	end
 	mut current := identity
 	mut completed := PublicJSON::Value::Null
 	while current >= 0
@@ -809,7 +756,7 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 			end
 			completed = PublicJSON::Value::Object({})
 		when JsonNode::Number(start, finish, finite)
-			case _number_value(parser, start, finish, finite)
+			case _number_value(parser, start, finish, finite, false, stack)
 			when Result::Ok(value)
 				completed = value
 			when Result::Err(error)
@@ -853,7 +800,7 @@ def _value(parser: JsonParser, identity: Integer): Result<PublicJSON::Value, Pub
 	return Result<PublicJSON::Value, PublicJSON::Error>::Ok(completed)
 end
 
-def parse(source: String): Result<PublicJSON::Value, PublicJSON::Error>
+def parse(source: String, float_root: Boolean = false, float_at: JsonFloatPath? = nil): Result<PublicJSON::Value, PublicJSON::Error>
 	mut parser := JsonParser.new(source.to_bytes())
 	first := _next_token_byte(parser)
 	if first < 0
@@ -892,7 +839,7 @@ def parse(source: String): Result<PublicJSON::Value, PublicJSON::Error>
 		end
 		return Result<PublicJSON::Value, PublicJSON::Error>::Err(_error(PublicJSON::ErrorKind::Syntax, message, ""))
 	end
-	return _value(parser, root)
+	return _value(parser, root, float_root, float_at)
 end
 
 # Skip a quoted span without interpreting its contents. JSON.parse owns escape
@@ -971,15 +918,13 @@ end
 
 # Most strings need only the surrounding quotes. Validate and scan bytes
 # once before taking that path; malformed UTF-8 still uses the reference's
-# per-code-point replacement and HTML/JavaScript escaping below.
+# per-byte replacement below.
 def _needs_escape(bytes: Bytes): Boolean
-	# Ordinary ASCII has a one-character JSON spelling in the writer's table.
-	spellings := JSON_ASCII_FRAGMENTS
 	mut index := 0
 	while index < bytes.size()
 		octet := bytes.at(index)
 		if octet < 128
-			if spellings[octet].size() != 1
+			if octet < 32 || octet == 34 || octet == 92
 				return true
 			end
 			index += 1
@@ -987,9 +932,6 @@ def _needs_escape(bytes: Bytes): Boolean
 		end
 		width := BuilderStorage.utf8_width(bytes, index, bytes.size())
 		if width == 1
-			return true
-		end
-		if octet == 226 && width == 3 && bytes.at(index + 1) == 128 && (bytes.at(index + 2) == 168 || bytes.at(index + 2) == 169)
 			return true
 		end
 		index += width
@@ -1048,7 +990,7 @@ JSON_ASCII_FRAGMENTS := [
 	"#",
 	"$",
 	"%",
-	"\\u0026",
+	"&",
 	"'",
 	"(",
 	")",
@@ -1071,9 +1013,9 @@ JSON_ASCII_FRAGMENTS := [
 	"9",
 	":",
 	";",
-	"\\u003c",
+	"<",
 	"=",
-	"\\u003e",
+	">",
 	"?",
 	# 0x40-0x4f
 	"@",
@@ -1147,34 +1089,35 @@ JSON_ASCII_FRAGMENTS := [
 
 # The caller has already classified the input; do not repeat that scan.
 def _escape_fragments(bytes: Bytes): String
-	octets := Octets.table()
 	mut fragments := ["\""]
+	mut start := 0
 	mut index := 0
 	while index < bytes.size()
 		octet := bytes.at(index)
 		if octet < 128
-			fragments.push(JSON_ASCII_FRAGMENTS[octet])
+			if octet < 32 || octet == 34 || octet == 92
+				if start < index
+					fragments.push(BuilderStorage.snapshot_bytes(bytes, start, index))
+				end
+				fragments.push(JSON_ASCII_FRAGMENTS[octet])
+				start = index + 1
+			end
 			index += 1
 			next
 		end
 		width := BuilderStorage.utf8_width(bytes, index, bytes.size())
 		if width == 1
-			# Preserve String#chars normalization before JSON quoting.
-			fragments.push("\ufffd")
-		elsif octet == 226 && width == 3 && bytes.at(index + 1) == 128 && bytes.at(index + 2) == 168
-			fragments.push("\\u2028")
-		elsif octet == 226 && width == 3 && bytes.at(index + 1) == 128 && bytes.at(index + 2) == 169
-			fragments.push("\\u2029")
-		else
-			# Valid UTF-8 can be joined from shared octets without allocating
-			# a character String and Bytes value for every code point.
-			mut offset := 0
-			while offset < width
-				fragments.push(octets[bytes.at(index + offset)])
-				offset += 1
+			if start < index
+				fragments.push(BuilderStorage.snapshot_bytes(bytes, start, index))
 			end
+			fragments.push("\ufffd")
+			start = index + 1
 		end
 		index += width
+	end
+	# Keep complete UTF-8 sequences together on Unicode string targets.
+	if start < index
+		fragments.push(BuilderStorage.snapshot_bytes(bytes, start, index))
 	end
 	fragments.push("\"")
 	return fragments.join("")
@@ -1295,12 +1238,64 @@ def _nonfinite_path(value: PublicJSON::Value): String
 	return ""
 end
 
+# UTF-16 puts supplementary characters before U+E000..U+FFFF. Prefix
+# those two groups with ordered markers, retaining the original character
+# to break ties. Each marker starts a whole UTF-8 sequence.
+def _wire_order_key(name: String): String
+	bytes := name.to_bytes()
+	mut result := StringBuilder.new()
+	mut start := 0
+	mut index := 0
+	while index < bytes.size()
+		octet := bytes.at(index)
+		if octet >= 238
+			BuilderStorage.append_bytes(result, bytes, start, index)
+			if octet >= 240
+				result.append("\ue000")
+			else
+				result.append("\ue001")
+			end
+			start = index
+		end
+		index += 1
+	end
+	BuilderStorage.append_bytes(result, bytes, start, bytes.size())
+	return result.to_s()
+end
+
+# Scan once for both ordering and quoting. Plain ASCII names can be
+# written directly from the ordinary fast String sort.
+record JsonKeys
+	names: Array<String>
+	plain: Boolean
+end
+
+def _wire_keys(names: Array<String>): JsonKeys
+	mut plain := true
+	names.each do |name|
+		bytes := name.to_bytes()
+		mut index := 0
+		while index < bytes.size()
+			octet := bytes.at(index)
+			if octet == 238 || octet == 239
+				ordered := names.sort_by { |key| _wire_order_key(key) }
+				return JsonKeys.new(names: ordered, plain: false)
+			end
+			if octet < 32 || octet == 34 || octet == 92 || octet >= 128
+				plain = false
+			end
+			index += 1
+		end
+	end
+	return JsonKeys.new(names: names.sort(), plain: plain)
+end
+
 # Keep only the active path and its next child positions. Each object owns one
 # sorted key list until it closes; siblings do not need pending value/token pairs.
 def _serialize_compound(value: PublicJSON::Value): Result<String, PublicJSON::Error>
 	mut values := [value]
 	mut positions := [0]
-	mut object_keys: Array<Array<String>> := []
+	mut object_keys: Array<JsonKeys> := []
 	mut builder := StringBuilder.new()
 	while !values.empty?()
 		top := values.size() - 1
@@ -1337,16 +1332,22 @@ def _serialize_compound(value: PublicJSON::Value): Result<String, PublicJSON::Er
 		when PublicJSON::Value::Object(members)
 			if index == 0
 				builder.append("{")
-				object_keys.push(members.keys().sort())
+				object_keys.push(_wire_keys(members.keys()))
 			end
 			keys := object_keys[object_keys.size() - 1]
-			if index < keys.size()
-				if index > 0
-					builder.append(",")
+			if index < keys.names.size()
+				key := keys.names[index]
+				if keys.plain
+					builder.append(index == 0 ? "\"" : ",\"")
+					builder.append(key)
+					builder.append("\":")
+				else
+					if index > 0
+						builder.append(",")
+					end
+					_append_quoted(builder, key)
+					builder.append(":")
 				end
-				key := keys[index]
-				_append_quoted(builder, key)
-				builder.append(":")
 				positions[top] = index + 1
 				values.push(members.fetch(key))
 				positions.push(0)
@@ -1381,17 +1382,3 @@ def stringify(value: PublicJSON::Value): Result<String, PublicJSON::Error>
 		return _serialize_compound(value)
 	end
 end
-
-# BEGIN GENERATED JSON DIAGNOSTIC DATA
-# Generated by tools/json-diagnostic-data.py; do not edit by hand.
-# Go Unicode 17.0.0: printable runes and whitespace.
-# Ordered ranges encode six hexadecimal digits for each bound.
-
-def _diagnostic_printable_data(): String
-	return "00002000007e0000a10000ac0000ae00037700037a00037f00038400038a00038c00038c00038e0003a10003a300052f00053100055600055900058a00058d00058f0005910005c70005d00005ea0005ef0005f400060600061b00061d0006dc0006de00070d00071000074a00074d0007b10007c00007fa0007fd00082d00083000083e00084000085b00085e00085e00086000086a00087000088f0008970008e10008e300098300098500098c00098f0009900009930009a80009aa0009b00009b20009b20009b60009b90009bc0009c40009c70009c80009cb0009ce0009d70009d70009dc0009dd0009df0009e30009e60009fe000a01000a03000a05000a0a000a0f000a10000a13000a28000a2a000a30000a32000a33000a35000a36000a38000a39000a3c000a3c000a3e000a42000a47000a48000a4b000a4d000a51000a51000a59000a5c000a5e000a5e000a66000a76000a81000a83000a85000a8d000a8f000a91000a93000aa8000aaa000ab0000ab2000ab3000ab5000ab9000abc000ac5000ac7000ac9000acb000acd000ad0000ad0000ae0000ae3000ae6000af1000af9000aff000b01000b03000b05000b0c000b0f000b10000b13000b28000b2a000b30000b32000b33000b35000b39000b3c000b44000b47000b48000b4b000b4d000b55000b57000b5c000b5d000b5f000b63000b66000b77000b82000b83000b85000b8a000b8e000b90000b92000b95000b99000b9a000b9c000b9c000b9e000b9f000ba3000ba4000ba8000baa000bae000bb9000bbe000bc2000bc6000bc8000bca000bcd000bd0000bd0000bd7000bd7000be6000bfa000c00000c0c000c0e000c10000c12000c28000c2a000c39000c3c000c44000c46000c48000c4a000c4d000c55000c56000c58000c5a000c5c000c5d000c60000c63000c66000c6f000c77000c8c000c8e000c90000c92000ca8000caa000cb3000cb5000cb9000cbc000cc4000cc6000cc8000cca000ccd000cd5000cd6000cdc000cde000ce0000ce3000ce6000cef000cf1000cf3000d00000d0c000d0e000d10000d12000d44000d46000d48000d4a000d4f000d54000d63000d66000d7f000d81000d83000d85000d96000d9a000db1000db3000dbb000dbd000dbd000dc0000dc6000dca000dca000dcf000dd4000dd6000dd6000dd8000ddf000de6000def000df2000df4000e01000e3a000e3f000e5b000e81000e82000e84000e84000e86000e8a000e8c000ea3000ea5000ea5000ea7000ebd000ec0000ec4000ec6000ec6000ec8000ece000ed0000ed9000edc000edf000f00000f47000f49000f6c000f71000f97000f99000fbc000fbe000fcc000fce000fda0010000010c50010c70010c70010cd0010cd0010d000124800124a00124d00125000125600125800125800125a00125d00126000128800128a00128d0012900012b00012b20012b50012b80012be0012c00012c00012c20012c50012c80012d60012d800131000131200131500131800135a00135d00137c0013800013990013a00013f50013f80013fd00140000167f00168100169c0016a00016f800170000171500171f00173600174000175300176000176c00176e0017700017720017730017800017dd0017e00017e90017f00017f900180000180d00180f0018190018200018780018800018aa0018b00018f500190000191e00192000192b00193000193b00194000194000194400196d0019700019740019800019ab0019b00019c90019d00019da0019de001a1b001a1e001a5e001a60001a7c001a7f001a89001a90001a99001aa0001aad001ab0001add001ae0001aeb001b00001b4c001b4e001bf3001bfc001c37001c3b001c49001c4d001c8a001c90001cba001cbd001cc7001cd0001cfa001d00001f15001f18001f1d001f20001f45001f48001f4d001f50001f57001f59001f59001f5b001f5b001f5d001f5d001f5f001f7d001f80001fb4001fb6001fc4001fc6001fd3001fd6001fdb001fdd001fef001ff2001ff4001ff6001ffe00201000202700203000205e00207000207100207400208e00209000209c0020a00020c10020d00020f000210000218b00219000242900244000244a002460002b73002b76002cf3002cf9002d25002d27002d27002d2d002d2d002d30002d67002d6f002d70002d7f002d96002da0002da6002da8002dae002db0002db6002db8002dbe002dc0002dc6002dc8002dce002dd0002dd6002dd8002dde002de0002e5d002e80002e99002e9b002ef3002f00002fd5002ff0002fff00300100303f0030410030960030990030ff00310500312f00313100318e0031900031e50031ef00321e00322000a48c00a49000a4c600a4d000a62b00a64000a6f700a70000a7dc00a7f100a82c00a83000a83900a84000a87700a88000a8c500a8ce00a8d900a8e000a95300a95f00a97c00a98000a9cd00a9cf00a9d900a9de00a9fe00aa0000aa3600aa4000aa4d00aa5000aa5900aa5c00aac200aadb00aaf600ab0100ab0600ab0900ab0e00ab1100ab1600ab2000ab2600ab2800ab2e00ab3000ab6b00ab7000abed00abf000abf900ac0000d7a300d7b000d7c600d7cb00d7fb00f90000fa6d00fa7000fad900fb0000fb0600fb1300fb1700fb1d00fb3600fb3800fb3c00fb3e00fb3e00fb4000fb4100fb4300fb4400fb4600fdcf00fdf000fe1900fe2000fe5200fe5400fe6600fe6800fe6b00fe7000fe7400fe7600fefc00ff0100ffbe00ffc200ffc700ffca00ffcf00ffd200ffd700ffda00ffdc00ffe000ffe600ffe800ffee00fffc00fffd01000001000b01000d01002601002801003a01003c01003d01003f01004d01005001005d0100800100fa01010001010201010701013301013701018e01019001019c0101a00101a00101d00101fd01028001029c0102a00102d00102e00102fb01030001032301032d01034a01035001037a01038001039d01039f0103c30103c80103d501040001049d0104a00104a90104b00104d30104d80104fb01050001052701053001056301056f01057a01057c01058a01058c0105920105940105950105970105a10105a30105b10105b30105b90105bb0105bc0105c00105f30106000107360107400107550107600107670107800107850107870107b00107b20107ba01080001080501080801080801080a01083501083701083801083c01083c01083f01085501085701089e0108a70108af0108e00108f20108f40108f50108fb01091b01091f01093901093f0109590109800109b70109bc0109cf0109d2010a03010a05010a06010a0c010a13010a15010a17010a19010a35010a38010a3a010a3f010a48010a50010a58010a60010a9f010ac0010ae6010aeb010af6010b00010b35010b39010b55010b58010b72010b78010b91010b99010b9c010ba9010baf010c00010c48010c80010cb2010cc0010cf2010cfa010d27010d30010d39010d40010d65010d69010d85010d8e010d8f010e60010e7e010e80010ea9010eab010ead010eb0010eb1010ec2010ec7010ed0010ed8010efa010f27010f30010f59010f70010f89010fb0010fcb010fe0010ff601100001104d01105201107501107f0110bc0110be0110c20110d00110e80110f00110f90111000111340111360111470111500111760111800111df0111e10111f401120001121101121301124101128001128601128801128801128a01128d01128f01129d01129f0112a90112b00112ea0112f00112f901130001130301130501130c01130f01131001131301132801132a01133001133201133301133501133901133b01134401134701134801134b01134d01135001135001135701135701135d01136301136601136c01137001137401138001138901138b01138b01138e01138e0113900113b50113b70113c00113c20113c20113c50113c50113c70113ca0113cc0113d50113d70113d80113e10113e201140001145b01145d0114610114800114c70114d00114d90115800115b50115b80115dd01160001164401165001165901166001166c0116800116b90116c00116c90116d00116e301170001171a01171d01172b01173001174601180001183b0118a00118f20118ff01190601190901190901190c01191301191501191601191801193501193701193801193b0119460119500119590119a00119a70119aa0119d70119da0119e4011a00011a47011a50011aa2011ab0011af8011b00011b09011b60011b67011bc0011be1011bf0011bf9011c00011c08011c0a011c36011c38011c45011c50011c6c011c70011c8f011c92011ca7011ca9011cb6011d00011d06011d08011d09011d0b011d36011d3a011d3a011d3c011d3d011d3f011d47011d50011d59011d60011d65011d67011d68011d6a011d8e011d90011d91011d93011d98011da0011da9011db0011ddb011de0011de9011ee0011ef8011f00011f10011f12011f3a011f3e011f5a011fb0011fb0011fc0011ff1011fff01239901240001246e012470012474012480012543012f90012ff201300001342f0134400134550134600143fa014400014646016100016139016800016a38016a40016a5e016a60016a69016a6e016abe016ac0016ac9016ad0016aed016af0016af5016b00016b45016b50016b59016b5b016b61016b63016b77016b7d016b8f016d40016d79016e40016e9a016ea0016eb8016ebb016ed3016f00016f4a016f4f016f87016f8f016f9f016fe0016fe4016ff0016ff6017000018cd5018cff018d1e018d80018df201aff001aff301aff501affb01affd01affe01b00001b12201b13201b13201b15001b15201b15501b15501b16401b16701b17001b2fb01bc0001bc6a01bc7001bc7c01bc8001bc8801bc9001bc9901bc9c01bc9f01cc0001ccfc01cd0001ceb301ceba01ced001cee001cef001cf0001cf2d01cf3001cf4601cf5001cfc301d00001d0f501d10001d12601d12901d17201d17b01d1ea01d20001d24501d2c001d2d301d2e001d2f301d30001d35601d36001d37801d40001d45401d45601d49c01d49e01d49f01d4a201d4a201d4a501d4a601d4a901d4ac01d4ae01d4b901d4bb01d4bb01d4bd01d4c301d4c501d50501d50701d50a01d50d01d51401d51601d51c01d51e01d53901d53b01d53e01d54001d54401d54601d54601d54a01d55001d55201d6a501d6a801d7cb01d7ce01da8b01da9b01da9f01daa101daaf01df0001df1e01df2501df2a01e00001e00601e00801e01801e01b01e02101e02301e02401e02601e02a01e03001e06d01e08f01e08f01e10001e12c01e13001e13d01e14001e14901e14e01e14f01e29001e2ae01e2c001e2f901e2ff01e2ff01e4d001e4f901e5d001e5fa01e5ff01e5ff01e6c001e6de01e6e001e6f501e6fe01e6ff01e7e001e7e601e7e801e7eb01e7ed01e7ee01e7f001e7fe01e80001e8c401e8c701e8d601e90001e94b01e95001e95901e95e01e95f01ec7101ecb401ed0101ed3d01ee0001ee0301ee0501ee1f01ee2101ee2201ee2401ee2401ee2701ee2701ee2901ee3201ee3401ee3701ee3901ee3901ee3b01ee3b01ee4201ee4201ee4701ee4701ee4901ee4901ee4b01ee4b01ee4d01ee4f01ee5101ee5201ee5401ee5401ee5701ee5701ee5901ee5901ee5b01ee5b01ee5d01ee5d01ee5f01ee5f01ee6101ee6201ee6401ee6401ee6701ee6a01ee6c01ee7201ee7401ee7701ee7901ee7c01ee7e01ee7e01ee8001ee8901ee8b01ee9b01eea101eea301eea501eea901eeab01eebb01eef001eef101f00001f02b01f03001f09301f0a001f0ae01f0b101f0bf01f0c101f0cf01f0d101f0f501f10001f1ad01f1e601f20201f21001f23b01f24001f24801f25001f25101f26001f26501f30001f6d801f6dc01f6ec01f6f001f6fc01f70001f7d901f7e001f7eb01f7f001f7f001f80001f80b01f81001f84701f85001f85901f86001f88701f89001f8ad01f8b001f8bb01f8c001f8c101f8d001f8d801f90001fa5701fa6001fa6d01fa7001fa7c01fa8001fa8a01fa8e01fac601fac801fac801facd01fadc01fadf01faea01faef01faf801fb0001fb9201fb9401fbfa02000002a6df02a70002b81d02b82002cead02ceb002ebe002ebf002ee5d02f80002fa1d03000003134a0313500334790e01000e01ef"
-end
-
-def _diagnostic_space_data(): String
-	return "00000900000d0000200000200000850000850000a00000a000168000168000200000200a00202800202900202f00202f00205f00205f003000003000"
-end
-# END GENERATED JSON DIAGNOSTIC DATA

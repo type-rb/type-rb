@@ -2066,6 +2066,29 @@ def _recovery_verify_file_root_modules(
 		)
 	end
 
+	typed_cli := workspace + "/file-driver-file-root-cli"
+	try _recovery_reset_directory(typed_cli)
+	try _recovery_write_source(
+		typed_cli + "/display.trb",
+		"activate trb/cli\ndef fail(text: String): String\nreturn text\nend\n",
+	)
+	try _recovery_write_source(
+		typed_cli + "/main.trb",
+		"import { run } from trb/cli\nimport { fail } from display\n" +
+		"record Options\nlimit: Integer = 10 @cli(:option)\nend\n" +
+		"def main()\nargs := run<Options>(name: \"list\")\nputs(fail(args.limit.to_s()))\nend\n",
+	)
+	executables.each.with_index do |executable, generation|
+		try _recovery_verify_built_program(
+			executable,
+			typed_cli + "/main.trb",
+			typed_cli + "/program-" + generation.to_s(),
+			qbe,
+			"10\n",
+			"CLI activation compiler " + generation.to_s(),
+		)
+	end
+
 	failure_names := [
 		"missing-module",
 		"escaping-path",
@@ -2140,7 +2163,7 @@ def _recovery_verify_file_root_modules(
 		"package imports are not supported by this compiler subset",
 		"package imports are not supported by this compiler subset",
 		"unused import JSON",
-		"unsupported top-level declaration activate",
+		"TRBN4003:1:package imports are not supported by this compiler subset",
 	]
 	mut failure_index := 0
 	while failure_index < failure_names.size()

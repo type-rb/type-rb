@@ -219,7 +219,15 @@ def find_visible_declaration(mut state: CompilerState, source: Integer, name: St
 	if target < 0
 		return -1
 	end
-	mut resolved := find_declaration_in_module(state, target, load_string(state.module_graph.import_declarations, binding) + suffix, kind)
+	declared := load_string(state.module_graph.import_declarations, binding) + suffix
+	# Namespace imports do not expose a private record in another source.
+	if kind == declaration_record() && target != source && suffix != "" && sparse_integer_at(state.standard_modules, target) == 0
+		parent := namespace_parent(declared)
+		if parent != "" && declared.size() > parent.size() + 2 && declared[parent.size() + 2] == "_"
+			return -1
+		end
+	end
+	mut resolved := find_declaration_in_module(state, target, declared, kind)
 	# Pinned service namespaces expose only their loader-owned export list.
 	# Preserve each function's source identity and reject private helper access.
 	if resolved < 0 && (kind == declaration_function() || kind == declaration_generic_function())

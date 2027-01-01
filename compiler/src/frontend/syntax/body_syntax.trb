@@ -8,8 +8,8 @@ import { expand_quoted_token } from frontend/syntax/literal_syntax
 import { CallBlockSyntax, LambdaParameter, LambdaSyntax } from frontend/types/callable_types
 import { parse_lambda_parameters } from frontend/syntax/lambda_syntax
 import { CatchSyntax } from frontend/types/result_model
-import { nominal_application_end, nominal_application_name } from frontend/syntax/generic_syntax
-import { advance, expect, expect_identifier, finish_statement, parse_type, skip_newlines, token_is, valid_identifier } from frontend/syntax/syntax_tokens
+import { nominal_application_end, nominal_application_name, type_application_end } from frontend/syntax/generic_syntax
+import { advance, expect, expect_identifier, finish_statement, parse_type, parse_type_arguments, skip_newlines, token_is, valid_identifier } from frontend/syntax/syntax_tokens
 import frontend/syntax/iteration_syntax
 import { CompilerState, diagnostic, has_diagnostic, terminal_token } from state/state
 import { ControlBranch, ControlSyntax } from state/source_state
@@ -166,6 +166,20 @@ def parse_jsx_syntax(mut state: CompilerState, mut position: Array<Integer>): Bo
 	return false
 end
 
+def grouped_identifier(state: CompilerState, mut first: Integer, mut last: Integer): Integer
+	while first < last && token_is(state, first, "(") && token_is(state, last, ")")
+		first += 1
+		last -= 1
+		while first < last && load_integer(state.source_tokens.token_kinds, first) == token_kind_newline()
+			first += 1
+		end
+	end
+	if first == last && load_integer(state.source_tokens.token_kinds, first) == token_kind_identifier()
+		return first
+	end
+	return -1
+end
+
 def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>): Boolean
 	if !expand_quoted_token(state, position[0], true)
 		return false
@@ -191,6 +205,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 	mut control := false
 	mut lambda := false
 	mut hash_literal := false
+	mut literal_origin := -1
 	if !symbol
 		control = token_is(state, position[0], "if")
 		if !control
@@ -206,6 +221,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 		return false
 	end
 	if hash_literal
+		literal_origin = position[0]
 		advance(position)
 		skip_newlines(state, position)
 		while !token_is(state, position[0], "}")
@@ -214,18 +230,10 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 				return false
 			end
 			if token_is(state, position[0], ":")
-				mut first := key_start
-				mut last := position[0] - 1
-				while first < last && token_is(state, first, "(") && token_is(state, last, ")")
-					first += 1
-					last -= 1
-					while first < last && load_integer(state.source_tokens.token_kinds, first) == token_kind_newline()
-						first += 1
-					end
-				end
 				# Parentheses preserve an identifier label; other expressions retain
 				# their evaluated key and are checked against the Hash key types.
-				if first == last && load_integer(state.source_tokens.token_kinds, first) == token_kind_identifier() && !token_is(state, first, "true") && !token_is(state, first, "false") && !token_is(state, first, "nil")
+				first := grouped_identifier(state, key_start, position[0] - 1)
+				if first >= 0 && !token_is(state, first, "true") && !token_is(state, first, "false") && !token_is(state, first, "nil")
 					store_integer(state.source_tokens.token_kinds, first, token_kind_string())
 				end
 				store_string(state.source_tokens.token_texts, position[0], "=>")
@@ -269,6 +277,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 				advance(position)
 			else
 				if token_is(state, position[0], "(")
+					literal_origin = position[0]
 					advance(position)
 					skip_newlines(state, position)
 					if !parse_expression_syntax(state, position, 1)
@@ -279,6 +288,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 					end
 				else
 					if token_is(state, position[0], "[")
+						literal_origin = position[0]
 						advance(position)
 						skip_newlines(state, position)
 						if !token_is(state, position[0], "]")
@@ -318,6 +328,25 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 						end
 						diagnostic(state, "TRBN4002", load_integer(state.source_tokens.token_lines, position[0]), "expected an expression")
 						return false
+					end
+				end
+			end
+		end
+	end
+	# Record the boundary while the parser already knows where the literal
+	# or parenthesized expression ends. Its receiver has its own context.
+	if literal_origin >= 0
+		if token_is(state, position[0], ".") || token_is(state, position[0], "&.") || token_is(state, position[0], "[")
+			store_integer(state.parsed.literal_receivers, literal_origin, 1)
+		elsif token_is(state, literal_origin, "(")
+			# Only a grouped name is a direct callee. In f(g)(x), g is an argument.
+			finish := type_application_end(state, position[0])
+			if token_is(state, position[0], "(") || (finish > 0 && token_is(state, finish, "("))
+				callee := grouped_identifier(state, literal_origin, position[0] - 1)
+				if callee >= 0
+					store_integer(state.parsed.grouped_callees, callee, position[0])
+					if finish > 0
+						parse_type_arguments(state, position)
 					end
 				end
 			end

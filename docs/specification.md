@@ -882,11 +882,17 @@ receivers, failure order and examples.
   not perform those rewrites for a non-root-stable target, and never converts
   between `import` and `activate`.
 - External TypeRB packages declare a canonical identity in
-  `trbpackage.json`. A project lock may map an explicit short import to that
+  `trbpackage.jsonc`. A project lock may map an explicit short import to that
   identity. Alias mappings are scoped to the application or declaring package,
   so two dependencies may use the same short name for different packages.
   Package source passes through the ordinary parser, checker, typed IR, and
   selected backend.
+  Project configuration, manifests and locks follow the
+  [package metadata contract](guides/package-metadata.md): exact schema keys,
+  duplicate-key and invalid-Unicode rejection, explicit semantic checksum models,
+  RFC 8785 canonical bytes and deterministic lock writing. Both `trbconfig.jsonc`
+  and `trbpackage.jsonc` allow comments between tokens and reject trailing
+  commas. The lock file `trb.lock` requires strict JSON.
 - A REPL may add hidden imports for public declarations whose names resolve to
   exactly one project module, and for public types exported by portable
   standard packages. Ambiguous declarations still require an explicit import.
@@ -1526,6 +1532,36 @@ The complete public collection receiver API belongs to the
   other decoders apply only their explicitly declared missing-field behavior.
 - The canonical annotated spelling is
   `name: Type = expression @attribute(...)`.
+
+**JSON number decoding.** Wherever the checked schema for `JSON.decode<T>`
+expects a `Float`, a JSON number may exceed the portable `Integer` range
+even if it has no fractional part. The decoder rounds an inexact value to
+the nearest IEEE 754 binary64 value, breaking ties toward the even significand.
+A nonfinite result is a decode error. This rule follows the expected type
+through nullable values, array elements, hash values and record fields,
+using the wire name after any `@json` renaming.
+
+At all other positions, including unknown fields, an integral number outside
+the portable range remains a decode error. The same range check applies to
+`JSON.parse`, which has no expected type.
+
+**JSON output.** `JSON.encode` and `JSON.stringify` use the string, number,
+and property ordering rules of [RFC 8785, section 3.2](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2).
+They emit compact JSON and recursively sort object members by the unsigned
+UTF-16 code units of the unescaped wire name after `@json` renaming. They
+preserve array order. This ordering applies only to JSON output.
+
+String keys and values escape quotation marks, backslashes and U+0000
+through U+001F. Other characters, including `<`, `>`, `&`, U+2028 and U+2029,
+remain literal. Integers retain their exact decimal value. Finite Floats
+use the shortest round-tripping digits, fixed notation for nonzero
+magnitudes in `[1e-6, 1e21)` and lowercase exponential notation outside it.
+Both zeros become `0`. Nonfinite numbers produce an encoding error.
+
+These output rules do not guarantee full JSON Canonicalization Scheme
+conformance. Existing Unicode replacement and input handling still apply.
+When embedding JSON in HTML, escape it for the specific HTML context.
+For example, a JSON string can contain a literal `</script>`.
 
 ### 3.14 Enums, raw values, and sum types
 

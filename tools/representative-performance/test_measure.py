@@ -91,7 +91,7 @@ class MeasurementTests(unittest.TestCase):
 
     def test_document_width_oracles(self):
         base = {"count": 2, "batches": 1, "workload": "json-document"}
-        for variant, length in (("ascii", 14), ("unicode", 8), ("escaped", 60),
+        for variant, length in (("ascii", 14), ("unicode", 8), ("escaped", 20),
                                 ("wide-array", 13), ("wide-object", 29),
                                 ("integer-array", 9), ("fractional-array", 11),
                                 ("mixed-number-object", 25),

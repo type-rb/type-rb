@@ -1,72 +1,126 @@
 import { mir_op_puts } from mir/model/instructions
 import { MirModule } from mir/model/module
 import { mir_type_boolean, mir_type_float, mir_type_string } from mir/model/type_ids
-import { mir_element_type, mir_nullable_direct, mir_nullable_element } from mir/model/types
-import { mir_puts_array_base } from mir/model/operation_modes
+import { mir_representation_type } from mir/model/newtypes
+import { mir_element_type, mir_nullable_direct, mir_nullable_element, mir_output_has_type, mir_output_tags, mir_semantic_type_name, mir_tagged_output } from mir/model/types
+import { mir_puts_any_mode, mir_puts_array_base } from mir/model/operation_modes
 import { qbe_runtime_array_output_slot, qbe_runtime_boolean_output_slot, qbe_runtime_float_string_slot, qbe_runtime_process_slot } from backend/qbe/runtime_slots
 import { integer_string } from support/literals
 import { QbeOutput, qbe_output_line, qbe_require_feature } from backend/qbe/output
 
-def array_writer_seen(ids: Array<Integer>, target: Integer): Boolean
-	ids.each do |id|
-		if id == target
-			return true
-		end
-	end
-	return false
-end
-
-# Only materialize writers for arrays that reach a statically typed puts.
 # The outer array roots all backing stores while scalar conversions allocate.
 def emit_array_output(m: MirModule, mut output: QbeOutput)
 	mut roots: Array<Integer> := []
+	mut dynamic := false
 	m.instructions.each do |instruction|
 		if instruction.kind == mir_op_puts() && instruction.payload >= mir_puts_array_base()
 			id := instruction.payload - mir_puts_array_base()
-			if !array_writer_seen(roots, id)
+			if !mir_output_has_type(roots, id)
 				roots.push(id)
 			end
+		elsif instruction.kind == mir_op_puts() && instruction.payload == mir_puts_any_mode()
+			dynamic = true
 		end
 	end
-	if roots.size() == 0
+	if !dynamic && roots.size() == 0
 		return
 	end
 	qbe_require_feature(output, qbe_runtime_array_output_slot())
 	qbe_output_line(output, "data $trbn_output_open = align 8 { l 0, l 1, l 1, b 91 }\ndata $trbn_output_close = align 8 { l 0, l 1, l 1, b 93 }\ndata $trbn_output_separator = align 8 { l 0, l 2, l 2, b 44, b 32 }")
-	mut emitted: Array<Integer> := []
-	mut strings := false
-	mut nil_text := false
+	if dynamic
+		emit_output_line("tagged", output)
+	end
 	roots.each do |root|
-		suffix := integer_string(root)
-		qbe_output_line(output, "function $trbn_puts_array_" + suffix + "(l %value) {\n@start\n %roots =l loadl $trbn_gc_temp_count\n call $trbn_gc_temp_push(l %value)\n %builder =l call $trbn_builder_new()\n call $trbn_gc_temp_push(l %builder)\n call $trbn_output_array_" + suffix + "(l %builder, l %value)\n %storagep =l add %builder, 8\n %storage =l loadl %storagep\n %data =l add %storage, 24\n %lengthp =l add %builder, 16\n %length =l loadl %lengthp\n call $trbn_puts_bytes(l %data, l %length)\n storel %roots, $trbn_gc_temp_count\n ret\n}")
-		mut id := root
-		while mir_element_type(m, id) > 0 && !array_writer_seen(emitted, id)
-			emitted.push(id)
-			mut element := mir_element_type(m, id)
-			optional := mir_nullable_element(m, element)
-			if optional > 0
-				if !nil_text
-					qbe_output_line(output, "data $trbn_output_nil = align 8 { l 0, l 3, l 3, b 110, b 105, b 108 }")
-					nil_text = true
+		emit_output_line("array_" + integer_string(root), output)
+	end
+	# A tag may reveal another array, including the array being printed.
+	# Discover the finite set of layouts before emitting any recursive calls.
+	mut arrays := roots
+	mut tagged := false
+	mut strings := false
+	mut index := 0
+	mut need_tags := dynamic
+	while need_tags || index < arrays.size()
+		if need_tags
+			need_tags = false
+			tagged = true
+			tags := mir_output_tags(m)
+			emit_output_tags(m, tags, output)
+			tags.each do |tag|
+				child := output_payload(m, tag)
+				if child == mir_type_string()
+					strings = true
+				elsif mir_element_type(m, child) > 0 && !mir_output_has_type(arrays, child)
+					arrays.push(child)
 				end
-				element = optional
 			end
-			if element == mir_type_string() && !strings
-				emit_quoted_output(output)
+		else
+			element := output_payload(m, mir_element_type(m, arrays[index]))
+			if element == mir_type_string()
 				strings = true
+			elsif mir_element_type(m, element) > 0 && !mir_output_has_type(arrays, element)
+				arrays.push(element)
+			elsif !tagged && mir_tagged_output(m, element)
+				need_tags = true
 			end
-			emit_array_writer(m, id, element, output)
-			id = element
+			index += 1
 		end
+	end
+	if strings
+		emit_quoted_output(output)
+	end
+	qbe_output_line(output, "data $trbn_output_nil = align 8 { l 0, l 3, l 3, b 110, b 105, b 108 }")
+	arrays.each do |id|
+		emit_array_writer(m, id, tagged, output)
 	end
 end
 
-def emit_array_writer(m: MirModule, id: Integer, element: Integer, mut output: QbeOutput)
-	qbe_output_line(output, "function $trbn_output_array_" + integer_string(id) + "(l %builder, l %value) {")
-	qbe_output_line(output, "@start\n %decimal =l alloc8 48\n call $trbn_builder_append(l %builder, l $trbn_output_open)\n %lenp =l add %value, 8\n %length =l loadl %lenp\n %datap =l add %value, 24\n %data =l loadl %datap\n jmp @loop")
-	qbe_output_line(output, "@loop\n %index =l phi @start 0, @step %next\n %done =w ceql %index, %length\n jnz %done, @close, @test\n@test\n %first =w ceql %index, 0\n jnz %first, @item, @separator\n@separator\n call $trbn_builder_append(l %builder, l $trbn_output_separator)\n jmp @item")
+def emit_output_line(suffix: String, mut output: QbeOutput)
+	qbe_output_line(output, "function $trbn_puts_" + suffix + "(l %value) {\n@start\n %roots =l loadl $trbn_gc_temp_count\n call $trbn_gc_temp_push(l %value)\n %builder =l call $trbn_builder_new()\n call $trbn_gc_temp_push(l %builder)\n call $trbn_output_" + suffix + "(l %builder, l %value, l 0)\n %storagep =l add %builder, 8\n %storage =l loadl %storagep\n %data =l add %storage, 24\n %lengthp =l add %builder, 16\n %length =l loadl %lengthp\n call $trbn_puts_bytes(l %data, l %length)\n storel %roots, $trbn_gc_temp_count\n ret\n}")
+end
+
+def output_payload(m: MirModule, id: Integer): Integer
+	t := mir_representation_type(m, id)
+	optional := mir_nullable_element(m, t)
+	if optional > 0
+		return mir_representation_type(m, optional)
+	end
+	return t
+end
+
+def emit_output_tags(m: MirModule, tags: Array<Integer>, mut output: QbeOutput)
+	qbe_output_line(output, "data $trbn_output_cycle = align 8 { l 0, l 5, l 5, b 91, b 46, b 46, b 46, b 93 }")
+	qbe_output_line(output, "function $trbn_output_tagged(l %builder, l %value, l %path) {\n@start\n %tagp =l add %value, 8\n %tag =l loadl %tagp\n %entry =l add %value, 16")
+	tags.each do |tag|
+		suffix := integer_string(tag)
+		qbe_output_line(output, " %match" + suffix + " =w ceql %tag, " + suffix + "\n jnz %match" + suffix + ", @case" + suffix + ", @next" + suffix + "\n@case" + suffix + "\n call $trbn_output_case_" + suffix + "(l %builder, l %entry, l %path)\n ret\n@next" + suffix)
+	end
+	qbe_output_line(output, " call $trbn_fatal(l $trbn_any_error, l 35)\n hlt\n}")
+	tags.each do |tag|
+		qbe_output_line(output, "function $trbn_output_case_" + integer_string(tag) + "(l %builder, l %entry, l %path) {\n@start\n %decimal =l alloc8 48")
+		emit_output_item(m, tag, true, output)
+		qbe_output_line(output, " jmp @step\n@step\n ret\n}")
+	end
+end
+
+def emit_array_writer(m: MirModule, id: Integer, tagged: Boolean, mut output: QbeOutput)
+	qbe_output_line(output, "function $trbn_output_array_" + integer_string(id) + "(l %builder, l %value, l %parent) {\n@start")
+	if tagged
+		# Search only active ancestors. Shared siblings print in full.
+		qbe_output_line(output, " %path =l alloc8 16\n storel %value, %path\n %link =l add %path, 8\n storel %parent, %link\n jmp @scan\n@scan\n %node =l phi @start %parent, @up %previous\n %root =w ceql %node, 0\n jnz %root, @begin, @compare\n@compare\n %ancestor =l loadl %node\n %cycle =w ceql %ancestor, %value\n jnz %cycle, @cycle, @up\n@up\n %prevp =l add %node, 8\n %previous =l loadl %prevp\n jmp @scan\n@cycle\n call $trbn_builder_append(l %builder, l $trbn_output_cycle)\n ret")
+	else
+		qbe_output_line(output, " %path =l copy %parent\n jmp @begin")
+	end
+	qbe_output_line(output, "@begin\n %decimal =l alloc8 48\n call $trbn_builder_append(l %builder, l $trbn_output_open)\n %lenp =l add %value, 8\n %length =l loadl %lenp\n %datap =l add %value, 24\n %data =l loadl %datap\n jmp @loop")
+	qbe_output_line(output, "@loop\n %index =l phi @begin 0, @step %next\n %done =w ceql %index, %length\n jnz %done, @close, @test\n@test\n %first =w ceql %index, 0\n jnz %first, @item, @separator\n@separator\n call $trbn_builder_append(l %builder, l $trbn_output_separator)\n jmp @item")
 	qbe_output_line(output, "@item\n %offset =l mul %index, 8\n %entry =l add %data, %offset")
-	original := mir_element_type(m, id)
+	emit_output_item(m, mir_element_type(m, id), false, output)
+	qbe_output_line(output, " jmp @step\n@step\n %next =l add %index, 1\n jmp @loop\n@close\n call $trbn_builder_append(l %builder, l $trbn_output_close)\n ret\n}")
+end
+
+def emit_output_item(m: MirModule, id: Integer, boxed: Boolean, mut output: QbeOutput)
+	original := mir_representation_type(m, id)
+	element := output_payload(m, id)
 	if mir_nullable_element(m, original) > 0
 		qbe_output_line(output, " %optional =l loadl %entry\n %absent =w ceql %optional, 0\n jnz %absent, @none, @present\n@none\n call $trbn_builder_append(l %builder, l $trbn_output_nil)\n jmp @step\n@present")
 		if !mir_nullable_direct(m, original)
@@ -78,9 +132,20 @@ def emit_array_writer(m: MirModule, id: Integer, element: Integer, mut output: Q
 		qbe_output_line(output, " %slot =l copy %entry")
 	end
 	if mir_element_type(m, element) > 0
-		qbe_output_line(output, " %child =l loadl %slot\n call $trbn_output_array_" + integer_string(element) + "(l %builder, l %child)")
+		qbe_output_line(output, " %child =l loadl %slot\n call $trbn_output_array_" + integer_string(element) + "(l %builder, l %child, l %path)")
+	elsif mir_tagged_output(m, element)
+		qbe_output_line(output, " %boxed =l loadl %slot\n call $trbn_output_tagged(l %builder, l %boxed, l %path)")
+	elsif mir_semantic_type_name(m, element) == "Nil"
+		qbe_output_line(output, " call $trbn_builder_append(l %builder, l $trbn_output_nil)")
+	elsif mir_semantic_type_name(m, element) == "Array<Never>"
+		qbe_output_line(output, " call $trbn_builder_append(l %builder, l $trbn_output_open)\n call $trbn_builder_append(l %builder, l $trbn_output_close)")
 	elsif element == mir_type_string()
-		qbe_output_line(output, " %string =l loadl %slot\n call $trbn_output_quoted(l %builder, l %string)")
+		qbe_output_line(output, " %string =l loadl %slot")
+		if boxed
+			# A tagged String at the root has no enclosing array.
+			qbe_output_line(output, " %nested =w cnel %path, 0\n jnz %nested, @quoted, @plain\n@plain\n call $trbn_builder_append(l %builder, l %string)\n jmp @step\n@quoted")
+		end
+		qbe_output_line(output, " call $trbn_output_quoted(l %builder, l %string)")
 	else
 		if element == mir_type_float()
 			output.runtime_flags[qbe_runtime_float_string_slot()] = 1
@@ -94,7 +159,6 @@ def emit_array_writer(m: MirModule, id: Integer, element: Integer, mut output: Q
 		end
 		qbe_output_line(output, " call $trbn_builder_append(l %builder, l %text)")
 	end
-	qbe_output_line(output, " jmp @step\n@step\n %next =l add %index, 1\n jmp @loop\n@close\n call $trbn_builder_append(l %builder, l $trbn_output_close)\n ret\n}")
 end
 
 # Flush unchanged UTF-8 spans together. Escape quotes, backslashes and

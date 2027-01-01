@@ -270,15 +270,15 @@
           "title": "Distributed package resolution and canonical identity",
           "status": "available",
           "scopes": ["applications", "workflow"],
-          "description": "Resolve TypeRB source from Git or local paths with canonical manifests, scoped dependency aliases, and one checked package graph.",
+          "description": "Resolve Git and local packages with strict trbpackage.jsonc manifests, scoped dependency aliases, and one checked package graph.",
           "evidence": { "label": "Package guide", "source": "guides/packages.md" }
         },
         {
           "title": "Lockfile, checksums, offline, and frozen installation",
           "status": "available",
           "scopes": ["applications", "workflow"],
-          "description": "Pin commits and content hashes, verify cached source, and install deterministically without network access or lockfile drift.",
-          "evidence": { "label": "Package guide", "source": "guides/packages.md" }
+          "description": "Normalize requirements and manifests, write deterministic JSON locks, and verify pinned Git content during frozen or offline installs.",
+          "evidence": { "label": "Package metadata contract", "source": "guides/package-metadata.md" }
         },
         {
           "title": "Selective updates and semantic version selection",
@@ -347,7 +347,7 @@
           "title": "Typed command-line applications",
           "status": "partial",
           "scopes": ["applications", "workflow"],
-          "description": "Generate help, conversion, defaults, subcommands, and a Go single binary from records and payload enums; validation, aliases, completion, and more deployment profiles remain.",
+          "description": "Build a Native or Go executable from typed records and payload enums with help, repeated options, defaults, subcommands and application errors. Option aliases, validation constraints and shell completion remain open.",
           "evidence": { "label": "CLI application guide", "source": "guides/cli-applications.md" }
         },
         {
@@ -501,7 +501,7 @@
           "title": "Visual Studio Code integration",
           "status": "available",
           "scopes": ["workflow"],
-          "description": "A thin extension supplies syntax, snippets, language-server features, standalone files, Test Explorer integration, and Go debug artifact support without duplicating compiler semantics.",
+          "description": "Use syntax highlighting, indentation, snippets, compiler-backed completion, an integrated REPL, Run actions, Test Explorer and Go debugging in standalone files or projects as supported by the selected compiler.",
           "evidence": { "label": "Editor support", "source": "editor-support.md" }
         },
         {
@@ -522,7 +522,7 @@
           "title": "REPL, playground, and guided tour",
           "status": "available",
           "scopes": ["language", "workflow"],
-          "description": "Explore persistent typed state, completion, formatting, inspection, interrupts, and the same evaluator through local and hosted interactive surfaces.",
+          "description": "Explore persistent typed state, formatting, inspection and interrupts. In a local terminal, complete methods, block parameters and argument labels with Tab.",
           "evidence": { "label": "Command-line reference", "source": "cli.md" }
         },
         {

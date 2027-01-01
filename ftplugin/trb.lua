@@ -25,7 +25,7 @@ end
 local root_dir = vim.fs.dirname(filename)
 local client_id = vim.lsp.start({
 	name = "typerb-standalone",
-	cmd = { "trb", "lsp", filename },
+	cmd = { vim.g.typerb_server_path or "trb", "lsp", filename },
 	cmd_cwd = root_dir,
 	root_dir = root_dir,
 }, {

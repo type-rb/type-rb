@@ -54,7 +54,7 @@ roles. No stable public protocol or snapshot version is changed by this rename.
 
 ## Remaining consolidation
 
-The [MIR milestone](https://github.com/type-rb/type-rb-native/issues/439) owns the remaining structural work.
+The [MIR milestone](https://github.com/type-rb/type-rb/issues/1171) owns the remaining structural work.
 Accepted ordinary functions now require verified typed values, operations and
 control flow. The direct emitter and its token Array/header/assignment analyses
 are removed. Numeric expansion, Array-header validity and root plans are selected

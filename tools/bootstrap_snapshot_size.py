@@ -1,4 +1,4 @@
-"""Check exported bytes and catalog counts against the recovery decoder bounds."""
+"""Check exported bytes, catalog counts and block widths against the recovery decoder bounds."""
 
 from pathlib import Path
 import json
@@ -49,12 +49,41 @@ def check_counts(snapshot: dict, decoder: Path) -> dict[str, tuple[int, int]]:
     return result
 
 
-def catalog_object(pairs):
-    # Validate JSON while discarding each decoded member object. The preflight
-    # needs catalog lengths, not a second retained compiler graph in Python.
-    if any(key == "format" for key, _value in pairs):
-        return dict(pairs)
-    return None
+def read_catalog(source, decoder: Path) -> dict:
+    parameter_limit = decoder_limit(decoder, "MANAGED_RECOVERY_MAX_PARAMETERS")
+    argument_limit = decoder_limit(decoder, "MANAGED_RECOVERY_MAX_ARGUMENTS")
+
+    def block_error(block):
+        edge = block["terminator"]
+        fields = [("parameters", block.get("parameters"), parameter_limit)]
+        if edge:
+            keys = ("arguments",) if edge["op"] == "jump" else ("trueArguments", "falseArguments")
+            for key in keys:
+                fields.append((key, edge.get(key), argument_limit))
+        for field, values, limit in fields:
+            if not isinstance(values, list):
+                return f"block {block['id']} {field} must be an array"
+            if len(values) > limit:
+                return f"block {block['id']} {field} has {len(values)} entries, limit is {limit}"
+        return None
+
+    # JSON objects arrive bottom-up. Keep terminators until their block and
+    # only oversized block diagnostics until the enclosing function is named.
+    # Array construction instructions have a separate, larger argument limit.
+    def summarize(obj):
+        if obj.get("op") in ("jump", "branch"):
+            return obj
+        if "terminator" in obj:
+            return block_error(obj)
+        if "blocks" in obj:
+            for problem in obj["blocks"]:
+                if problem:
+                    raise ValueError(f"function {obj['name']}, {problem}")
+        if "format" in obj:
+            return obj
+        return None
+
+    return json.load(source, object_hook=summarize)
 
 
 def main() -> int:
@@ -65,7 +94,7 @@ def main() -> int:
     try:
         size, limit = check_size(Path(sys.argv[1]), decoder)
         with Path(sys.argv[1]).open(encoding="utf-8") as source:
-            counts = check_counts(json.load(source, object_pairs_hook=catalog_object), decoder)
+            counts = check_counts(read_catalog(source, decoder), decoder)
     except (OSError, ValueError) as error:
         print(f"bootstrap snapshot: {error}", file=sys.stderr)
         return 1

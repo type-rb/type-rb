@@ -165,13 +165,62 @@ def json_codec_request_body(): String
 	return "content_types := self.headers.values(\"content-type\")\nif content_types.size() == 0\nreturn Result<Target, RequestError>::Err(RequestError::MissingContentType)\nend\nif content_types.size() != 1\nreturn Result<Target, RequestError>::Err(RequestError::DuplicateContentType)\nend\ncontent_type := content_types[0]\nmedia_type := content_type.split(\";\")[0].strip().downcase()\nif media_type != \"application/json\" && !(media_type.start_with?(\"application/\") && media_type.end_with?(\"+json\"))\nreturn Result<Target, RequestError>::Err(RequestError::UnsupportedContentType(content_type))\nend\nbytes := self.body.bytes()\nif !bytes.valid_utf8?()\nreturn Result<Target, RequestError>::Err(RequestError::InvalidUtf8)\nend\ncase JSON.decode<Target>(bytes.to_s())\nwhen Result::Ok(value)\nreturn Result<Target, RequestError>::Ok(value)\nwhen Result::Err(error)\nreturn Result<Target, RequestError>::Err(RequestError::InvalidJson(error))\nend\nend\n"
 end
 
+# Generate a predicate for the rare number outside the portable integer range.
+# An empty step is an array index. Prefix every object key, even the empty key,
+# so a numeric field name cannot match an array element.
+def json_codec_float_paths(schemas: Array<JsonCodecSchema>, index: Integer, depth: Integer, condition: String, mut tests: Array<String>)
+	row := schemas[index]
+	if row.kind == "Float"
+		tests.push("(path.size() == " + integer_string(depth) + condition + ")")
+	elsif row.kind == "nullable" || row.kind == "newtype"
+		json_codec_float_paths(schemas, row.children[0], depth, condition, tests)
+	elsif row.kind == "array" || row.kind == "hash" || row.kind == "record"
+		step := " && path[" + integer_string(depth) + "] "
+		mut i := 0
+		while i < row.children.size()
+			mut match := "== \"\""
+			if row.kind == "record"
+				match = "== " + json_codec_quote("." + row.wire_names[i])
+			elsif row.kind == "hash"
+				match = "!= \"\""
+			end
+			json_codec_float_paths(schemas, row.children[i], depth + 1, condition + step + match, tests)
+			i += 1
+		end
+	end
+end
+
 def json_codec_body(schemas: Array<JsonCodecSchema>, root: Integer, kind: Integer): String
 	if kind == json_provider_browser() || kind == json_provider_decode()
-		mut parser := "parse"
-		if kind == json_provider_browser()
-			parser = "_browser_parse"
+		# A scalar Float needs no runtime path predicate. Strip wrappers
+		# that do not introduce a step in the input document.
+		mut shape := schemas[root]
+		while shape.kind == "nullable" || shape.kind == "newtype"
+			shape = schemas[shape.children[0]]
 		end
-		return "case " + parser + "(source)\nwhen Result::Ok(parsed)\nvalue: Target := " + json_codec_decode_body(schemas, root, "parsed", "\"\"") + "\nreturn Result<Target, JSON::Error>::Ok(value)\nwhen Result::Err(error)\nreturn Result<Target, JSON::Error>::Err(error)\nend\nend\n"
+		mut parser := "case parse(source)"
+		if kind == json_provider_decode() && shape.kind == "Float"
+			parser = "case native_json.parse(source, true)"
+		else
+			mut tests: Array<String> := []
+			json_codec_float_paths(schemas, root, 0, "", tests)
+			mut reader := "native_json.parse(source, false, float_at)"
+			if kind == json_provider_browser()
+				reader = "_browser_parse(source, float_at)"
+			end
+			if tests.size() > 0
+				mut predicate := tests[0]
+				mut i := 1
+				while i < tests.size()
+					predicate += " || " + tests[i]
+					i += 1
+				end
+				parser = "float_at := fn(path: Array<String>): Boolean\nreturn " + predicate + "\nend\ncase " + reader
+			elsif kind == json_provider_browser()
+				parser = "float_at := fn(_path: Array<String>): Boolean\nreturn false\nend\ncase " + reader
+			end
+		end
+		return parser + "\nwhen Result::Ok(parsed)\nvalue: Target := " + json_codec_decode_body(schemas, root, "parsed", "\"\"") + "\nreturn Result<Target, JSON::Error>::Ok(value)\nwhen Result::Err(error)\nreturn Result<Target, JSON::Error>::Err(error)\nend\nend\n"
 	end
 	if kind == json_provider_browser_encode()
 		return "encoded: JSON::Value := " + json_codec_encode_body(schemas, root, "value") + "\nreturn _browser_json_body(encoded)\nend\n"

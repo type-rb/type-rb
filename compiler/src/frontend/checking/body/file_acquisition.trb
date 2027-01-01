@@ -1,6 +1,6 @@
 import { concurrent_active, concurrent_value } from frontend/checking/body/concurrency
 import { analyze_file_body, lower_checked_file_body } from frontend/checking/body/file_bodies
-import { check_expression } from frontend/checking/body/expressions
+import { check_expression, checked_scope_at } from frontend/checking/body/expressions
 import { CheckedValue, checked_mir_value, checked_value, scalar_mir_literal } from frontend/checking/body/values
 import { type_diagnostic } from frontend/checking/body/types
 import { argument_binding_slot, argument_bindings } from frontend/resolution/argument_binding
@@ -15,7 +15,8 @@ import { mir_checked_call } from mir/lowering/calls
 import { checking_lowering } from state/checking_phases
 import { CheckedLocals } from state/local_state
 import { standard_source_filesystem_host } from state/standard_source_kinds
-import { CompilerState, has_diagnostic } from state/state
+import { CheckedParameter } from state/callable_state
+import { CompilerState, has_diagnostic, scope_query_matches } from state/state
 import { load_integer, load_string, sparse_integer_at, store_integer } from support/storage
 
 # Only the exact File declaration selects this operation. A parsed body never
@@ -42,6 +43,14 @@ def check_file_acquisition(mut state: CompilerState, mut position: Array<Integer
 	end
 	path_type := load_string(state.declarations.parameter_types, load_integer(state.declarations.function_parameter_starts, path_function))
 	mode_type := load_string(state.declarations.parameter_types, load_integer(state.declarations.function_parameter_starts, mode_function))
+	if scope_query_matches(state, origin)
+		checked_scope_at(state, locals, origin)
+		mut parameters := state.callables.scope_queries[0].parameters
+		if parameters.size() == 0
+			parameters.push(CheckedParameter.new(name: "path", type_name: path_type, named: false, optional: false))
+			parameters.push(CheckedParameter.new(name: "mode", type_name: mode_type, named: true, optional: true))
+		end
+	end
 	mut bindings := argument_bindings(["path", "mode"], [false, true])
 	mut path := checked_value("String", checked_category_value(), origin, 0)
 	mut mode := scalar_mir_literal(state, locals, "Integer", origin, "0")

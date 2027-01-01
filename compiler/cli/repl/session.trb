@@ -1,5 +1,8 @@
+import { completion_declarations, completion_namespace, completion_nested_types, completion_type_kind } from completion_declarations
 import { typescript_omission_only } from frontend/checking/body/calls
 import { nullable_element } from frontend/types/nullable_types
+import { standard_cli } from frontend/resolution/cli_intrinsics
+import { mir_adapter_cli_fail } from mir/model/call_kinds
 import { terminal_color_enabled, terminal_error_color_enabled, terminal_paint, terminal_style_annotation, terminal_style_error } from terminal
 import { repl_input_accepted, repl_input_cancelled, repl_input_eof, repl_input_terminal_error } from repl/input_status
 import { repl_flow_kind_slot, repl_flow_normal } from repl/flow_kinds
@@ -10,20 +13,21 @@ import { skip_newlines } from frontend/syntax/syntax_tokens
 import { repl_checked, repl_checked_input } from repl/check
 import { ReplProject, repl_project, repl_type_name, repl_projected_types } from repl/project
 import { cli_styled_diagnostic } from diagnostics
-import { ReplCandidates, repl_editor_read, repl_editor_paint } from repl/editor
+import { repl_editor_read, repl_editor_paint } from repl/editor
+import { ReplCandidates, repl_candidate } from repl/completion
+import { ReplSession, repl_check_submission } from repl/submission
 import { repl_incomplete, repl_escape } from repl/syntax
 import { repl_history_load, repl_history_save } from repl/history
 import { CompilerState, has_diagnostic } from state/state
 import { find_enum_type } from frontend/types/enum_types
-import { CheckedFlowFact, CheckedPresentation, ProjectedType } from state/source_state
+import { ProjectedType } from state/source_state
 import { sparse_integer_at, sparse_string_at, load_integer, load_string } from support/storage
 import { find_function_in_module } from frontend/resolution/declaration_lookup
-import { find_record_type } from frontend/resolution/type_resolution
 import { compiler_read_source, compiler_file_exists } from compiler
 import { compiler_source_slice } from frontend/syntax/lexer
 import { path_directory, path_join, string_starts_with } from support/path
 import { native_cli_line, native_cli_eof, native_cli_tty, native_cli_write, native_cli_interrupt, native_cli_env, native_cli_mkdir } from host
-import { repl_failed, ReplStore, ReplEnvironment, repl_store, repl_environment, repl_type, repl_type_in, repl_activate, repl_global_key } from repl/model
+import { repl_failed, repl_store, repl_environment, repl_type, repl_type_in, repl_activate, repl_global_key } from repl/model
 import { repl_binding_value, repl_render, repl_compact } from repl/values
 import { repl_statement } from repl/eval
 import { integer_string } from support/literals
@@ -76,16 +80,6 @@ def repl_help()
 	puts(":help             Show this help")
 	puts(":quit             Exit (or Ctrl-D); Ctrl-C cancels input/evaluation")
 	return
-end
-
-record ReplSession
-	project: ReplProject
-	text: Array<String>
-	store: ReplStore
-	environment: ReplEnvironment
-	submissions: Array<String>
-	facts: Array<Array<CheckedFlowFact>>
-	resets: Array<Integer>
 end
 
 def repl_show(mut state: CompilerState, mut session: ReplSession, input: String, prefix: String, type_only: Boolean, display: Boolean): Boolean
@@ -231,36 +225,7 @@ def repl_submit(mut session: ReplSession, input: String, type_only: Boolean, dis
 	end
 	header := session.text[0] + session.text[2]
 	prefix := header + "def main()\n" + session.text[1]
-	mut source := prefix + input + "\nreturn\nend\n"
-	if declarations
-		source = session.text[0] + input + "\n" + session.text[2] + "def main()\n" + session.text[1] + "return\nend\n"
-	end
-	mut start_line := repl_lines(prefix) + 1
-	mut finish_line := start_line + repl_lines(input) + 1
-	mut projected_start := repl_lines(session.text[0]) + 1
-	if declarations
-		projected_start = repl_lines(session.text[0] + input + "\n") + 1
-		start_line = repl_lines(session.text[0] + input + "\n" + session.text[2] + "def main()\n" + session.text[1]) + 1
-		finish_line = start_line
-	end
-	mut captured: Array<String> := []
-	mut binding := 0
-	while binding < session.environment.count[0]
-		type_name := repl_type(session.store, repl_binding_value(session.store, session.environment, binding))
-		if session.environment.mutable[binding] > 0 && type_name != "Array" && type_name != "Hash"
-			captured.push(session.environment.names[binding])
-		end
-		binding += 1
-	end
-	mut presentations: Array<CheckedPresentation> := []
-	mut retained := 0
-	while retained < session.environment.count[0]
-		if session.environment.presentations[retained] != ""
-			presentations.push(CheckedPresentation.new(name: session.environment.names[retained], type_name: session.environment.presentations[retained]))
-		end
-		retained += 1
-	end
-	mut state := repl_checked_input(source, session.project, start_line, finish_line, session.facts[0], [], captured, projected_start, start_line, authored, session.submissions.size() + 1, presentations, projected_types)
+	mut state := repl_check_submission(session, input, prefix, declarations, authored, projected_types)
 	if has_diagnostic(state)
 		mut offset := repl_lines(prefix)
 		if declarations
@@ -428,7 +393,7 @@ def repl_run(config: String, version: String): Integer
 		mut line := ""
 		mut editor_status := repl_input_accepted()
 		if editing
-			input := repl_editor_read(history_entries, repl_complete(session))
+			input := repl_editor_read(history_entries, repl_complete(session), session)
 			line = input.text
 			editor_status = input.status
 		else
@@ -491,99 +456,40 @@ def repl_complete(session: ReplSession): ReplCandidates
 	repl_candidate(candidates, ":help", ":help", "show REPL commands", repl_style_plain())
 	repl_candidate(candidates, ":quit", ":quit", "exit REPL", repl_style_plain())
 	repl_candidate(candidates, "puts", "puts(", "puts(value: String | Integer | Boolean)", repl_style_callable())
-	repl_candidate(candidates, "IO", "IO", "standard module", repl_style_plain())
-	repl_candidate(candidates, "Math", "Math", "standard module", repl_style_plain())
-	repl_candidate(candidates, "Process", "Process", "standard module", repl_style_plain())
-	repl_candidate(candidates, "IO.puts", "IO.puts(", "IO.puts(value: String | Integer | Boolean)", repl_style_callable())
-	repl_candidate(candidates, "Math.sqrt", "Math.sqrt(", "Math.sqrt(value: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Math.sin", "Math.sin(", "Math.sin(value: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Math.cos", "Math.cos(", "Math.cos(value: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Math.pow", "Math.pow(", "Math.pow(base: Float, exponent: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Math.exp", "Math.exp(", "Math.exp(value: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Math.log", "Math.log(", "Math.log(value: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Math.log2", "Math.log2(", "Math.log2(value: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Math.log10", "Math.log10(", "Math.log10(value: Float): Float", repl_style_callable())
-	repl_candidate(candidates, "Process.argv", "Process.argv()", "Process.argv(): Array<String>", repl_style_callable())
-	keywords := ["true", "false", "mut", "def", "record", "if", "else", "while", "return", "end", "import"]
-	mut keyword := 0
-	while keyword < keywords.size()
-		repl_candidate(candidates, keywords[keyword], keywords[keyword], "keyword", repl_style_keyword())
-		keyword += 1
-	end
-	types := ["Integer", "Float", "Boolean", "String", "Array"]
-	keyword = 0
-	while keyword < types.size()
-		repl_candidate(candidates, types[keyword], types[keyword], "built-in type", repl_style_type())
-		keyword += 1
-	end
 	mut projected_types: Array<ProjectedType> := []
 	if session.store.active_program[0] >= 0
 		projected_types = repl_projected_types(session.store.programs[session.store.active_program[0]])
 	end
-	state := repl_checked_input(session.text[0] + session.text[2] + "def main()\n" + session.text[1] + "return\nend\n", session.project, -1, -1, [], [], [], repl_lines(session.text[0]) + 1, repl_lines(session.text[0] + session.text[2] + "def main()\n" + session.text[1]) + 1, session.submissions, 0, [], projected_types)
+	mut state := repl_checked_input(session.text[0] + session.text[2] + "def main()\n" + session.text[1] + "return\nend\n", session.project, -1, -1, [], [], [], repl_lines(session.text[0]) + 1, repl_lines(session.text[0] + session.text[2] + "def main()\n" + session.text[1]) + 1, session.submissions, 0, [], projected_types)
 
 	mut index := 0
 	while index < session.environment.count[0]
 		name := session.environment.names[index]
 		type_name := repl_type_in(state, session.store, repl_binding_value(session.store, session.environment, index))
 		repl_candidate(candidates, name, name, repl_type_name(state, type_name), repl_style_plain())
-		if string_starts_with(type_name, "Array<")
-			repl_candidate(candidates, name + ".size", name + ".size()", "size(): Integer", repl_style_callable())
-			repl_candidate(candidates, name + ".push", name + ".push(", "push(value)", repl_style_callable())
-		end
-		if type_name == "String"
-			repl_candidate(candidates, name + ".size", name + ".size()", "size(): Integer", repl_style_callable())
-		end
-		if type_name == "String"
-			repl_candidate(candidates, name + ".to_i", name + ".to_i()", "to_i(): Integer", repl_style_callable())
-		end
-		if type_name == "Integer"
-			repl_candidate(candidates, name + ".to_s", name + ".to_s()", "to_s(): String", repl_style_callable())
-		end
-		record_index := find_record_type(state, type_name)
-		if record_index >= 0
-			start := load_integer(state.declarations.record_field_starts, record_index)
-			count := load_integer(state.declarations.record_field_counts, record_index)
-			mut field := 0
-			while field < count
-				member := name + "." + load_string(state.declarations.field_names, start + field)
-				repl_candidate(candidates, member, member, repl_type_name(state, load_string(state.declarations.field_types, start + field)), repl_style_plain())
-				field += 1
-			end
-		end
 		index += 1
 	end
-	index = 0
-	while index < state.declarations.function_count[0]
-		if load_integer(state.declarations.function_modules, index) == state.module_graph.entry_module[0]
-			name := load_string(state.declarations.function_names, index)
-			if name != "main" && sparse_integer_at(state.parsed.function_expression_bodies, index) == 0 && sparse_integer_at(state.callables.function_lambdas, index) == 0
-				repl_candidate(candidates, name, repl_function_insertion(state, index, name), repl_function_detail(state, index), repl_style_callable())
-			end
-		end
-		index += 1
-	end
-	index = 0
-	while index < state.module_graph.import_count[0]
-		name := load_string(state.module_graph.import_symbols, index)
-		if name != ""
-			mut imported_function := -1
-			if load_integer(state.module_graph.import_kinds, index) == 0
-				imported_function = find_function_in_module(state, load_integer(state.module_graph.import_targets, index), name)
-			end
-			if imported_function >= 0
-				repl_candidate(candidates, name, repl_function_insertion(state, imported_function, name), repl_function_detail(state, imported_function), repl_style_callable())
+	completion_declarations(state, state.module_graph.entry_module[0]).each do |item|
+		if item.name != "main"
+			if item.function >= 0
+				repl_candidate(candidates, item.name, repl_function_insertion(state, item.function, item.name), repl_function_detail(state, item.function), repl_style_callable())
+			elsif item.kind == "function"
+				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_callable())
+			elsif completion_type_kind(item.kind)
+				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_type())
+			elsif item.kind == "keyword"
+				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_keyword())
 			else
-				repl_candidate(candidates, name, name, "project declaration", repl_style_plain())
+				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_plain())
+				if item.kind == "module"
+					namespace_id := completion_namespace(state, state.module_graph.entry_module[0], item.name)
+					completion_nested_types(state, namespace_id).each do |nested|
+						qualified := item.name + "::" + nested.name
+						repl_candidate(candidates, qualified, qualified, nested.detail, repl_style_type())
+					end
+				end
 			end
 		end
-		index += 1
-	end
-	index = 0
-	while index < state.declarations.record_count[0]
-		repl_candidate(candidates, load_string(state.declarations.record_names, index), load_string(state.declarations.record_names, index), "record type", repl_style_type())
-		repl_candidate(candidates, load_string(state.declarations.record_names, index) + ".new", load_string(state.declarations.record_names, index) + ".new(", "record constructor", repl_style_callable())
-		index += 1
 	end
 	return candidates
 end
@@ -804,21 +710,6 @@ def repl_keep_history(input: String): Boolean
 	return input != ":exit"
 end
 
-def repl_candidate(mut candidates: ReplCandidates, label: String, insertion: String, detail: String, kind: Integer)
-	mut index := 0
-	while index < candidates.labels.size()
-		if candidates.labels[index] == label
-			return
-		end
-		index += 1
-	end
-	candidates.labels.push(label)
-	candidates.insertions.push(insertion)
-	candidates.details.push(detail)
-	candidates.kinds.push(kind)
-	return
-end
-
 # The index describes positional types, without source parameter names.
 # Keep the generated default slots out of hover and completion signatures.
 def repl_package_parameter(state: CompilerState, function: Integer, slot: Integer): String
@@ -856,6 +747,10 @@ def repl_function_detail(state: CompilerState, index: Integer): String
 			detail += " = ..."
 		end
 		parameter += 1
+	end
+	# The host declaration uses Void for its ABI. Callers see a terminal operation.
+	if standard_cli(state, index) == mir_adapter_cli_fail()
+		return detail + "): Never"
 	end
 	return detail + "): " + repl_type_name(state, load_string(state.declarations.function_result_types, index))
 end

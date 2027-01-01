@@ -5,8 +5,8 @@
   "nativeVersion": "0.5.0-alpha.7",
   "typeRB": {
     "supportMode": "exact",
-    "version": "0.5.0-alpha.6",
-    "revision": "49d62b8d7678dd12f440df3c5b4c12ae6feb4f49"
+    "version": "0.5.0-alpha.7",
+    "revision": "a2c07a37d9d09fea81ec393597ccd9e0f1265233"
   },
   "compilerProtocol": {
     "stability": "experimental-unstable",

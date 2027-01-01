@@ -26,6 +26,9 @@ corpus_cases = [by_id[name] for name in (
     *(f"string-transform-split-{name}" for name in (
         "empty", "missing", "edges", "overlap", "wide-pattern", "unicode", "combining", "literal", "space", "nul")),
     "power-integer", "power-float", "union-scalar-cases", "union-optional", "union-record-field", "literal-union",
+    "puts-array-union-elements", "puts-array-any-elements", "puts-array-nullable-floats",
+    "puts-newtype-values", "output-float-array-portable", "array-any-output", "nullable-any-presence",
+    "nullable-any-union", "nullable-any-nominal",
     "range-iteration", "range-max-endpoint", "builtin-number-i", "math-trigonometry-alias",
 )]
 
@@ -142,6 +145,46 @@ end
         result = run([compiler, "test", "src/notices_test.trb"], root)
         assert "1 test(s), 0 failure(s)" in result.stdout
 
+
+
+def json_round_trip(project, runtime, entry):
+    main = project / "src/main.trb"
+    main.write_text(r'''import trb/std/json
+def report(input: String)
+ value := JSON.parse(input) catch |error|
+  puts(error.message)
+  return
+ end
+ output := JSON.stringify(value) catch |error|
+  puts(error.message)
+  return
+ end
+ puts(output)
+end
+def number(input: String)
+ value := input.try_to_f() catch |error|
+  puts(error.message)
+  return
+ end
+ puts(value.to_s())
+end
+def main()
+ report("[{\"2\":2,\"10\":10,\"～\":1,\"\\ud83d\\ude00\":\"a\\n晴れ<>&\"}]")
+ report("[\"\ufeffx\",\"\\u0000\",0.25]")
+ report("1e999")
+ number(".25")
+ number("1e999")
+ number("invalid")
+end
+''')
+    run([native, "build"], project)
+    if runtime == "node":
+        run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext", entry], project)
+    result = run([runtime, entry], project)
+    expected = ('[{"10":10,"2":2,"😀":"a\\n晴れ<>&","～":1}]\n'
+                '["\ufeffx","\\u0000",0.25]\nJSON number is not finite\n'
+                '0.25\nFloat is outside the portable range\ninvalid Float\n')
+    assert result.stdout == expected, (runtime, result.stdout, expected)
 
 
 def checksum_compatibility(root):
@@ -408,6 +451,26 @@ end
         run([native, "build"], project)
         run(["tsc", "--noEmit", "--allowImportingTsExtensions", "--strict", "--target", "esnext", "--module", "esnext",
              "dist/trb/entry/application/main.ts"], project)
+    main.write_text("""def show(value: Any)
+  puts(value)
+end
+def main()
+  show([3])
+  show(8.0)
+  show(0.00001)
+  show(nil)
+end
+""")
+    # TypeScript erases Integer and Float to number at an Any boundary.
+    number = "8.0" if runtime == "ruby" else "8"
+    assert run([native, "run"], project).stdout == f"[3]\n{number}\n0.00001\nnil\n"
+    for value in ['Point.new(x: 2)', '{"a" => 1}']:
+        main.write_text('record Point\n x: Integer\nend\ndef main()\n'
+                        f' item: Any := {value}\n values: Array<Any> := [1, item]\n puts(values)\nend\n')
+        run([native, "build"], project)
+        entry = project / "dist/trb/entry/application" / ("main.rb" if runtime == "ruby" else "main.ts")
+        result = subprocess.run([runtime, entry], cwd=project, capture_output=True, text=True, timeout=30)
+        assert result.returncode and not result.stdout and "Any value cannot be printed" in result.stderr, result
     for statement, reason in [
         ("i := 2\n puts(i ** -1)", "negative Integer exponent"),
         ("puts(2 ** 53)", "Integer is outside the portable range"),
@@ -748,6 +811,7 @@ end
                 assert run([compiler, "run"], project).stdout == "rice=42\nmissing tea\n"
         if runtime in ("ruby", "node"):
             browser_values(project, runtime)
+            json_round_trip(project, runtime, entry)
         if runtime == "node":
             forwarding(project, entry)
         # Exercise the same inputs and expected output as the Native language corpus.

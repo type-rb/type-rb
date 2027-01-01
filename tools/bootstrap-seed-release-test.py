@@ -25,11 +25,13 @@ class SeedReleaseTests(unittest.TestCase):
 
     def test_active_ci_consumers_authenticate_the_current_seed(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("runtime-worker-memory",
-                     "benchmarksgame-formal", "benchmarksgame-build-formal",
-                     "linux-amd64-targets", "daily-performance", "weekly-performance"):
-            with self.subTest(workflow=name):
-                workflow = (root / ".github/workflows" / (name + ".yml")).read_text()
+        consumers = [root / ".github/workflows" / (name + ".yml") for name in (
+            "benchmarksgame-formal", "benchmarksgame-build-formal",
+            "linux-amd64-targets", "daily-performance", "weekly-performance")]
+        consumers.append(root / ".github/actions/ci-worker-memory/action.yml")
+        for path in consumers:
+            with self.subTest(consumer=path):
+                workflow = path.read_text()
                 self.assertIn("bootstrap-seed-2026-09-29-module-cycles", workflow)
                 self.assertIn("04993b6bf598356a51143edd9dbde1a024c403cc", workflow)
                 self.assertIn("tools/bootstrap-seed-download.sh", workflow)

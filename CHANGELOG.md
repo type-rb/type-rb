@@ -1216,10 +1216,7 @@ This file records user-visible changes in TypeRB releases.
 ### Breaking changes
 
 - Declaration/Adapter Protocol v2 distinguishes class instance members from
-  class members. Adapter authors must set `protocolVersion` to `2`, replace
-  each class's `members` with `instanceMembers` or `classMembers` according to
-  how callers access it, and run `trb install` to regenerate the native-type
-  cache. ([#448](https://github.com/type-rb/type-rb/pull/448))
+  class members. ([#448](https://github.com/type-rb/type-rb/pull/448))
 
 ### REPL
 
@@ -1241,12 +1238,8 @@ This file records user-visible changes in TypeRB releases.
 
 ### Breaking changes
 
-- Package-owned native declarations now use the mode-independent
-  Declaration/Adapter Protocol v1. Rename `nativeTypeProviders` to
-  `declarationAdapters`, replace provider `formatVersion: 2` with
-  `protocolVersion: 1`, rename nested semantic type `args` fields to
-  `arguments`, and run `trb install` to regenerate the native-type cache.
-  ([#439](https://github.com/type-rb/type-rb/pull/439))
+- Package-owned declarations use the mode-independent declaration adapter
+  protocol. ([#439](https://github.com/type-rb/type-rb/pull/439))
 - Jobs configuration now defines one application-scoped
   `JOBS_ADAPTER: JobAdapter := SQLAdapter.new(...)` constant instead of a
   `configure_jobs()` factory. Job definitions and enqueue call sites are

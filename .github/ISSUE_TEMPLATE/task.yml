@@ -6,14 +6,16 @@ body:
   - type: markdown
     attributes:
       value: >-
-        See the [project workflow](https://github.com/type-rb/type-rb-native/blob/main/docs/project-workflow.md).
-        Link the task as a sub-issue of its initiative. A PR completing this task
-        uses `Closes #<n>` for the task, never for its parent initiative.
+        See the [project workflow](https://github.com/type-rb/type-rb/blob/main/docs/project-workflow.md).
+        Link the issue to its initiative in GitHub and set Area, Priority and
+        Touches in Project 6. Mark unresolved dependencies as Blocked. Use a
+        repository-qualified issue reference for cross-repository work.
+        Close only the completed task, never its parent initiative.
   - type: input
     id: initiative
     attributes:
       label: Initiative
-      description: The parent initiative issue, such as #123.
+      description: The parent initiative issue, such as type-rb/type-rb-native#123.
     validations:
       required: true
   - type: textarea

@@ -1,4 +1,5 @@
-import { find_function_in_module, find_import_binding } from frontend/resolution/declaration_lookup
+import { CheckedReceiver } from state/callable_state
+import { find_function_in_module, find_import_binding, find_visible_record } from frontend/resolution/declaration_lookup
 import { official_source_kind } from project/official_catalog
 import { react_property } from frontend/providers/react
 import { math_adapter } from mir/model/math_contract
@@ -48,13 +49,13 @@ import { hash_key_type } from frontend/types/hash_types
 import { mir_checked_string_operation } from mir/lowering/strings
 import { mir_control_branch, mir_control_enter, mir_control_jump } from mir/build/control
 import { binary_operator_id, parse_argument_label, syntax_iteration_suffix } from frontend/syntax/syntax_forms
-import { array_element_type, find_field, find_record_type, resolve_type_name, type_display } from frontend/resolution/type_resolution
-import { CompilerState, find_module, has_diagnostic } from state/state
+import { array_element_type, find_field, find_record_type, record_type, resolve_type_name, type_display } from frontend/resolution/type_resolution
+import { CompilerState, find_module, has_diagnostic, scope_query_matches } from state/state
 import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression } from frontend/checking/body/expressions
 import { checked_hash_index } from frontend/checking/body/collections
-import { check_call, check_callable_call, check_method_call, check_record_new } from frontend/checking/body/calls
+import { check_call, check_callable_call, check_method_call, check_record_new, checked_field_use, checked_member_use } from frontend/checking/body/calls
 import { check_transform } from frontend/checking/body/iteration
 
 def check_never_postfix(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, value: CheckedValue): CheckedValue
@@ -62,7 +63,9 @@ def check_never_postfix(mut state: CompilerState, mut position: Array<Integer>, 
 	scalar_mir_disable(locals)
 	mut scanning := true
 	while scanning && !has_diagnostic(state)
-		if token_is(state, position[0], ".")
+		if sparse_integer_at(state.parsed.transform_origins, position[0]) > 0
+			check_transform(state, position, locals, value)
+		elsif token_is(state, position[0], ".") || token_is(state, position[0], "&.")
 			if syntax_iteration_suffix(state, position[0]) >= 0
 				break
 			end
@@ -135,6 +138,7 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 		end
 		field := find_field(state, owner, member)
 		if field >= 0 && callable_parts(load_string(state.declarations.field_types, field)).size() > 0
+			checked_field_use(state, position[0] - 1, owner)
 			return mir_checked_record_field(state, locals, value, field, load_string(state.declarations.field_types, field), position[0] - 1)
 		end
 	end
@@ -204,6 +208,7 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 				if binding >= 0 && load_integer(state.module_graph.import_targets, binding) == load_integer(state.declarations.record_modules, record_index) && load_string(state.module_graph.import_declarations, binding) == name
 					store_integer(state.module_graph.import_used, binding, 1)
 				end
+				checked_field_use(state, position[0] - 1, record_index)
 				record_receiver := value
 				value = mir_checked_record_field(state, locals, record_receiver, field_index, load_string(state.declarations.field_types, field_index), position[0] - 1)
 				if record_receiver.nullable_binding != -1
@@ -214,6 +219,30 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 		end
 	end
 	return value
+end
+
+# Capture the value before dispatch. The member may still be incomplete,
+# but the receiver has already been resolved and narrowed at this position.
+def checked_receiver_at(mut state: CompilerState, origin: Integer, value: CheckedValue)
+	if !scope_query_matches(state, origin)
+		return
+	end
+	mut receivers := state.callables.scope_queries[0].receiver
+	mut type_name := value.type_name
+	optional := nullable_element(value.type_name)
+	if token_is(state, origin, "&.") && optional != ""
+		type_name = optional
+	elsif value.category == checked_category_record()
+		type_name = sparse_string_at(state.callables.checked[0].generic_application_types, value.origin)
+		if type_name == ""
+			index := find_visible_record(state, state.module_graph.active_module[0], checked_reference_name(state, value.origin))
+			if index >= 0
+				type_name = record_type(index)
+			end
+		end
+	end
+	receivers.push(CheckedReceiver.new(type_name: type_name, category: value.category, namespace_id: -1, variants: token_is(state, origin, "::")))
+	return
 end
 
 def check_postfix(
@@ -227,6 +256,9 @@ def check_postfix(
 	while scanning
 		if value.type_name == "Never"
 			return check_never_postfix(state, position, locals, value)
+		end
+		if state.callables.scope_queries.size() > 0 && (token_is(state, position[0], ".") || token_is(state, position[0], "&."))
+			checked_receiver_at(state, position[0], value)
 		end
 		if syntax_iteration_suffix(state, position[0]) >= 0
 			break
@@ -388,11 +420,14 @@ def check_safe_member(mut state: CompilerState, mut position: Array<Integer>, mu
 	payload := mir_checked_nullable(state, locals, mir_op_nullable_extract(), receiver, element, 0, origin)
 	value := check_safe_present_member(state, position, locals, checked_view(receiver, element, payload.category))
 	nullable_finish(locals, flow_parent, flow_first, locals.count[0])
-	mut result_type := nullable_type(value.type_name)
-	if value.type_name == "Void"
-		result_type = "Void"
-	end
+	mut member_type := value.type_name
 	if value.type_name == "Never"
+		member_type = value.flow_type
+	end
+	mut result_type := nullable_type(member_type)
+	if member_type == "Void"
+		result_type = "Void"
+	elsif member_type == "Never"
 		result_type = "Nil"
 	end
 	if has_diagnostic(state) || result_type == ""
@@ -654,6 +689,13 @@ def check_object_member(mut state: CompilerState, mut position: Array<Integer>, 
 	end
 	declaring_owner := object_function_owner(state, function)
 	declaring := state.nominal.objects[declaring_owner]
+	if state.callables.scope_queries.size() > 0
+		mut qualifier := declaring.name
+		if class_member
+			qualifier += "::self"
+		end
+		checked_member_use(state, origin - 1, declaring.source_id, qualifier, false)
+	end
 	if !namespace_member_access(state, declaring.source_id, declaring.name + "::" + member, origin)
 		return checked_value("Invalid", checked_category_value(), origin, 0)
 	end

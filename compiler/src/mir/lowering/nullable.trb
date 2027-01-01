@@ -47,6 +47,19 @@ def mir_nullable_coerce(mut state: CompilerState, mut locals: CheckedLocals, mut
 		return scalar_mir_convert_float(state, locals, value, origin)
 	end
 	if expected == "Any"
+		if nullable_element(value.type_name) != ""
+			return mir_nullable_widen(state, locals, value, expected, origin)
+		end
+		# A union tag would hide an absent alternative from the Any nil test.
+		# TypeScript already carries the untagged value or null and cannot
+		# always distinguish alternatives with the same runtime shape.
+		if state.module_graph.target_mode[0] != "typescript"
+			union_parts(value.type_name).each do |part|
+				if nullable_element(part) != "" || part == "Nil"
+					return mir_union_coerce(state, locals, value, expected, origin)
+				end
+			end
+		end
 		return mir_union_operation(state, locals, mir_op_union_inject(), value, value.type_name, expected, origin)
 	end
 	# Inferred collections can retain an exact optional or Nil alternative even
@@ -131,9 +144,8 @@ def mir_nullable_instruction_error(flow: MirFlow, native_module: MirModule, func
 	return ""
 end
 
-# Widening maps the present payload through ordinary typed CFG edges. A dynamic
-# Nil tag is absence, while a boxed typed optional retains its own identity.
-# Absence does not run a conversion or allocate another box.
+# An optional entering Any carries either the Nil tag or its present payload.
+# Converting back to Any? can then test the tag without knowing the source type.
 def mir_nullable_widen(mut state: CompilerState, mut locals: CheckedLocals, value: CheckedValue, expected: String, origin: Integer): CheckedValue
 	mir_control_prepare(state, locals)
 	if !mir_control_active(locals)
@@ -147,7 +159,14 @@ def mir_nullable_widen(mut state: CompilerState, mut locals: CheckedLocals, valu
 		condition = mir_checked_nullable(state, locals, mir_op_nil_test(), value, "Boolean", mir_nil_test_equal(), origin)
 	end
 	alternate := mir_control_branch(state, locals, condition, line)
-	absent := mir_checked_nullable(state, locals, mir_op_nullable_none(), value, expected, 0, origin)
+	mut absent_type := expected
+	if expected == "Any"
+		absent_type = "Nil"
+	end
+	mut absent := mir_checked_nullable(state, locals, mir_op_nullable_none(), value, absent_type, 0, origin)
+	if expected == "Any"
+		absent = mir_union_operation(state, locals, mir_op_union_inject(), absent, "Nil", expected, origin)
+	end
 	join := mir_control_allocate(locals)
 	none_arguments := mir_control_arguments(locals, locals.count[0])
 	locals.mir_arguments.push(checked_mir_value(absent))
@@ -157,8 +176,14 @@ def mir_nullable_widen(mut state: CompilerState, mut locals: CheckedLocals, valu
 	if nullable_element(value.type_name) != ""
 		payload = mir_checked_nullable(state, locals, mir_op_nullable_extract(), value, nullable_element(value.type_name), 0, origin)
 	end
-	converted := mir_nullable_coerce(state, locals, payload, nullable_element(expected), origin)
-	present := mir_checked_nullable(state, locals, mir_op_nullable_inject(), converted, expected, 0, origin)
+	mut present_type := nullable_element(expected)
+	if expected == "Any"
+		present_type = expected
+	end
+	mut present := mir_nullable_coerce(state, locals, payload, present_type, origin)
+	if expected != "Any"
+		present = mir_checked_nullable(state, locals, mir_op_nullable_inject(), present, expected, 0, origin)
+	end
 	arguments := mir_control_arguments(locals, locals.count[0])
 	locals.mir_arguments.push(checked_mir_value(present))
 	mir_control_jump_arguments(state, locals, join, arguments, locals.count[0] + 1)

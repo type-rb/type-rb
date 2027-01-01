@@ -157,8 +157,44 @@ end
         if reference:
             assert run([reference, "run"], root) == expected, case
 
+    # Alternatives that Go can tell apart at runtime cross a callback untagged.
+    main.write_text('''def label(value: Integer | String | Array<Integer>): String
+ case value
+ when Integer(number)
+  return "code " + number.to_s()
+ when String(text)
+  return "name " + text
+ else
+  return "list"
+ end
+end
+def apply(callback: (Integer | String | Array<Integer>) -> String, value: Integer | String | Array<Integer>): String
+ return callback(value)
+end
+def lookup(code: Integer): () -> Integer | String
+ return fn(): Integer | String
+  if code > 0
+   return code
+  end
+  return "missing"
+ end
+end
+def main()
+ items := [1, 2]
+ puts(apply(label, 7))
+ puts(apply(label, "seven"))
+ puts(apply(label, items))
+ puts(lookup(4)())
+ puts(lookup(0)())
+end
+''')
+    expected = "code 7\nname seven\nlist\n4\nmissing\n"
+    assert run([native, "run"], root) == expected
+    if reference:
+        assert run([reference, "run"], root) == expected
+
     binary.write_bytes(b"prior executable")
-    for signature in ("(Integer | String) -> Integer", "() -> Integer | String"):
+    for signature in ("(Hash<String, Integer> | Integer) -> Integer", "() -> Hash<String, Integer> | Integer"):
         main.write_text(f"def accepts(callback: {signature})\nend\ndef main()\nend\n")
         run([native, "check"], root)
         failed = subprocess.run([native, "build", "--compile", "--outfile", binary],

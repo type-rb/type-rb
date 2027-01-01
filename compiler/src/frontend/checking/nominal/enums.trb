@@ -166,6 +166,7 @@ def checked_enum_puts(mut state: CompilerState, mut locals: CheckedLocals, value
 	if !enum_payloadless(state, owner) || raw_enum_type(state, owner) != ""
 		return value
 	end
+	state.callables.checked[0].enum_puts.push(origin)
 	mir_control_prepare(state, locals)
 	if !mir_control_active(locals)
 		return checked_value("Integer", checked_category_value(), origin, 0)

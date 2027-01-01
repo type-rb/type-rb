@@ -81,6 +81,59 @@ end
             check_program(f'show({literal})', literal,
                           f'def show(value: Array<{element}> | {other})\n    puts(value)\nend\n')
 
+    check_program('empty: Array<Any> := []\n    puts(empty)', '[]')
+    check_program('values: Array<Float | String> := [8.0, "s"]\n    puts(values)', '[8.0, "s"]')
+    check_program('items: Array<Id?> := [Id.new(3), nil]\n    puts([items])',
+                  '[[3, nil]]', 'newtype Id = Integer\n')
+    check_program('mut a: Array<Any> := []\n    a.push(a)\n    puts(a)', '[[...]]')
+    check_program('child := ["a"]\n    items: Array<Any> := [child, child]\n    puts(items)',
+                  '[["a"], ["a"]]')
+    source.write_text('def main()\n    puts([{"x" => 1}])\nend\n')
+    rejected = run(binary, 'check', source, success=False)
+    assert 'puts does not yet support Array<Hash<String, Integer>>' in rejected.stderr, rejected
+
+    # A statically resolved enum keeps its REPL presentation. Passing the
+    # same value to a function accepting Any uses dynamic output instead.
+    modes = """import trb/std/io
+enum Mode
+    Cold
+    Hot
+end
+def show(mode: Mode)
+    IO.puts(mode)
+end
+def dynamic(value: Any)
+    puts(value)
+end
+"""
+    printed = run(binary, 'repl', text=modes + 'puts(Mode::Cold)\nshow(Mode::Hot)\n:quit\n')
+    assert printed.stdout == 'Mode::Cold\nMode::Hot\n' and not printed.stderr, printed
+    failed = run(binary, 'repl', text=modes + 'dynamic(Mode::Cold)\n:quit\n')
+    assert not failed.stdout and 'Any value cannot be printed' in failed.stderr, failed
+
+    # A non-printable tagged element fails before publishing any part of the line.
+    for value in ['Point.new(x: 2)', '{"a" => 1}']:
+        body = f'item: Any := {value}\n    values: Array<Any> := [1, item]\n    puts([values])'
+        source.write_text('record Point\n    x: Integer\nend\ndef main()\n    ' + body + '\nend\n')
+        failed = run(binary, 'run', source, success=False)
+        assert (failed.returncode, failed.stdout, failed.stderr) == (2, '', 'panic: Any value cannot be printed\n'), failed
+        repl = source.read_text().replace('def main()', 'def display()') + 'display()\n:quit\n'
+        failed = run(binary, 'repl', text=repl)
+        assert not failed.stdout and 'Any value cannot be printed' in failed.stderr, failed
+
+    check_program('show([3])\n    show(["a", "b"])\n    show(8.0)\n    show(0.00001)\n    show(nil)',
+                  '[3]\n["a", "b"]\n8.0\n0.00001\nnil', 'def show(value: Any)\n    puts(value)\nend\n')
+    check_program('''values: Array<Integer>? := [2]
+    missing: Array<Integer>? := nil
+    score: Float? := 8.0
+    none: Float? := nil
+    show(values)
+    show(missing)
+    show(score)
+    show(none)
+    show("")
+    show([["a"], ["b"]])''',
+                  '[2]\nnil\n8.0\nnil\n\n[["a"], ["b"]]', 'def show(value: Any)\n    puts(value)\nend\n')
     for literal, size in [('[["a"], []]', '2'), ('[[], ["a"]]', '2'), ('[[1], [], [2]]', '3')]:
         check_program(f'values := {literal}\n    puts(values.size())', size)
     # An untyped [] contributes Array<Any>, not its sibling's type.
@@ -99,7 +152,7 @@ puts(empty)
 """
     source.write_text('import trb/std/io\ndef main()\n' + arrays + 'end\n')
     expected = '[1, -2]\n["a", "b\\n\\"c", "日本語"]\n[true, false]\n[[1.5, 2.0], [0.0]]\n[]\n'
-    repl_expected = expected.split('[[', 1)[0] + '[[1.5, 2], [0]]\n'
+    repl_expected = expected.removesuffix("[]\n")
     for tool in [binary] + ([reference] if reference else []):
         result = run(tool, 'run', source)
         assert result.stdout == expected and not result.stderr, result

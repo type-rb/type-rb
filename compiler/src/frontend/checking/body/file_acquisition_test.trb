@@ -1,5 +1,7 @@
 import { check, emit_qbe } from compiler
 import { CompilerState } from state/state
+import { CheckedScopeQuery } from state/callable_state
+import { type_display } from frontend/resolution/type_resolution
 import { verify_mir } from mir/verify/module
 import { intrinsic_mir_erase } from testing/mir/intrinsics
 import { output_source } from testing/compiler
@@ -80,6 +82,25 @@ describe("Public structured File acquisition") do
 				puts(error)
 				expect(false).to_be_true()
 			end
+		end
+	end
+
+	test("exposes only the supported file acquisition parameters at the call") do
+		mut state := logical_checked_source(public_file_program("not-opened", "try file.read_text(max_bytes: 32)"))
+		path := load_string(state.module_graph.module_files, state.module_graph.entry_module[0])
+		query := CheckedScopeQuery.new(path: path, line: 6, column: 17, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
+		state.callables.scope_queries.push(query)
+		expect(check(state)).to_be_true()
+		expect(query.parameters.size()).to_equal(2)
+		if query.parameters.size() == 2
+			expect(query.parameters[0].name).to_equal("path")
+			expect(type_display(state, query.parameters[0].type_name)).to_equal("Path")
+			expect(query.parameters[0].named).to_be_false()
+			expect(query.parameters[0].optional).to_be_false()
+			expect(query.parameters[1].name).to_equal("mode")
+			expect(type_display(state, query.parameters[1].type_name)).to_equal("FileMode")
+			expect(query.parameters[1].named).to_be_true()
+			expect(query.parameters[1].optional).to_be_true()
 		end
 	end
 

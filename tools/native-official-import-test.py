@@ -272,13 +272,23 @@ end
     run([binary, 'build', '--compile', main, '--outfile', program])
     assert run([program]).stdout == '0\n'
 
+    # Both CLI spellings export named functions without a default root.
+    # A filesystem module under either package path cannot shadow them.
+    for package in ('trb/cli', 'trb/platform/go/cli'):
+        shadow_cli = file_root / package / 'index.trb'
+        shadow_cli.parent.mkdir(parents=True)
+        shadow_cli.write_text('this is not a valid replacement\n')
+        main.write_text(f'import {{ fail }} from {package}\ndef main()\nfail("stop")\nend\n')
+        assert run([binary, 'check', main]).stdout == 'ok\n'
+
     for imports, marker in [
         ('import { Headers, Headers as Other } from trb/http', 'already imported'),
         ('import { Missing } from trb/http', 'Missing'),
         ('import trb/not_a_package', 'package imports'),
         ('import trb/internal/runtime', 'package imports'),
         ('import trb/platform/typescript/browser', 'requires TypeScript mode'),
-        ('import trb/platform/go/cli', 'unimplemented platform or semantic provider'),
+        ('import trb/cli', 'no record root declaration matching cli'),
+        ('import trb/platform/go/cli', 'no record root declaration matching cli'),
         # The provider exports named dispatch; it has no default root value.
         ('import trb/web/testing', 'no record root declaration matching testing'),
     ]:

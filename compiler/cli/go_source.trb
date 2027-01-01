@@ -1,3 +1,7 @@
+import { go_file_call, go_file_scope } from go_files
+import { filesystem_adapter_start } from mir/model/filesystem_contract
+import { mir_op_file_scope } from mir/model/instructions
+import { mir_adapter_cli_fail, mir_adapter_cli_finish } from mir/model/call_kinds
 import { go_public_identifier } from go_names
 import { math_member } from mir/model/math_contract
 import { go_worker_call } from go_worker
@@ -14,7 +18,7 @@ import { go_export_functions, go_export_records } from go_exports
 import { mir_op_newtype_construct, mir_op_newtype_project, mir_op_union_extract, mir_op_union_inject, mir_op_union_test } from mir/model/instructions
 import { GoDebugLocal, go_debug_lines, go_debug_block_key, go_debug_close_scopes, go_debug_update_scopes, go_debug_visible, go_source_debug_line, go_source_debug_name } from go_debug
 import { type_display } from frontend/resolution/type_resolution
-import { source_operand, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
+import { source_operand, source_dynamic_array_output, source_operands, source_scalar_literal, source_binary_operator, source_output_error } from source_operands
 import { GoSourceSupport, go_require } from go_strings
 import { go_source_globals } from go_globals
 import { go_test_views } from go_test_views
@@ -30,11 +34,12 @@ import { mir_test_value_id, test_adapter_capture, test_adapter_fail, test_adapte
 import { mir_literal_data } from mir/analysis/literal_data
 import { mir_function_value_groups } from mir/analysis/flow
 import { mir_adapter_runtime_recover, mir_adapter_runtime_fail, mir_signature_interface, mir_signature_ordinary, mir_signature_standard } from mir/model/call_kinds
-import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return } from mir/model/control
+import { mir_terminator_branch, mir_terminator_jump, mir_terminator_return, mir_terminator_trap } from mir/model/control
 import { mir_op_integer_to_float, mir_op_direct_call, mir_op_global_read, mir_op_global_write, mir_op_literal_widen, mir_op_object_convert, mir_op_puts, mir_op_scalar_binary, mir_op_scalar_conversion, mir_op_scalar_literal, mir_op_scalar_unary, mir_op_singleton_literal, mir_op_string_concat, mir_op_string_literal, mir_op_value_copy } from mir/model/instructions
 import { MirBlock, MirFunction, MirInstruction, MirLiteralData, MirModule, MirValue, mir_block_index, mir_function_index } from mir/model/module
 import { mir_puts_any_mode, mir_puts_array_base, mir_convert_string_to_integer, mir_convert_string_integer_status, mir_convert_boolean_to_string, mir_convert_integer_to_string } from mir/model/operation_modes
 import { mir_type_float, mir_type_string } from mir/model/type_ids
+import { mir_representation_type } from mir/model/newtypes
 import { mir_element_type, mir_nullable_element, mir_storage_type_name } from mir/model/types
 import { mir_program_error } from mir/verify/program
 import { unary_negate, unary_not, unary_positive } from frontend/types/operators
@@ -70,11 +75,54 @@ def go_integer_conversion(op: MirInstruction, mut support: GoSourceSupport): Str
 	return dest + " = typeRBMustInteger(" + value + ")"
 end
 
+# Go erases union tags into interface values. Use the same formatter
+# for dynamic elements and for arrays hidden inside a single Any.
+def go_dynamic_array_output(mut support: GoSourceSupport)
+	go_float_display(support)
+	go_require(support.imports, "reflect")
+	go_require(support.helpers, [
+			"func typeRBArrayText(value any, path map[any]bool) string {",
+			"    if text, ok := value.(fmt.Stringer); ok && len(path) == 0 { return text.String() }",
+			"    v := reflect.ValueOf(value)",
+			"    for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {",
+			"        if v.IsNil() { return \"nil\" }",
+			"        if v.Kind() == reflect.Pointer && v.Elem().Kind() == reflect.Slice {",
+			"            key := v.Interface()",
+			"            if path[key] { return \"[...]\" }",
+			"            path[key] = true",
+			"            defer delete(path, key)",
+			"        }",
+			"        v = v.Elem()",
+			"    }",
+			"    switch v.Kind() {",
+			"    case reflect.Invalid: return \"nil\"",
+			"    case reflect.String: if len(path) == 0 { return v.String() }; return strconv.Quote(v.String())",
+			"    case reflect.Float64: return typeRBFloatString(v.Float())",
+			"    case reflect.Bool, reflect.Int, reflect.Int64: return fmt.Sprint(v.Interface())",
+			"    case reflect.Map: if len(path) == 0 { return fmt.Sprint(v.Interface()) }",
+			"    case reflect.Slice:",
+			"        if v.Type().Elem().Kind() == reflect.Uint8 {",
+			"            if len(path) == 0 { return fmt.Sprint(v.Interface()) }",
+			"            panic(\"Any value cannot be printed\")",
+			"        }",
+			"        items := make([]string, v.Len())",
+			"        for i := range items { items[i] = typeRBArrayText(v.Index(i).Interface(), path) }",
+			"        return \"[\" + typeRBStrings.Join(items, \", \") + \"]\"",
+			"    }",
+			"    panic(\"Any value cannot be printed\")",
+			"}",
+		].join("\n"))
+end
+
 def go_print_array(m: MirModule, id: Integer, operand: String, mut support: GoSourceSupport): String
-	mut element := mir_element_type(m, id)
+	if source_dynamic_array_output(m, id)
+		go_dynamic_array_output(support)
+		return "fmt.Print(typeRBArrayText(" + operand + ", map[any]bool{}))"
+	end
+	mut element := mir_representation_type(m, mir_element_type(m, id))
 	optional := mir_nullable_element(m, element)
 	if optional > 0
-		element = optional
+		element = mir_representation_type(m, optional)
 	end
 	mut item := "fmt.Print(item)"
 	if element == mir_type_string()
@@ -84,6 +132,8 @@ def go_print_array(m: MirModule, id: Integer, operand: String, mut support: GoSo
 		item = "fmt.Print(typeRBFloatString(item))"
 	elsif mir_element_type(m, element) > 0
 		item = go_print_array(m, element, "item", support)
+	elsif mir_storage_type_name(m, element) == "Array<Never>"
+		item = "fmt.Print(*item)"
 	end
 	if optional > 0
 		item = "if item == nil { fmt.Print(\"nil\") } else { item := *item; " + item + " }"
@@ -131,6 +181,8 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 				return "_, " + source_operand(instruction.result) + " = " + expression
 			end
 		end
+	elsif kind == mir_op_file_scope()
+		expression = go_file_scope(native_module, instruction, layouts, support)
 	elsif kind == mir_op_global_read()
 		expression = "typeRBGlobal" + integer_string(instruction.payload) + ".read()"
 	elsif kind == mir_op_global_write()
@@ -152,7 +204,8 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 			return go_print_array(native_module, instruction.payload - mir_puts_array_base(), first, support) + "; fmt.Println()"
 		end
 		if instruction.payload == mir_puts_any_mode()
-			return "if " + first + " == nil { fmt.Println(\"nil\") } else { fmt.Println(" + first + ") }"
+			go_dynamic_array_output(support)
+			return "fmt.Println(typeRBArrayText(" + first + ", map[any]bool{}))"
 		end
 		if floats.key?(instruction.first)
 			go_float_display(support)
@@ -174,7 +227,10 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 		elsif sig.kind == mir_signature_standard()
 			sqlite := database_kind(sig.adapter)
 			system := go_system_call(sig.adapter, values, support)
-			if system != ""
+			file_kind := sig.adapter - filesystem_adapter_start()
+			if file_kind >= 0 && file_kind <= 6
+				expression = go_file_call(file_kind, values, support)
+			elsif system != ""
 				expression = system
 			elsif sqlite == 7
 				dest := source_operand(instruction.result)
@@ -206,6 +262,19 @@ def go_source_instruction(native_module: MirModule, literals: Array<MirLiteralDa
 				expression = "typeRBLookupEnv(" + values.join(", ") + ")"
 			elsif builder_kind(sig.adapter) >= 0
 				expression = go_builder_call(builder_kind(sig.adapter), values, support)
+			elsif sig.adapter == mir_adapter_cli_fail()
+				return "typeRBCLIFail(" + values[0] + ")"
+			elsif sig.adapter == mir_adapter_cli_finish()
+				go_require(support.imports, "os")
+				go_require(support.helpers, [
+						"func typeRBCLIFinish(status typeRBInt, message string) {",
+						"    stream := os.Stderr",
+						"    if status == 0 { stream = os.Stdout }",
+						"    fmt.Fprintln(stream, message)",
+						"    os.Exit(int(status))",
+						"}",
+					].join("\n"))
+				return "typeRBCLIFinish(" + values.join(", ") + ")"
 			elsif sig.adapter == mir_adapter_runtime_fail()
 				return "panic(" + values[0] + ")"
 			elsif sig.adapter == mir_adapter_runtime_recover()
@@ -291,7 +360,24 @@ def go_source_terminator(native_module: MirModule, function: MirFunction, block:
 	return "panic(\"Integer is outside the portable range\")\n"
 end
 
-def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean, compiled_tests: Boolean, scopes: Hash<String, Integer>, return_lines: Hash<String, Integer>, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
+# Checked arithmetic handles its implicit trap in place. Explicit terminal
+# paths are reached by ordinary labels, including an empty unreachable read.
+def go_source_block_label(native_module: MirModule, function: MirFunction, block: MirBlock): Boolean
+	if block.terminator != mir_terminator_trap() || block.id == function.entry_block
+		return true
+	end
+	mut index := function.block_start
+	while index < function.block_start + function.block_count
+		source := native_module.blocks[index]
+		if source.first_target == block.id || source.second_target == block.id
+			return true
+		end
+		index += 1
+	end
+	return false
+end
+
+def go_source_function(mut state: CompilerState, function: MirFunction, values: Array<MirValue>, literals: Array<MirLiteralData>, debug: Boolean, compiled_tests: Boolean, cli_boundary: Boolean, scopes: Hash<String, Integer>, return_lines: Hash<String, Integer>, mut layouts: Array<Integer>, mut support: GoSourceSupport): String
 	native_module := state.scalar_mir
 	signature := native_module.signatures[function.id]
 	mut parameters: Array<String> := []
@@ -332,6 +418,9 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 		lines.push(go_source_debug_line(state, function.source_id, function.line))
 	end
 	lines.push("func " + go_name + "(" + parameters.join(", ") + ") " + result + " {")
+	if cli_boundary
+		lines.push("defer typeRBCLIBoundary()")
+	end
 	if debug
 		lines.push("//line main.go:1:1")
 		parameter_copies.each do |text|
@@ -360,10 +449,8 @@ def go_source_function(mut state: CompilerState, function: MirFunction, values: 
 	index = function.block_start
 	while index < function.block_start + function.block_count && !has_diagnostic(state)
 		block := native_module.blocks[index]
-		# The verifier includes an unreferenced trap block on scalar functions.
-		# Checked Go arithmetic handles those traps directly.
 		mut position := block.instruction_start
-		if block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch() || block.terminator == mir_terminator_return()
+		if go_source_block_label(native_module, function, block)
 			lines.push("block" + integer_string(block.id) + ":")
 			mut visible: Array<GoDebugLocal> := []
 			mut scope_prefix := ""
@@ -451,6 +538,12 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	mut support := GoSourceSupport.new(imports: ["fmt"], helpers: [], record_names: go_export_records(state, authored))
 	mut output: Array<String> := []
 	mut layouts: Array<Integer> := []
+	native_module.objects.each do |object|
+		if object.resource_kind == 1
+			go_require(support.imports, "os")
+			go_require(support.helpers, "type typeRBFile = os.File")
+		end
+	end
 	if mir_test_value_id(native_module, "StringBuilder") > 0
 		go_require(support.imports, "strings")
 		output.push("type typeRBBuilder = typeRBStrings.Builder")
@@ -459,19 +552,37 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 		go_require(support.imports, "encoding/json")
 	end
 	plan := go_source_functions(state, entry, library && entry < 0)
+	mut cli_failure := false
 	mut assertions := false
 	mut capture_runtime := ""
 	native_module.signatures.each do |sig|
 		if sig.kind != mir_signature_standard() || !plan.selected.key?(sig.id)
 			next
 		end
-		if sig.adapter == test_adapter_capture()
+		if sig.adapter == mir_adapter_cli_fail()
+			cli_failure = true
+		elsif sig.adapter == test_adapter_capture()
 			# Capture constructs the verified outcome even if unused elsewhere.
 			go_source_type(native_module, sig.result_type, layouts)
 			capture_runtime = go_test_capture_runtime(native_module, sig)
 		elsif sig.adapter == test_adapter_fail() || sig.adapter == test_adapter_finish() || sig.adapter == test_adapter_inspect() || sig.adapter == test_adapter_scalar_kind()
 			assertions = true
 		end
+	end
+	if cli_failure
+		go_require(support.imports, "os")
+		output.push([
+				"type typeRBCLIFailure string",
+				"func typeRBCLIFail(message string) { panic(typeRBCLIFailure(message)) }",
+				"func typeRBCLIBoundary() {",
+				"    value := recover()",
+				"    if value == nil { return }",
+				"    failure, ok := value.(typeRBCLIFailure)",
+				"    if !ok { panic(value) }",
+				"    fmt.Fprintln(os.Stderr, string(failure))",
+				"    os.Exit(1)",
+				"}",
+			].join("\n"))
 	end
 	if assertions || capture_runtime != ""
 		go_require(support.imports, "os")
@@ -484,7 +595,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 		output.push(capture_runtime)
 	end
 	if native_module.globals.size() > 0
-		output.push(go_source_globals(state, layouts, library && entry < 0))
+		output.push(go_source_globals(state, layouts, library && entry < 0, cli_failure))
 		if has_diagnostic(state)
 			return GoSourceBundle.new(source: "", sqlite: false, mysql: false)
 		end
@@ -526,7 +637,7 @@ def go_source_bundle(mut state: CompilerState, debug: Boolean, compiled_tests: B
 	while index < native_module.functions.size() && !has_diagnostic(state)
 		function := native_module.functions[index]
 		if plan.selected.key?(function.id) && native_module.signatures[function.id].kind == mir_signature_ordinary()
-			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, scopes, return_lines, layouts, support))
+			output.push(go_source_function(state, function, grouped[index], literals, debug, compiled_tests, cli_failure && function.id == entry, scopes, return_lines, layouts, support))
 		end
 		index += 1
 	end

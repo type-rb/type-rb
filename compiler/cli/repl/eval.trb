@@ -1,4 +1,7 @@
 import { standard_process } from frontend/resolution/process_intrinsics
+import { cli_run_function } from frontend/providers/cli_declarations
+import { standard_cli } from frontend/resolution/cli_intrinsics
+import { mir_adapter_cli_fail } from mir/model/call_kinds
 import { repl_process_call } from repl/process
 import { repl_file_acquisition, repl_filesystem_call } from repl/filesystem
 import { standard_filesystem_host } from frontend/resolution/filesystem_intrinsics
@@ -87,12 +90,23 @@ import { find_record_type, find_field, record_type, array_element_type } from fr
 import { number_is_float, number_without_underscores } from support/literals
 import { native_cli_float, native_cli_interrupt } from host
 import { repl_type, repl_set_type, repl_variant, repl_get, ReplStore, ReplEnvironment, ReplReference, repl_value, repl_integer, repl_float, repl_boolean, repl_string, repl_reference, repl_environment } from repl/model
-import { repl_scalar_string, repl_binding_value, repl_assign_binding, repl_render, repl_find, repl_bind, repl_present, repl_coerce } from repl/values
+import { repl_scalar_string, repl_binding_value, repl_assign_binding, repl_print_value, repl_render, repl_find, repl_bind, repl_present, repl_coerce } from repl/values
 
 # Evaluation follows the already checked token stream. Parser, resolution and
 # type checking remain owned by the ordinary compiler; no source is replayed.
 def repl_call(mut state: CompilerState, function: Integer, arguments: Array<Integer>, mut store: ReplStore): Integer
 	if repl_failed(store)
+		return 0
+	end
+	# A REPL submission has no application argv or process exit boundary.
+	# Reject the operation without consuming the session's arguments or state.
+	if cli_run_function(state, function) || standard_cli(state, function) == mir_adapter_cli_fail()
+		mut name := "run"
+		if standard_cli(state, function) == mir_adapter_cli_fail()
+			name = "fail"
+		end
+		store.error[0] = "intrinsic trb.cli." + name + " has no REPL runtime adapter"
+		store.failed[0] = true
 		return 0
 	end
 	process := standard_process(state, function)
@@ -546,8 +560,9 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 		builtin = true
 	end
 	if token_is(state, position[0], "(")
+		call_origin := position[0]
 		mut function := builtin ? -1 : find_visible_function(state, state.module_graph.active_module[0], text)
-		encoded := sparse_integer_at(state.callables.checked[0].generic_calls, position[0])
+		encoded := sparse_integer_at(state.callables.checked[0].generic_calls, call_origin)
 		if encoded > 0
 			function = encoded - 1
 		end
@@ -594,7 +609,9 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 			if union_parts(repl_type(store, printed)).size() > 0
 				printed = store.children[printed][0]
 			end
-			if repl_absent(store, printed)
+			if state.callables.checked[0].enum_puts.include?(call_origin)
+				puts(repl_render(state, store, printed, 0))
+			elsif repl_absent(store, printed)
 				puts("nil")
 			else
 				printed = repl_payload(store, printed)
@@ -603,7 +620,7 @@ def repl_primary(mut state: CompilerState, mut position: Array<Integer>, mut sto
 				elsif repl_type(store, printed) == "Float"
 					puts(repl_scalar_string(repl_get(store, printed)))
 				else
-					puts(repl_render(state, store, printed, 0))
+					repl_print_value(state, store, printed)
 				end
 			end
 			return repl_reference(0)

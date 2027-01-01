@@ -1,5 +1,7 @@
 # Use obligations pack (source token + 1) and a binding kind in one integer.
-# The stride leaves three low bits for the kind; zero means no obligation.
+# A positive value reserves the three low bits for the kind. A negative
+# value records only -(source token + 1), with no use obligation. Zero
+# means the slot has neither an origin nor an obligation.
 
 def binding_use_local(): Integer
 	return 1
