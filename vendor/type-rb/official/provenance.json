@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/type-rb/type-rb-go",
-  "revision": "223048f4f1ce758e414b21a058ce8ca97ee83b65",
+  "revision": "1633eb82bec95e237913d1fda7ea3c483bfd451e",
   "sourceRoot": "internal/official/packages",
   "files": [
     {
@@ -301,8 +301,8 @@
     {
       "path": "stdlib/test.go",
       "source": "internal/stdlib/registry.go",
-      "bytes": 75416,
-      "sha256": "ba972364556561eeab325ca0b9953d36b23383698d53ba7b011495cd525ecb37"
+      "bytes": 75566,
+      "sha256": "6cb540384d3a104e23036d5b00abe5c429a7f7da3a373db9bb257932a86bfadf"
     },
     {
       "path": "stdlib/time.go",

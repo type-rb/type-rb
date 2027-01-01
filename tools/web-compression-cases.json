@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "reference_revision": "223048f4f1ce758e414b21a058ce8ca97ee83b65",
+  "reference_revision": "1633eb82bec95e237913d1fda7ea3c483bfd451e",
   "sample_unit": "TypeRB portable gzip response. 😀 ",
   "sample_repetitions": 48,
   "cases": [
