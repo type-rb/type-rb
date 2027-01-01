@@ -1,14 +1,14 @@
 import { find_import_binding } from frontend/resolution/declaration_lookup
 import { compiler_source_slice } from frontend/syntax/lexer
-import { LspDocument, document_token, index_document, lsp_keyword, name_range, word } from lsp/document
+import { LspDocument, document_token, index_document, lsp_keyword, name_range, name_start, word } from lsp/document
 import { outline } from lsp/outline
 import { lsp_offset } from lsp/positions
-import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { lsp_recover_read } from lsp/semantics
+import { LspWorkspace, lsp_analyze, lsp_document_edit, lsp_document_uri, lsp_draft, lsp_owns, lsp_source, lsp_workspace_edit } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
-import { CheckedIdentifier } from state/source_state
 import { CompilerState, has_diagnostic } from state/state
-import { token_kind_identifier } from state/token_kinds
+import { token_kind_attribute, token_kind_identifier } from state/token_kinds
 import { integer_string } from support/literals
 import { load_integer, load_string } from support/storage
 
@@ -69,7 +69,7 @@ def parameter_key(doc: LspDocument, first: Integer, name: String): String
 	if word(doc, method) == "mut"
 		method += 1
 	end
-	mut function := word(doc, method + 1)
+	mut function := word(doc, method) == "def" ? word(doc, method + 1) : word(doc, method)
 	if function == "self" && word(doc, method + 2) == "."
 		function += "::" + word(doc, method + 3)
 	end
@@ -81,14 +81,14 @@ def declare_symbols(mut index: ReferenceIndex, doc: LspDocument)
 		name := word(doc, item.name)
 		if item.parent == -1
 			register_name(index, doc, item.name, module_key(doc.owner, name))
-		elsif item.kind == 6 || (word(doc, item.parent) == "record" && item.kind == 8)
+		elsif item.kind == 6 || item.kind == 8 || item.kind == 22
 			mut scope := declaration_scope(doc, item.start)
 			if word(doc, item.name - 1) == "." && word(doc, item.name - 2) == "self"
 				scope += "::self"
 			end
 			register_name(index, doc, item.name, member_key(doc.owner, scope, name, false))
 		end
-		if item.kind == 12 || item.kind == 6
+		if item.kind == 12 || item.kind == 6 || item.kind == 22
 			mut j := item.name + 1
 			mut depth := 0
 			while j <= item.finish
@@ -150,10 +150,23 @@ def register_local(mut index: ReferenceIndex, target: String, key: String)
 	index.identities[key] = target
 end
 
-def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>): ReferenceIndex
-	mut uses: Array<CheckedIdentifier> := []
-	query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: uses, members: [], count: [0], receiver: [], parameters: [])
+def reference_query(): CheckedScopeQuery
+	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
+end
+
+def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>, read_path: String = "", line: Integer = -1, column: Integer = -1): ReferenceIndex
+	query := reference_query()
 	mut state := lsp_analyze(workspace, [query], true)
+	if read_path != "" && has_diagnostic(state)
+		mut draft := lsp_draft(workspace)
+		if lsp_recover_read(draft, state, read_path, line, column)
+			return reference_index(draft, diagnostics)
+		end
+	end
+	return checked_index(workspace, state, query, diagnostics)
+end
+
+def checked_index(workspace: LspWorkspace, mut state: CompilerState, query: CheckedScopeQuery, mut diagnostics: Array<String>): ReferenceIndex
 	mut index := ReferenceIndex.new(documents: [], identities: {}, definitions: {}, locals: {})
 	if has_diagnostic(state)
 		diagnostics.push(load_string(state.diagnostics.messages, 0))
@@ -175,10 +188,9 @@ def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>)
 	end
 	query.members.each do |use|
 		key := checked_key(state, use.source_id, use.origin)
-		name := load_string(state.source_tokens.token_texts, use.origin)
-		index.identities[key] = member_key(use.owner, use.qualifier, name, use.parameter)
+		index.identities[key] = member_key(use.owner, use.qualifier, use.name, use.parameter)
 	end
-	uses.each do |use|
+	query.identifiers.each do |use|
 		key := checked_key(state, use.source_id, use.origin)
 		index.locals[key] = use.local
 		if use.declaration >= 0
@@ -217,7 +229,7 @@ end
 
 def identifier_at(doc: LspDocument, offset: Integer): Integer
 	mut token := document_token(doc, offset)
-	if token > 0 && doc.starts[token] == offset && doc.ends[token - 1] == offset && doc.kinds[token - 1] == token_kind_identifier()
+	if token > 0 && doc.starts[token] == offset && doc.ends[token - 1] == offset && (doc.kinds[token - 1] == token_kind_identifier() || doc.kinds[token - 1] == token_kind_attribute())
 		token -= 1
 	end
 	return token
@@ -266,7 +278,7 @@ end
 # at the same token indices catches a valid but capturing rename as well as
 # duplicate declarations and stale positions. No editor buffers are modified.
 def rename_error(workspace: LspWorkspace, before: ReferenceIndex, target: String, overlay: Hash<String, String>): String
-	mut candidate := LspWorkspace.new(typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
+	mut candidate := LspWorkspace.new(imports: workspace.imports, typescript_cache: workspace.typescript_cache, config: workspace.config, entry: workspace.entry, root: workspace.root, output: workspace.output, text: overlay, uris: workspace.uris, versions: workspace.versions, files: workspace.files.dup())
 	mut diagnostics: Array<String> := []
 	after := reference_index(candidate, diagnostics)
 	if !diagnostics.empty?()
@@ -333,7 +345,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 		return empty
 	end
 	mut diagnostics: Array<String> := []
-	index := reference_index(workspace, diagnostics)
+	index := reference_index(workspace, diagnostics, rename || prepare ? "" : path, line, column)
 	if (rename || prepare) && !diagnostics.empty?()
 		errors.push("Fix the project before renaming: " + diagnostics[0])
 		return empty
@@ -350,7 +362,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 		uri := package_json_quote(lsp_document_uri(workspace, doc.path))
 		if prepare && doc.path == path
 			token := identifier_at(doc, lsp_offset(doc.source, line, column))
-			return "{\"range\":" + name_range(doc, token) + ",\"placeholder\":" + package_json_quote(word(doc, token)) + "}"
+			return "{\"range\":" + name_range(doc, token) + ",\"placeholder\":" + package_json_quote(compiler_source_slice(doc.source, name_start(doc, token), doc.ends[token])) + "}"
 		end
 		mut changes: Array<String> := []
 		mut text := ""
@@ -359,7 +371,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 			span := name_range(doc, token)
 			if rename
 				changes.push("{\"range\":" + span + ",\"newText\":" + package_json_quote(new_name) + "}")
-				text += compiler_source_slice(doc.source, previous, doc.starts[token]) + new_name
+				text += compiler_source_slice(doc.source, previous, name_start(doc, token)) + new_name
 				previous = doc.ends[token]
 			elsif highlight
 				if doc.path == path
@@ -371,12 +383,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 		end
 		if !changes.empty?()
 			overlay[doc.path] = text + compiler_source_slice(doc.source, previous, doc.source.size())
-			if versioned
-				version := workspace.versions.key?(doc.path) ? integer_string(workspace.versions[doc.path]) : "null"
-				edits.push("{\"textDocument\":{\"uri\":" + uri + ",\"version\":" + version + "},\"edits\":[" + changes.join(",") + "]}")
-			else
-				edits.push(uri + ":[" + changes.join(",") + "]")
-			end
+			edits.push(lsp_document_edit(workspace, doc.path, changes, versioned))
 		end
 		i += 1
 	end
@@ -386,10 +393,7 @@ def find_references(mut workspace: LspWorkspace, method: String, path: String, l
 			errors.push(reason)
 			return "null"
 		end
-		if versioned
-			return "{\"documentChanges\":[" + edits.join(",") + "]}"
-		end
-		return "{\"changes\":{" + edits.join(",") + "}}"
+		return lsp_workspace_edit(edits, versioned)
 	end
 	return "[" + edits.join(",") + "]"
 end

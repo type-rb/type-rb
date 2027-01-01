@@ -26,8 +26,8 @@ import { checked_iteration_parameters, checked_iteration_require, checked_iterat
 import { MirIteration } from mir/model/iteration
 import { mir_control_branch, mir_control_enter, mir_control_jump } from mir/build/control
 import { array_element_type, array_type } from frontend/resolution/type_resolution
-import { CompilerState, diagnostic, has_diagnostic } from state/state
-import { CheckedLocals, local_bind, local_bind_temporary, local_require_use } from state/local_state
+import { CompilerState, diagnostic, has_diagnostic, local_block_binding } from state/state
+import { CheckedLocals, local_bind, local_bind_temporary } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression } from frontend/checking/body/expressions
 import { check_block, check_block_value } from frontend/checking/body/statements
@@ -131,7 +131,7 @@ def checked_iteration(mut state: CompilerState, mut position: Array<Integer>, mu
 	element = concurrent_value(state, element, receiver.concurrent_borrowed)
 	element_name := load_string(state.source_tokens.token_texts, plan.syntax.element_origin)
 	local_bind(locals, element_name, block_type, 1)
-	local_require_use(locals, locals.count[0] - 1, element_name, plan.syntax.element_origin, binding_use_parameter())
+	local_block_binding(state, locals, locals.count[0] - 1, element_name, plan.syntax.element_origin, binding_use_parameter())
 	mir_binding_initialize(state, locals, locals.count[0] - 1, element, plan.syntax.element_origin)
 	if plan.syntax.second_origin >= 0
 		if load_string(state.source_tokens.token_texts, plan.syntax.element_origin) == load_string(state.source_tokens.token_texts, plan.syntax.second_origin)
@@ -144,7 +144,7 @@ def checked_iteration(mut state: CompilerState, mut position: Array<Integer>, mu
 		end
 		second_name := load_string(state.source_tokens.token_texts, plan.syntax.second_origin)
 		local_bind(locals, second_name, second_type, 1)
-		local_require_use(locals, locals.count[0] - 1, second_name, plan.syntax.second_origin, binding_use_parameter())
+		local_block_binding(state, locals, locals.count[0] - 1, second_name, plan.syntax.second_origin, binding_use_parameter())
 		mut index_slot := saved + 1
 		if source_kind == iteration_source_range() || shape.slice_start >= 0
 			index_slot = saved + 2
@@ -311,7 +311,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		accumulator := mir_binding_read(state, locals, outer, syntax.accumulator_origin)
 		accumulator_name := load_string(state.source_tokens.token_texts, syntax.accumulator_origin)
 		local_bind(locals, accumulator_name, output, 1)
-		local_require_use(locals, locals.count[0] - 1, accumulator_name, syntax.accumulator_origin, binding_use_parameter())
+		local_block_binding(state, locals, locals.count[0] - 1, accumulator_name, syntax.accumulator_origin, binding_use_parameter())
 		mir_binding_initialize(state, locals, locals.count[0] - 1, accumulator, syntax.accumulator_origin)
 		if load_string(state.source_tokens.token_texts, syntax.accumulator_origin) == load_string(state.source_tokens.token_texts, shape.element_origin)
 			return type_diagnostic(state, line, "collection block parameter is duplicated")
@@ -319,7 +319,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 	end
 	transform_name := load_string(state.source_tokens.token_texts, shape.element_origin)
 	local_bind(locals, transform_name, element_type, 1)
-	local_require_use(locals, locals.count[0] - 1, transform_name, shape.element_origin, binding_use_parameter())
+	local_block_binding(state, locals, locals.count[0] - 1, transform_name, shape.element_origin, binding_use_parameter())
 	mir_binding_initialize(state, locals, locals.count[0] - 1, element, shape.element_origin)
 	if shape.second_origin >= 0
 		if load_string(state.source_tokens.token_texts, shape.second_origin) == load_string(state.source_tokens.token_texts, shape.element_origin)
@@ -332,7 +332,7 @@ def check_transform(mut state: CompilerState, mut position: Array<Integer>, mut 
 		ordinal := mir_binding_read(state, locals, index_slot, shape.second_origin)
 		ordinal_name := load_string(state.source_tokens.token_texts, shape.second_origin)
 		local_bind(locals, ordinal_name, "Integer", 1)
-		local_require_use(locals, locals.count[0] - 1, ordinal_name, shape.second_origin, binding_use_parameter())
+		local_block_binding(state, locals, locals.count[0] - 1, ordinal_name, shape.second_origin, binding_use_parameter())
 		mir_binding_initialize(state, locals, locals.count[0] - 1, ordinal, shape.second_origin)
 	end
 	position[0] = shape.body_start

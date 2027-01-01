@@ -26,6 +26,9 @@ record CheckedMemberUse
 	origin: Integer
 	owner: Integer
 	qualifier: String
+	# A class field keeps the declaration spelling (@name) even on
+	# external access, which distinguishes it from a method named name.
+	name: String
 	parameter: Boolean
 end
 

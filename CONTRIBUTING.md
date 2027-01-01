@@ -2,8 +2,7 @@
 
 TypeRB Native targets a production-ready TypeRB-authored compiler and toolchain.
 Contributions advance complete language and package coverage, practical tooling,
-correctness, portability and measured performance. The
-[MIR consolidation roadmap](docs/mir-consolidation.md) defines the active milestone.
+correctness, portability and measured performance.
 Report implemented coverage and validation separately from the eventual goals.
 
 ## Proposing work
@@ -27,8 +26,8 @@ conditions. Feature coverage does not need an experimental hypothesis to be usef
 
 Small fixes and documentation corrections do not need a separate experiment
 proposal. Current MIR work follows the larger
-[consolidation milestone](docs/mir-consolidation.md), including its explicit
-temporary cost policy; individual helper moves do not need a new proposal.
+[consolidation milestone](https://github.com/type-rb/type-rb/issues/1171) and the
+[temporary cost policy](docs/performance-policy.md#costs-during-mir-consolidation); individual helper moves do not need a new proposal.
 
 Follow the [repository organization schedule](docs/repository-organization.md)
 for source moves and naming cleanup. Inventory consumers before removing

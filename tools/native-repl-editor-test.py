@@ -14,6 +14,7 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -178,10 +179,86 @@ def shared_scenarios(binary, reference=False):
             terminal.close()
 
 
+def indentation_scenarios(binary):
+    with tempfile.TemporaryDirectory(prefix='native-repl-indent-') as directory:
+        terminal = Terminal(binary, Path(directory), color=False)
+        try:
+            def line(text, spaces):
+                terminal.wait(lambda: terminal.screen.display[terminal.screen.cursor.y].rstrip().endswith(text),
+                              "current input: " + text)
+                current = terminal.screen.display[terminal.screen.cursor.y].rstrip()
+                assert current == "...> " + " " * spaces + text, (current, text, spaces)
+
+            terminal.send('def label(name: String, ready: Boolean): String\rreturn "yes" if ready\r')
+            terminal.send('return name.upc\t')
+            line('return name.upcase()', 2)
+            terminal.send('\rend\r')
+            terminal.evaluate('label("Ada", false)', '"ADA" : String')
+
+            terminal.send('def render(name: String, ready: Boolean)\rwhile ready\rbreak if ready\rend\r')
+            terminal.send('puts(name.upc\t')
+            line('puts(name.upcase()', 2)
+            terminal.send(')\rreturn if ready\rnext_line := "a" + # continue\r"b"')
+            line('"b"', 4)
+            terminal.send('\rputs(next_line)')
+            line('puts(next_line)', 2)
+            terminal.send('\x03')
+
+            terminal.send('def lookup(names: Array<String>): String\rname := names.try_fetch(0) catch |err|\rerr.message')
+            line('err.message', 4)
+            terminal.send('\rend\rreturn name.upc\t')
+            line('return name.upcase()', 2)
+            terminal.send('\rend\r')
+            terminal.evaluate('lookup(["Grace"])', '"GRACE" : String')
+
+            terminal.evaluate('mut names := ["Ada"]', '["Ada"] : Array<String>')
+            terminal.evaluate('names[\r0\r] = "Grace"', '"Grace" : String')
+            terminal.evaluate('(\rnames[\r0\r]\r).upc\t', '"GRACE" : String')
+            terminal.evaluate('"Ada"[\r1\r].upc\t', '"D" : String')
+            terminal.evaluate('mut row := {(\rlabel\r): "Ada"}', '{"label": "Ada"} : Hash<String, String>')
+            terminal.evaluate('row[\r"label"\r] = "Ruby"', '"Ruby" : String')
+            terminal.evaluate('row[\r"label"\r]', '"Ruby" : String')
+
+            terminal.send('def format_name(name: String)\rputs("  if  end  "); puts(name) # keep  if\rputs(name)')
+            line('puts(name)', 2)
+            assert 'puts("  if  end  "); puts(name) # keep  if' in terminal.display
+            terminal.send('\x03')
+            terminal.finish()
+        finally:
+            terminal.close()
+
+
 def member_scenarios(binary):
     with tempfile.TemporaryDirectory(prefix='native-repl-members-') as directory:
         terminal = Terminal(binary, Path(directory))
         try:
+            terminal.send('class Profile\r@name: String\r@_suffix: String\r'
+                          'def initialize(name: String)\r@na\t = name\r@_su\t = "!"\rend\r'
+                          'def _ending(): String\rreturn self._su\t\rend\r'
+                          'def display(): String\rreturn "#{@na\t}" + _en\t\r')
+            terminal.wait(lambda: 'return "#{@name}" + _ending()' in terminal.display,
+                          'field and implicit method in an unfinished class')
+            terminal.send('end\rend\r')
+            terminal.evaluate('Profile.new("Ada").dis\t', '"Ada!" : String')
+            terminal.send('Profile.new("Ada")._\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'hide private members externally')
+            terminal.send('\x03')
+            terminal.send('def label(value: Integer | String): String\rcase value\r'
+                          'when String(text)\rreturn text.upc\t')
+            terminal.wait(lambda: 'return text.upcase()' in terminal.display,
+                          'member in the first arm of an unfinished union case')
+            terminal.send('\rwhen Integer(count)\rreturn count.to_s()\rend\rend\r')
+            terminal.evaluate('label("Ada")', '"ADA" : String')
+            terminal.evaluate('label(42)', '"42" : String')
+            terminal.send('enum Entry<T>\rNamed(id: Integer, *, text: T)\rMissing(reason: String)\rend\r')
+            terminal.send('def render(row: Entry<String>): String\rcase row\rwhen Entry::Na\t')
+            terminal.wait(lambda: 'when Entry::Named(' in terminal.display, 'specialized variant')
+            terminal.send('id, te\t')
+            terminal.wait(lambda: 'Named(id, text: ' in terminal.display, 'named pattern label')
+            terminal.send('text)\rreturn text.upc\t')
+            terminal.wait(lambda: 'return text.upcase()' in terminal.display, 'pattern binding')
+            terminal.send(' + id.to_s()\rwhen Entry::Missing(reason)\rreturn reason\rend\rend\r')
+            terminal.evaluate('render(Entry<String>::Named(2, text: "Ada"))', '"ADA2" : String')
             terminal.send('def echo<Element>(value: Elem\t')
             terminal.wait(lambda: 'value: Element' in terminal.display, 'local type parameter')
             terminal.send('\x03')
@@ -234,6 +311,10 @@ def member_scenarios(binary):
             terminal.evaluate('items.si\t', '1 : Integer')
             terminal.evaluate(':type names.map { |word| word.upc\t }', 'Array<String>')
             terminal.evaluate('names[0].upc()\x1b[D\x1b[D\t', '"ADA" : String')
+            terminal.send('names[0] . upc ()' + '\x1b[D' * 3 + '\t')
+            terminal.wait(lambda: 'names[0] . upcase ()' in terminal.display, 'keep spaces and existing arguments')
+            terminal.evaluate('', '"ADA" : String')
+            terminal.evaluate('names[0].emp?  ()' + '\x1b[D' * 5 + '\t', 'false : Boolean')
             terminal.send('enum State\rReady = "ready"\rDone = "done"\rend\r')
             terminal.evaluate('Sta\t::Re\t.raw_v\t', '"ready" : String')
             terminal.send('module Greeter\rdef self.greet(text: String): String\rreturn text\rend\rend\r')
@@ -260,7 +341,117 @@ def member_scenarios(binary):
             terminal.send('# names.first().upc\t')
             terminal.wait(lambda: 'no completions' in terminal.display, 'comment')
             terminal.send('\x03')
+            for text in ('%q{put', '`put', '/put', '<<~SQL\nput'):
+                terminal.send('\x1b[200~' + text + '\x1b[201~\t')
+                terminal.wait(lambda: 'no completions' in terminal.display, 'literal contents ' + text)
+                terminal.send('\x03')
+            for text in ('"one\rput\t"', '%q{one\rput\t}', '<<~SQL\rput\t\rSQL', ':type /put/'):
+                terminal.evaluate(text, 'error[TRBN')
             terminal.evaluate('name', '42 : Integer')
+            terminal.finish()
+        finally:
+            terminal.close()
+
+
+def project_import_scenarios(binary):
+    with tempfile.TemporaryDirectory(prefix='native-repl-project-imports-') as directory:
+        root = Path(directory)
+        (root / 'src').mkdir()
+        (root / 'trbconfig.jsonc').write_text(json.dumps({'name': 'sample', 'sourceDir': 'src'}))
+        (root / 'src/example.trb').write_text(
+            'record Process\n\tname: String\nend\n\nrecord Math\n\ttitle: String\nend\n'
+            '\ndef _hidden(): String\n\treturn "internal"\nend\n')
+        terminal = Terminal(binary, root, color=False)
+        try:
+            terminal.send('import { Process } from exa\t')
+            terminal.wait(lambda: 'from example' in terminal.display, 'project import path')
+            terminal.send('\x03')
+            terminal.evaluate('Process.ne\tna\t"Ada").na\t', '"Ada" : String')
+            terminal.evaluate('Math.ne\tti\t"Numbers").ti\t', '"Numbers" : String')
+            terminal.send('\x0c_hidd\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'skip private project functions')
+            terminal.send('\x03')
+            terminal.finish()
+        finally:
+            terminal.close()
+
+
+def import_scenarios(binary):
+    with tempfile.TemporaryDirectory(prefix='native-repl-imports-') as directory:
+        root = Path(directory)
+        terminal = Terminal(binary, root, color=False)
+        try:
+            terminal.send('import trb/std/pa\t')
+            terminal.wait(lambda: 'import trb/std/path' in terminal.display, 'bare import path')
+            terminal.send('\x03\x0cimport { Date } from trb/std/ti\t')
+            terminal.wait(lambda: 'import { Date } from trb/std/time' in terminal.display, 'named import path')
+            terminal.send('\x03\x0cimport { Diges\t')
+            terminal.wait(lambda: 'import { Digest' in terminal.display, 'name inside import')
+            assert 'import trb/std/digest' not in terminal.display, terminal.display
+            terminal.send('\x03\x0cimport { Date as Da\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'leave a local alias to its author')
+            terminal.send('\x03')
+            terminal.evaluate('mut calls := 1', '1 : Integer')
+            terminal.send('calls += 1\r')
+            for key in ['\x1b', '\x7f', '\x1b[3~']:
+                terminal.send('\x0cDiges\t')
+                terminal.wait(lambda: 'trb/std/digest' in terminal.display, 'visible import candidate')
+                terminal.send(key)
+                terminal.wait(lambda: 'trb/std/digest' not in terminal.display, 'cancel import')
+                assert terminal.prompt + 'Diges' in terminal.display, terminal.display
+                terminal.send('\x03')
+            terminal.send('\x0c  Diges\t')
+            terminal.wait(lambda: 'trb/std/digest' in terminal.display, 'whitespace around a selection')
+            terminal.send('x')
+            terminal.wait(lambda: terminal.prompt + '  Digesx' in terminal.display, 'ordinary text cancels')
+            assert 'import trb/std/digest' not in terminal.display, terminal.display
+            terminal.send('\x03\x0cfirst := Diges\t.sha256(data) + Diges\t')
+            terminal.wait(lambda: ' + Digest' in terminal.display, 'same import twice')
+            assert terminal.display.count('import trb/std/digest') == 1, terminal.display
+            terminal.send('\x03\x0cDigest.sha25\t')
+            terminal.wait(lambda: 'sha256(' in terminal.display, 'unfinished call')
+            terminal.send('\x1f')
+            terminal.wait(lambda: 'trb/std/digest' not in terminal.display, 'undo word and edit')
+            assert terminal.prompt + 'Digest.sha25' in terminal.display
+            terminal.send('\x03\x0cexpect_o\t(')
+            terminal.wait(lambda: 'expect_ok(' in terminal.display, 'commit function with parenthesis')
+            assert 'import { expect_ok } from trb/std/test' in terminal.display, terminal.display
+            terminal.evaluate('Result<Integer, String>::Ok(42))', '42 : Integer')
+            terminal.send('\x0cDiges\t\r')
+            terminal.wait(lambda: terminal.prompt + 'import trb/std/digest' in terminal.display,
+                          'confirm without submitting')
+            terminal.send('\r')
+            terminal.send('\x0cDigest.sha25\t')
+            terminal.wait(lambda: 'Digest.sha256(' in terminal.display, 'retained import')
+            assert 'import trb/std/digest' not in terminal.display, terminal.display
+            for duplicate in ['import trb/std/diges', 'import { Diges']:
+                terminal.send('\x03\x0c' + duplicate + '\t')
+                terminal.wait(lambda: 'no completions' in terminal.display, 'skip already imported root')
+            terminal.send('\x03')
+            terminal.send('\x0cPath\t')
+            terminal.wait(lambda: 'trb/std/path' in terminal.display, 'candidate path')
+            terminal.send('.ne\t')
+            terminal.wait(lambda: 'Path.new(' in terminal.display, 'continue an imported expression')
+            assert 'import trb/std/path' in terminal.display, terminal.display
+            terminal.evaluate('"docs").to_\t', '"docs" : String')
+            terminal.send('\x0c:type IO.pu\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'no imports for type queries')
+            terminal.send('\x03')
+            terminal.evaluate('zero := 0', '0 : Integer')
+            for suffix, error in [(' + "oops"', 'operator +'), (' / zero', 'division by zero')]:
+                terminal.evaluate('Date.new(2025, 1, 2).ye\t' + suffix, error)
+                terminal.evaluate(':type Date.new(2025, 1, 2)', 'unresolved record Date')
+            terminal.send('\x0cstamp := Date.new(2025, 1, 2).ye\t')
+            terminal.wait(lambda: 'year()' in terminal.display, 'complete through unimported class')
+            assert 'import { Date } from trb/std/time' in terminal.display, terminal.display
+            terminal.evaluate('', '2025 : Integer')
+            terminal.evaluate('stamp', '2025 : Integer')
+            terminal.evaluate('calls', '2 : Integer')
+            terminal.evaluate(':reload', 'reloaded')
+            terminal.evaluate('calls', '2 : Integer')
+            terminal.evaluate('stamp', '2025 : Integer')
+            terminal.send('import trb/std/process as Math\r')
+            terminal.evaluate(':type Math.arg\t', 'Array<String>')
             terminal.finish()
         finally:
             terminal.close()
@@ -306,6 +497,42 @@ def native_scenarios(binary):
             terminal.send('\x7f')  # Delete a wide glyph without deleting half of its UTF-8.
             assert terminal.screen.cursor.x == 14
             terminal.send('\x03')
+            # Split inside code points across idle polls, including during
+            # bracketed paste. A malformed prefix must leave the next key intact.
+            for begin, end, text in [('', '', '漢'), ('\x1b[200~', '\x1b[201~', '💻')]:
+                terminal.send('"' + begin)
+                for byte in text.encode('utf-8'):
+                    os.write(terminal.master, bytes([byte]))
+                    terminal.pump(0.14)
+                terminal.evaluate(end + '"', f'"{text}" : String')
+            os.write(terminal.master, b'"\xe3' + '漢'.encode())
+            terminal.evaluate('"', '"�漢" : String')
+            os.write(terminal.master, b'"a\xe3\x1b[D')
+            terminal.evaluate('x\x1b[C"', '"ax�" : String')
+            os.write(terminal.master, b'"\xf0\x9f')
+            terminal.pump(0.14)
+            terminal.send('\x03')
+            terminal.evaluate('2 + 3', '5 : Integer')
+
+            # Check the submitted value as well as the screen. A terminal
+            # emulator can normalize combining marks or cell widths.
+            left, right, delete = '\x1b[D', '\x1b[C', '\x1b[3~'
+            for revisit in ['\x1b[A\x1b[B', '\x10\x10\x0e\x0e', '\x12numbers\x07',
+                            '\x12not-in-history\x07']:
+                terminal.evaluate('"a🇯🇵b"' + left * 2 + revisit + 'x', '"a🇯🇵xb" : String')
+            terminal.evaluate('"x👩\u200d💻"' + left + '\x12numbers\x07\x7f', '"x" : String')
+            for cluster in ['か\u3099', '👍🏽', '🇯🇵', '👩\u200d💻', '👨\u200d👩\u200d👧',
+                            '1\ufe0f\u20e3', 'क्ष', '\u1112\u1161\u11ab']:
+                terminal.evaluate('"a' + cluster + '\x7f"', '"a" : String')
+                terminal.evaluate('"a' + cluster + '"' + left * 2 + delete, '"a" : String')
+                terminal.evaluate('"a' + cluster + '"' + left * 2 + right + '\x7f', '"a" : String')
+                terminal.evaluate('"a' + cluster + '\x7f\x1f".size()', f'{1 + len(cluster)} : Integer')
+            terminal.evaluate('"👩💻"' + left * 2 + '\u200d\x7f', '"" : String')
+            terminal.evaluate('"🇯🇵🇨🇦\x7f".size()', '2 : Integer')
+            terminal.evaluate('"a\u200db\x7f".size()', '2 : Integer')
+            terminal.evaluate('"\x1b[200~👍🏽👩\u200d💻\x1b[201~\x7f".size()', '2 : Integer')
+            terminal.evaluate('"か\u3099".upc\t.size()', '2 : Integer')
+
             terminal.send('123\x7f\x1f')  # Undo deletion.
             terminal.evaluate('', '123 : Integer')
 
@@ -412,8 +639,13 @@ if __name__ == '__main__':
     parser.add_argument('binary', type=lambda path: Path(path).resolve())
     parser.add_argument('--reference', type=lambda path: Path(path).resolve())
     arguments = parser.parse_args()
+    subprocess.run([sys.executable, str(Path(__file__).with_name("unicode-grapheme-data.py")),
+                    "--check", "--test", str(arguments.binary)], check=True)
     shared_scenarios(arguments.binary)
+    indentation_scenarios(arguments.binary)
     member_scenarios(arguments.binary)
+    import_scenarios(arguments.binary)
+    project_import_scenarios(arguments.binary)
     native_scenarios(arguments.binary)
     interpolation_scenarios(arguments.binary)
     if arguments.reference:

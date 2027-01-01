@@ -62,7 +62,7 @@ def script_create_parent(root: String, path: String, mut created: Array<String>)
 	return native_cli_directory_stat(path, 0, kind) == 0 && kind[0] == 1
 end
 
-def script_publish_locked(root: String, stage: String, artifacts: Array<ScriptArtifact>, generated: Integer, writes: Integer, generated_removals: Integer, mut created: Array<String>, mut preserve: Array<Boolean>): String
+def script_publish_locked(root: String, stage: String, artifacts: Array<ScriptArtifact>, generated: Integer, writes: Integer, generated_removals: Integer, mut created: Array<String>, mut preserve: Array<Boolean>, create_only: Boolean): String
 	mut existing: Array<Boolean> := []
 	artifacts.each.with_index do |artifact, i|
 		path := path_join(root, artifact.path)
@@ -71,6 +71,12 @@ def script_publish_locked(root: String, stage: String, artifacts: Array<ScriptAr
 		end
 		mut kind := [0]
 		status := native_cli_directory_stat(path, 0, kind)
+		if create_only && status == 0
+			if artifact.path == "trbconfig.jsonc"
+				return path + " already exists"
+			end
+			return "project template would overwrite " + path
+		end
 		if status != 2 && (status != 0 || kind[0] != 0)
 			return "cannot replace source output " + path
 		end
@@ -97,7 +103,13 @@ def script_publish_locked(root: String, stage: String, artifacts: Array<ScriptAr
 		path := path_join(root, artifacts[index].path)
 		mut installed := 0
 		if index < writes
-			installed = native_cli_rename(path_join(stage, "new-" + integer_string(index)), path)
+			prepared := path_join(stage, "new-" + integer_string(index))
+			if create_only
+				# link fails if a destination appeared after the initial check.
+				installed = native_cli_backup_link(prepared, path)
+			else
+				installed = native_cli_rename(prepared, path)
+			end
 		elsif existing[index]
 			installed = native_cli_remove(path, 0)
 		end
@@ -249,7 +261,7 @@ def script_lock_error(output: String): String
 	return "cannot lock source output directory " + output
 end
 
-def script_stage_changes(output: String, artifacts: Array<ScriptArtifact>, removals: Array<ScriptArtifact>, projects: Array<ProjectFiles> = []): String
+def script_stage_changes(output: String, artifacts: Array<ScriptArtifact>, removals: Array<ScriptArtifact>, projects: Array<ProjectFiles> = [], create_only: Boolean = false): String
 	stage := native_cli_tempdir(path_join(output, ".trb-source-"))
 	mut error := ""
 	if stage == ""
@@ -272,7 +284,7 @@ def script_stage_changes(output: String, artifacts: Array<ScriptArtifact>, remov
 			mut created: Array<String> := []
 			error = script_move_copies(output, stage, changes, stale, removals.size(), moved)
 			if error == ""
-				error = script_publish_locked(output, stage, changes, artifacts.size(), writes, removals.size(), created, preserve)
+				error = script_publish_locked(output, stage, changes, artifacts.size(), writes, removals.size(), created, preserve, create_only)
 			end
 			if error != "" && !script_restore_copies(output, stage, created, moved)
 				preserve[0] = true

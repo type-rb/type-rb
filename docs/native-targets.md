@@ -2,7 +2,7 @@
 
 The compiler shares TypeRB semantics, MIR, runtime generation and target-neutral
 QBE across the registered profiles. These internal profiles are under development.
-Supported release targets are a [project goal](mir-consolidation.md); current
+Supported release targets are a [project goal](architecture.md#complete-toolchain-goal); current
 profile verification does not yet establish stable installation or release support.
 
 | Profile | QBE target | Executable and toolchain |

@@ -547,6 +547,19 @@ character, Ctrl-A/E by line, Alt-B/F by word, and Ctrl-P/N moves vertically or
 through history. Ctrl-C cancels current input or evaluation without exiting;
 Ctrl-D exits.
 
+Try Tab in a branch while you are still writing the rest of a `case`.
+For example, enter these lines and press Tab after `upc` to insert `upcase()`.
+
+```text
+def label(value: Integer | String): String
+  case value
+  when String(text)
+    return text.upc
+```
+
+Continue with `when Integer(count)`, `return count.to_s()`, and two lines
+of `end`. Then `label("Ada")` returns `"ADA"` and `label(42)` returns `"42"`.
+
 The REPL imposes no fixed iteration-count limit on Range or `while` loops.
 Range `each` reads values incrementally, and `each_slice` materializes only the
 current batch. Explicit `to_a()` still needs memory for the resulting Array;
@@ -606,7 +619,20 @@ overrides are rejected.
 
 The language server provides project-wide live diagnostics, completion, checked
 hover information, signature help, document formatting, and quick fixes backed
-by structured compiler suggestions. It applies ordered incremental edits using
+by structured compiler suggestions. Hover over a function parameter to see its
+written type, or over a block, pattern, or catch binding to see its inferred
+type before its first use. The discard `_` has no hover entry. Completion also
+works in the first arm of an unfinished `case`, as in the [REPL](#repl).
+Missing alternatives still produce diagnostics.
+
+For an enum with a variant `Named(id: Integer, *, text: T)`, type
+`when Entry::Named(id, te` and complete the field as `text: `. If the
+selector has type `Entry<String>`, the editor shows `text: String`.
+In `when Entry::Named(id, text: text)`, renaming the first `text`
+updates that field in the enum, its constructors and matching patterns.
+Renaming the second updates the binding and its uses in this branch.
+
+The server applies ordered incremental edits using
 UTF-16 LSP positions at the protocol boundary, then gives the compiler a
 complete UTF-8 source snapshot. Dependency-level recompilation remains a
 performance follow-up. Definition, reference, document highlight, and rename

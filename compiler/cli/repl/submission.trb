@@ -1,3 +1,5 @@
+import { compiler_source_slice } from frontend/syntax/lexer
+import { string_starts_with } from support/path
 import { repl_checked_input } from repl/check
 import { ReplEnvironment, ReplStore, repl_type } from repl/model
 import { ReplProject } from repl/project
@@ -15,6 +17,38 @@ record ReplSession
 	submissions: Array<String>
 	facts: Array<Array<CheckedFlowFact>>
 	resets: Array<Integer>
+end
+
+# Completion can put explicit imports above an unfinished expression. A
+# query sees those imports without committing them to the user's session.
+def repl_input_imports(input: String): String
+	mut offset := 0
+	while offset < input.size()
+		mut finish := offset
+		while finish < input.size() && input[finish] != "\n"
+			finish += 1
+		end
+		if finish == input.size()
+			break
+		end
+		line := compiler_source_slice(input, offset, finish).strip()
+		if !string_starts_with(line, "import ") || line.include?("{") && !line.include?("}")
+			break
+		end
+		offset = finish + 1
+	end
+	return compiler_source_slice(input, 0, offset)
+end
+
+def repl_with_imports(session: ReplSession, imports: String): ReplSession
+	if imports == ""
+		return session
+	end
+	mut text := session.text.dup()
+	text[0] += imports
+	mut submissions := session.submissions.dup()
+	submissions.push(compiler_source_slice(imports, 0, imports.size() - 1))
+	return ReplSession.new(project: session.project, text: text, store: session.store, environment: session.environment, submissions: submissions, facts: session.facts, resets: session.resets.dup())
 end
 
 # Queries and submissions share the retained type witnesses, flow facts and

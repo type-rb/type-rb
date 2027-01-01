@@ -164,9 +164,9 @@ def completion_types(mut items: Array<CompletionDeclaration>, state: CompilerSta
 	end
 end
 
-# Both editors use the current module's declaration table. The checked local
-# scope is added first by each client so an inner binding wins on collision.
-def completion_declarations(mut state: CompilerState, owner: Integer): Array<CompletionDeclaration>
+# Keep declarations local to their defining module. Re-exporting the
+# dependencies of another file would suggest invalid named imports.
+def completion_local_declarations(state: CompilerState, owner: Integer): Array<CompletionDeclaration>
 	mut items: Array<CompletionDeclaration> := []
 	if owner < 0 || owner >= state.module_graph.module_count[0]
 		return items
@@ -198,9 +198,18 @@ def completion_declarations(mut state: CompilerState, owner: Integer): Array<Com
 		end
 		i += 1
 	end
+	return items
+end
+
+# Each editor adds the checked lexical scope first, so an inner binding wins.
+def completion_declarations(mut state: CompilerState, owner: Integer): Array<CompletionDeclaration>
+	mut items := completion_local_declarations(state, owner)
+	if owner < 0 || owner >= state.module_graph.module_count[0]
+		return items
+	end
 	graph := state.module_graph
 	start := load_integer(graph.module_import_starts, owner)
-	i = start
+	mut i := start
 	while i < start + load_integer(graph.module_import_counts, owner)
 		completion_import(items, state, owner, load_string(graph.import_symbols, i))
 		i += 1

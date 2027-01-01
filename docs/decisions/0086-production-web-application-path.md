@@ -6,7 +6,7 @@ and its follow-up initiatives.
 ## Context
 
 Production use of the official `trb/web`, `trb/orm` and `trb/jobs` packages is a
-project goal ([MIR consolidation](../mir-consolidation.md)). The end state is one
+[project goal](../architecture.md#complete-toolchain-goal). The end state is one
 unchanged application source that works in every mode of the TypeRB-authored
 toolchain: `mode: trb` for Native executables, and the `go`, `ruby` and
 `typescript` modes. This decision covers the path to `mode: trb`. The

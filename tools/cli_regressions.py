@@ -10,6 +10,7 @@ import sys
 
 TOOLS = Path(__file__).resolve().parent
 GROUPS = json.loads((TOOLS / "ci-cli-regressions.json").read_text())
+CORE_GROUPS = {"strings", "storage", "mark"}
 
 
 def digest(path):
@@ -23,6 +24,16 @@ def scripts(group):
     return [TOOLS / name for name in names]
 
 
+def inputs(group, binary):
+    binary = binary.resolve()
+    if group in CORE_GROUPS:
+        qbe = binary.with_name("qbe")
+        core = binary.parent.parent / ".trb/bootstrap/core/compiler"
+        return ["--qbe", str(qbe), "--compiler", str(core)], {"core": digest(core), "qbe": digest(qbe)}
+    flags = ["--native"] if group in ("sqlite", "mysql") else []
+    return [*flags, str(binary)], {}
+
+
 def run_group(group, binary, receipts=None):
     binary = binary.resolve()
     if receipts is not None:
@@ -30,10 +41,12 @@ def run_group(group, binary, receipts=None):
         output = receipts / (group + ".json")
         output.unlink(missing_ok=True)
         result = {"compiler": digest(binary), "passed": {}}
-    flags = ["--native"] if group in ("sqlite", "mysql") else []
+    arguments, tools = inputs(group, binary)
+    if receipts is not None:
+        result.update(tools)
     for script in scripts(group):
         identity = digest(script)
-        subprocess.run([sys.executable, str(script), *flags, str(binary)], check=True)
+        subprocess.run([sys.executable, str(script), *arguments], check=True)
         if receipts is not None:
             result["passed"][script.name] = identity
     if receipts is not None:
@@ -45,7 +58,8 @@ def verify(binary, receipts):
     for group in GROUPS:
         observed = json.loads((receipts / (group + ".json")).read_text())
         expected = {path.name: digest(path) for path in scripts(group)}
-        if observed != {"compiler": compiler, "passed": expected}:
+        _, tools = inputs(group, binary)
+        if observed != {"compiler": compiler, "passed": expected, **tools}:
             raise ValueError(f"incomplete or stale CLI regressions: {group}")
         print(f"{group}: {len(GROUPS[group])} passed")
 

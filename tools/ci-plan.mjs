@@ -131,6 +131,7 @@ export const regressionInputs = new Set(Object.values(regressionGroups).flat().m
 // Quick checks the embedded source bytes. Both database groups run in the
 // required Linux CLI job. Keep other adapters, including host code, complete.
 const ormCatalog = 'compiler/src/project/official/orm.trb';
+const jsonCatalog = 'compiler/src/project/official/json.trb';
 export const ormInputs = new Set(['orm_sql', 'orm_sqlite', 'orm_mysql', 'mysql_rows']
   .map(name => 'compiler/packages/internal/' + name + '.trb'));
 const pullRequestLane = path =>
@@ -233,6 +234,7 @@ export function classify(paths, draft, gate = 'complete', changes = []) {
   const preMerge = path => {
     if (regressionInputs.has(path)) return modified.has(path);
     if (ormInputs.has(path)) return modified.has(path) && modified.has(ormCatalog);
+    if (path === 'compiler/packages/internal/json.trb') return modified.has(path) && modified.has(jsonCatalog);
     return pullRequestLane(path);
   };
   const complete = cli && (gate === 'complete' || !executable.every(preMerge));

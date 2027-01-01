@@ -36,9 +36,10 @@ def check_generic_templates(mut state: CompilerState, mut queried: Array<Compile
 		return true
 	end
 	mut program := generic_program_fork(state)
-	# Only point queries follow the template fork. Its abstract types and
-	# nominal instance indices belong to this program, not the parent.
-	if state.callables.scope_queries.size() > 0 && state.callables.scope_queries[0].path != ""
+	# The fork shares authored source tokens and module identities. Collect
+	# references there too, including in a template with no concrete calls.
+	# Abstract type indices stay with the fork for point queries only.
+	if state.callables.scope_queries.size() > 0
 		program.callables.scope_queries.push(state.callables.scope_queries[0])
 	end
 	mut alias_index := 0
@@ -106,7 +107,7 @@ def check_generic_templates(mut state: CompilerState, mut queried: Array<Compile
 	end
 	if program.callables.scope_queries.size() > 0
 		query := program.callables.scope_queries[0]
-		if query.receiver.size() > 0 || query.parameters.size() > 0 || query.count[0] > 0
+		if query.path != "" && (query.receiver.size() > 0 || query.parameters.size() > 0 || query.count[0] > 0)
 			queried.push(program)
 			return !has_diagnostic(program)
 		end

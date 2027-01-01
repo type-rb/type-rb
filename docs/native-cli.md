@@ -1413,11 +1413,14 @@ and output. Each server owns its project or standalone import graph.
 
 The server checks unsaved edits and publishes the Native checker's first
 diagnostic. Fixing an error or closing the document clears its diagnostic.
-Go to Definition resolves visible record names and direct function calls
-to their declarations in project source, including imported files. Editor
-positions and incremental edits use UTF-16 units. Semantic tokens supplement the extension's
-syntax highlighting. Use the document outline, workspace symbol search,
-folding and selection expansion to navigate the current source.
+Use **Go to Definition** on a local binding, record field, argument label
+or method to find its declaration. A project import path opens the file
+the compiler selected. For example, the path in
+`import { Item } from models` can open `models/index.trb`. Editor
+positions and incremental edits use UTF-16 units. Semantic tokens
+supplement the extension's syntax highlighting. Use the document outline,
+workspace symbol search, folding and selection expansion to navigate
+the current source.
 
 The checkout extension provides **TypeRB: Start REPL**. It starts a new
 terminal in the active project or standalone file's directory. It selects
@@ -1434,7 +1437,13 @@ It also works after an index or a call such as `names[0].strip().`.
 Use `State::` for enum variants and `State.` for enum class methods.
 With `import trb/std/process`, typing `out: Process::` offers `Output`
 and `Error`. The editor preserves an existing nullable suffix and uses
-the local name of an aliased import.
+the local name of an aliased import. When a missing declaration has
+one known source, the editor can add its standard or project import as
+part of [accepting completion](editor-support.md#complete-a-missing-import).
+For a name already written, place the cursor on the unresolved name and
+choose **Quick Fix**. The server checks the proposed import in a temporary
+copy of the current buffer, including changes to other open files. It
+offers the edit for the first reported error when that use resolves.
 
 The language server can still complete a member when a later call is
 unfinished or one unrelated line fails to check. It checks a temporary
@@ -1450,27 +1459,48 @@ argument of a function, record constructor or supported method, including
 nested calls. These operations use unsaved buffers in the current project
 or standalone file.
 
-Find References, Rename Symbol
-and document highlights use checked bindings and imports. For example,
+In a configured project, an open `*_test.trb` file is checked against
+the production sources. You can complete a local inside `expect(...)`,
+inspect its type and apply a missing import without fixing other suites
+first. An error in a test file does not block ordinary source editing.
+
+Find References, Rename Symbol and document highlights use checked
+bindings and imports. For example,
 renaming a directly imported function updates its declaration, import and
 calls. In configured projects the search includes `*_test.trb` files and
 unsaved test buffers. Standalone files use the entry file's import graph.
 References include expressions in string interpolation, named arguments,
-record fields on computed receivers and class method calls.
+record fields on computed receivers and class method calls. A rename of
+`@name` updates `self.name` and `person.name` while preserving the `@` on
+the field. An initializer parameter named `name` keeps its own references.
+Field and method references follow the checked declaration. For portable
+accessors, use a private backing field such as `@_name` with `name()`
+while [field and method collisions](specification.md) remain unsettled.
 
 The server checks the proposed edits against a copy of the current buffers.
 It refuses the rename if the project has errors, the new name conflicts
 with another declaration or the uses no longer resolve together. Resolve
 diagnostics in test files as well as application files before renaming.
-Clients that support versioned edits also receive the open document versions.
+For renames and import quick fixes, clients that support versioned edits
+receive the open document versions. This lets the editor reject stale edits
+when a buffer changes before the user accepts the suggestion.
 
-Implementation lookup and quick fixes remain separate work.
+Use **Go to Implementation** on an interface to find classes that
+declare `implements` for that interface. On an interface method or a
+call through the interface, the editor shows the corresponding method
+in each class. A local import alias still leads to the original contract.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project
 and file runs use the ordinary `test --reporter json` command. Native
 supports file and directory selection. Test-name selection is
 [deferred for v0.5](https://github.com/type-rb/type-rb-native/issues/643).
+
+With **Editor: Format On Type** enabled for TypeRB, Enter and a leading
+`)`, `]` or `}` ask the server for the current line’s indentation. The reply
+changes only the leading whitespace and uses the editor’s tab or space
+settings. For example, a multiline function declaration indents its
+parameters one level further than the function body.
 
 Format Document applies the same formatter as `trbn fmt` to the editor
 buffer. An incomplete expression or an already formatted document produces
@@ -1492,8 +1522,11 @@ preserving comments, quoted text and escapes. It verifies the formatted syntax
 and normalized token stream before accepting a result. It does not execute
 input, resolve imported modules, or require expressions to type-check.
 Unsupported or incomplete input is rejected before that file is written; in the
-editor it remains unchanged for normal diagnostics. File indentation uses tabs;
-the REPL uses two spaces.
+editor it remains unchanged for normal diagnostics. File indentation uses tabs.
+The REPL displays two spaces per level, including a `catch` body and a
+continued expression. A trailing `if` on `return`, `break` or `next` needs no
+extra `end`. You can continue a parenthesized expression or an index on
+the next line and complete a method immediately after the closing delimiter.
 
 Full reference formatting remains incomplete: project-aware import
 canonicalization, native-language islands, percent and heredoc literals and
@@ -1561,19 +1594,24 @@ An interactive terminal provides:
 - A single editable multiline buffer, two-space indentation on Enter, and
   canonical spacing when the complete submission is accepted (for example,
   `s:=123` becomes `s := 123`). Up/Down move between
-  buffer lines and then through history at the first/last line.
+  buffer lines and then through history at the first/last line. Returning
+  to the draft restores the original insertion point.
 - Bracketed paste, retained as one submission until Enter. Pasted control
   sequences are not interpreted as editing commands.
 - Tab completion of session/project names, record fields and supported methods,
   filtered at type positions. Tab/Shift-Tab cycle ambiguous candidates with a
   type/signature description; Enter accepts a selected candidate before a
   subsequent Enter submits the buffer.
-- Ctrl-R reverse history search; another Ctrl-R finds an older match. Enter
-  accepts the match for editing, and Ctrl-G restores the draft.
+- Ctrl-R searches history in reverse. Press it again for an older match.
+  Enter accepts the match for editing. Ctrl-G restores the draft and cursor.
 - Left/Right, Home/End, Delete/Backspace, Ctrl-A/E/B/F/P/N, Ctrl-K/U/W to kill
   text, Ctrl-L to clear the screen, Ctrl-Y to yank it, and Ctrl-_ to undo up to 64 edits.
-- UTF-8 codepoint movement and deletion, combining-mark attachment, wide
-  character cell widths, and a cursor-following viewport for long input.
+- Left/Right, Backspace and Delete handle an extended grapheme cluster as
+  a unit, including combining marks, flags and joined emoji. For example,
+  Backspace removes all of `👩‍💻` at once. In the program itself,
+  `"👩‍💻".size()` still counts three code points. The viewport follows
+  the cursor and accounts for wide characters. The terminal retains incomplete
+  UTF-8 characters between reads, including during bracketed paste.
   Resize starts a fresh display region so old terminal reflow cannot corrupt
   cursor placement. Terminal settings are restored before evaluation and exit.
 
@@ -1584,12 +1622,35 @@ match expands to `name.upcase()`. Press Enter to evaluate it. With
 checks the unfinished input without running it, so requesting completion
 after a call such as `items.pop().` does not remove an item.
 
+Tab leaves quoted text alone and offers code inside `#{...}` in a
+double-quoted string. A multiline literal stays together as one submission
+even when the compiler rejects it. Press Ctrl-C to discard unfinished input.
+
+In an instance method, try Tab after
+`@na` to complete the declared field `@name`. You can complete calls
+with or without `self.`. Private members are available on `self` and
+stay out of the suggestions for other receivers.
+
+To try a standard package, type `Diges` in a fresh prompt and press Tab.
+The candidate shows `import trb/std/digest`. Escape, Backspace or Delete
+dismisses the selection and keeps the typed prefix. Press Enter once to put
+the import in the buffer, then again to submit it. You can also press `.`
+while the candidate is selected to keep writing `Digest.` below the import.
+For functions that take arguments, `(` continues the call. When writing an
+explicit import, try pressing Tab after `import { Date } from trb/std/ti`.
+It completes the path in place.
+
+Inside a longer expression such as `year := Date.new(2025, 1, 2).ye`, Tab
+can insert `year()` and the missing import together. Ctrl-_ undoes both
+edits. Enter submits the edited input. A failed check leaves the earlier
+session intact. The `:type` command only completes names already in scope.
+
 Project history is `.trb/repl_history`; standalone
 history is `~/.cache/trbn/repl_history_trb`. `TRBN_HISTORY` overrides that file.
 History uses the reference REPL's JSON string-array format.
 
 The CLI currently implements part of `trb`. Full command and backend parity,
-stable CLI contracts and supported distribution are [project goals](mir-consolidation.md).
+stable CLI contracts and supported distribution are [project goals](architecture.md#complete-toolchain-goal).
 See the [ordinary coverage plan](native-language-coverage.md) for path-specific
 tracking; snapshot/recovery capabilities do not establish ordinary CLI support.
 The ordinary compiler's language and package restrictions still apply.
@@ -1597,8 +1658,9 @@ Ordinary UTF-8 literals, code-point size/indexing and concatenation work in comp
 and the REPL; invalid source encoding is rejected before token decoding.
 See [Editing in VS Code](#editing-in-vs-code) for the language server.
 Host-language dependency management remains a gap.
-The editor does not yet provide every readline/vi binding, import repair,
-or full Unicode grapheme-cluster segmentation (for example joined emoji).
+The editor supports a subset of readline bindings. Import suggestions cover
+portable standard modules and project files. Choose an explicit source for
+ambiguous names. Emoji width can vary with the terminal and font.
 Completion follows the executable Native subset. Submissions are bounded to
 64 KiB, including paste; overflow is rejected without evaluating a prefix.
 The evaluator has a 256-call depth bound and retains reachable session values.

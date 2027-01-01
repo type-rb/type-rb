@@ -7,8 +7,8 @@ import { checking_discovery, checking_lowering } from state/checking_phases
 import { ResolutionLocals, resolution_local_bind, resolution_locals_new } from state/resolution_locals
 import { CheckedLambda, LambdaCapture, LambdaSyntax, callable_parts } from frontend/types/callable_types
 import { nullable_captured_fields, nullable_fact, nullable_inherit, nullable_lookup } from frontend/checking/nominal/nullable_flow
-import { CompilerState, diagnostic, has_diagnostic, local_add } from state/state
-import { CheckedLocals, local_bind, local_declaration_origin, local_find, local_identity, local_require_use, local_retain_origin, local_slot, locals_new } from state/local_state
+import { CompilerState, diagnostic, has_diagnostic, local_add, local_block_binding } from state/state
+import { CheckedLocals, local_bind, local_declaration_origin, local_find, local_identity, local_retain_origin, local_slot, locals_new } from state/local_state
 import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
 import { declare_lambda, lower_lambda } from mir/lowering/lambdas
 import { declare_default_functions } from frontend/resolution/default_arguments
@@ -103,7 +103,7 @@ def lambda_locals(mut state: CompilerState, parent: CheckedLocals, syntax: Lambd
 	while parameter < syntax.parameters.size()
 		row := syntax.parameters[parameter]
 		if local_add(state, locals, row.name, parts[parameter + 1], row.mutable, load_integer(state.source_tokens.token_lines, row.origin))
-			local_require_use(locals, locals.count[0] - 1, row.name, row.origin, binding_use_parameter())
+			local_block_binding(state, locals, locals.count[0] - 1, row.name, row.origin, binding_use_parameter())
 		end
 		parameter += 1
 	end

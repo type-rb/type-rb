@@ -124,7 +124,9 @@ def checked_hash_index(mut state: CompilerState, mut position: Array<Integer>, m
 	origin := position[0]
 	line := load_integer(state.source_tokens.token_lines, origin)
 	advance(position)
+	skip_newlines(state, position)
 	key := check_expression(state, position, locals, 1, "")
+	skip_newlines(state, position)
 	if key.type_name == "Never"
 		finish := position[0]
 		expect(state, position, "]")

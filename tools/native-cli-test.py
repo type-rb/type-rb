@@ -20,6 +20,7 @@ args = parser.parse_args()
 binary = args.binary.resolve()
 repository = Path(__file__).resolve().parent.parent
 subprocess.run([sys.executable, str(repository / "tools/native-format-test.py"), str(binary)], check=True)
+subprocess.run([sys.executable, str(repository / "tools/native-init-test.py"), str(binary)], check=True)
 subprocess.run([sys.executable, str(repository / "tools/native-package-test.py"), str(binary)], check=True)
 subprocess.run([sys.executable, str(repository / "tools/native-official-import-test.py"), str(binary)], check=True)
 subprocess.run([sys.executable, str(repository / "tools/native-web-binding-test.py"), str(binary)], check=True)
@@ -453,6 +454,7 @@ end
     (imports_project / 'trbconfig.jsonc').write_text('{"name":"imports","sourceDir":"src"}')
     (imports_project / 'src/helper.trb').write_text(
         'def value(): String\nreturn "project"\nend\n'
+        'def other(): String\nreturn "selected"\nend\n'
         'record Entry\nname: String\nend\n')
     assert run('repl', cwd=imports_project, text=(
         'import { value as label } from helper\nputs(label())\n'
@@ -478,10 +480,19 @@ end
         'import { value as second } from helper\nputs(first())\n:quit\n'))
     assert duplicate == ('project\n(trb):2: error[TRBN4003]: '
                          'declaration value from helper is already imported as first\n'), duplicate
+    # An authored alias shadows the generated binding. Only two authored
+    # imports conflict. A failed import leaves the original binding usable.
+    assert run('repl', cwd=imports_project, text=(
+        'import { other as value } from helper\nputs(value())\n:quit\n'
+    )) == 'selected\n'
+    duplicate_alias = run('repl', cwd=imports_project, text=(
+        'import { other as value, value } from helper\nputs(value())\n:quit\n'))
+    assert duplicate_alias == ('project\n(trb):1: error[TRBN4003]: '
+                               'duplicate import binding value\n'), duplicate_alias
     rejected_alias = run('repl', cwd=imports_project, text=(
         'import { missing as value } from helper\nputs(value())\n:quit\n'))
     assert rejected_alias == ('project\n(trb):1: error[TRBN4003]: '
-                              'duplicate import binding value\n'), rejected_alias
+                              'module does not export missing\n'), rejected_alias
     prior_use = run('repl', cwd=imports_project, text=(
         'puts(value())\nimport { value as label } from helper\n'
         'puts(value())\n:quit\n'))

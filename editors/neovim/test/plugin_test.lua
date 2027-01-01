@@ -179,6 +179,23 @@ vim.bo.shiftwidth = 2
 vim.bo.expandtab = true
 vim.cmd("runtime indent/trb.lua")
 local expected = {
+	"def greet(",
+	"    name: String,",
+	"    ready: Boolean,",
+	"  ): String",
+	"  return name if ready",
+	"  return name.upcase()",
+	"end",
+	"def display(ready: Boolean)",
+	"  return if ready",
+	'  puts(")]}") # (',
+	"  puts(greet(",
+	'      "Ada",',
+	"      ready,",
+	"    ))",
+	"  puts(",
+	'    "done")',
+	"end",
 	"def main()",
 	"  names := [",
 	'    "Ada",',
@@ -227,6 +244,12 @@ vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "
 assert_true(vim.deep_equal(vim.api.nvim_buf_get_lines(0, 0, -1, false), {
 	"def main()", "  if true", '    puts("yes")', "  else", '    puts("no")', "  end", "end",
 }), "autoindent during insertion")
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { "" })
+local multiline = 'idef show(<CR>name: String,<CR>)<CR>return if name.empty?()<CR>puts(name)<CR>end<Esc>'
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(multiline, true, false, true), "nx", false)
+assert_true(vim.deep_equal(vim.api.nvim_buf_get_lines(0, 0, -1, false), {
+	"def show(", "    name: String,", "  )", "  return if name.empty?()", "  puts(name)", "end",
+}), "multiline declaration and a guarded return")
 vim.cmd(vim.b.undo_indent)
 assert_equal(vim.bo.indentexpr, "", "indent cleanup")
 vim.api.nvim_buf_delete(0, { force = true })

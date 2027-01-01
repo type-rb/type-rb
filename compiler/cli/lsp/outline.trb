@@ -47,7 +47,10 @@ def outline(doc: LspDocument): Array<OutlineItem>
 			end
 			head := word(doc, first)
 			kind := symbol_kind(head, parent != -1)
-			if kind != 0 && first + 1 < doc.starts.size()
+			if container == "interface" && first < doc.kinds.size() && doc.kinds[first] == token_kind_identifier() && word(doc, first + 1) == "("
+				last := line_end(doc, first)
+				result.push(OutlineItem.new(name: first, kind: 6, detail: authored_text(doc, first + 1, last), start: first, finish: last, parent: parent))
+			elsif kind != 0 && first + 1 < doc.starts.size()
 				last := line_end(doc, first)
 				mut detail := head
 				mut name := first + 1

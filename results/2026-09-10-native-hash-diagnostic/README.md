@@ -3,7 +3,7 @@
 This is local diagnostic evidence for [#400](https://github.com/type-rb/type-rb-native/issues/400),
 not an accepted optimization checkpoint. Ordinary cost limits were unchanged
 throughout these diagnostic cohorts. The later
-[Hash acceptance decision](../../docs/decisions/0033-hash-compiler-budget.md)
+[Hash acceptance decision](https://github.com/type-rb/type-rb/blob/724fa6209bc8981362d64de9384078432e722136/docs/decisions/0033-hash-compiler-budget.md)
 records the reviewed policy separately; it does not relabel these observations.
 
 ## Registration and conditions

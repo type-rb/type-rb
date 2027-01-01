@@ -1,7 +1,9 @@
 import { raw_enum_type } from frontend/types/raw_enum_types
 import { enum_payloadless } from frontend/types/enum_types
-import { checked_category_value } from frontend/types/value_categories
-import { checked_value, scalar_mir_literal } from frontend/checking/body/values
+import { checked_category_enum, checked_category_value } from frontend/types/value_categories
+import { checked_arguments_at } from frontend/checking/body/expressions
+import { checked_receiver_at } from frontend/checking/body/members
+import { checked_enum_use, checked_value, scalar_mir_literal } from frontend/checking/body/values
 import { mir_control_active, mir_control_branch, mir_control_enter, mir_control_prepare } from mir/build/control
 import { mir_value_complete, mir_value_exit, mir_value_join } from mir/build/value_control
 import { mir_op_enum_test } from mir/model/instructions
@@ -21,13 +23,13 @@ import { enum_type } from frontend/types/enum_types
 import { find_result_pattern, find_visible_alias, find_visible_enum } from frontend/resolution/declaration_lookup
 import { nullable_replace } from frontend/checking/nominal/nullable_flow
 import { parse_argument_label } from frontend/syntax/syntax_forms
-import { CompilerState, diagnostic, has_diagnostic } from state/state
+import { CompilerState, diagnostic, has_diagnostic, local_block_binding } from state/state
 import { ControlSyntax } from state/source_state
-import { CheckedLocals, local_bind, local_require_use } from state/local_state
+import { CheckedLocals, local_bind } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer } from support/storage
 
 # Check the complete closed family before choosing the exhaustive final edge.
-def check_enum_patterns(mut state: CompilerState, control: ControlSyntax, owner: Integer): Boolean
+def check_enum_patterns(mut state: CompilerState, locals: CheckedLocals, control: ControlSyntax, owner: Integer): Boolean
 	mut seen: Array<Integer> := []
 	mut otherwise := false
 	mut branch_index := 0
@@ -57,6 +59,9 @@ def check_enum_patterns(mut state: CompilerState, control: ControlSyntax, owner:
 				pattern_owner = owner
 			end
 		end
+		if state.callables.scope_queries.size() > 0 && pattern_owner == owner && token_is(state, position[0], "::")
+			checked_receiver_at(state, locals, position[0], checked_value(enum_type(owner), checked_category_enum(), branch.condition, 0))
+		end
 		if pattern_owner != owner || !expect(state, position, "::")
 			diagnostic(state, "TRBN4004", line, "case pattern must belong to the selector enum")
 			return false
@@ -75,9 +80,13 @@ def check_enum_patterns(mut state: CompilerState, control: ControlSyntax, owner:
 			previous += 1
 		end
 		seen.push(variant)
+		checked_enum_use(state, position[0] - 1, variant, "")
 		row := state.nominal.enum_variants[variant]
 		mut bindings := enum_argument_bindings(state, variant)
 		if row.field_count > 0
+			if state.callables.scope_queries.size() > 0
+				checked_arguments_at(state, locals, position[0], bindings, -1, -1, variant)
+			end
 			if !expect(state, position, "(")
 				return false
 			end
@@ -88,6 +97,9 @@ def check_enum_patterns(mut state: CompilerState, control: ControlSyntax, owner:
 				if slot < 0
 					diagnostic(state, "TRBN4004", line, bindings.error[0])
 					return false
+				end
+				if label != ""
+					checked_enum_use(state, position[0] - 2, variant, label)
 				end
 				binding := position[0]
 				name := expect_identifier(state, position)
@@ -148,7 +160,7 @@ def check_enum_bindings(mut state: CompilerState, mut locals: CheckedLocals, sel
 		type_name := state.nominal.enum_fields[row.field_start + slot].type_name
 		value := mir_enum_operation(state, locals, mir_op_enum_field(), selector, -1, row.field_start + slot, type_name, binding)
 		index := local_bind(locals, load_string(state.source_tokens.token_texts, binding), type_name, 0)
-		local_require_use(locals, index, load_string(state.source_tokens.token_texts, binding), binding, binding_use_pattern())
+		local_block_binding(state, locals, index, load_string(state.source_tokens.token_texts, binding), binding, binding_use_pattern())
 		store_integer(locals.mir_values, index, checked_mir_value(value) + 1)
 		nullable_replace(locals, index, type_name)
 		slot += 1

@@ -43,7 +43,7 @@ import { ArgumentBindings, argument_binding_slot } from frontend/resolution/argu
 import { mir_checked_range_new } from mir/lowering/ranges
 import { binary_result_type, check_expected_argument, numeric_type, operator_diagnostic, type_diagnostic } from frontend/checking/body/types
 import { checked_collection_context } from frontend/checking/collections/inference
-import { CheckedValue, checked_condition_value, checked_mir_value, checked_presentation, checked_value, checked_view, scalar_mir_binary, scalar_mir_disable, scalar_mir_literal, scalar_mir_unary } from frontend/checking/body/values
+import { CheckedValue, checked_condition_value, checked_enum_use, checked_mir_value, checked_presentation, checked_value, checked_view, scalar_mir_binary, scalar_mir_disable, scalar_mir_literal, scalar_mir_unary } from frontend/checking/body/values
 import { checked_range_require } from frontend/checking/collections/iteration
 import { MirRangeConstruction } from mir/model/iteration
 import { float_literal_in_range, integer_literal_in_range, number_is_float } from support/literals
@@ -380,6 +380,11 @@ def check_primary(
 		end
 		generic_function := find_visible_generic_function(state, state.module_graph.active_module[0], name)
 		if generic_function >= 0
+			# Inferred providers such as expect check their first argument
+			# directly, before ordinary call argument binding can expose locals.
+			if state.callables.scope_queries.size() > 0 && token_is(state, position[0], "(") && scope_query_matches(state, position[0])
+				checked_scope_at(state, locals, position[0])
+			end
 			if token_is(state, position[0], "(") && react_state_function(state, generic_function)
 				return check_react_state(state, position, locals, generic_function)
 			end
@@ -589,7 +594,7 @@ def check_enum_constructor(mut state: CompilerState, mut position: Array<Integer
 		return type_diagnostic(state, line, "enum constructor requires explicit type arguments")
 	end
 	if state.callables.scope_queries.size() > 0 && token_is(state, position[0], "::")
-		checked_receiver_at(state, position[0], checked_value(enum_type(owner), checked_category_enum(), origin, 0))
+		checked_receiver_at(state, locals, position[0], checked_value(enum_type(owner), checked_category_enum(), origin, 0))
 	end
 	if !expect(state, position, "::")
 		return checked_value("Invalid", checked_category_value(), origin, 0)
@@ -598,6 +603,7 @@ def check_enum_constructor(mut state: CompilerState, mut position: Array<Integer
 	if variant < 0
 		return type_diagnostic(state, line, "unknown enum variant")
 	end
+	checked_enum_use(state, position[0] - 1, variant, "")
 	row := state.nominal.enum_variants[variant]
 	if row.field_count == 0
 		if token_is(state, position[0], "(")
@@ -621,6 +627,9 @@ def check_enum_constructor(mut state: CompilerState, mut position: Array<Integer
 		slot := argument_binding_slot(bindings, label)
 		if slot < 0
 			return type_diagnostic(state, line, bindings.error[0])
+		end
+		if label != ""
+			checked_enum_use(state, position[0] - 2, variant, label)
 		end
 		value := check_expression(state, position, locals, 1, state.nominal.enum_fields[row.field_start + slot].type_name)
 		if value.type_name == "Never"

@@ -37,6 +37,92 @@ for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
 editing. Use the Go implementation's `trbg repl` for projects configured
 for Go, Ruby or TypeScript.
 
+## Navigate to an implementation
+
+Place the cursor on `Labeler` in the interface below and choose **Go to
+Implementation**. The editor opens `Plain`. Try the same command on
+`label` to reach the method body.
+
+```trb
+interface Labeler
+  label(input: String): String
+end
+
+class Plain implements Labeler
+  def label(input: String): String
+    return input
+  end
+end
+```
+
+While you type a member such as `row.te`, you can still inspect `row`
+with **Hover**, **Go to Definition** or **Find All References**. The server
+can check a copy of the current buffer with one unfinished expression
+omitted. It keeps earlier members of a chain when it can resolve them.
+References in the omitted part are unavailable until you finish typing.
+
+Member completion can also work past an earlier error, including a call
+that spans multiple lines. For example, if `unknown(name)` fails after
+`name := "Ada"`, you can still complete `name.upc` on the next line.
+A conflicting declaration or assignment can prevent that suggestion.
+
+The diagnostic stays visible. Fix the error before you use **Rename Symbol**.
+The editor checks renames against the complete project, including unsaved
+changes and test files.
+
+## Complete a missing import
+
+In a file without a time import, type `Date.new(2025, 1, 2).ye` inside
+`def main()` and choose `year`. The language server supplies both edits
+together. After accepting the suggestion, the program can look like this.
+
+```trb
+import { Date } from trb/std/time
+
+def main()
+  puts(Date.new(2025, 1, 2).year())
+end
+```
+
+You can also start from a type annotation. Inside `def display(day: Date)`,
+completing `day.ye` supplies `year()` and imports `Date`. The same works
+for an element of `Array<Date>` and for a local assigned `Date.new(...)`.
+Completing an unrelated `String` in that function leaves the imports alone.
+
+When you write the import yourself, try completing `import trb/std/pa`
+to `import trb/std/path`, or `import { Date } from trb/std/ti` to
+`import { Date } from trb/std/time`. Within the braces, completion offers
+the declarations exported by the given module and omits names already
+imported. Type `/` in an import path to request the next suggestions in LSP
+clients that support automatic triggers. A division operator leaves that
+menu closed. You can choose a local alias after `as`.
+
+In a configured project, the Native server also considers public declarations
+in other project files, including open buffers with unsaved changes. If two
+modules export the same name, import the desired declaration explicitly.
+Use **Go to Definition** on the module path to open its source. For
+example, choosing `models` in `import { Item } from models` opens
+`models/index.trb` when that file defines the module. You can open the
+module before using the imported name, even while a later declaration
+is incomplete.
+
+If a move leaves both `values.trb` and `values/index.trb` in the project,
+the editor hides their conflicting exports until you finish the move.
+You can still complete unrelated names while another open file contains
+an unfinished declaration. The original diagnostic stays visible.
+
+For an existing alias such as `import { Date as Day } from trb/std/time`,
+start with `Day.new`. The editor keeps that spelling and its import.
+
+When a name is already in the file, use **Quick Fix** on the missing name.
+For example, either part of `Process::Output` in a parameter type can
+offer **Add import for Process**. The edit changes only the import list.
+In `alias Birthday = Date`, a missing `Date` can be imported from the
+alias definition or from a parameter that the compiler flags as an
+unknown `Birthday`. Names inside `#{...}` are also eligible. The same
+spelling in the surrounding text is left alone. An unknown nested type
+or an ambiguous declaration has no automatic fix.
+
 ## Portable syntax highlighting
 
 TypeRB also publishes a canonical TextMate grammar for compatible editors and

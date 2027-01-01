@@ -299,20 +299,17 @@ jobs:
         run: |
           python3 tools/native-puts-test.py bin/trbn
           python3 tools/native-puts-writev-test.py --qbe bin/qbe
-          python3 tools/native-string-index-test.py --qbe bin/qbe --compiler .trb/bootstrap/core/compiler
-          python3 tools/native-string-allocation-test.py --qbe bin/qbe --compiler .trb/bootstrap/core/compiler
+          python3 tools/cli_regressions.py strings bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-float-decimal-test.py --qbe bin/qbe --compiler .trb/bootstrap/core/compiler
           python3 tools/native-scalar-strings-test.py bin/trbn
-          python3 tools/native-root-buffer-test.py --qbe bin/qbe --compiler .trb/bootstrap/core/compiler
-          python3 tools/native-managed-storage-test.py --qbe bin/qbe --compiler .trb/bootstrap/core/compiler
+          python3 tools/cli_regressions.py storage bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-array-backing-test.py --qbe bin/qbe
-          python3 tools/native-gc-mark-test.py --qbe bin/qbe --compiler .trb/bootstrap/core/compiler
+          python3 tools/cli_regressions.py mark bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-bytes-allocation-test.py bin/trbn
           python3 tools/native-bytes-boundary-test.py --qbe bin/qbe
           python3 tools/native-official-import-test.py bin/trbn
           python3 tools/native-url-test.py bin/trbn
-          python3 tools/native-json-test.py bin/trbn
-          python3 tools/native-utf8-test.py bin/trbn
+          python3 tools/cli_regressions.py text bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-unicode-test.py bin/trbn --go
           python3 tools/native-diagnostics-test.py bin/trbn
           python3 tools/native-interpolation-test.py bin/trbn

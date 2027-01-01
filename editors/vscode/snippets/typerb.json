@@ -19,6 +19,31 @@
 		"body": ["if ${1:condition}", "\t${2}", "else", "\t${0}", "end"],
 		"description": "Choose between two branches"
 	},
+	"Case with fallback": {
+		"prefix": "case",
+		"body": ["case ${1:status}", "when ${2:\"ok\"}", "\t${3:puts(\"OK\")}", "else", "\t${0:puts($1)}", "end"],
+		"description": "Match a value and handle the remaining cases"
+	},
+	"Case branch": {
+		"prefix": "when",
+		"body": ["when ${1:\"other\"}", "\t${0:puts($1)}"],
+		"description": "Add a branch to a case expression"
+	},
+	"Loop": {
+		"prefix": "while",
+		"body": ["while ${1:condition}", "\t${0:break}", "end"],
+		"description": "Repeat a block while a condition is true"
+	},
+	"Function literal": {
+		"prefix": "fn",
+		"body": ["fn(${1:value}: ${2:String}): ${3:$2}", "\treturn ${0:$1}", "end"],
+		"description": "Create a typed function value"
+	},
+	"Interface": {
+		"prefix": "interface",
+		"body": ["interface ${1:Labeler}", "\t${2:label}(${3:value}: ${4:String}): ${5:String}", "end", "${0}"],
+		"description": "Declare an interface with a method signature"
+	},
 	"Each block": {
 		"prefix": "each",
 		"body": ["each do |${1:item}|", "\t${0:puts($1)}", "end"],

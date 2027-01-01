@@ -56,7 +56,7 @@ def navigate(mut workspace: LspWorkspace, method: String, id: String, params: JS
 		end
 		source := lsp_source(workspace, path)
 		if method == "textDocument/semanticTokens/full"
-			mut state := lsp_analyze(workspace)
+			mut state := lsp_analyze(workspace, [], false, path)
 			mut owner := 0
 			while owner < state.module_graph.module_count[0] && load_string(state.module_graph.module_files, owner) != path
 				owner += 1

@@ -143,7 +143,7 @@ and inferred types, typed IR, generated source for every affected backend,
 formatter idempotence and comment preservation, and REPL evaluation. Run the
 full Go test suite and any relevant target-toolchain checks before merging.
 
-For current gaps, see [status](status.md) and the [roadmap](roadmap.md).
+For current gaps, see the [capability map](capabilities.md).
 
 Releases are described in [releasing.md](releasing.md).
 
@@ -154,7 +154,7 @@ Releases are described in [releasing.md](releasing.md).
 - `learning.md` orders existing material; it does not redefine syntax or APIs.
 - `standard-library.md`, `cli.md`, and `configuration.md` are the references for
   those public surfaces.
-- `status.md` records current capability and limitations; `roadmap.md` contains
-  future outcomes only.
+- `capabilities.json` is the only list of public capabilities, their current
+  limits and planned outcomes. Update it with the behavior it describes.
 - Decision records preserve durable rationale. Scoped implementation work
   belongs in GitHub issues rather than progress logs in this directory.

@@ -74,6 +74,17 @@ describe("Typed CLI providers") do
 		end
 	end
 
+	test("retains CLI providers across line breaks inside grouped callees") do
+		source := "import { run as parse, fail as abort } from trb/cli\nrecord Args\nmessage: String\nend\n"
+		entry := "def main()\nargs := ((\nparse\n))<Args>(name: \"echo\")\n(\nabort\n)(args.message)\nend\n"
+		mut state := load_project_sources("/project/trbconfig.jsonc", "/project/src",
+			CompilerProjectSources.new(paths: ["/project/src/main.trb"], sources: [source + entry], error: ""))
+		expect_compiler_phase(state, "parse", !has_diagnostic(state))
+		expect_compiler_phase(state, "resolve", resolve(state))
+		expect_compiler_phase(state, "check", check(state))
+		expect(verify_mir(state.scalar_mir, true)).to_equal("")
+	end
+
 	test("uses an unambiguous nested schema from the caller including local private records") do
 		record_source := "record Args\nvalue: String\nend\nend\n"
 		single := "module One\n" + record_source
