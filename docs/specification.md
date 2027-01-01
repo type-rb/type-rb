@@ -32,6 +32,12 @@ build only some declared modes. It still loads, analyzes, formats, and lints a
 project in any declared mode, and a command that needs a missing backend fails
 explicitly. This implementation builds `go`, `ruby`, and `typescript`.
 
+Source builds select static files with a list of project-relative
+[`copyFiles` patterns](configuration.md#static-project-files). The default
+selection is empty. Wildcards do not match a leading dot in a path component.
+Each pattern must match at least one eligible file. A selection that conflicts
+with a generated path is an error.
+
 Mode never changes TypeRB grammar or relaxes its portable type rules. The same
 source syntax has the same meaning in every mode. Target-specific APIs,
 framework integration, native escape syntax, and compatibility behavior are

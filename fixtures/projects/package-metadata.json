@@ -130,8 +130,8 @@
     },
     {
       "kind": "config",
-      "name": "joined number",
-      "input": "{\"copyFiles\":tr/*x*/ue}"
+      "name": "comment splitting a literal",
+      "input": "{\"name\":\"metadata-contract\",\"mode\":\"trb\",\"packageOptions\":{\"acme/widgets\":{\"enabled\":tr/*x*/ue}}}"
     },
     {
       "kind": "config",

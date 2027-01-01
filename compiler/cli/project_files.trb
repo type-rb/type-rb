@@ -9,17 +9,17 @@ import { path_basename, path_directory, path_join, path_normalize, string_ends_w
 
 record ProjectFiles
 	root: String
-	enabled: Boolean
+	patterns: Array<String>
 	full: Boolean
 	reserved: Hash<String, Boolean>
 end
 
-def project_files(root: String, configured: Boolean, options: CliOptions): ProjectFiles
-	mut enabled := configured
-	if options.copy_files[0] >= 0
-		enabled = options.copy_files[0] == 1
+def project_files(root: String, configured: Array<String>, options: CliOptions): ProjectFiles
+	mut patterns := configured.dup()
+	if options.no_copy[0] != 0
+		patterns = []
 	end
-	return ProjectFiles.new(root: path_normalize(root), enabled: enabled, full: options.source[0] == "", reserved: {})
+	return ProjectFiles.new(root: path_normalize(root), patterns: patterns, full: options.source[0] == "", reserved: {})
 end
 
 def project_reserve(mut files: ProjectFiles, relative: String)
@@ -73,7 +73,90 @@ def project_skip_directory(name: String): Boolean
 	return name == ".git" || name == ".trb" || name == "node_modules" || string_starts_with(name, "trb-run-") || string_starts_with(name, "trb-test-")
 end
 
-def project_walk_files(root: String, prefix: String, excluded: String, stage: String, mut paths: Array<String>): String
+# A single star cannot cross a directory boundary. Only a literal leading
+# dot can start a hidden name, including after a recursive segment.
+def project_match_name(pattern: String, name: String): Boolean
+	if name[0] == "." && pattern[0] != "."
+		return false
+	end
+	mut i := 0
+	mut j := 0
+	mut star := -1
+	mut retry_at := 0
+	while j < name.size()
+		if i < pattern.size() && pattern[i] == "*"
+			star = i
+			retry_at = j
+			i += 1
+		elsif i < pattern.size() && pattern[i] == name[j]
+			i += 1
+			j += 1
+		elsif star >= 0
+			i = star + 1
+			retry_at += 1
+			j = retry_at
+		else
+			return false
+		end
+	end
+	while i < pattern.size() && pattern[i] == "*"
+		i += 1
+	end
+	return i == pattern.size()
+end
+
+record CopyCursor
+	index: Integer
+	pattern: String
+	parts: Array<String>
+	positions: Array<Integer>
+end
+
+# Carry all viable positions down the tree together. ** can consume the
+# directory or skip to the next segment without enumerating it a second time.
+def project_match_path(cursor: CopyCursor, name: String, directory: Boolean, mut children: Array<CopyCursor>): Boolean
+	mut next_positions: Array<Integer> := []
+	mut hit := false
+	mut active := false
+	mut position := 0
+	mut i := 0
+	while i < cursor.parts.size()
+		if position < cursor.positions.size() && cursor.positions[position] == i
+			active = true
+			position += 1
+		end
+		if active
+			part := cursor.parts[i]
+			if part == "**"
+				if name[0] != "."
+					if directory
+						if next_positions.size() == 0 || next_positions[next_positions.size() - 1] != i
+							next_positions.push(i)
+						end
+					elsif i + 1 == cursor.parts.size()
+						return true
+					end
+				end
+			else
+				active = false
+				if project_match_name(part, name)
+					if i + 1 == cursor.parts.size()
+						hit = true
+					elsif directory
+						next_positions.push(i + 1)
+					end
+				end
+			end
+		end
+		i += 1
+	end
+	if next_positions.size() > 0
+		children.push(CopyCursor.new(index: cursor.index, pattern: cursor.pattern, parts: cursor.parts, positions: next_positions))
+	end
+	return hit
+end
+
+def project_walk_files(root: String, prefix: String, excluded: String, stage: String, cursors: Array<CopyCursor>, mut matched: Array<Boolean>, mut paths: Array<String>): String
 	mut directory := root
 	if prefix != ""
 		directory = path_join(root, prefix)
@@ -92,15 +175,73 @@ def project_walk_files(root: String, prefix: String, excluded: String, stage: St
 	names.each.with_index do |name, i|
 		relative := prefix + name
 		path := path_join(root, relative)
-		if kinds[i] == 1
-			if path != excluded && path != stage && !project_skip_directory(name)
-				error := project_walk_files(root, relative + "/", excluded, stage, paths)
+		directory_entry := kinds[i] == 1
+		if path == stage || path == excluded || project_skip_directory(name) && directory_entry
+			next
+		end
+		if !directory_entry && (kinds[i] != 0 || name == ".git" || string_ends_with(name, ".trb"))
+			next
+		end
+		mut children: Array<CopyCursor> := []
+		mut selected := excluded == ""
+		cursors.each do |cursor|
+			if project_match_path(cursor, name, directory_entry, children)
+				if !directory_entry
+					selected = true
+					matched[cursor.index] = true
+				elsif cursor.pattern == relative
+					return "copyFiles selects directory " + relative + ". Use " + relative + "/**"
+				end
+			end
+		end
+		if directory_entry
+			if excluded == "" || children.size() > 0
+				error := project_walk_files(root, relative + "/", excluded, stage, children, matched, paths)
 				if error != ""
 					return error
 				end
 			end
-		elsif kinds[i] == 0 && name != ".git" && !string_ends_with(name, ".trb")
+		elsif selected
 			paths.push(relative)
+		end
+	end
+	return ""
+end
+
+def project_select_files(files: ProjectFiles, output: String, stage: String, reserved: Hash<String, Boolean>, mut sources: Array<String>): String
+	if files.root == output
+		return "copyFiles requires an output directory distinct from the project root"
+	end
+	mut matched: Array<Boolean> := []
+	mut cursors: Array<CopyCursor> := []
+	files.patterns.each.with_index do |pattern, i|
+		matched.push(false)
+		cursors.push(CopyCursor.new(index: i, pattern: pattern, parts: pattern.split("/"), positions: [0]))
+	end
+	error := project_walk_files(files.root, "", output, stage, cursors, matched, sources)
+	if error != ""
+		return error
+	end
+	matched.each.with_index do |found, i|
+		if !found
+			return "copyFiles pattern matched no eligible files: " + files.patterns[i]
+		end
+	end
+	mut parents: Hash<String, Boolean> := {}
+	reserved.keys().each do |name|
+		mut parent := path_directory(name)
+		while parent != "." && !parents.key?(parent)
+			parents[parent] = true
+			parent = path_directory(parent)
+		end
+	end
+	sources.each do |relative|
+		mut part := relative
+		while part != "."
+			if reserved.key?(part) || parents.key?(relative)
+				return "copyFiles path collides with generated output: " + relative
+			end
+			part = path_directory(part)
 		end
 	end
 	return ""
@@ -167,26 +308,25 @@ def project_stage_files(files: ProjectFiles, output: String, stage: String, mut 
 			end
 		end
 	end
-	if files.enabled
+	if files.patterns.size() > 0
 		mut sources: Array<String> := []
-		failure := project_walk_files(files.root, "", output, stage, sources)
+		failure := project_select_files(files, output, stage, reserved, sources)
 		if failure != ""
 			return failure
 		end
 		sources.each do |relative|
-			if !reserved.key?(relative)
-				prepared := path_join(stage, "new-" + integer_string(writes.size()))
-				message := project_stage_copy(path_join(files.root, relative), prepared, cli_checksum(relative), receipt)
-				if message != ""
-					return message
-				end
-				writes.push(ScriptArtifact.new(path: relative, text: ""))
+			prepared := path_join(stage, "new-" + integer_string(writes.size()))
+			message := project_stage_copy(path_join(files.root, relative), prepared, cli_checksum(relative), receipt)
+			if message != ""
+				return message
 			end
+			writes.push(ScriptArtifact.new(path: relative, text: ""))
 		end
 	end
 	if files.full && prior.entries.keys().size() > 0
 		mut previous: Array<String> := []
-		failure := project_walk_files(output, "", "", stage, previous)
+		mut unused: Array<Boolean> := []
+		failure := project_walk_files(output, "", "", stage, [], unused, previous)
 		if failure != ""
 			return failure
 		end
