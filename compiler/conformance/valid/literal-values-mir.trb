@@ -37,7 +37,7 @@ def main()
 	puts(labels["b"])
 	puts(read())
 	puts(Created.new(201).value())
-	puts(keep<201> (201))
+	puts(keep<201>(201))
 	value: -2 := -2
 	puts(value + 3)
 	optional := maybe_status(201)
