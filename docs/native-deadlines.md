@@ -34,6 +34,22 @@ Programs without a deadline operation retain the ordinary runtime without
 additional deadline polling or clock imports. The implementation adds no
 external library; libc remains the clock and recovery provider.
 
+## TypeScript timeout middleware
+
+Generated TypeScript runs the checked timeout callback under an AbortSignal.
+It compares absolute deadlines with `performance.now()` at managed checkpoints,
+including synchronous loop headers. A timer also interrupts pending browser
+requests. A nested timeout with a later or equal deadline uses the outer
+scope. Only the scope whose deadline expires substitutes the HTTP 504
+response. An earlier inner expiry can return a 504 to a still-active outer
+handler. Other handler errors propagate.
+
+An external [runWithSignal](native-cli.md#browser-requests-in-typescript)
+cancellation retains its original reason. A deadline and its parent both
+wait for admitted map workers to finish cleanup. A host operation that
+ignores cancellation can delay that join. These controls cover generated
+middleware and browser calls, without implying a TypeScript server adapter.
+
 ## Structured concurrent mapping
 
 `Array.concurrent_map` accepts the portable named positive `limit` (default 8),

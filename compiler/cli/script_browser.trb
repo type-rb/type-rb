@@ -1,3 +1,4 @@
+import { mir_signature_standard, mir_adapter_runtime_deadline } from mir/model/call_kinds
 import { mir_concurrent_guard } from mir/analysis/concurrent_maps
 import { mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call } from mir/model/instructions
 import { MirModule, MirSignature, MirValue } from mir/model/module
@@ -11,10 +12,13 @@ import { sparse_integer_at } from support/storage
 
 # A dynamic scope exists only during synchronous entry. Each async frame
 # keeps its own signal across suspension, including through public imports.
-def script_cancellation(mapping: Boolean): String
+def script_cancellation(mapping: Boolean, deadlines: Boolean): String
+	# A synchronous module initializer may poll before runtime declarations
+	# execute. Its scope must already be available as undefined.
+	active := deadlines ? "var $active: $Signal;" : "let $active: $Signal;"
 	mut enter_scope := "  try {"
 	mut finish := "  } finally { $check(signal); }"
-	if mapping
+	if mapping || deadlines
 		# An external signal can cancel several independent calls at once.
 		# Give each call its own join set even if they share that signal.
 		enter_scope = "  signal = AbortSignal.any([signal]);\n  try {"
@@ -22,7 +26,7 @@ def script_cancellation(mapping: Boolean): String
 	end
 	return [
 		"type $Signal = AbortSignal | undefined;",
-		"let $active: $Signal;",
+		active,
 		"function $check(s: $Signal) {",
 		"  if (s?.aborted) throw s.reason;",
 		"}",
@@ -82,7 +86,7 @@ def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>, default
 	mut pending: Array<Integer> := []
 	mut found: Hash<Integer, Boolean> := {}
 	m.signatures.each do |sig|
-		if (sig.name == "_browser_fetch" || sig.name == "_browser_read" || sig.name == "_browser_read_text") && script_browser_host(state, sig)
+		if (sig.kind == mir_signature_standard() && sig.adapter == mir_adapter_runtime_deadline()) || ((sig.name == "_browser_fetch" || sig.name == "_browser_read" || sig.name == "_browser_read_text") && script_browser_host(state, sig))
 			pending.push(sig.id)
 			found[sig.id] = true
 		end
