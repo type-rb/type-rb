@@ -1,0 +1,23 @@
+name: Verify portable worker evidence
+description: Compare Darwin and Linux QBE output and record stripped compiler sizes
+runs:
+  using: composite
+  steps:
+    - name: Download both target evidence sets
+      uses: actions/download-artifact@v7
+      with:
+        pattern: runtime-worker-*-arm64
+        path: ${{ runner.temp }}/worker-comparison/evidence
+
+    - name: Compare target-neutral QBE and record combined size
+      shell: bash
+      run: /bin/sh tools/ci-worker-compare.sh "$RUNNER_TEMP/worker-comparison"
+
+    - name: Upload cross-target summary
+      uses: actions/upload-artifact@v6
+      with:
+        name: runtime-worker-cross-target
+        retention-days: 30
+        path: |
+          ${{ runner.temp }}/worker-comparison/evidence/cross-target-summary.txt
+          ${{ runner.temp }}/worker-comparison/evidence/cross-target-costs.txt

@@ -463,7 +463,7 @@ end
 
 def array_element_type(type_name: String): String
 	element := array_inner_name(type_name)
-	if element != "" && semantic_value_type(element)
+	if element != "" && (element == "Never" || semantic_value_type(element))
 		return element
 	end
 	return ""

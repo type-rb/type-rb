@@ -33,12 +33,14 @@ NATIVE_ADAPTERS.extend(["orm_sql", "mysql_rows", "orm_mysql", "orm_sqlite"])
 NATIVE_ADAPTERS.append("unicode_ranges")
 NATIVE_ADAPTERS.extend(["web_logger", "browser"])
 NATIVE_ADAPTERS.append("random")
+NATIVE_ADAPTERS.extend(["cli", "diagnostic_quoting"])
 # Embedded sources live in one generated module per family. The compiler checks
 # its own closure through the reference compiler, whose String indexing copies
 # the whole module source, so one large module dominates that check.
 CATALOG_MODULES = Path("compiler/src/project/official")
 NATIVE_FAMILIES = {
-    "json": ["json"],
+    "cli": ["cli"],
+    "json": ["json", "diagnostic_quoting"],
     "text": ["url", "unicode_ranges", "hex", "base64", "encoding_bytes", "secure_random", "random", "entropy", "process"],
     "time": ["time", "time_calendar", "time_parse", "time_zones", "time_host"],
     "web": ["browser", "web_context", "web_dispatch", "web_timeout", "web_server", "web_logger", "network_host"],
@@ -123,7 +125,7 @@ def reference_files(root, checkout):
         if name in objects:
             raise ValidationError("duplicate pinned file: " + source_path)
         objects[name] = oid
-    if not any(name.endswith("/trbpackage.json") for name in objects):
+    if not any(name.endswith("/trbpackage.jsonc") for name in objects):
         raise ValidationError("pinned reference has no official package manifests")
     for name, label in required.values():
         if name not in objects:
@@ -235,13 +237,38 @@ def adapter_source(root, relative=URL_ADAPTER):
     return path.read_text()
 
 
+def catalog_manifest(path, data):
+    def fields(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValidationError(f"{path}: duplicate field {name}")
+            result[name] = value
+        return result
+
+    def invalid_number(value):
+        raise ValidationError(f"{path}: invalid JSON number {value}")
+
+    # Protect quoted strings and keep token boundaries across comments.
+    token = r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/'
+    source = re.sub(token, lambda m: m[0] if m[0].startswith('"') else " ",
+                    data.decode("utf-8"), flags=re.DOTALL)
+    try:
+        result = json.loads(source, object_pairs_hook=fields, parse_constant=invalid_number)
+    except json.JSONDecodeError as error:
+        raise ValidationError(f"{path}: {error}") from error
+    if not isinstance(result, dict):
+        raise ValidationError(f"{path}: expected a manifest object")
+    return result
+
+
 def catalog_source(files):
     packages = []
     names = set()
     for path, data in sorted(files.items()):
-        if not path.endswith("/trbpackage.json"):
+        if not path.endswith("/trbpackage.jsonc"):
             continue
-        manifest = json.loads(data)
+        manifest = catalog_manifest(path, data)
         name, module, source = (manifest[key] for key in ("name", "module", "source"))
         if not all(isinstance(value, str) and value for value in (name, module, source)):
             raise ValidationError("official catalog requires name, module and source: " + path)
@@ -279,7 +306,11 @@ def catalog_source(files):
         browser = (name == "trb/platform/typescript/browser" and manifest.get("kind") == "platform" and
                    manifest.get("targets") == ["typescript"] and manifest.get("semanticProvider") == "trb.typescript.browser" and
                    not any(manifest.get(key) for key in ("typeProvider", "projectProvider", "nativeDependencies")))
-        supported = browser or react or (manifest.get("kind", "portable") == "portable" and
+        cli = (name == "trb/cli" and module == "trb/cli/index" and manifest.get("kind") == "portable" and
+               manifest.get("targets") == ["go"] and manifest.get("semanticProvider") == "trb.cli" and
+               manifest.get("projectProvider") == "trb.cli.schema" and
+               not any(manifest.get(key) for key in ("typeProvider", "nativeDependencies")))
+        supported = browser or react or cli or (name != "trb/cli" and manifest.get("kind", "portable") == "portable" and
                      not manifest.get("targets") and
                      (portable_value_source or testing_source or jobs_source or sqlite_jobs_source or sqlite_orm_source or
                       not any(manifest.get(key) for key in ("semanticProvider", "typeProvider", "projectProvider"))))

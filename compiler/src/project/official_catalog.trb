@@ -180,7 +180,7 @@ def official_source_supported(kind: Integer): Boolean
 		return true
 	end
 	if kind == 101
-		return false
+		return true
 	end
 	if kind == 102
 		return true

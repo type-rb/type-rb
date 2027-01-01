@@ -116,6 +116,11 @@ def analyze_scoped_body(mut state: CompilerState, mut parent: CheckedLocals, syn
 				if declared != ""
 					check_expected(state, yielded, declared, line)
 					yielded = declared
+				elsif yielded == "Never" && !transaction
+					# An open or try error can still produce Err, but this body
+					# cannot construct Ok. Reuse the provisional payload layout
+					# without creating a value or a return on the terminated path.
+					yielded = unit
 				end
 			end
 		end

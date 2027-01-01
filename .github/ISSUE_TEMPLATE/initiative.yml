@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: >-
-        See the [project workflow](https://github.com/type-rb/type-rb-native/blob/main/docs/project-workflow.md).
+        See the [project workflow](https://github.com/type-rb/type-rb/blob/main/docs/project-workflow.md).
         New initiatives start as Proposed and need maintainer approval.
   - type: textarea
     id: outcome

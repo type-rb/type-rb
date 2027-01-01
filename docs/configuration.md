@@ -2,7 +2,10 @@
 
 `trbconfig.jsonc` is the source of truth for the project target, source and
 output directories, TypeRB packages, and native target dependencies. It
-accepts line and block comments. Trailing commas are not allowed.
+accepts line and block comments, as does `trbpackage.jsonc`. Neither file
+allows trailing commas. The generated `trb.lock` requires strict JSON.
+See the [package metadata contract](guides/package-metadata.md) for validation
+and checksum rules.
 
 ## Example
 
@@ -313,7 +316,7 @@ Map a portable source-only directory into the project import graph with
 
 An `index.trb` file is the package entry module. Projects in different modes can
 import the same package without copying its source. New reusable packages
-should instead contain `trbpackage.json` and use a `packages` path requirement,
+should instead contain `trbpackage.jsonc` and use a `packages` path requirement,
 which exercises the same manifest and dependency graph as a remote package.
 
 ## Ruby toolchain and loader
@@ -324,7 +327,7 @@ generated imports are loaded:
 ```jsonc
 {
   "ruby": {
-    "version": "4.0.10",
+    "version": "4.1.0",
     "loader": "zeitwerk"
   }
 }

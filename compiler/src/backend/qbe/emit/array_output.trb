@@ -137,6 +137,8 @@ def emit_output_item(m: MirModule, id: Integer, boxed: Boolean, mut output: QbeO
 		qbe_output_line(output, " %boxed =l loadl %slot\n call $trbn_output_tagged(l %builder, l %boxed, l %path)")
 	elsif mir_semantic_type_name(m, element) == "Nil"
 		qbe_output_line(output, " call $trbn_builder_append(l %builder, l $trbn_output_nil)")
+	elsif mir_semantic_type_name(m, element) == "Array<Never>"
+		qbe_output_line(output, " call $trbn_builder_append(l %builder, l $trbn_output_open)\n call $trbn_builder_append(l %builder, l $trbn_output_close)")
 	elsif element == mir_type_string()
 		qbe_output_line(output, " %string =l loadl %slot")
 		if boxed

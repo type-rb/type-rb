@@ -1,3 +1,5 @@
+import { cli_run_provider } from frontend/providers/cli_declarations
+import { specialize_cli_run } from frontend/providers/cli_runs
 import { test_provider_kind } from frontend/providers/test_declarations
 import { specialize_test_assertion } from frontend/providers/test_assertions
 import { TestCallOrigin, specialize_test_expectation, test_call_origin, test_origin_specialization_key } from frontend/providers/test_origins
@@ -179,6 +181,9 @@ def instantiate_method_signature(mut state: CompilerState, definition: Integer, 
 		return -1
 	end
 	if test_provider >= 10 && test_provider <= 16 && !specialize_test_assertion(state, function, arguments, test_provider, row.line)
+		return -1
+	end
+	if cli_run_provider(state, definition) && !specialize_cli_run(state, function, arguments[0], call_origin)
 		return -1
 	end
 	codec := json_provider_kind(state, definition)

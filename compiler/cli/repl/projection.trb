@@ -9,7 +9,7 @@ import { repl_default } from repl/defaults
 import { repl_witness_type_name } from repl/project
 import { lex } from frontend/syntax/lexer
 import { declaration_start, syntax_loop_transfer_kind } from frontend/syntax/syntax_forms
-import { parse_module } from frontend/syntax/parser
+import { parse_module, starts_import_statement } from frontend/syntax/parser
 import { parse_declaration_statement, parse_simple_statement, parse_transfer_syntax } from frontend/syntax/body_syntax
 import { enum_uppercase } from frontend/types/enum_types
 import { skip_newlines, token_is } from frontend/syntax/syntax_tokens
@@ -192,7 +192,7 @@ def repl_is_declaration(input: String): Boolean
 	if token_is(probe, first[0], "class") || token_is(probe, first[0], "interface") || token_is(probe, first[0], "record") || token_is(probe, first[0], "enum") || token_is(probe, first[0], "module")
 		declarations = true
 	end
-	if token_is(probe, first[0], "import") || token_is(probe, first[0], "alias") || token_is(probe, first[0], "newtype")
+	if starts_import_statement(probe, first[0]) || token_is(probe, first[0], "alias") || token_is(probe, first[0], "newtype")
 		declarations = true
 	end
 	return declarations

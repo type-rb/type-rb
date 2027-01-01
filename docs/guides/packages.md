@@ -1,9 +1,12 @@
 # TypeRB packages
 
 TypeRB uses distributed Git repositories rather than a required central
-registry. A package contains TypeRB source and a strict `trbpackage.json`
+registry. A package contains TypeRB source and a strict `trbpackage.jsonc`
 manifest. Application and package source share the same grammar, type checker,
 typed IR, and three backends.
+
+The [package metadata contract](package-metadata.md) defines strict input rules,
+semantic normalization, checksums and deterministic lock formatting.
 
 For the workflow from direct import to a tested projection, see
 [Authoring native package adapters](native-package-adapters.md).
@@ -78,9 +81,10 @@ install or update and is then pinned.
 
 ## Package manifest
 
-A repository publishes `trbpackage.json` at its root:
+A repository publishes `trbpackage.jsonc` at its root. The manifest accepts
+line and block comments between tokens and rejects trailing commas.
 
-```json
+```jsonc
 {
   "formatVersion": 1,
   "name": "github.com/acme/contracts",
@@ -569,7 +573,7 @@ phase states without embedding native-tool logs:
   "package": {
     "name": "github.com/acme/ui-types",
     "version": "0.1.0",
-    "manifestPath": "/workspace/ui-types/trbpackage.json"
+    "manifestPath": "/workspace/ui-types/trbpackage.jsonc"
   },
   "tests": [
     {
@@ -609,7 +613,7 @@ CI and AI agents to use one contract for success and failure:
   "package": {
     "name": "github.com/acme/ui-types",
     "version": "0.1.0",
-    "manifestPath": "/workspace/ui-types/trbpackage.json"
+    "manifestPath": "/workspace/ui-types/trbpackage.jsonc"
   },
   "adapters": [
     {
@@ -832,8 +836,9 @@ this boundary is opened to independent packages.
 
 ## Lock and cache
 
-Commit `trb.lock`. It records direct import mappings, the complete dependency
-graph, exact Git commits, and SHA-256 checksums. Remote content is stored by
+Commit `trb.lock`. This strict JSON file records direct import mappings, the
+complete dependency graph, exact Git commits, and SHA-256 checksums. Installation
+rejects an invalid lock and leaves its contents unchanged. Remote content is stored by
 checksum below `.trb/packages`, which is ignored by Git. Builds, checks, runs,
 and the REPL read the lock and verify cached content without network access.
 
@@ -881,7 +886,7 @@ remains its canonical identity; `local/contracts` is only the importing
 project's alias.
 
 `localPackages` maps source-only directories that do not contain a package
-manifest. Reusable packages should use `trbpackage.json` and a path
+manifest. Reusable packages should use `trbpackage.jsonc` and a path
 requirement.
 
 ## Production-readiness boundaries
@@ -893,7 +898,7 @@ following capabilities remain intentionally staged:
   Semantic-version ranges and a policy for selecting one version from multiple
   requirements are not defined. Different requirements for one canonical
   package therefore remain a conflict.
-- Publishing currently means committing a root `trbpackage.json` and tagging a
+- Publishing currently means committing a root `trbpackage.jsonc` and tagging a
   matching semantic version in Git. There is no `trb publish`, registry,
   compatibility checker, signing policy, provenance verification, or
   vulnerability service.

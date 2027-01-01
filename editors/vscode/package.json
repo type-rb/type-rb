@@ -180,6 +180,14 @@
 					".trb"
 				],
 				"configuration": "./language-configuration.json"
+			},
+			{
+				"id": "jsonc",
+				"filenames": ["trbconfig.jsonc", "trbpackage.jsonc"]
+			},
+			{
+				"id": "json",
+				"filenames": ["trb.lock"]
 			}
 		],
 		"grammars": [
