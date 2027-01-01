@@ -3,7 +3,7 @@ import { compiler_source_slice, interpolation_end, interpolation_quote_end } fro
 import { LspDocument, index_document, word as indexed_word } from lsp/document
 import { lsp_width } from lsp/positions
 import { repl_syntax } from repl/syntax
-import { token_kind_identifier, token_kind_newline } from state/token_kinds
+import { token_kind_identifier, token_kind_newline, token_kind_number } from state/token_kinds
 
 # Some member diagnostics only have a line. Use a token range only when
 # exactly one access matches, including inside an interpolated expression.
@@ -50,6 +50,32 @@ record BlockDraft
 	limit: Integer
 end
 
+# Splitting a string preserves the type of a simple local assignment.
+# Keep the declaration out of scope for its own initializer. The draft
+# must never turn a self-reference into a reference to the new local.
+def lsp_literal_statement(doc: LspDocument, left: Integer, right: Integer, output: Boolean): Boolean
+	if right < doc.kinds.size() && doc.kinds[right] != token_kind_newline()
+		return false
+	end
+	if output
+		return left < 0 || doc.kinds[left] == token_kind_newline()
+	end
+	if left < 1 || indexed_word(doc, left) != ":=" || doc.kinds[left - 1] != token_kind_identifier()
+		return false
+	end
+	if left > 1 && doc.kinds[left - 2] != token_kind_newline()
+		return false
+	end
+	mut i := left + 1
+	while i < right
+		if doc.words[i] == doc.words[left - 1]
+			return false
+		end
+		i += 1
+	end
+	return true
+end
+
 # Keep the block parameter and exactly one expression, optionally in
 # puts. Expressions inside strings appear as separate tokens in the
 # index, so locate the surrounding delimiters by source offset.
@@ -73,6 +99,12 @@ def lsp_block_body(doc: LspDocument, receiver: Integer, dot: Integer, start: Int
 		left -= 2
 		right += 1
 	end
+	source := doc.source
+	mut text := compiler_source_slice(source, 0, first) + completion_blank(source, first, start)
+	if expression != "" && lsp_literal_statement(doc, left, right, first < start)
+		text += expression + completion_blank(source, finish, last) + compiler_source_slice(source, last, source.size())
+		return BlockDraft.new(text: text, parameter: -1, limit: finish)
+	end
 	while left >= 0 && doc.kinds[left] == token_kind_newline()
 		left -= 1
 	end
@@ -95,10 +127,8 @@ def lsp_block_body(doc: LspDocument, receiver: Integer, dot: Integer, start: Int
 	elsif opening != "{" || closing != "}"
 		return nil
 	end
-	source := doc.source
 	cut := doc.starts[dot]
 	mut parameter := doc.starts[left - 1]
-	mut text := compiler_source_slice(source, 0, first) + completion_blank(source, first, start)
 	if expression != ""
 		text += expression
 	else
@@ -128,7 +158,7 @@ end
 # Accept one chain on the parameter. Never erase arguments, assignments,
 # a second statement or part of another block.
 def lsp_block_draft(source: String, row: Integer, code: String, message: String): BlockDraft?
-	if (code != "TRBN4002" && code != "TRBN4004") || !source.include?("|")
+	if (code != "TRBN4002" && code != "TRBN4004") || (!source.include?("|") && !source.include?("\#{"))
 		return nil
 	end
 	doc := index_document("", source, -1, true)
@@ -152,6 +182,9 @@ def lsp_block_draft(source: String, row: Integer, code: String, message: String)
 	while i >= 1 && (indexed_word(doc, i) == "." || indexed_word(doc, i) == "&.")
 		if indexed_word(doc, i - 1) == ")" && indexed_word(doc, i - 2) == "("
 			i -= 2
+		end
+		while i >= 3 && indexed_word(doc, i - 1) == "]" && doc.kinds[i - 2] == token_kind_number() && indexed_word(doc, i - 3) == "["
+			i -= 3
 		end
 		if i < 1 || doc.kinds[i - 1] != token_kind_identifier()
 			return nil

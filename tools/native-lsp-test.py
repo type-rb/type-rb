@@ -2458,6 +2458,35 @@ def unfinished_navigation(executable, configured):
                 assert "name: String" in request("hover", "name.")["contents"]["value"]
                 assert request("typeDefinition", "name.") is None
 
+            # An unfinished interpolation can occur outside a block too.
+            # Other expressions in the literal remain live references.
+            for statement in ['puts("📚 #{row.} / #{row.text}")',
+                              'label := "#{row.te} 📚 #{row.text}"\n\tputs(label)']:
+                src = block[:block.index('item :=')] + statement + "\nend\n"
+                edit(src)
+                expected = [location(main, src, marker, "row") for marker in ("row :=", "row.", "row.text")]
+                for use in ("row :=", "row.", "row.text"):
+                    assert request("references", use, context={"includeDeclaration": True}) == expected, (use, src)
+                assert request("typeDefinition", "row.") == location(helper, original, "Greeting", "Greeting")
+                assert request("definition", "row.text", 5) == location(helper, original, "text:", "text")
+                rejected_rename(client, at("row."), "entry", "Fix the project before renaming:")
+
+            for chain in ["name.upc", "name.", "name.strip().upc", "names[0].upc", "names[0]."]:
+                name = "names" if "[" in chain else "name"
+                value = '["Ada"]' if name == "names" else '"Ada"'
+                src = 'def main()\n\t' + name + ' := ' + value + '\n\tputs("📚 #{' + chain + '}")\nend\n'
+                edit(src)
+                decl = location(main, src, name + " :=", name)
+                assert request("definition", chain) == decl
+                assert request("references", chain, context={"includeDeclaration": True}) == [
+                    decl, location(main, src, chain, name)]
+                assert len(request("documentHighlight", chain)) == 2
+
+            for other in ["item", "missing()"]:
+                src = block[:block.index('item :=')] + 'item := "#{row.} #{' + other + '}"\n\tputs(item)\nend\n'
+                edit(src)
+                assert not request("references", "row.", context={"includeDeclaration": True})
+
             # A second open buffer can move a target during recovery.
             shifted = "# unsaved\n\n" + original
             client.send("textDocument/didOpen", {"textDocument": dict(
