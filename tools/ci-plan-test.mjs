@@ -529,7 +529,12 @@ test('exact CLI inputs run quick and CLI authorities without core measurements',
   assert(cache.includes('if: always()') && cache.includes('if-no-files-found: error'));
   assert.equal((workflow.match(/runs-on: macos-15\r?$/gm) || []).length, 1, 'the Darwin arm64 smoke job stays independent');
   assert.equal((workflow.match(/runs-on: ubuntu-24.04-arm/g) || []).length, 5, 'crypto, compiler, libraries, checks and package use Linux arm64');
-  assert.match(workflow, /  intel-archives:\n[^]*?if: inputs.focused_darwin != true\n    runs-on: macos-15-intel/);
+  assert.doesNotMatch(workflow, /macos-\d+-intel|darwin-amd64|intel-archives/);
+  assert.match(workflow, /  network-artifacts:\n    runs-on: ubuntu-24\.04\n[^]*?platform: linux-amd64/);
+  assert(workflow.includes('platform: linux-arm64'));
+  const release = readFileSync(new URL('../.github/workflows/release-native-alpha.yml', import.meta.url), 'utf8');
+  assert.deepEqual([...release.matchAll(/"trbg_" \+ \$version \+ "_([a-z0-9_]+)\.tar\.gz"/g)]
+    .map(match => match[1]).sort(), ['darwin_arm64', 'linux_amd64', 'linux_arm64']);
   assert(network.includes('python3 tools/network_artifact_smoke.py'));
   assert(workflow.includes('python3 tools/native-network-distribution-test.py'));
   assert(network.includes('python3 tools/compression_artifact_smoke.py'));

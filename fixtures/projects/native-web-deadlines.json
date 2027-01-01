@@ -523,7 +523,7 @@
   "remainingObligations": [
     "Unadopted numerical duration-boundary proposal #1323 is outside this initial manifest; no waiver or passing parity is granted.",
     "Positive reference REPL execution lacks its JSON adapter; Native REPL qualification is separate and still required for v0.5.",
-    "Full concurrency capture/borrow/rejection, all package operations and four-host release qualification remain outside the initial scenario denominator."
+    "Full concurrency capture/borrow/rejection, all package operations and three-host release qualification remain outside the initial scenario denominator."
   ],
   "baseline": {
     "reference": "Recorded compiled Go observations at the exact revision cover the application cases. Existing socket controls have independent hosted evidence. Runtime deadline-frame controls do not exist yet.",

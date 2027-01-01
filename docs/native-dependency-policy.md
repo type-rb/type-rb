@@ -115,8 +115,8 @@ integer overflow lowering in such an evaluation.
 Every adoption PR records executable plus sidecar size, build time and startup
 cost against the same application baseline; include peak memory where material.
 Set an explicit measurement budget before alternatives are tested. Qualify all
-four release hosts, including darwin-amd64; current three-profile evidence does
-not qualify the missing host. Keep positive and negative compatibility results.
+three release hosts (Darwin arm64, Linux arm64 and Linux amd64). Keep positive
+and negative compatibility results.
 
 Pin upstream commits as well as archive hashes. In particular, mirror qualified
 llhttp source archives as immutable assets before release; today's hash-verified

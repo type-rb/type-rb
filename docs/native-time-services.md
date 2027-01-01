@@ -78,5 +78,5 @@ embedded timezone database is not yet a Native distribution artifact. Record
 OS tzdata and configured sources when qualifying an application image. Embedded
 data distribution remains part of dependency-artifact qualification.
 Monotonic/scheduling services and the separate constructor/parser decisions
-remain explicit work under the owning initiatives. The four-host mechanical
-ABI checks do not establish four-host ordinary compiler or release readiness.
+remain explicit work under the owning initiatives. The three-host mechanical
+ABI checks do not establish three-host ordinary compiler or release readiness.

@@ -15,6 +15,11 @@ Alpha releases may have documented feature gaps. The final v0.5.0 release must
 satisfy the reviewed Go implementation contract and the Native executable
 contract, with the explicit deferrals below.
 
+The final v0.5.0 host matrix for both implementations covers Apple Silicon
+on macOS and Arm64 and x86-64 on Linux. The last Go archive for Intel Macs
+remains available in [v0.5.0-alpha.7](https://github.com/type-rb/type-rb-go/releases/tag/v0.5.0-alpha.7).
+Native alpha archives currently cover Arm64 macOS and Linux.
+
 Compiler implementation and program output are separate choices:
 
 | Implementation | Go output | Ruby output | TypeScript output | Native executable output |

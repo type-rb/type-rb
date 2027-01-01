@@ -85,6 +85,6 @@ two-digit pairs, power-of-ten boundaries, both signs and portable Integer extrem
 
 The Native runtime maintainer owns this adaptation and its source/license pin.
 Review relevant upstream conversion fixes when updating it, regenerate and check
-the table, and requalify all four target profiles. Changes to output or rounding
+the table, and requalify all three target profiles. Changes to output or rounding
 semantics require a language decision. Raw arithmetic success does not establish
 ordinary compiler availability or release qualification on a target.

@@ -81,9 +81,8 @@ default middleware, gzip rejection and HEAD using an executable relocated away
 from the compiler and archives. An ablation records executable size with and
 without the compression import; build and startup observations are descriptive.
 
-CI also qualifies archive installation and ABI on Darwin/Linux arm64/amd64. Full
-application/runtime checks run on the existing Native compiler targets. Archive
-qualification alone does not establish a darwin-amd64 compiler or bootstrap seed.
+CI also qualifies archive installation and ABI on Darwin arm64 and both Linux
+architectures. Application and runtime checks use the Native compiler targets.
 CI bundles are finite-retention evidence. Immutable release publication and
 advisory/update ownership remain under #1257 before supported distribution.
 

@@ -80,11 +80,10 @@ older development binaries; the current compiler emits static calls.
 | QBE and platform compiler/linker | Build the Native executable | Build tools, not invoked by a running server |
 | Python and CMake | Build and qualify external archives | Dependency build tools; prebuilt installation needs only Python |
 
-The CI qualification matrix builds and links archives on Darwin/Linux arm64/amd64,
+The CI qualification matrix builds and links archives on Darwin arm64 and both Linux architectures,
 including a fresh installation and isolated execution. Application socket/lifetime
 and compiler verification remain separate authorities on the registered Native
-targets; archive ABI success alone does not establish a darwin-amd64 compiler or
-seed. CI bundles retain source archives, notices and build receipts. They are
+targets. CI bundles retain source archives, notices and build receipts. They are
 qualification artifacts with finite retention, not immutable release assets.
 Before supported release distribution, #1257 still requires immutable publication,
 source mirrors, advisory/update ownership and deadlines, plus the remaining TLS/DB

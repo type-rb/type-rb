@@ -487,7 +487,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       outputs.registry_only === 'true' ?
         'Registry-only validation passed: reference and Native language checks retained; unrelated compiler units omitted.' :
       outputs.focused_darwin === 'true' ?
-        'Linux CLI and Darwin host checks passed. Main runs full Darwin CLI, Intel archives, recovery, cache and arm64 regression.' :
+        'Linux CLI and Darwin host checks passed. Main runs full Darwin CLI, recovery, cache and arm64 regression.' :
       outputs.complete === 'false' && outputs.cli === 'true' ?
         'Pre-merge lanes passed: Native recovery, CLI cache and arm64 regression run on main after merge.' : '';
     if (message) {

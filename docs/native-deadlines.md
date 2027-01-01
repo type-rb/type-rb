@@ -70,8 +70,8 @@ authority with QBE. A selected subset is never evidence for the full manifest.
 
 The ordinary CLI jobs exercise the application groups on Darwin and Linux
 arm64. Header qualification separately checks the clock and jump-environment ABI
-on four hosts. Mapping tests cover check, build, execution and retained REPL,
+on three hosts. Mapping tests cover check, build, execution and retained REPL,
 plus source-independent MIR emission under forced collection. These authorities
-do not establish a complete four-host release, source backends, general foreign
+do not establish a complete three-host release, source backends, general foreign
 cancellation, or Web deadline execution in the REPL. Those remain separate v0.5
 obligations.

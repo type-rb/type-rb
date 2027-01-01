@@ -193,7 +193,7 @@ publication on this route.
 Linux retains its full CLI suite and both Linux archive targets. On focused
 PRs, the second full language comparison, other CLI and application tests,
 OIDC transport, generated Go workers, development package and Darwin archive
-qualification (including Intel) run on main. A Darwin-specific failure in
+qualification run on main. A Darwin-specific failure in
 those checks can first appear after merge.
 
 The tiered PR gate has one narrower registry exception. A modification to
@@ -297,8 +297,8 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    every selected step, even when only tooling failed.
 
    A focused PR uses two macOS allocations so the Darwin CLI can run alongside
-   compiler units. A complete PR or main run can also require Intel archives
-   and Native verification, for at most four allocations per attempt.
+   compiler units. A complete PR or main run can also require Native
+   verification, for at most three macOS allocations per attempt.
    When memory is planned, Linux runs independently. PR and main require a
    separate Linux comparison job after both hosts succeed. It checks the
    run, revision, profile and reference revision of both targets before
