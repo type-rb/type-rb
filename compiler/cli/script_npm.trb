@@ -14,8 +14,23 @@ import { CompilerState } from state/state
 import { integer_string } from support/literals
 import { load_integer, sparse_integer_at, sparse_string_at } from support/storage
 
-def package_runtime(): String
+def package_runtime(cancellation: Boolean): String
+	mut callbacks := ""
+	if cancellation
+		callbacks = [
+			"const $callbacks = new WeakMap<AbortSignal, Map<number, WeakMap<object, object>>>();",
+			"function $callbacksFor(signal: $Signal, id: number) {",
+			"  if (!signal) return $linksFor(id);",
+			"  let byType = $callbacks.get(signal);",
+			"  if (!byType) { byType = new Map(); $callbacks.set(signal, byType); }",
+			"  let table = byType.get(id);",
+			"  if (!table) { table = new WeakMap(); byType.set(id, table); }",
+			"  return table;",
+			"}",
+		].join("\n")
+	end
 	return [
+		callbacks,
 		"function $callback(value: unknown) { if (typeof value !== 'function') throw new TypeError('expected callback'); return value; }",
 		"function $object(v: unknown): Record<string, unknown> {",
 		"  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('expected npm object');",
@@ -245,7 +260,7 @@ def package_callback(m: MirModule, plan: PackageCodec, target: String, mut codec
 		parameters.push(name + (outward ? ": unknown" : ""))
 		args.push(package_codec(codecs, item, !outward, package_child(index, plan.wire, i)) + "(" + name + ")")
 	end
-	body := "v(" + args.join(", ") + ")"
+	mut body := "v(" + args.join(", ") + ")"
 	signature := "(" + parameters.join(", ") + ") => "
 	bridge := package_json_member(index.doc, plan.wire, "resultBridge")
 	mut external := "unknown"
@@ -253,8 +268,14 @@ def package_callback(m: MirModule, plan: PackageCodec, target: String, mut codec
 		external = package_bridge_type(target)
 	end
 	mut check := "if (typeof v !== 'function') throw new TypeError('expected callback'); "
-	check += "const old = $linksFor(" + key + ").get(v); if (old) return old as " + (outward ? external : target) + "; "
-	finish := "; return $link(" + key + ", v, fn);"
+	mut cache := "$linksFor(" + key + ")"
+	if outward && codecs.awaited.keys().size() > 0
+		check += "const signal = $scope(); "
+		cache = "$callbacksFor(signal, " + key + ")"
+		body = "$call(signal, () => " + body + ")"
+	end
+	check += "const cache = " + cache + "; const old = cache.get(v); if (old) return old as " + (outward ? external : target) + "; "
+	finish := "; cache.set(v, fn); $linksFor(" + integer_string(-plan.key) + ").set(fn, v); return fn"
 	result := mir_enum_id(m, call.result)
 	return_wire := package_child(index, plan.wire, call.parameters.size())
 	if result >= 0 && bridge >= 0
@@ -266,7 +287,7 @@ def package_callback(m: MirModule, plan: PackageCodec, target: String, mut codec
 			end
 			success := package_codec(codecs, m.enum_fields[m.enum_variants[ok].field_start].type_id, true, return_wire)
 			failure := package_codec(codecs, m.enum_fields[m.enum_variants[err].field_start].type_id, true, package_json_member(index.doc, bridge, "error"))
-			return check + "const fn = async " + signature + "{ const result = await " + body + "; if (result.kind === 'Err') throw " + failure + "(result.error); return " + success + "(result.value); }; return $link(" + key + ", v, fn) as " + external + ";"
+			return check + "const fn = async " + signature + "{ const result = await " + body + "; if (result.kind === 'Err') throw " + failure + "(result.error); return " + success + "(result.value); }" + finish + " as " + external + ";"
 		end
 		return ""
 	end
@@ -277,7 +298,7 @@ def package_callback(m: MirModule, plan: PackageCodec, target: String, mut codec
 	if call.result != 0
 		expression = package_codec(codecs, call.result, outward, return_wire) + "(" + body + ")"
 	end
-	return check + (outward ? "const fn" : "const fn: " + target) + " = " + signature + expression + finish
+	return check + (outward ? "const fn" : "const fn: " + target) + " = " + signature + expression + finish + ";"
 end
 
 def package_enum(m: MirModule, owner: Integer): String

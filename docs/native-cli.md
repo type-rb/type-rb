@@ -625,7 +625,32 @@ return bytes or text in a `Result` with a `FileReadError` on failure.
 
 The emitter propagates asynchronous calls to the enclosing functions. Use
 a callback for requests in React. Requests during rendering and global
-initialization are unsupported. Ambient cancellation remains unsupported.
+initialization are unsupported.
+
+Projects with asynchronous browser operations expose
+`trb/runtime/cancellation.ts` in the generated tree. Pass an AbortSignal,
+a generated function and its ordinary arguments to `runWithSignal`.
+
+```ts
+import { runWithSignal } from "./dist/trb/runtime/cancellation.ts"
+import { load } from "./dist/catalog.ts"
+
+const controller = new AbortController()
+const pending = runWithSignal(controller.signal, load, "books")
+controller.abort(new Error("page closed"))
+```
+
+The returned promise rejects with `signal.reason` on cancellation. An
+already aborted signal prevents entry. Cancellation stops the request and
+body read and bypasses TypeRB Result recovery. A request's own timeout
+still produces a transport error. File reads can stop waiting but cannot
+interrupt the underlying browser operation.
+
+Generated functions retain their signal across suspension. Outgoing npm
+callbacks capture the signal at registration. A replacement that calls the
+original function synchronously forwards the signal. After the replacement's
+own `await` that propagation is not guaranteed. The same applies to handwritten
+async wrappers. Public function signatures do not include a scope parameter.
 
 ### MySQL models in generated Go
 

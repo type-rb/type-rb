@@ -450,6 +450,24 @@ assert.deepEqual(await options.queryFn(), todo);
 globalThis.fetch = async () => new Response("{}");
 await assert.rejects(options.queryFn(), e => Boolean(e.__trb_message));
 """)
+        if tool == compiler:
+            with (app / "options.ts").open("a") as probe:
+                probe.write("""
+import { runWithSignal } from "./build/trb/runtime/cancellation.ts";
+const a = new AbortController(), b = new AbortController();
+const left = await runWithSignal(a.signal, todo_options);
+const right = await runWithSignal(b.signal, todo_options);
+assert.notEqual(left.queryFn, right.queryFn);
+let started = 0;
+globalThis.fetch = async () => { ++started; return new Response(JSON.stringify(todo)); };
+const why = new Error('cancel one consumer');
+a.abort(why);
+await new Promise(resolve => setTimeout(resolve, 0));
+await assert.rejects(left.queryFn(), e => e === why);
+assert.deepEqual(await right.queryFn(), todo);
+assert.deepEqual(await options.queryFn(), todo);
+assert.equal(started, 2);
+""")
         subprocess.run(["bun", "options.ts"], cwd=app, check=True, timeout=30)
         entry = "build/main.tsx" if tool == reference else "build/trb/entry/application/main.ts"
         subprocess.run(["bun", "build", entry, "--target=node", "--format=cjs", "--packages=external",
