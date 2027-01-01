@@ -50,7 +50,7 @@ import { mir_checked_string_operation } from mir/lowering/strings
 import { mir_control_branch, mir_control_enter, mir_control_jump } from mir/build/control
 import { binary_operator_id, parse_argument_label, syntax_iteration_suffix } from frontend/syntax/syntax_forms
 import { array_element_type, find_field, find_record_type, record_type, resolve_type_name, type_display } from frontend/resolution/type_resolution
-import { CompilerState, find_module, has_diagnostic, scope_query_matches } from state/state
+import { CompilerState, checked_type_at, find_module, has_diagnostic, scope_query_matches } from state/state
 import { CheckedLocals } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at, store_integer, store_string } from support/storage
 import { check_expression, checked_scope_at } from frontend/checking/body/expressions
@@ -100,7 +100,12 @@ def check_never_postfix(mut state: CompilerState, mut position: Array<Integer>, 
 end
 
 def check_member(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, receiver: CheckedValue, member: String): CheckedValue
-	return concurrent_value(state, check_member_value(state, position, locals, receiver, member), receiver.concurrent_borrowed)
+	origin := position[0] - 1
+	value := concurrent_value(state, check_member_value(state, position, locals, receiver, member), receiver.concurrent_borrowed)
+	if state.callables.scope_queries.size() > 0
+		checked_type_at(state, origin, value.type_name)
+	end
+	return value
 end
 
 def check_member_value(mut state: CompilerState, mut position: Array<Integer>, mut locals: CheckedLocals, receiver: CheckedValue, member: String): CheckedValue
@@ -283,8 +288,12 @@ def check_postfix(
 			end
 		end
 		if token_is(state, position[0], "(")
+			callee := value.origin
 			if callable_parts(value.type_name).size() > 0
 				value = check_callable_call(state, position, locals, value)
+				if state.callables.scope_queries.size() > 0 && callee >= 0 && callee < state.source_tokens.token_count[0]
+					checked_type_at(state, callee, value.type_name)
+				end
 				if has_diagnostic(state)
 					return value
 				end
@@ -312,6 +321,9 @@ def check_postfix(
 					checked_reference_name(state, value.origin),
 					-1, -1, false, value.origin,
 				)
+				if state.callables.scope_queries.size() > 0 && callee >= 0 && callee < state.source_tokens.token_count[0]
+					checked_type_at(state, callee, value.type_name)
+				end
 			end
 		else
 			if token_is(state, position[0], ".")

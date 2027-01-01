@@ -56,6 +56,18 @@ def lsp_owns(workspace: LspWorkspace, path: String): Boolean
 	return !path.include?("/.trb/") && !path.include?("/.git/") && !path.include?("/node_modules/")
 end
 
+# An editor can send a helper before the entry imports it. Retain its
+# buffer for import resolution without making it a member of the graph.
+def lsp_accepts_document(workspace: LspWorkspace, path: String): Boolean
+	if workspace.config != "" || path == workspace.entry
+		return lsp_owns(workspace, path)
+	end
+	if !string_ends_with(path, ".trb") || !string_starts_with(path, workspace.root == "/" ? "/" : workspace.root + "/")
+		return false
+	end
+	return !path.include?("/.trb/") && !path.include?("/.git/") && !path.include?("/node_modules/")
+end
+
 # A file and its index form cannot both own an import root. Keep the
 # current document for local bindings but never suggest either conflicting
 # export. Diagnostics and refactorings still see the complete project.
@@ -149,7 +161,9 @@ def lsp_load(mut workspace: LspWorkspace, include_tests: Boolean, document: Stri
 	mut sources: Array<String> := []
 	paths.each { |path| sources.push(workspace.text[path]) }
 	state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
-	if !has_diagnostic(state) && workspace.config == ""
+	# A syntax error in an imported file still belongs to that file.
+	# Dependencies discovered before the error form the current graph.
+	if workspace.config == ""
 		while !workspace.files.empty?()
 			workspace.files.pop()
 		end

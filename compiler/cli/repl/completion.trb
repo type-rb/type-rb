@@ -117,7 +117,7 @@ def repl_checked_candidates(retained: ReplSession, raw: String, member_access: B
 	mut bindings: Array<CheckedPresentation> := []
 	mut parameters: Array<CheckedParameter> := []
 	mut count := [0]
-	query := CheckedScopeQuery.new(path: "", line: line, column: load_integer(tokens.source_tokens.token_columns, origin), bindings: bindings, identifiers: [], members: [], count: count, receiver: receivers, parameters: parameters)
+	query := CheckedScopeQuery.new(path: "", line: line, column: load_integer(tokens.source_tokens.token_columns, origin), bindings: bindings, identifiers: [], members: [], count: count, value_type: [], receiver: receivers, parameters: parameters)
 	mut projected: Array<ProjectedType> := []
 	if session.store.active_program[0] >= 0
 		projected = repl_projected_types(session.store.programs[session.store.active_program[0]])

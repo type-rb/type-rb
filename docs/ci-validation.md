@@ -214,13 +214,40 @@ all Native language observations. CLI workflow scope and main/daily validation
 are unchanged. Acceptance rejects missing or inconsistent registry-only outputs
 and missing, failed or skipped required jobs.
 
-The CLI smoke (`build`) and cache-invalidation (`cache`) checks run independently
-on Darwin and Linux arm64, so a failed smoke does not require rerunning the
-cache check. The build job verifies a fresh core and CLI fixed point. The cache
+### Linux CLI execution
+
+Linux arm64 builds the pinned crypto archive once per run. The compiler and
+library jobs verify its digest and install it independently. They run in
+parallel, without waiting for Darwin. The compiler job verifies the fixed
+points and unchanged-input reuse. The library job qualifies the static HTTP,
+compression, OIDC and SQLite archives with their existing ABI and link probes.
+
+Four jobs consume these outputs from the same run. Each checks the revision,
+target, inventory and hashes against the producer outputs before using the
+compiler. The CLI and QBE must match the build receipt and the checked-out
+QBE backend definition. The installer rechecks dependency pins and embedded identities,
+including the crypto build used for TLS. A missing or expired input fails the
+job. Rerun the producers if the three-day intermediate artifacts have expired.
+
+| Linux job | Checks |
+| --- | --- |
+| Language | Every language case, conformance sources, module cycles, package metadata and project scenarios |
+| Projects | Project tests, generated source, CLI and REPL, diagnostics, database models and all regression receipts |
+| Services | Filesystem, time, HTTP, OIDC, linking, child processes and representative smoke tests |
+| Workers | Native and generated worker lifecycles, submission, terminal editing and restoration |
+
+The package job depends on all four jobs. The workflow shares the check
+commands with Darwin. Each job reconciles the planned and observed outcomes,
+including intentionally skipped steps.
+
+### CLI cache
+
+The CLI and cache-invalidation checks run independently on Darwin and Linux
+arm64, so a failed CLI test does not require rerunning the cache check. The cache
 check exercises core and CLI content-key invalidation through the build's `--plan`
 path, then performs one real CLI-only rebuild under concurrent callers to
 verify core reuse and atomic publication. Its rebuild has a 600-second
-watchdog and both checks have a 90-minute limit. A timeout fails the check and
+watchdog and a 90-minute job limit. A timeout fails the check and
 terminates the owned builder process group. Cache reuse, invalidation, failure
 atomicity and concurrent-caller assertions remain required.
 

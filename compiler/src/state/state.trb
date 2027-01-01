@@ -147,6 +147,14 @@ def scope_query_matches(state: CompilerState, origin: Integer): Boolean
 	return load_string(state.module_graph.module_files, state.module_graph.active_module[0]) == query.path
 end
 
+def checked_type_at(mut state: CompilerState, origin: Integer, type_name: String)
+	if state.callables.scope_queries.size() == 0 || state.callables.scope_queries[0].value_type.size() == 0 || !scope_query_matches(state, origin)
+		return
+	end
+	mut result := state.callables.scope_queries[0].value_type
+	result[0] = type_name
+end
+
 def has_diagnostic(state: CompilerState): Boolean
 	return state.diagnostics.codes.used[0] > 0
 end

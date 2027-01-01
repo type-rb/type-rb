@@ -15,7 +15,7 @@ describe("Generic fork fresh owners") do
 		source := "def display<T>(_item: T, name: String): String\nreturn name.upc()\nend\ndef main()\nend\n"
 		mut parent := logical_checked_source(source)
 		store_string(parent.module_graph.module_files, 0, "text.trb")
-		query := CheckedScopeQuery.new(path: "text.trb", line: 2, column: 12, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
+		query := CheckedScopeQuery.new(path: "text.trb", line: 2, column: 12, bindings: [], identifiers: [], members: [], count: [0], value_type: [], receiver: [], parameters: [])
 		parent.callables.scope_queries.push(query)
 		queried := check_scope_program(parent)
 		expect(queried.type_resolution.generic_template_mode[0]).to_be_true()
@@ -34,6 +34,21 @@ describe("Generic fork fresh owners") do
 		mut ordinary := logical_checked_source(source)
 		expect(check(ordinary)).to_be_false()
 		expect(has_diagnostic(ordinary)).to_be_true()
+	end
+
+	test("retains the checked member type without a receiver query in a generic template") do
+		source := "record Box\nlabel: String\nend\ndef read<T>(box: Box, _item: T): String\nreturn box.label\nend\ndef main()\nend\n"
+		mut parent := logical_checked_source(source)
+		store_string(parent.module_graph.module_files, 0, "text.trb")
+		query := CheckedScopeQuery.new(path: "text.trb", line: 5, column: 12, bindings: [], identifiers: [], members: [], count: [0], value_type: [""], receiver: [], parameters: [])
+		parent.callables.scope_queries.push(query)
+		queried := check_scope_program(parent)
+		expect(has_diagnostic(queried)).to_be_false()
+		expect(queried.type_resolution.generic_template_mode[0]).to_be_true()
+		expect(query.value_type[0]).to_equal("String")
+		expect(query.receiver.size()).to_equal(0)
+		expect(query.count[0]).to_equal(0)
+		expect(parent.type_resolution.generic_template_mode[0]).to_be_false()
 	end
 
 	test("keeps the selected inference mode without changing generic fork isolation") do

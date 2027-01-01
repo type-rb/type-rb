@@ -1411,8 +1411,20 @@ path of the built `bin/trbn`. The extension starts `trbn lsp --config
 for a standalone file. The language server communicates over standard input
 and output. Each server owns its project or standalone import graph.
 
+Set the compiler, configuration, standalone mode, TypeScript runtime,
+REPL and debugger separately for each workspace folder. The extension
+reconnects affected language servers when you change the compiler,
+standalone mode, TypeScript runtime or project configuration.
+Unsaved text stays in the editor. After rebuilding the same executable,
+run **TypeRB: Restart Language Servers** to reload it. Existing terminals
+and debug sessions keep running.
+
 The server checks unsaved edits and publishes the Native checker's first
-diagnostic. Fixing an error or closing the document clears its diagnostic.
+diagnostic on the file that contains the error. An imported file can show
+an error even when its tab is closed. Closing a tab restores the version
+on disk. Fixing the error clears its diagnostic. A standalone file also
+stops reporting errors in a helper when it loses its last import of that
+helper.
 Use **Go to Definition** on a local binding, record field, argument label
 or method to find its declaration. A project import path opens the file
 the compiler selected. For example, the path in
@@ -1421,6 +1433,11 @@ positions and incremental edits use UTF-16 units. Semantic tokens
 supplement the extension's syntax highlighting. Use the document outline,
 workspace symbol search, folding and selection expansion to navigate
 the current source.
+
+Use **Go to Type Definition** on a variable, parameter, field or call
+result to open its project type. For example, `post.author` can take you to
+`record Post` or `record User`, depending on the selected name. Try the
+[editor example](editor-support.md#navigate-to-the-type-of-a-value).
 
 The checkout extension provides **TypeRB: Start REPL**. It starts a new
 terminal in the active project or standalone file's directory. It selects
@@ -1454,10 +1471,17 @@ In a call, completion suggests remaining record fields and named parameters
 once the required positional arguments are present. For example, after the
 path in `File.open` it offers `mode: `. It leaves an existing colon or
 argument list in place.
-Hover shows types and method signatures. Signature help follows the active
-argument of a function, record constructor or supported method, including
-nested calls. These operations use unsaved buffers in the current project
-or standalone file.
+
+Hover shows types and method signatures. A complete function header can
+still show its signature while you are editing the body. For a direct call
+through an unambiguous named import, **Go to Definition** can find the
+current declaration even when that body contains an error. For example,
+after `import { greet as welcome } from helper`, the command on
+`welcome("Ada")` opens the declaration of `greet` in `helper.trb`.
+
+Signature help follows the active argument of a function, record
+constructor or supported method, including nested calls. These operations
+use unsaved buffers in the current project or standalone file.
 
 In a configured project, an open `*_test.trb` file is checked against
 the production sources. You can complete a local inside `expect(...)`,

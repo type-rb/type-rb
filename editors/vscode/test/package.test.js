@@ -11,6 +11,21 @@ const { transitionStandaloneClient } = require("../standalone-client-state");
 const extensionRoot = path.resolve(__dirname, "..");
 const repositoryRoot = path.resolve(extensionRoot, "../..");
 
+test("applies compiler, terminal and debug settings per workspace folder", async () => {
+	const manifest = JSON.parse(await readFile(path.join(extensionRoot, "package.json"), "utf8"));
+	const settings = manifest.contributes.configuration.properties;
+	for (const key of [
+		"typerb.server.path",
+		"typerb.server.config",
+		"typerb.standalone.mode",
+		"typerb.standalone.typescript.runtime",
+		"typerb.repl.path",
+		"typerb.debug.go.path"
+	]) {
+		assert.equal(settings[key].scope, "resource", key);
+	}
+});
+
 test("registers the canonical TypeRB language, grammar, and debugger", async () => {
 	const manifest = JSON.parse(await readFile(path.join(extensionRoot, "package.json"), "utf8"));
 	assert.equal(manifest.version, "0.4.1");
@@ -23,7 +38,7 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 	assert.equal(manifest.contributes.grammars[0].scopeName, "source.trb");
 	assert.deepEqual(
 		manifest.contributes.commands.map((command) => command.command),
-		["typerb.startRepl", "typerb.runProject", "typerb.debugFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
+		["typerb.startRepl", "typerb.restartLanguageServers", "typerb.runProject", "typerb.debugFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
 	);
 	assert.equal(manifest.contributes.configuration.properties["typerb.repl.path"].default, "");
 	assert.equal(manifest.contributes.debuggers[0].type, "typerb");

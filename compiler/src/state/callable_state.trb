@@ -44,6 +44,9 @@ record CheckedScopeQuery
 	count: Array<Integer>
 	receiver: Array<CheckedReceiver>
 	parameters: Array<CheckedParameter>
+	# A type-definition request supplies one result slot. Keep the
+	# resolved identity in the same checked catalog as the expression.
+	value_type: Array<String>
 end
 
 # Debug builds keep the checked lexical bindings at unoptimized MIR positions.

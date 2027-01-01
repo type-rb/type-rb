@@ -55,7 +55,7 @@ import { parse_argument_label } from frontend/syntax/syntax_forms
 import { find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { array_element_type, find_record_type, record_type, type_display } from frontend/resolution/type_resolution
 import { generic_base } from frontend/types/generic_arguments
-import { CompilerState, diagnostic, has_diagnostic } from state/state
+import { CompilerState, checked_type_at, diagnostic, has_diagnostic } from state/state
 import { CheckedLocals, local_find } from state/local_state
 import { load_integer, load_string, sparse_integer_at, sparse_string_at } from support/storage
 import { check_expression, check_expression_argument, check_expression_value, checked_arguments_at, finish_expression_argument } from frontend/checking/body/expressions
@@ -227,6 +227,7 @@ def check_call(mut state: CompilerState, mut position: Array<Integer>, mut local
 			elsif function >= 0
 				expected = load_string(state.declarations.parameter_types, parameter_start + slot)
 				if label != "" && state.callables.scope_queries.size() > 0
+					checked_type_at(state, position[0] - 2, expected)
 					checked_member_use(state, position[0] - 2, load_integer(state.declarations.function_modules, function), checked_function_name(state, function), load_string(state.source_tokens.token_texts, position[0] - 2), true)
 				end
 			end
@@ -333,10 +334,12 @@ def check_record_new(mut state: CompilerState, mut position: Array<Integer>, mut
 			if slot < 0
 				return type_diagnostic(state, argument_line, bindings.error[0])
 			end
-			if label != ""
+			expected := load_string(state.declarations.field_types, start + slot)
+			if label != "" && state.callables.scope_queries.size() > 0
 				checked_field_use(state, position[0] - 2, record_index)
+				checked_type_at(state, position[0] - 2, expected)
 			end
-			value := check_expression(state, position, locals, 1, load_string(state.declarations.field_types, start + slot))
+			value := check_expression(state, position, locals, 1, expected)
 			if value.type_name == "Never"
 				diverged = true
 				scalar_mir_disable(locals)

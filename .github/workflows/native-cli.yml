@@ -49,70 +49,169 @@ jobs:
           platform: darwin-amd64
 
   network-artifacts:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04-arm
-            platform: linux-arm64
-          - runner: ubuntu-24.04
-            platform: linux-amd64
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-network
         with:
-          platform: ${{ matrix.platform }}
+          platform: linux-amd64
 
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            platform: darwin-arm64
-            focused: ${{ inputs.focused_darwin }}
-          - runner: ubuntu-24.04-arm
-            platform: linux-arm64
-            focused: false
-    runs-on: ${{ matrix.runner }}
-    # The smoke authority includes source/REPL coverage and packaged binaries.
-    timeout-minutes: 90
+  # The compiler and the TLS transport must use the very same static crypto
+  # library. Supply it once, then start the two producers in parallel.
+  linux-crypto:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    outputs: &bundle-outputs
+      name: ${{ steps.bundle.outputs.name }}
+      digest: ${{ steps.bundle.outputs.digest }}
     steps:
       - uses: actions/checkout@v5
-      - name: Verify Linux linker and measurement utility
+      - name: Build and pack the pinned crypto archive
+        id: bundle
+        run: |
+          python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/crypto-sources" --output bin/crypto
+          mkdir "$RUNNER_TEMP/cli-bundle"
+          cd "$RUNNER_TEMP/cli-bundle"
+          python3 "$GITHUB_WORKSPACE/tools/crypto_artifacts.py" pack "$GITHUB_WORKSPACE/bin/crypto" crypto.tar.gz
+          printf 'name=cli-crypto-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\n' "$(cut -d' ' -f1 crypto.tar.gz.sha256)" >> "$GITHUB_OUTPUT"
+      - &upload-bundle
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ runner.temp }}/cli-bundle/
+          if-no-files-found: error
+          retention-days: 3
+
+  linux-libraries:
+    needs: linux-crypto
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    outputs: *bundle-outputs
+    steps:
+      - uses: actions/checkout@v5
+      - &download-crypto
+        name: Fetch the shared Linux crypto archive
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.linux-crypto.outputs.name }}
+          path: ${{ runner.temp }}/cli-crypto
+      - uses: ./.github/actions/ci-network
+        with:
+          platform: linux-arm64
+          crypto_digest: ${{ needs.linux-crypto.outputs.digest }}
+      - name: Collect the qualified application libraries
+        id: bundle
+        run: python3 tools/ci_cli_inputs.py libraries "$RUNNER_TEMP/cli-bundle"
+      - *upload-bundle
+
+  linux-compiler:
+    needs: linux-crypto
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs: *bundle-outputs
+    steps:
+      - uses: actions/checkout@v5
+      - &linux-tools
+        name: Verify Linux linker and measurement utility
         if: runner.os == 'Linux'
         run: python3 tools/ci-linux-prerequisites.py cli --bin-dir "$RUNNER_TEMP/native-ci-bin" --receipt "$RUNNER_TEMP/linux-prerequisites.json"
       - name: Retain Linux prerequisite evidence
-        if: always() && runner.os == 'Linux'
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: linux-prerequisites-cli
           path: ${{ runner.temp }}/linux-prerequisites.json
           if-no-files-found: error
           retention-days: 14
+      - *download-crypto
+      - name: Build from the pinned native seed and verify fixed points
+        env:
+          CRYPTO_DIGEST: ${{ needs.linux-crypto.outputs.digest }}
+        run: |
+          python3 tools/crypto_artifacts.py install "$RUNNER_TEMP/cli-crypto/crypto.tar.gz" bin/crypto \
+            --sha256 "$CRYPTO_DIGEST" --target linux-arm64
+          ./trbn --version
+      - name: Verify unchanged inputs reuse the binary
+        run: &verify-reuse |
+          cp bin/trbn "$RUNNER_TEMP/trbn-before"
+          ./trbn --version
+          cmp bin/trbn "$RUNNER_TEMP/trbn-before"
+      - name: Collect the verified CLI, core compiler and QBE
+        id: bundle
+        run: python3 tools/ci_cli_inputs.py compiler "$RUNNER_TEMP/cli-bundle"
+      - *upload-bundle
+      - name: Retain a failed Linux compiler
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: failed-compiler-linux-arm64
+          path: bin/
+          if-no-files-found: warn
+          retention-days: 14
+
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      CLI_PLATFORM: darwin-arm64
+      CLI_LANE: darwin
+    steps: &cli-checks
+      - uses: actions/checkout@v5
+      - name: Select CLI checks
+        id: suite
+        env:
+          CLI_FOCUSED: ${{ inputs.focused_darwin == true }}
+          CLI_SCOPE: ${{ inputs.scope }}
+        run: node tools/ci-plan.mjs plan-cli
+      - *linux-tools
+      - name: Retain Linux prerequisite evidence
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-prerequisites-cli-${{ env.CLI_LANE }}
+          path: ${{ runner.temp }}/linux-prerequisites.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Fetch the compiler from this run
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.COMPILER_BUNDLE }}
+          path: ${{ runner.temp }}/cli-inputs/compiler
+      - name: Fetch the qualified archives from this run
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.LIBRARIES_BUNDLE }}
+          path: ${{ runner.temp }}/cli-inputs/libraries
+      - name: Check input identity before using any executable
+        if: runner.os == 'Linux'
+        run: python3 tools/ci_cli_inputs.py restore "$RUNNER_TEMP/cli-inputs"
       - name: Build from the pinned native seed and verify fixed points
         id: fixed_point
+        if: steps.suite.outputs.fixed_point == 'true'
         run: |
           python3 tools/build-crypto-dependencies.py --archives "$RUNNER_TEMP/crypto-sources" --output bin/crypto
           ./trbn --version
       - name: Exercise scoped File, ambient Dir and retained REPL
         id: filesystem
+        if: steps.suite.outputs.filesystem == 'true'
         run: |
           python3 tools/native-filesystem-test.py bin/trbn --report "$RUNNER_TEMP/filesystem.json"
           python3 tools/native-filesystem-check-test.py bin/trbn --report "$RUNNER_TEMP/filesystem-check.json"
       - name: Retain filesystem observations
-        if: always()
+        if: always() && steps.suite.outputs.filesystem == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: native-filesystem-${{ matrix.platform }}
+          name: native-filesystem-${{ env.CLI_PLATFORM }}
           path: ${{ runner.temp }}/filesystem*.json
           if-no-files-found: warn
           retention-days: 14
       - name: Exercise Native project tests without a reference compiler
         id: project_tests
-        if: matrix.focused != true
+        if: steps.suite.outputs.project_tests == 'true'
         run: |
           python3 tools/cli_regressions.py selection bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-test-cli-test.py bin/trbn --report "$RUNNER_TEMP/test-cli.json"
@@ -120,19 +219,22 @@ jobs:
           python3 tools/native-test-values-test.py --native bin/trbn --report "$RUNNER_TEMP/test-values.json"
           python3 tools/native-test-runner-test.py --native bin/trbn --report "$RUNNER_TEMP/test-manifest.json"
       - name: Retain project test observations
-        if: always() && !matrix.focused
+        if: always() && steps.suite.outputs.project_tests == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: native-project-tests-${{ matrix.platform }}
+          name: native-project-tests-${{ env.CLI_PLATFORM }}
           path: ${{ runner.temp }}/test-*.json
           if-no-files-found: warn
           retention-days: 14
       - name: Build pinned HTTP transport for relocated applications and time services
+        id: build_http
+        if: steps.suite.outputs.build_http == 'true'
         run: |
           python3 tools/build-network-dependencies.py \
             --archives "$RUNNER_TEMP/network-archives" --output bin/network
       - name: Build compression and OIDC dependencies and verify their ABI
-        if: matrix.focused != true
+        id: build_oidc
+        if: steps.suite.outputs.build_oidc == 'true'
         run: |
           python3 tools/build-compression-dependencies.py \
             --archives "$RUNNER_TEMP/compression-archives" --output bin/compression
@@ -140,17 +242,19 @@ jobs:
             --crypto-archives "$RUNNER_TEMP/crypto-sources" --crypto bin/crypto --output bin/oidc
       - name: Exercise application payload and time services
         id: time_service
+        if: steps.suite.outputs.time_service == 'true'
         run: python3 tools/native-time-service-test.py --native bin/trbn --report "$RUNNER_TEMP/time-services.json" --gc-stress
       - name: Retain application service observations
-        if: always()
+        if: always() && steps.suite.outputs.time_service == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: native-time-services-${{ matrix.platform }}
+          name: native-time-services-${{ env.CLI_PLATFORM }}
           path: ${{ runner.temp }}/time-services.json
           if-no-files-found: warn
           retention-days: 14
       - name: Link and run applications with relocated compilers and archives
         id: relocated
+        if: steps.suite.outputs.relocated == 'true'
         run: |
           python3 tools/native-network-distribution-test.py bin/trbn --libraries bin/network \
             --receipt "$RUNNER_TEMP/network-distribution.json"
@@ -158,7 +262,7 @@ jobs:
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network
       - name: Exercise real HTTP transport and forced collection
         id: transport
-        if: matrix.focused != true
+        if: steps.suite.outputs.transport == 'true'
         run: |
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network --gc-stress
           python3 tools/native-web-network-test.py bin/trbn --libraries bin/network --host localhost
@@ -168,7 +272,7 @@ jobs:
             --compression bin/compression --receipt "$RUNNER_TEMP/web-compression.json"
       - name: Exercise OIDC HTTPS, proxy, trust and foreign cleanup
         id: oidc
-        if: matrix.focused != true
+        if: steps.suite.outputs.oidc == 'true'
         run: |
           python3 tools/native-oidc-distribution-test.py bin/trbn --libraries bin/oidc --receipt "$RUNNER_TEMP/oidc-distribution.json"
           python3 tools/native-oidc-test.py bin/trbn --transport --cli-paths --receipt "$RUNNER_TEMP/oidc-http.json"
@@ -179,7 +283,8 @@ jobs:
           python3 tools/native-oidc-hostname-test.py bin/trbn --receipt "$RUNNER_TEMP/oidc-hostnames.json"
           python3 tools/native-oidc-hostname-test.py bin/trbn --stress --receipt "$RUNNER_TEMP/oidc-hostnames-stress.json"
       - name: Set up Go for the independent HTTP/2 test server
-        if: matrix.focused != true
+        id: setup_go
+        if: steps.suite.outputs.setup_go == 'true'
         # This runs after the ordinary Native chain. Application compilation
         # blocks go/trb, and application execution has an empty PATH.
         uses: actions/setup-go@v6
@@ -188,7 +293,7 @@ jobs:
           cache: false
       - name: Exercise Go project source output and test execution
         id: go
-        if: matrix.focused != true
+        if: steps.suite.outputs.go == 'true'
         run: |
           python3 tools/cli_regressions.py go bin/trbn "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-web-network-test.py bin/trbn --go
@@ -198,43 +303,49 @@ jobs:
           python3 tools/native-cli-application-test.py bin/trbn
           python3 tools/native-go-test-runner-test.py bin/trbn
       - name: Set up Node for generated TypeScript
-        if: matrix.platform == 'linux-arm64'
+        id: node
+        if: steps.suite.outputs.node == 'true'
         uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
       - name: Set up Bun for TypeScript project execution
-        if: matrix.platform == 'linux-arm64'
+        id: bun
+        if: steps.suite.outputs.bun == 'true'
         uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
       - name: Set up Ruby for generated applications
-        if: matrix.platform == 'linux-arm64'
+        id: ruby
+        if: steps.suite.outputs.ruby == 'true'
         uses: ruby/setup-ruby@v1
+      - name: Install the pinned TypeScript compiler
+        id: typescript
+        if: steps.suite.outputs.typescript == 'true'
+        run: npm install --global "typescript@$(cat .typescript-version)"
       - name: Exercise Ruby and TypeScript project builds, runs and tests
-        if: matrix.platform == 'linux-arm64'
+        id: scripts
+        if: steps.suite.outputs.scripts == 'true'
         run: |
-          npm install --global "typescript@$(cat .typescript-version)"
           python3 tools/cli_regressions.py scripts bin/trbn "$RUNNER_TEMP/cli-regressions"
-
       - name: Exercise OIDC HTTP/2 and HTTP/1.1 fallback
         id: http2
-        if: matrix.focused != true
+        if: steps.suite.outputs.http2 == 'true'
         run: |
           python3 tools/native-oidc-http2-test.py bin/trbn --receipt "$RUNNER_TEMP/oidc-http2.json"
           python3 tools/native-oidc-http2-test.py bin/trbn --stress --receipt "$RUNNER_TEMP/oidc-http2-stress.json"
       - name: Exercise Web deadlines and deterministic cancellation cleanup
         id: deadlines
-        if: matrix.focused != true
+        if: steps.suite.outputs.deadlines == 'true'
         # Runtime unwind controls run in Complete compiler units with the
         # reference test driver and QBE; this lane uses only the Native CLI.
         run: |
           python3 tools/native-web-deadline-test.py bin/trbn --scope applications \
             --libraries bin/network --output "$RUNNER_TEMP/web-deadlines"
       - name: Retain application distribution observations
-        if: always()
+        if: always() && steps.suite.outputs.relocated == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: network-distribution-${{ matrix.platform }}
+          name: network-distribution-${{ env.CLI_PLATFORM }}
           path: |
             ${{ runner.temp }}/network-distribution.json
             ${{ runner.temp }}/web-compression.json
@@ -245,40 +356,43 @@ jobs:
           retention-days: 30
       - name: Check every reviewed conformance source with the built core compiler
         id: conformance
-        if: matrix.focused != true
+        if: steps.suite.outputs.conformance == 'true'
         env:
-          PLATFORM: ${{ matrix.platform }}
+          PLATFORM: ${{ env.CLI_PLATFORM }}
         run: |
           python3 tools/check-conformance-sources.py .trb/bootstrap/core/compiler
           python3 tools/bootstrap-module-cycles.py --compiler .trb/bootstrap/core/compiler \
             --qbe bin/qbe --profile "$PLATFORM-v0" --evidence "$RUNNER_TEMP/module-cycles"
       - name: Verify the shared package metadata corpus
         id: metadata
-        if: matrix.focused != true
+        if: steps.suite.outputs.metadata == 'true'
         env:
-          PLATFORM: ${{ matrix.platform }}
+          PLATFORM: ${{ env.CLI_PLATFORM }}
         run: python3 tools/package-metadata-contract-test.py .trb/bootstrap/core/compiler --qbe bin/qbe --profile "$PLATFORM-v0"
       - name: Verify static link path failures
         id: link
+        if: steps.suite.outputs.link == 'true'
         run: python3 tools/native-link-path-test.py --qbe bin/qbe
       - name: Verify full-width runtime conditions
         id: branches
+        if: steps.suite.outputs.branches == 'true'
         run: python3 tools/native-runtime-branch-test.py --qbe bin/qbe --compiler bin/trbn
       - name: Verify deterministic key-reader interruption boundaries
         id: key_reader
+        if: steps.suite.outputs.key_reader == 'true'
         run: python3 tools/native-cli-key-test.py --qbe bin/qbe --output "$RUNNER_TEMP/native-cli-key.json"
       - name: Retain key-reader boundary observations
-        if: always()
+        if: always() && steps.suite.outputs.key_reader == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: native-cli-key-${{ matrix.platform }}
+          name: native-cli-key-${{ env.CLI_PLATFORM }}
           path: ${{ runner.temp }}/native-cli-key.json
           if-no-files-found: error
           retention-days: 30
       # The full CLI suite invokes these probes through its own entry points.
       - name: Exercise interrupts, process groups and time on a focused host
         id: host_cli
-        if: matrix.focused == true
+        if: steps.suite.outputs.host_cli == 'true'
         run: |
           python3 tools/native_cli_interrupts.py bin/trbn
           python3 tools/native-repl-flow-test.py bin/trbn
@@ -287,7 +401,7 @@ jobs:
           python3 tools/native-time-test.py bin/trbn
       - name: Exercise CLI, REPL, terminal editing and project configuration
         id: cli
-        if: matrix.focused != true
+        if: steps.suite.outputs.cli == 'true'
         run: |
           python3 tools/native-cli-test.py bin/trbn --regression-receipts "$RUNNER_TEMP/cli-regressions"
           python3 tools/native-lsp-test.py bin/trbn
@@ -295,7 +409,7 @@ jobs:
           python3 tools/native-string-builder-test.py bin/trbn
       - name: Exercise scalar puts and source diagnostics
         id: diagnostics
-        if: matrix.focused != true
+        if: steps.suite.outputs.diagnostics == 'true'
         run: |
           python3 tools/native-puts-test.py bin/trbn
           python3 tools/native-puts-writev-test.py --qbe bin/qbe
@@ -315,44 +429,55 @@ jobs:
           python3 tools/native-interpolation-test.py bin/trbn
       - name: Verify Process results and owned child cleanup
         id: process
+        if: steps.suite.outputs.process == 'true'
         run: python3 tools/native-process-test.py bin/trbn
+      - name: Build the Darwin SQLite library
+        id: build_sqlite
+        if: steps.suite.outputs.build_sqlite == 'true'
+        run: python3 tools/build-sqlite-dependencies.py --output bin/sqlite
       - name: Verify SQLite Jobs execution and joined shutdown
         id: children
+        if: steps.suite.outputs.children == 'true'
         run: |
-          python3 tools/build-sqlite-dependencies.py --output bin/sqlite
           python3 tools/native-worker-lifecycle-test.py --native bin/trbn --report "$RUNNER_TEMP/jobs-lifecycle.json"
       - name: Exercise Ruby and Bun SQLite models and submission to a Native worker
-        if: matrix.platform == 'linux-arm64'
+        id: script_jobs
+        if: steps.suite.outputs.script_jobs == 'true'
         run: |
           gem install sqlite3 --version 2.9.5 --no-document
           python3 tools/native-script-jobs-test.py bin/trbn
           python3 tools/native-orm-schema-test.py --native bin/trbn --scripts
+      # Populate the worker job's Go module cache before the lifecycle test
+      # checks that the CLI build produces no stderr, even on a fresh runner.
+      - name: Verify Go report submission and both Go and Native workers
+        id: submission
+        if: steps.suite.outputs.submission == 'true'
+        run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Verify generated Go Jobs execution and joined shutdown
         id: go_jobs
-        if: matrix.focused != true
+        if: steps.suite.outputs.go_jobs == 'true'
         run: python3 tools/native-worker-lifecycle-test.py --native bin/trbn --go --report "$RUNNER_TEMP/jobs-go-lifecycle.json"
       - name: Verify offline SQLite model builds and runtime CRUD
         id: sqlite
-        if: matrix.focused != true
+        if: steps.suite.outputs.sqlite == 'true'
         run: python3 tools/cli_regressions.py sqlite bin/trbn "$RUNNER_TEMP/cli-regressions"
       - name: Verify offline MySQL models in generated Go
-        if: matrix.platform == 'linux-arm64'
+        id: mysql
+        if: steps.suite.outputs.mysql == 'true'
         run: python3 tools/cli_regressions.py mysql bin/trbn "$RUNNER_TEMP/cli-regressions"
       - name: Require all registered Linux CLI regression results
-        if: matrix.platform == 'linux-arm64'
+        id: regressions
+        if: steps.suite.outputs.regressions == 'true'
         run: python3 tools/cli_regressions.py verify bin/trbn "$RUNNER_TEMP/cli-regressions"
       - name: Verify MySQL Jobs in generated Go
-        if: matrix.platform == 'linux-arm64'
+        id: mysql_jobs
+        if: steps.suite.outputs.mysql_jobs == 'true'
         run: python3 tools/native-mysql-jobs-test.py --native bin/trbn
-      - name: Verify Go report submission and both Go and Native workers
-        id: submission
-        if: matrix.focused != true
-        run: python3 tools/native-orm-schema-test.py --native bin/trbn --go-submission
       - name: Retain SQLite Jobs lifecycle and archive observations
-        if: always()
+        if: always() && steps.suite.outputs.children == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: jobs-lifecycle-${{ matrix.platform }}
+          name: jobs-lifecycle-${{ env.CLI_PLATFORM }}
           path: |
             ${{ runner.temp }}/jobs-lifecycle.json
             ${{ runner.temp }}/jobs-go-lifecycle.json
@@ -361,7 +486,7 @@ jobs:
           retention-days: 14
       - name: Verify ordinary language coverage without a reference compiler
         id: language
-        if: matrix.focused != true
+        if: steps.suite.outputs.language == 'true'
         env:
           # Keep one case per hosted CPU within the harness limit.
           LANGUAGE_WORKERS: ${{ runner.os == 'macOS' && 3 || 4 }}
@@ -370,35 +495,36 @@ jobs:
           time python3 tools/native-language-coverage.py --native bin/trbn --jobs "$LANGUAGE_WORKERS" \
             > "$RUNNER_TEMP/native-language.json"
       - name: Verify Linux resource attribution and controller failures
-        if: runner.os == 'Linux'
+        id: accounting
+        if: steps.suite.outputs.accounting == 'true'
         timeout-minutes: 1
         run: python3 -m unittest discover -s tools/representative-performance -p test_measure.py
       - name: Verify representative workloads with small inputs
         id: representative
-        if: matrix.focused != true
+        if: steps.suite.outputs.representative == 'true'
         timeout-minutes: 2
         run: |
           python3 tools/representative-performance/measure.py --native bin/trbn --smoke \
             --evidence "$RUNNER_TEMP/representative-smoke"
       - name: Retain representative correctness observations
-        if: always() && !matrix.focused
+        if: always() && steps.suite.outputs.representative == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: representative-smoke-${{ matrix.platform }}
+          name: representative-smoke-${{ env.CLI_PLATFORM }}
           path: ${{ runner.temp }}/representative-smoke
           if-no-files-found: warn
           retention-days: 14
       - name: Report project scenarios without a reference compiler
         id: projects
-        if: matrix.focused != true
+        if: steps.suite.outputs.projects == 'true'
         run: |
           python3 tools/project-scenarios.py --native bin/trbn --jobs 2 \
             > "$RUNNER_TEMP/native-projects.json"
       - name: Retain ordinary language observations
-        if: always() && !matrix.focused
+        if: always() && steps.suite.outputs.language == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: native-language-${{ matrix.platform }}
+          name: native-language-${{ env.CLI_PLATFORM }}
           path: |
             ${{ runner.temp }}/native-language.json
             ${{ runner.temp }}/native-projects.json
@@ -407,6 +533,7 @@ jobs:
           retention-days: 30
       - name: Exercise REPL screen rendering and terminal restoration
         id: terminal
+        if: steps.suite.outputs.terminal == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/repl-tests"
           "$RUNNER_TEMP/repl-tests/bin/pip" install -r tools/repl-test-requirements.txt
@@ -414,15 +541,13 @@ jobs:
           "$RUNNER_TEMP/repl-tests/bin/python" tools/native-repl-usability-test.py bin/trbn
       - name: Verify unchanged inputs reuse the binary
         id: reuse
-        run: |
-          cp bin/trbn "$RUNNER_TEMP/trbn-before"
-          ./trbn --version
-          cmp bin/trbn "$RUNNER_TEMP/trbn-before"
+        if: steps.suite.outputs.reuse == 'true'
+        run: *verify-reuse
       - name: Package the development compiler and QBE sidecar
         id: package
-        if: matrix.focused != true
+        if: steps.suite.outputs.package == 'true'
         env:
-          PLATFORM: ${{ matrix.platform }}
+          PLATFORM: ${{ env.CLI_PLATFORM }}
         run: |
           mkdir -p dist/package
           native_version=$(cat NATIVE_VERSION)
@@ -448,19 +573,17 @@ jobs:
           cd dist
           shasum -a 256 "trbn-$PLATFORM.tar.gz" > "trbn-$PLATFORM.tar.gz.sha256"
       - uses: actions/upload-artifact@v6
-        if: matrix.focused != true
+        if: steps.suite.outputs.package == 'true'
         with:
-          name: trbn-${{ matrix.platform }}
+          name: trbn-${{ env.CLI_PLATFORM }}
           path: |
             dist/*.tar.gz
             dist/*.sha256
           if-no-files-found: error
-
       - name: Require the selected CLI coverage
         if: always()
         env:
           CLI_STEPS: ${{ toJSON(steps) }}
-          CLI_PLATFORM: ${{ matrix.platform }}
           CLI_FOCUSED: ${{ inputs.focused_darwin == true }}
           CLI_SCOPE: ${{ inputs.scope }}
         run: node tools/ci-plan.mjs check-cli
@@ -468,7 +591,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: failed-compiler-${{ matrix.platform }}
+          name: failed-compiler-${{ env.CLI_PLATFORM }}-${{ env.CLI_LANE }}
           path: |
             bin/trbn
             bin/qbe
@@ -476,6 +599,37 @@ jobs:
             bin/qbe-backend.json
           if-no-files-found: warn
           retention-days: 14
+
+  linux:
+    needs: [linux-compiler, linux-libraries]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [language, projects, services, workers]
+    env:
+      CLI_PLATFORM: linux-arm64
+      CLI_LANE: ${{ matrix.lane }}
+      COMPILER_BUNDLE: ${{ needs.linux-compiler.outputs.name }}
+      COMPILER_DIGEST: ${{ needs.linux-compiler.outputs.digest }}
+      LIBRARIES_BUNDLE: ${{ needs.linux-libraries.outputs.name }}
+      LIBRARIES_DIGEST: ${{ needs.linux-libraries.outputs.digest }}
+    steps: *cli-checks
+
+  # Publish a development package only after every Linux check passed.
+  linux-package:
+    needs: [linux, linux-compiler, linux-libraries]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      CLI_PLATFORM: linux-arm64
+      CLI_LANE: package
+      COMPILER_BUNDLE: ${{ needs.linux-compiler.outputs.name }}
+      COMPILER_DIGEST: ${{ needs.linux-compiler.outputs.digest }}
+      LIBRARIES_BUNDLE: ${{ needs.linux-libraries.outputs.name }}
+      LIBRARIES_DIGEST: ${{ needs.linux-libraries.outputs.digest }}
+    steps: *cli-checks
 
   cache:
     # Tiered PRs leave cache invalidation to Main validation.
