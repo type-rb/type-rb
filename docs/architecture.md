@@ -18,12 +18,14 @@ ordinary release/bootstrap path.
 
 ## Complete toolchain goal
 
-The [MIR consolidation roadmap](mir-consolidation.md) records the longer goal:
-full TypeRB behavior, Go/Ruby/TypeScript emission and execution, standard-library
-and official-package coverage, and Native output outperforming equivalent Pure
-Go applications in measured runtime, application size and build time. Current
-Native coverage remains partial. Preserve high-level checked semantics for the
-source backends while lowering Native layout/ABI details through its MIR path.
+TypeRB targets production use: full language behavior, Go/Ruby/TypeScript
+emission and execution, standard-library and official-package coverage, and
+Native output that meets the [performance
+goals](performance-policy.md#goal-and-scope-of-claims). A stable command line,
+documented ABI compatibility where exposed, supported release targets and a
+release and security maintenance policy belong to the same goal. Current Native
+coverage remains partial. Preserve high-level checked semantics for the source
+backends while lowering Native layout/ABI details through its MIR path.
 
 ## Ownership boundary
 
@@ -301,11 +303,11 @@ This admits nonzero and subtracting reductions, multiple parameters,
 branches and lexical transfers without a special Array function shape. The
 ordinary direct body emitter and token-bound Array/header analysis are retired;
 independent low-level verifier fixtures are not a second emission route.
-The [MIR milestone](mir-consolidation.md) permits measured intermediate cost
+The [performance policy](performance-policy.md#costs-during-mir-consolidation) permits measured intermediate cost
 regressions while preserving correctness, recovery and lifetime checks. Daily
 and weekly measurements guide optimization; formal Pure Go comparison follows
 the coherent milestone. Historical strict limits and rejected experiments remain
-in their immutable decisions and results, not as current PR gates.
+in the repository history and results, not as current PR gates.
 
 ## Backend adapters
 

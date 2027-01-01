@@ -13,8 +13,7 @@ For documentation edits, use this skill only when its Native-specific boundaries
 or validation guidance are needed.
 
 The project targets practical production use and complete TypeRB toolchain
-coverage. Use `docs/mir-consolidation.md` for the goal, current scope and performance
-qualification. Current unsupported features and unstable interfaces are gaps to
+coverage. Use `docs/performance-policy.md` for performance goals and qualification. Current unsupported features and unstable interfaces are gaps to
 close; do not treat the project's former experimental scope as a feature ceiling.
 
 Feature selection also follows the accepted
@@ -40,12 +39,12 @@ All `docs/` and configuration paths below are relative to the repository root.
 | Compiler, MIR, runtime, driver, or target implementation | [Compiler constraints](references/compiler.md) and the decisions for the affected boundary. |
 | Ordinary compiler source, recovery, self-hosting, or seed handoff | [Bootstrap and recovery](references/bootstrap.md), including recovery-enabled suites for compiler-source changes. |
 | Source decomposition, names, or removal | `docs/repository-organization.md` and the affected consumer inventory; applicable recovery and cost checks still apply. |
-| Performance experiments or retained results | [Measurements and retention](references/measurements.md); use `docs/experiment-plan.md` when defining a material experiment. |
+| Performance experiments or retained results | [Measurements and retention](references/measurements.md); use `docs/performance-policy.md` when defining a material experiment. |
 | Reference pin or compatibility | `docs/type-rb-compatibility.md`, `docs/versioning.md`, and the cross-repository procedure in `CONTRIBUTING.md`. |
 | Documentation, instructions, or metadata only | Check changed text, links, metadata and the applicable documentation CI. Compiler/bootstrap/benchmark runs are not implied. |
 
-Read `docs/mir-consolidation.md` for the current larger milestone, permitted
-intermediate cost regressions and integration/qualification distinction.
+Read `docs/performance-policy.md` for permitted intermediate cost regressions and
+the integration/qualification distinction.
 Use `README.md` for orientation when project context is missing. Small fixes and
 documentation corrections do not need a new experiment proposal. For material
 experiments and source-organization slices, use the owning plan's registration
@@ -153,7 +152,7 @@ and maintenance cost together. When the evidence supports an overall improvement
 and required correctness and CI pass, record the trade-off and merge without
 another confirmation even if numerical targets remain unmet. Simpler code can
 justify little or no speed gain; added complexity needs a useful compensating
-benefit. Follow `docs/optimization-tradeoffs.md` for the adoption record. Preserve
+benefit. Follow `docs/performance-policy.md` for the adoption record. Preserve
 misses, unknowns, thresholds and initiative completion criteria.
 
 When the user has authorized continued development, pursue the active milestone

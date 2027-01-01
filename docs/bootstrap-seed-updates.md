@@ -61,11 +61,9 @@ attestation check.
 
 The three earlier published refreshes retain their source-era manifest caps of
 350,000 bytes on Darwin arm64, 317,000 on Linux arm64 and 667,000 combined.
-Current-source ordinary compiler validation uses the revised complete-compiler
-budgets in [Decision 0029](decisions/0029-array-assignment-compiler-budget.md)
-and [Decision 0030](decisions/0030-record-array-compiler-budget.md).
-A future refresh must register its own exact source and manifest limits; this
-decision does not republish a seed or alter historical release verification.
+Ordinary validation records compiler size without a ceiling. A future refresh
+must register its own exact source and manifest limits, without changing
+historical release verification.
 Refreshes change no ordinary relative limit, measurement baseline or runtime
 performance claim. The legacy initial-root verifier remains unchanged.
 

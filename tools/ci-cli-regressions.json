@@ -58,6 +58,21 @@
     "native-browser-test.py",
     "native-jsx-test.py"
   ],
+  "strings": [
+    "native-string-index-test.py",
+    "native-string-allocation-test.py"
+  ],
+  "storage": [
+    "native-root-buffer-test.py",
+    "native-managed-storage-test.py"
+  ],
+  "mark": [
+    "native-gc-mark-test.py"
+  ],
+  "text": [
+    "native-json-test.py",
+    "native-utf8-test.py"
+  ],
   "sqlite": [
     "native-orm-schema-test.py"
   ],

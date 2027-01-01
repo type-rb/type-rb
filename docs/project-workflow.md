@@ -284,7 +284,7 @@ security-sensitive settings.
 
 Agents may adopt performance or maintenance candidates with unmet numerical
 targets when the evidence supports an overall improvement under
-[the trade-off policy](optimization-tradeoffs.md#acceptance-after-evaluation).
+the [performance policy](performance-policy.md#adopting-a-change).
 Record the benefit, costs and remaining misses before merging; another
 confirmation is not required solely because a target is unmet. Candidate
 adoption does not change an initiative's target or establish its completion.
