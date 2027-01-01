@@ -68,9 +68,27 @@ runs:
         python3 tools/crypto_artifacts_test.py
         python3 tools/oidc_artifacts_test.py
         python3 tools/oidc_builder_test.py
+        python3 tools/ci_archive_cache_test.py
+    - name: Identify the hosted toolchain and dependency inputs
+      if: inputs.platform_only != 'true'
+      id: inputs_key
+      shell: bash
+      env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
+      run: python3 tools/ci_archive_cache.py key >> "$GITHUB_OUTPUT"
+    - name: Look up qualified libraries for this exact image and build
+      id: archives
+      if: steps.inputs_key.outputs.key != '' && (github.event_name == 'pull_request' || github.event_name == 'schedule')
+      continue-on-error: true
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        key: ${{ steps.inputs_key.outputs.key }}
+        path: ${{ runner.temp }}/qualified-static
     - name: Build and qualify host archives
       if: inputs.platform_only != 'true'
       env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        TRBN_PR_ARCHIVE_KEY: ${{ github.event_name == 'pull_request' && steps.archives.outcome == 'success' && steps.archives.outputs.cache-hit == 'true' && steps.inputs_key.outputs.key || '' }}
         PLATFORM: ${{ inputs.platform }}
       shell: bash
       run: |
@@ -107,6 +125,24 @@ runs:
         python3 tools/sqlite_artifacts.py verify "$RUNNER_TEMP/sqlite" --target "$PLATFORM" > dist/sqlite-build.json
         python3 tools/sqlite_artifacts.py pack "$RUNNER_TEMP/sqlite" "dist/sqlite-$PLATFORM.tar.gz"
         cp tools/sqlite-dependencies.json dist/sqlite-source-pins.json
+    - name: Stage fresh main libraries or compare the scheduled cold build
+      id: stage
+      if: >-
+        steps.inputs_key.outputs.key != '' && github.ref == 'refs/heads/main' &&
+        (github.event_name == 'push' || (github.event_name == 'schedule' &&
+        steps.archives.outcome == 'success' && steps.archives.outputs.cache-hit == 'true'))
+      env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        ARCHIVE_KEY: ${{ steps.inputs_key.outputs.key }}
+      shell: bash
+      run: python3 tools/ci_archive_cache.py finish
+    - name: Save only qualified libraries built on main
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        key: ${{ steps.inputs_key.outputs.key }}
+        path: ${{ runner.temp }}/qualified-static
     - if: inputs.platform != 'darwin-arm64'
       uses: actions/upload-artifact@v6
       with:

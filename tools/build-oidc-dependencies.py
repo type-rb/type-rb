@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import time
 
+from ci_archive_cache import candidate
 from network_artifacts import embed_identity, target_name, verify
 from source_download import download_source
 
@@ -178,18 +179,25 @@ def main():
         run(icu / 'source/runConfigureICU', 'MacOSX' if target.startswith('darwin-') else 'Linux/gcc',
             '--enable-static', '--disable-shared', '--disable-tests', '--disable-samples',
             '--disable-extras', '--disable-icuio', '--disable-dyload', '--disable-plugins', cwd=icubuild)
-        for component in ('stubdata', 'common', 'i18n', 'tools/toolutil', 'tools/icupkg', 'tools/genccode'):
-            run('make', '-C', icubuild / component, '-j2')
-        run(icubuild / 'bin/icupkg', '--auto_toc_prefix', '-x', 'uts46.nrm', '-d', root,
-            icu / 'source/data/in/icudt78l.dat')
-        run(icubuild / 'bin/icupkg', '-tl', '-a', 'uts46.nrm', '-s', root, 'new', root / 'icudt78l.dat')
-        run(icubuild / 'bin/genccode', '-a', 'gcc-darwin' if target.startswith('darwin-') else 'gcc',
-            '-e', 'icudt78', '-d', root, root / 'icudt78l.dat')
-        data_sources = list(root.glob('icudt78l_dat.[sS]'))
-        if len(data_sources) != 1:
-            raise ValueError('expected one upstream ICU data assembly')
-        run(cc, '-c', data_sources[0], '-o', root / 'icu-data.o')
-        run('ar', 'rcs', root / 'libicu-uts46.a', root / 'icu-data.o')
+        cached = candidate('oidc', crypto_receipt)
+        if cached:
+            shutil.copyfile(cached / 'libicuuc.a', icubuild / 'lib/libicuuc.a')
+            shutil.copyfile(cached / 'libicu-uts46.a', root / 'libicu-uts46.a')
+            data_bytes = verify(cached, target, 'oidc')['configuration']['idna']['data_bytes']
+        else:
+            for component in ('stubdata', 'common', 'i18n', 'tools/toolutil', 'tools/icupkg', 'tools/genccode'):
+                run('make', '-C', icubuild / component, '-j2')
+            run(icubuild / 'bin/icupkg', '--auto_toc_prefix', '-x', 'uts46.nrm', '-d', root,
+                icu / 'source/data/in/icudt78l.dat')
+            run(icubuild / 'bin/icupkg', '-tl', '-a', 'uts46.nrm', '-s', root, 'new', root / 'icudt78l.dat')
+            run(icubuild / 'bin/genccode', '-a', 'gcc-darwin' if target.startswith('darwin-') else 'gcc',
+                '-e', 'icudt78', '-d', root, root / 'icudt78l.dat')
+            data_sources = list(root.glob('icudt78l_dat.[sS]'))
+            if len(data_sources) != 1:
+                raise ValueError('expected one upstream ICU data assembly')
+            run(cc, '-c', data_sources[0], '-o', root / 'icu-data.o')
+            run('ar', 'rcs', root / 'libicu-uts46.a', root / 'icu-data.o')
+            data_bytes = (root / 'icudt78l.dat').stat().st_size
         icu_libraries = [icubuild / 'lib/libicuuc.a', root / 'libicu-uts46.a']
         cmake_options = ['-DBUILD_CURL_EXE=OFF', '-DBUILD_SHARED_LIBS=OFF', '-DBUILD_STATIC_LIBS=ON',
                          '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DCMAKE_NO_SYSTEM_FROM_IMPORTED=ON',
@@ -223,7 +231,10 @@ def main():
             if name not in cache or Path(cache[name]).resolve() != expected.resolve():
                 raise ValueError('CMake selected an unqualified dependency input: ' + name)
         header_count = verify_openssl_headers(root / 'curl-build', prefix, environment)
-        run('cmake', '--build', root / 'curl-build', '--target', 'libcurl_static', '--parallel', '2')
+        if cached:
+            shutil.copyfile(cached / 'libcurl.a', root / 'curl-build/lib/libcurl.a')
+        else:
+            run('cmake', '--build', root / 'curl-build', '--target', 'libcurl_static', '--parallel', '2')
         probe = root / 'abi.c'
         probe.write_text('#include <stddef.h>\n#include <string.h>\n#include <dirent.h>\n#include <curl/curl.h>\n'
                          '#include <time.h>\n#include <netinet/in.h>\n#include <zlib.h>\n'
@@ -283,7 +294,7 @@ def main():
                    'configuration': {'protocols': ['http', 'https'], 'resolver': 'threaded',
                                      'http_versions': ['1.1', '2'], 'http2': 'nghttp2',
                                      'idna': {'provider': 'ICU', 'unicode': '17.0.0', 'options': 30,
-                                              'data': ['uts46.nrm'], 'data_bytes': (root / 'icudt78l.dat').stat().st_size,
+                                              'data': ['uts46.nrm'], 'data_bytes': data_bytes,
                                               'file_access': 'UDATA_NO_FILES', 'dynamic_plugins': False,
                                               'cxx_runtime': 'libc++' if target.startswith('darwin-') else 'libstdc++'},
                                      'openssl': crypto_pins, 'crypto_libraries': crypto_receipt['libraries'],
