@@ -167,6 +167,23 @@ scripts and package the development compiler. CLI-only changes run reference
 formatting/type checks and quick tests; changing core source alongside an
 adapter restores the core lanes.
 
+### Static libraries in network qualification
+
+Only a push to main saves the qualified crypto, compression, OIDC and
+SQLite bundles. Main always builds from source, including the builds used
+for releases. The daily run compares a fresh build against an exact cache
+hit. A mismatch fails qualification.
+
+In a PR the network action can reuse libcrypto, libdeflate, SQLite, ICU
+and libcurl from that cache. The key covers the source pins, builders,
+tools, hosted image, architecture, compilers, SDK and build settings.
+Missing inputs, a partial match or invalid build records fall back to a
+source build. The builders still check the source archives, configure
+the headers, check the actual curl include paths, generate identities and
+run ABI, link and execution probes. The downstream transport tests and
+the separate CLI fixed point and cache invalidation checks stay required
+wherever the planner selects them.
+
 ### Darwin coverage on portable changes
 
 The planner sets `focused_darwin` only for ready tiered PRs that modify
