@@ -95,8 +95,11 @@ these libraries.
 [oidc-dependencies.json](../tools/oidc-dependencies.json) pins curl, zlib, nghttp2 and ICU by
 release archive SHA-256 and upstream revision. OpenSSL comes from the existing
 [crypto pins](../tools/crypto-dependencies.json), with the same configuration and
-accepted `libcrypto.a` used by all TLS/crypto consumers. zlib supplies bounded
-streaming decoding; libdeflate remains the separate whole-response gzip encoder.
+accepted `libcrypto.a` used by all TLS/crypto consumers. The OIDC builder
+generates the configured headers before building just `libssl.a`. It passes the
+verified crypto archive directly to both libcurl and the ABI probe.
+zlib supplies bounded streaming decoding. libdeflate remains the separate
+whole-response gzip encoder.
 
 The builder isolates ambient header/library search variables and pins both the
 OpenSSL archives and include directory. It preprocesses libcurl's actual TLS
