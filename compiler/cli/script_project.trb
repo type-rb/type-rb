@@ -5,6 +5,7 @@ import { script_publish_typescript } from script_typescript
 import { TypeScriptIndex, typescript_imports } from project/typescript_imports
 import { cli_typescript_inputs } from declaration_adapters
 import { check, compiler_collect_project_sources, compiler_read_source, load_configured_package_sources, load_project_packages, project_select_entry } from compiler
+import { check_project_error, check_state_report } from check_report
 import { cli_diagnostic } from diagnostics
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
 import { native_cli_cwd, native_cli_write } from host
@@ -86,7 +87,7 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 	output := path_normalize(cli_absolute(config.out_dir, root))
 	bundle := compiler_collect_project_sources(source_dir, output)
 	if bundle.error != ""
-		return cli_error("cannot collect project source " + bundle.error)
+		return check_project_error(options.diagnostic_format[0] == "json", "cannot collect project source " + bundle.error)
 	end
 	mut authored: Hash<String, Boolean> := {}
 	bundle.paths.each do |file|
@@ -111,6 +112,9 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		check(state)
 	end
 	if has_diagnostic(state)
+		if options.diagnostic_format[0] == "json"
+			return check_state_report(state, config_path)
+		end
 		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
 		return 1
 	end
@@ -129,17 +133,20 @@ def cli_script_project(config_path: String, options: CliOptions, ruby: Boolean, 
 		end
 		manifest := cli_npm_manifest(config, packages.native_dependencies)
 		if manifest.error != ""
-			return cli_error(manifest.error)
+			return check_project_error(options.diagnostic_format[0] == "json", manifest.error)
 		end
 		if options.stdout[0] == 0
 			error := cli_npm_sync(root, manifest)
 			if error != ""
-				return cli_error(error)
+				return check_project_error(options.diagnostic_format[0] == "json", error)
 			end
 		end
 		npm_text = manifest.text
 	end
 	if command == "check"
+		if options.diagnostic_format[0] == "json"
+			return check_state_report(state, config_path)
+		end
 		puts("ok")
 		return 0
 	end

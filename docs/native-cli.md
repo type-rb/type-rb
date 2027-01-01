@@ -101,6 +101,7 @@ build may leave a lock that must be inspected before removing it.
 ./trbn install
 ./trbn install --frozen --offline
 ./trbn check examples/main.trb
+./trbn check --diagnostic-format json
 ./trbn build
 ./trbn build --stdout
 ./trbn build --compile
@@ -115,6 +116,18 @@ build may leave a lock that must be inspected before removing it.
 ./trbn web openapi --output docs/openapi.json
 ./trbn web client --name PublicClient --output generated/api_client.trb
 ```
+
+Use `trb check --diagnostic-format json` for a project or add a standalone
+file path. All four modes write one schema version 1 report to stdout.
+The exit status is 0 for a successful check and 1 on failure. The default
+`--diagnostic-format human` keeps the text output. Invalid options use stderr.
+
+The report contains `diagnostics` and a `summary` with error and warning
+counts. Native reports its first error with the same code and message as
+the text diagnostic. Source locations use a point span, a zero-based byte
+offset and the lexer's one-based line and column. A line-only diagnostic uses
+column zero and the line's starting offset. Project errors without a
+source location use `TRB4000` and omit `location`.
 
 In mode `trb`, `build` writes QBE source to the configured `outDir` (default `build`), named
 `<project-name>.ssa`. `build --compile` writes `bin/<project-name>` by default.
