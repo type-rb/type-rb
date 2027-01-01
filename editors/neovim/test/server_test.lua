@@ -48,6 +48,94 @@ local function check_terminal(buf, file)
 	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
 end
 
+local function check_incomplete_navigation(buf, client)
+	vim.api.nvim_buf_set_lines(buf, 3, 3, false, { "name." })
+	local params = {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		position = { line = 3, character = 1 },
+	}
+	local reply, err = client:request_sync("textDocument/definition", params, 10000, buf)
+	assert(reply and not reply.err, vim.inspect(err or reply))
+	local target = reply.result
+	assert(target and target.uri == params.textDocument.uri, vim.inspect(reply))
+	assert(target.range.start.line == 1 and target.range.start.character == 0, vim.inspect(target))
+	reply, err = client:request_sync("textDocument/documentHighlight", params, 10000, buf)
+	assert(reply and not reply.err and #reply.result == 3, vim.inspect(err or reply))
+	assert(vim.api.nvim_buf_get_lines(buf, 3, 4, false)[1] == "name.")
+	vim.api.nvim_buf_set_lines(buf, 3, 4, false, {})
+end
+
+local function check_import_completion(buf, client)
+	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	local prefix = "puts(Date.new(2025, 1, 2).ye"
+	vim.api.nvim_buf_set_lines(buf, 3, 3, false, { prefix .. ")" })
+	local response, err = client:request_sync("textDocument/completion", {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		position = { line = 3, character = #prefix },
+	}, 10000, buf)
+	assert(response and not response.err, vim.inspect(err or response))
+	local edits
+	for _, item in ipairs(response.result.items or response.result) do
+		if item.label == "year" then
+			assert(#item.additionalTextEdits == 1, vim.inspect(item))
+			edits = { item.textEdit, item.additionalTextEdits[1] }
+		end
+	end
+	assert(edits, vim.inspect(response))
+	vim.lsp.util.apply_text_edits(edits, buf, client.offset_encoding)
+	local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	assert(lines[1] == "import { Date } from trb/std/time", vim.inspect(lines))
+	assert(lines[5] == "puts(Date.new(2025, 1, 2).year())", vim.inspect(lines))
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
+end
+
+local function check_import_action(buf, client)
+	local previous = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+		"def display(out: Process::Output)", "\tputs(out.stdout)", "end", "", "def main()", "end",
+	})
+	assert(vim.wait(10000, function()
+		for _, diagnostic in ipairs(vim.diagnostic.get(buf)) do
+			if diagnostic.message:find("Process::Output", 1, true) then
+				return true
+			end
+		end
+	end), "missing diagnostic for Process::Output")
+	local cursor = { line = 0, character = #"def display(out: Process::Out" }
+	local response, err = client:request_sync("textDocument/codeAction", {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		range = { start = cursor, ["end"] = cursor },
+		context = { only = { "quickfix" }, diagnostics = {} },
+	}, 10000, buf)
+	assert(response and not response.err, vim.inspect(err or response))
+	local action = response.result[1]
+	assert(action and action.title == "Add import for Process", vim.inspect(response))
+	vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
+	assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "import trb/std/process")
+	assert(vim.wait(10000, function() return #vim.diagnostic.get(buf) == 0 end), "import did not clear diagnostics")
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, previous)
+end
+
+local function check_implementation(buf, client)
+	assert(client:supports_method("textDocument/implementation", buf))
+	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+		"interface Labeler", "\tlabel(input: String): String", "end", "",
+		"class Plain implements Labeler", "\tdef label(input: String): String",
+		"\t\treturn input", "\tend", "end", "", "def main()", "end",
+	})
+	local uri = vim.uri_from_bufnr(buf)
+	assert(vim.wait(10000, function()
+		local reply, err = client:request_sync("textDocument/implementation", {
+			textDocument = { uri = uri }, position = { line = 1, character = 3 },
+		}, 5000, buf)
+		assert(reply and not reply.err, vim.inspect(err or reply))
+		local item = type(reply.result) == "table" and reply.result[1]
+		return item and item.uri == uri and item.range.start.line == 5 and item.range.start.character == 5
+	end, 100), "missing implementation in the unsaved buffer")
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
+end
+
 local function exercise(configured)
 	local project = vim.fs.joinpath(root, configured and "project" or "standalone")
 	local dir = configured and vim.fs.joinpath(project, "src") or project
@@ -79,6 +167,10 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_incomplete_navigation(buf, client)
+	check_import_completion(buf, client)
+	check_import_action(buf, client)
+	check_implementation(buf, client)
 	assert(#vim.fn.readfile(file) == 2, "completion wrote the file")
 	if configured then
 		check_terminal(buf, file)
@@ -103,4 +195,4 @@ for _, client in ipairs(vim.lsp.get_clients()) do
 end
 vim.fn.delete(root, "rf")
 assert(ok, err)
-print("Neovim standalone and project completion, REPL and formatting passed")
+print("Neovim standalone and project completion, implementation lookup, REPL and formatting passed")

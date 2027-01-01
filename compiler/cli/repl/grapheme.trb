@@ -1,0 +1,118 @@
+import { repl_grapheme_ranges } from repl/grapheme_data
+
+# UAX #29, Unicode 17.0 extended grapheme clusters. This state is local
+# to terminal editing. String indices, source spans and LSP offsets stay
+# in their original units.
+record ReplGrapheme
+	boundary: Boolean
+	properties: Integer
+	pictograph: Integer
+	conjunct: Integer
+	unpaired: Boolean
+end
+
+def repl_grapheme_start(): ReplGrapheme
+	return ReplGrapheme.new(boundary: true, properties: -1, pictograph: 0, conjunct: 0, unpaired: false)
+end
+
+def repl_grapheme_field(data: String, start: Integer, digits: Integer): Integer
+	mut index := start
+	mut value := 0
+	while index < start + digits
+		digit := data[index].codepoints()[0]
+		value = value * 16 + digit - (digit >= 97 ? 87 : 48)
+		index += 1
+	end
+	return value
+end
+
+def repl_grapheme_properties(point: Integer): Integer
+	if point >= 32 && point < 127
+		return 0
+	end
+	if point >= 44032 && point <= 55203
+		return (point - 44032) % 28 == 0 ? 12 : 13
+	end
+	data := repl_grapheme_ranges()
+	mut first := 0
+	mut finish := data.size() / 14
+	while first < finish
+		middle := first + (finish - first) / 2
+		offset := middle * 14
+		if point < repl_grapheme_field(data, offset, 6)
+			finish = middle
+		elsif point > repl_grapheme_field(data, offset + 6, 6)
+			first = middle + 1
+		else
+			return repl_grapheme_field(data, offset + 12, 2)
+		end
+	end
+	return 0
+end
+
+# The low nibble follows BREAKS in tools/unicode-grapheme-data.py.
+def repl_grapheme_boundary(previous: ReplGrapheme, properties: Integer): Boolean
+	if previous.properties < 0
+		return true
+	end
+	left := previous.properties % 16
+	right := properties % 16
+	# CR + LF, then breaks on either side of any control.
+	if left == 2 && right == 3
+		return false
+	end
+	if (left >= 1 && left <= 3) || (right >= 1 && right <= 3)
+		return true
+	end
+	# Hangul L, V, T, LV and LVT.
+	if left == 9 && (right == 9 || right == 10 || right == 12 || right == 13)
+		return false
+	end
+	if (left == 10 || left == 12) && (right == 10 || right == 11)
+		return false
+	end
+	if (left == 11 || left == 13) && right == 11
+		return false
+	end
+	# Extend, ZWJ, SpacingMark and Prepend.
+	if right == 4 || right == 5 || right == 8 || left == 7
+		return false
+	end
+	if previous.conjunct == 2 && properties / 16 % 4 == 1
+		return false
+	end
+	if previous.pictograph == 2 && properties / 64 % 2 == 1
+		return false
+	end
+	return !(previous.unpaired && right == 6)
+end
+
+def repl_grapheme_step(previous: ReplGrapheme, point: Integer): ReplGrapheme
+	properties := repl_grapheme_properties(point)
+	boundary := repl_grapheme_boundary(previous, properties)
+	kind := properties % 16
+	# A pictograph, optional extensions and one joiner can link to the
+	# following pictograph. A joiner between ordinary letters cannot.
+	mut pictograph := 0
+	if properties / 64 % 2 == 1
+		pictograph = 1
+	elsif !boundary && previous.pictograph == 1
+		if kind == 4
+			pictograph = 1
+		elsif kind == 5
+			pictograph = 2
+		end
+	end
+	# A consonant followed by at least one linker, ignoring extensions.
+	indic := properties / 16 % 4
+	mut conjunct := 0
+	if indic == 1
+		conjunct = 1
+	elsif !boundary && indic == 2
+		conjunct = previous.conjunct
+	elsif !boundary && indic == 3 && previous.conjunct != 0
+		conjunct = 2
+	end
+	unpaired := kind == 6 && !previous.unpaired
+	return ReplGrapheme.new(boundary: boundary, properties: properties, pictograph: pictograph, conjunct: conjunct, unpaired: unpaired)
+end

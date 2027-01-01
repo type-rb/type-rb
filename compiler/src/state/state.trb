@@ -4,9 +4,9 @@ import { CheckedBody, checked_body_new } from state/checked_body
 import { CompilerCallableAnalysis, compiler_callable_analysis_new } from state/callable_state
 import { CompilerGlobalBindings, compiler_global_bindings_new } from state/global_state
 import { CompilerNominalTypes, compiler_nominal_types_new } from state/nominal_state
-import { CheckedLocals, local_bind, local_find } from state/local_state
+import { CheckedLocals, local_bind, local_find, local_require_use } from state/local_state
 import { CompilerDeclarationCatalog, CompilerDiagnostics, CompilerModuleGraph, CompilerTypeResolution, compiler_declaration_catalog_new, compiler_diagnostics_new, compiler_module_graph_new, compiler_type_resolution_new } from state/catalog_state
-import { CheckedSubmission, CompilerParsedProgram, CompilerSourceTokens, compiler_parsed_program_new, compiler_source_tokens_new } from state/source_state
+import { CheckedPresentation, CheckedSubmission, CompilerParsedProgram, CompilerSourceTokens, compiler_parsed_program_new, compiler_source_tokens_new } from state/source_state
 import { integer_string } from support/literals
 import { MirModule, mir_module_new } from mir/model/module
 import { IntegerStorage, integer_storage, integer_storage_copy, load_integer, load_string, sparse_integer_at, store_integer, store_string, string_storage_copy } from support/storage
@@ -168,6 +168,23 @@ def diagnostic_at(mut state: CompilerState, code: String, origin: Integer, messa
 		diagnostic(state, code, load_integer(state.source_tokens.token_lines, origin), message)
 		store_integer(state.diagnostics.columns, 0, sparse_integer_at(state.source_tokens.token_columns, origin))
 	end
+end
+
+# Record the declaration itself for hovering over a block or pattern
+# binding. Its type is already known even if no expression reads the name.
+def local_block_binding(mut state: CompilerState, mut locals: CheckedLocals, slot: Integer, name: String, origin: Integer, kind: Integer)
+	local_require_use(locals, slot, name, origin, kind)
+	if name == "_" || !scope_query_matches(state, origin)
+		return
+	end
+	mut query := state.callables.scope_queries[0]
+	binding := CheckedPresentation.new(name: name, type_name: load_string(locals.types, slot))
+	if query.bindings.size() == 0
+		query.bindings.push(binding)
+	else
+		query.bindings[0] = binding
+	end
+	query.count[0] = 1
 end
 
 def local_add(

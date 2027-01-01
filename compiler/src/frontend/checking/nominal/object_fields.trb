@@ -5,7 +5,7 @@ import { checked_category_value } from frontend/types/value_categories
 import { mir_state_function_slot } from state/local_slots
 import { binary_add_assign } from frontend/types/operators
 import { mir_op_object_field, mir_op_object_store } from mir/model/instructions
-import { CheckedValue, checked_bound_value, checked_mir_value, checked_nullable_target, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
+import { CheckedValue, checked_bound_value, checked_member_use, checked_mir_value, checked_nullable_target, scalar_mir_disable, scalar_mir_instruction, scalar_mir_value } from frontend/checking/body/values
 import { MirIndexedTarget } from mir/model/module
 import { mir_binding_read } from mir/build/bindings
 import { mir_control_active, mir_control_prepare } from mir/build/control
@@ -21,6 +21,10 @@ import { token_is } from frontend/syntax/syntax_tokens
 def checked_object_field(mut state: CompilerState, mut locals: CheckedLocals, receiver: CheckedValue, field: Integer, origin: Integer, next_token: Integer, internal: Boolean): CheckedValue
 	owner := find_object_type(state, receiver.type_name)
 	row := state.nominal.object_instances[owner].fields[field]
+	if state.callables.scope_queries.size() > 0
+		declaration := state.nominal.objects[state.nominal.object_instances[owner].definition]
+		checked_member_use(state, origin, declaration.source_id, declaration.name, row.name, false)
+	end
 	mut implicit := false
 	mut readonly := row.readonly
 	mut mutable := receiver.mutable

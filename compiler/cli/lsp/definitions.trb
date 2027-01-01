@@ -1,0 +1,332 @@
+import { completion_import_site } from completion_import_syntax
+import { find_import_binding, find_visible_alias, find_visible_declaration } from frontend/resolution/declaration_lookup
+import { declaration_object } from frontend/types/declaration_kinds
+import { generic_arguments, generic_base } from frontend/types/generic_arguments
+import { namespace_parent } from frontend/types/namespace_model
+import { compiler_source_slice } from frontend/syntax/lexer
+import { LspDocument, name_range, quoted_end, upper_name, word } from lsp/document
+import { lsp_offset, lsp_range } from lsp/positions
+import { ReferenceIndex, checked_index, checked_key, identifier_at, member_key, module_key, reference_query, reference_target, token_key } from lsp/references
+import { lsp_cursor, lsp_recover_read, lsp_spelling } from lsp/semantics
+import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_draft, lsp_load, lsp_owns, lsp_source } from lsp/workspace
+import { package_json_quote } from project/package_json
+import { CompilerState, has_diagnostic } from state/state
+import { token_kind_identifier, token_kind_string } from state/token_kinds
+import { load_integer, load_string } from support/storage
+
+# Only the checked import graph selects the target. The spelling in the
+# editor may include quotes, a .trb suffix or a shortened index path.
+def import_definition(workspace: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, links: Boolean): String
+	source := lsp_source(workspace, path)
+	offset := lsp_offset(source, line, column)
+	if offset < 0 || !source.include?("import")
+		return "null"
+	end
+	cursor := lsp_cursor(source, offset, false)
+	site := completion_import_site(source, offset, cursor.start, cursor.finish, cursor.tokens, cursor.offsets)
+	mut raw := site.path
+	mut first := site.start
+	mut last := site.finish
+	if site.kind == "blocked"
+		# Quoted strings are not path completions. Use the lexer's decoded
+		# path and the full authored span, including both quote characters.
+		mut i := cursor.previous
+		if i + 1 < cursor.offsets.size() && cursor.offsets[i + 1] == offset && load_integer(cursor.tokens.source_tokens.token_kinds, i + 1) == token_kind_string()
+			i += 1
+		end
+		if i < 1 || load_integer(cursor.tokens.source_tokens.token_kinds, i) != token_kind_string() || lsp_spelling(cursor, i - 1) != "from"
+			return "null"
+		end
+		first = cursor.offsets[i]
+		last = quoted_end(source, first, i + 1 < cursor.offsets.size() ? cursor.offsets[i + 1] : source.size())
+		raw = lsp_spelling(cursor, i)
+	elsif site.kind != "from" && site.kind != "bare"
+		return "null"
+	end
+	if raw == "" || offset < first || offset > last
+		return "null"
+	end
+	if has_diagnostic(state)
+		# The loader resolves module paths before checking uses. A newly
+		# imported name may still be unused or a later declaration unfinished.
+		# Reload only through the complete import line, never a guessed file.
+		mut draft := lsp_draft(workspace)
+		mut finish := last
+		while finish < source.size() && source[finish] != "\n"
+			finish += 1
+		end
+		draft.text[path] = compiler_source_slice(source, 0, finish) + "\n"
+		loaded := lsp_load(draft, false, path, false)
+		if has_diagnostic(loaded)
+			return "null"
+		end
+		return import_definition(draft, loaded, path, line, column, links)
+	end
+	graph := state.module_graph
+	mut owner := 0
+	while owner < graph.module_count[0] && load_string(graph.module_files, owner) != path
+		owner += 1
+	end
+	if owner >= graph.module_count[0]
+		return "null"
+	end
+	mut item := load_integer(graph.module_import_starts, owner)
+	finish := item + load_integer(graph.module_import_counts, owner)
+	while item < finish
+		target := load_integer(graph.import_targets, item)
+		if load_string(graph.import_paths, item) == raw && target >= 0 && target < graph.module_count[0]
+			file := load_string(graph.module_files, target)
+			if lsp_owns(workspace, file)
+				uri := package_json_quote(lsp_document_uri(workspace, file))
+				top := lsp_range("", 0, 0)
+				if links
+					return "[{\"originSelectionRange\":" + lsp_range(source, first, last) + ",\"targetUri\":" + uri + ",\"targetRange\":" + top + ",\"targetSelectionRange\":" + top + "}]"
+				end
+				return "{\"uri\":" + uri + ",\"range\":" + top + "}"
+			end
+		end
+		item += 1
+	end
+	return "null"
+end
+
+# Resolve qualified type tokens in their enclosing module. Reuse the
+# compiler's declaration lookup for aliases and shadowed nested names.
+def navigation_object(mut state: CompilerState, doc: LspDocument, token: Integer): String
+	mut name := word(doc, token)
+	if !upper_name(name) || doc.kinds[token] != token_kind_identifier() ||[".", "&.", "from"].include?(word(doc, token - 1))
+		return ""
+	end
+	mut first := token
+	while first >= 2 && word(doc, first - 1) == "::" && upper_name(word(doc, first - 2))
+		name = word(doc, first - 2) + "::" + name
+		first -= 2
+	end
+	mut parent := doc.parent[first]
+	mut scope := ""
+	while parent >= 0
+		if["module", "class", "record", "interface"].include?(word(doc, parent))
+			scope = word(doc, parent + 1) + (scope == "" ? "" : "::" + scope)
+		end
+		parent = doc.parent[parent]
+	end
+	previous := state.global_bindings.declaration_owner[0]
+	state.global_bindings.declaration_owner[0] = scope
+	owner := find_visible_declaration(state, doc.owner, name, declaration_object())
+	state.global_bindings.declaration_owner[0] = previous
+	if owner < 0
+		return ""
+	end
+	item := state.nominal.objects[owner]
+	return module_key(item.source_id, item.name)
+end
+
+# Rename treats a local import alias as its own binding. Definition and
+# implementation follow that binding through the checked module edge.
+def navigation_target(index: ReferenceIndex, mut state: CompilerState, path: String, line: Integer, column: Integer): String
+	target := reference_target(index, path, line, column)
+	mut i := 0
+	while i < index.documents.size()
+		doc := index.documents[i]
+		if doc.path == path
+			token := identifier_at(doc, lsp_offset(doc.source, line, column))
+			if token < 0
+				return ""
+			end
+			object_key := navigation_object(state, doc, token)
+			if object_key != "" && index.definitions.key?(object_key)
+				return object_key
+			end
+			name := word(doc, token)
+			if target == module_key(doc.owner, name)
+				binding := find_import_binding(state, doc.owner, name)
+				if binding >= 0
+					origin := module_key(load_integer(state.module_graph.import_targets, binding), load_string(state.module_graph.import_declarations, binding))
+					if index.definitions.key?(origin)
+						return origin
+					end
+				end
+			end
+			break
+		end
+		i += 1
+	end
+	return target
+end
+
+# Follow just the root declaration of an uninstantiated contract. Resolving
+# the full type would instantiate generic arguments that are still abstract.
+# When an alias returns a parameter, look it up in the caller's namespace.
+def authored_contract(mut state: CompilerState, source: Integer, scope: String, parameters: Array<String>, authored: String): Integer
+	mut aliases: Array<Integer> := []
+	mut applications: Array<String> := []
+	mut name := authored
+	mut depth := 0
+	while depth < 128
+		depth += 1
+		mut owner := source
+		state.global_bindings.declaration_owner[0] = scope
+		if !aliases.empty?()
+			last := aliases.size() - 1
+			row := state.type_resolution.type_aliases[aliases[last]]
+			if row.parameters.include?(name)
+				mut slot := 0
+				while row.parameters[slot] != name
+					slot += 1
+				end
+				name = generic_arguments(applications[last])[slot]
+				aliases.pop()
+				applications.pop()
+				next
+			end
+			owner = row.source_id
+			state.global_bindings.declaration_owner[0] = namespace_parent(row.name)
+		elsif parameters.include?(name)
+			return -1
+		end
+		base := generic_base(name)
+		index := find_visible_alias(state, owner, base)
+		if index < 0
+			return find_visible_declaration(state, owner, base, declaration_object())
+		end
+		binding := state.type_resolution.type_aliases[index]
+		if generic_arguments(name).size() != binding.parameters.size()
+			return -1
+		end
+		aliases.push(index)
+		applications.push(name)
+		name = binding.target
+	end
+	return -1
+end
+
+# Concrete instances retain resolved interface edges, including type
+# aliases. An uninstantiated generic class still has an authored contract.
+def implementing_classes(mut state: CompilerState, contract: Integer): Hash<Integer, Boolean>
+	mut classes: Hash<Integer, Boolean> := {}
+	state.nominal.object_instances.each do |instance|
+		instance.interfaces.each do |id|
+			if id >= 0 && state.nominal.object_instances[id].definition == contract
+				classes[instance.definition] = true
+			end
+		end
+	end
+	previous := state.global_bindings.declaration_owner[0]
+	mut owner := 0
+	while owner < state.nominal.objects.size()
+		definition := state.nominal.objects[owner]
+		if !definition.parameters.empty?() && !definition.interfaces.empty?() && !classes.key?(owner)
+			scope := namespace_parent(definition.name)
+			definition.interfaces.each do |name|
+				if authored_contract(state, definition.source_id, scope, definition.parameters, name) == contract
+					classes[owner] = true
+				end
+			end
+		end
+		owner += 1
+	end
+	state.global_bindings.declaration_owner[0] = previous
+	return classes
+end
+
+def implementation_targets(mut state: CompilerState, index: ReferenceIndex, target: String): Hash<String, Boolean>
+	mut sites: Hash<String, Boolean> := {}
+	mut contract := -1
+	mut method_name := ""
+	mut owner := 0
+	while owner < state.nominal.objects.size() && contract < 0
+		item := state.nominal.objects[owner]
+		if item.interface_type
+			if target == module_key(item.source_id, item.name)
+				contract = owner
+			else
+				item.methods.each do |method|
+					if target == member_key(item.source_id, item.name, method.name, false)
+						contract = owner
+						method_name = method.name
+					end
+				end
+			end
+		end
+		owner += 1
+	end
+	if contract < 0
+		return sites
+	end
+	classes := implementing_classes(state, contract)
+	classes.keys().each do |class_id|
+		item := state.nominal.objects[class_id]
+		key := method_name == "" ? module_key(item.source_id, item.name) : member_key(item.source_id, item.name, method_name, false)
+		if index.definitions.key?(key)
+			sites[index.definitions[key]] = true
+		end
+	end
+	return sites
+end
+
+def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean, implementation: Boolean, recover: Boolean = true): String
+	empty := implementation ? "[]" : "null"
+	if !lsp_owns(workspace, path)
+		return empty
+	end
+	query := reference_query()
+	mut state := lsp_analyze(workspace, [query], false, path)
+	if !implementation
+		module_target := import_definition(workspace, state, path, line, column, links)
+		if module_target != "null"
+			return module_target
+		end
+	end
+	if has_diagnostic(state)
+		if recover
+			mut draft := lsp_draft(workspace)
+			if lsp_recover_read(draft, state, path, line, column)
+				return checked_navigation(draft, path, line, column, links, implementation, false)
+			end
+		end
+		return empty
+	end
+	mut diagnostics: Array<String> := []
+	mut index := checked_index(workspace, state, query, diagnostics)
+	# Qualified names use their authored declaration tokens, including
+	# nested classes that are children of a module in the document outline.
+	state.nominal.objects.each do |item|
+		index.definitions[module_key(item.source_id, item.name)] = checked_key(state, item.source_id, item.origin + 1)
+	end
+	target := navigation_target(index, state, path, line, column)
+	if target == "" || !index.definitions.key?(target)
+		# Fall back to compiler locations only when no authored binding
+		# matched. An implicit method may shadow a file-level function.
+		if !implementation
+			return lsp_definition(workspace, state, path, line, column)
+		end
+		return empty
+	end
+	mut sites: Hash<String, Boolean> := {}
+	if implementation
+		sites = implementation_targets(state, index, target)
+	else
+		sites[index.definitions[target]] = true
+	end
+	# Documents are sorted by path. Emit each declaration once in source
+	# order, including classes with more than one concrete instantiation.
+	mut locations: Array<String> := []
+	mut i := 0
+	while i < index.documents.size() && locations.size() < sites.size()
+		doc := index.documents[i]
+		mut j := 0
+		while j < doc.starts.size()
+			if sites.key?(token_key(doc, j))
+				uri := package_json_quote(lsp_document_uri(workspace, doc.path))
+				location := "{\"uri\":" + uri + ",\"range\":" + name_range(doc, j) + "}"
+				if !implementation
+					return location
+				end
+				locations.push(location)
+			end
+			j += 1
+		end
+		i += 1
+	end
+	return implementation ? "[" + locations.join(",") + "]" : "null"
+end

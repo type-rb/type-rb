@@ -64,6 +64,11 @@ The plugin enables its native `typerb` LSP configuration when it loads and
 formats `.trb` buffers before saving by default. No additional configuration
 is required.
 
+While you type, the local indent expression handles a multiline parameter
+list separately from its function body. A guard such as `return if ready`
+keeps the following statement at the same level. Try `gg=G` to reindent
+a buffer without starting the server.
+
 To select the Go implementation, set `vim.g.typerb_server_path = "trbg"`
 before loading the plugin. To try a local build, use an absolute path to
 the executable. The same setting applies to projects and standalone files.

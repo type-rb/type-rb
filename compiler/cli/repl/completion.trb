@@ -1,15 +1,16 @@
+import { completion_import_owner } from completion_imports
 import { completion_members, completion_receiver_dot } from completion
 import { completion_call_open, completion_labels } from completion_arguments
 import { completion_namespace, completion_namespace_receiver, completion_nested_types } from completion_declarations
-import { completion_constructor_target, completion_qualifier, completion_type_position } from completion_context
+import { completion_block, completion_constructor_target, completion_pattern_list, completion_qualifier, completion_type_position, completion_visible_local } from completion_context
 import { completion_insertion } from completion_items
+import { completion_self_members } from completion_nominal
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { token_is } from frontend/syntax/syntax_tokens
 import { repl_style_callable, repl_style_plain, repl_style_type } from repl/display_kinds
 import { repl_projected_types, repl_type_name } from repl/project
 import { repl_is_declaration, repl_lines } from repl/projection
-import { ReplSession, repl_check_submission } from repl/submission
-import { repl_block_open } from repl/syntax
+import { ReplSession, repl_check_submission, repl_input_imports, repl_with_imports } from repl/submission
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation, ProjectedType } from state/source_state
 import { compiler_new } from state/state
@@ -21,9 +22,10 @@ record ReplCandidates
 	insertions: Array<String>
 	details: Array<String>
 	kinds: Array<Integer>
+	imports: Array<String>
 end
 
-def repl_candidate(mut candidates: ReplCandidates, label: String, insertion: String, detail: String, kind: Integer)
+def repl_candidate(mut candidates: ReplCandidates, label: String, insertion: String, detail: String, kind: Integer, statement: String = "")
 	mut index := 0
 	while index < candidates.labels.size()
 		if candidates.labels[index] == label
@@ -35,13 +37,16 @@ def repl_candidate(mut candidates: ReplCandidates, label: String, insertion: Str
 	candidates.insertions.push(insertion)
 	candidates.details.push(detail)
 	candidates.kinds.push(kind)
+	candidates.imports.push(statement)
 	return
 end
 
 # Balance a temporary input up to the fragment being edited. Query the dot
 # for a member or the placeholder itself for visible lexical bindings.
-def repl_checked_candidates(session: ReplSession, text: String, member_access: Boolean, tail: String = ""): ReplCandidates
-	mut candidates := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [])
+def repl_checked_candidates(retained: ReplSession, raw: String, member_access: Boolean, available: ReplCandidates, allow_imports: Boolean, tail: String = ""): ReplCandidates
+	mut candidates := ReplCandidates.new(labels: [], insertions: [], details: [], kinds: [], imports: [])
+	pending := repl_input_imports(raw)
+	text := compiler_source_slice(raw, pending.size(), raw.size())
 	probe := member_access ?(text.end_with?("::") ? "CompletionProbe" : "completion_probe") : "nil"
 	mut input := text + probe
 	mut tokens := compiler_new(input.size() * 3 + 16)
@@ -68,16 +73,12 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 				stack.pop()
 			end
 		elsif kind == token_kind_identifier()
-			if word == "end" && !stack.empty?() && stack[stack.size() - 1] == "\nend"
-				stack.pop()
-			elsif(repl_block_open(word) || word == "catch") && !(i > 0 && token_is(tokens, i - 1, ":"))
-				stack.push("\nend")
-			end
+			completion_block(stack, tokens, i, true)
 		end
 		i += 1
 	end
 	if target < 0
-		return candidates
+		return member_access ? candidates : available
 	end
 	opening := member_access ? -1 : completion_call_open(tokens, offsets, text.size(), true)
 	mut origin := member_access ? completion_receiver_dot(tokens, target) : target
@@ -96,6 +97,19 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 		# Resolve its qualifier against the retained session declarations.
 		input = "nil"
 	end
+	mut statement := ""
+	if allow_imports && (member_access || opening >= 0)
+		root := completion_import_owner(tokens, member_access ? target : opening)
+		mut index := 0
+		while index < available.labels.size()
+			if available.labels[index] == root && !pending.include?(available.imports[index] + "\n")
+				statement = available.imports[index]
+				break
+			end
+			index += 1
+		end
+	end
+	session := repl_with_imports(retained, statement == "" ? pending : statement + "\n" + pending)
 	declarations := repl_is_declaration(input)
 	prefix := session.text[0] + session.text[2] + "def main()\n" + session.text[1]
 	line := repl_lines(declarations ? session.text[0] : prefix) + load_integer(tokens.source_tokens.token_lines, origin)
@@ -125,14 +139,22 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 				lex_source_offsets(tokens, visible, token_kind_end_of_input(), offsets, true)
 			end
 			completion_labels(state, tokens, offsets, opening, text.size(), parameters).each do |label|
-				repl_candidate(candidates, label.name, label.insertion, label.detail, repl_style_plain())
+				repl_candidate(candidates, label.name, label.insertion, label.detail, repl_style_plain(), statement)
 			end
+		end
+		if completion_pattern_list(tokens, completion_call_open(tokens, offsets, text.size(), false))
+			return candidates
 		end
 		mut slot := count[0] - 1
 		while slot >= 0
 			binding := bindings[slot]
-			if binding.name != "" && binding.name != "_" && !binding.name.include?("$")
+			if completion_visible_local(binding.name)
 				repl_candidate(candidates, binding.name, binding.name, repl_type_name(state, binding.type_name), repl_style_plain())
+			end
+			if binding.name == "self"
+				completion_self_members(state, binding.type_name).each do |item|
+					repl_candidate(candidates, item.name, completion_insertion(item, true, false), item.detail, item.field ? repl_style_plain() : repl_style_callable())
+				end
 			end
 			slot -= 1
 		end
@@ -141,26 +163,28 @@ def repl_checked_candidates(session: ReplSession, text: String, member_access: B
 		receiver := receivers.empty?() ? completion_namespace_receiver(completion_namespace(state, state.module_graph.entry_module[0], qualifier)) : receivers[receivers.size() - 1]
 		if !type_position || qualifier != ""
 			completion_nested_types(state, receiver.namespace_id).each do |item|
-				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_type())
+				repl_candidate(candidates, item.name, item.name, item.detail, repl_style_type(), statement)
 			end
 		end
 		if !type_position
-			completion_members(state, receiver, origin != target).each do |member|
-				repl_candidate(candidates, member.name, completion_insertion(member, true, false), member.detail, member.field ? repl_style_plain() : repl_style_callable())
+			completion_members(state, receiver, origin != target, target > 0 && token_is(tokens, target - 1, "self")).each do |member|
+				repl_candidate(candidates, member.name, completion_insertion(member, true, false), member.detail, member.field ? repl_style_plain() : repl_style_callable(), statement)
 			end
 		end
 	end
-	return candidates
+	if member_access
+		return candidates
+	end
+	return repl_scope_candidates(candidates, available)
 end
 
-def repl_scope_candidates(session: ReplSession, text: String, tail: String, fallback: ReplCandidates): ReplCandidates
-	mut scoped := repl_checked_candidates(session, text, false, tail)
+def repl_scope_candidates(mut scoped: ReplCandidates, fallback: ReplCandidates): ReplCandidates
 	if scoped.labels.empty?()
 		return fallback
 	end
 	mut i := 0
 	while i < fallback.labels.size()
-		repl_candidate(scoped, fallback.labels[i], fallback.insertions[i], fallback.details[i], fallback.kinds[i])
+		repl_candidate(scoped, fallback.labels[i], fallback.insertions[i], fallback.details[i], fallback.kinds[i], fallback.imports[i])
 		i += 1
 	end
 	return scoped

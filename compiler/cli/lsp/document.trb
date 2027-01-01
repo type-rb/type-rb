@@ -1,7 +1,7 @@
 import { lsp_cursor, lsp_spelling } from lsp/semantics
 import { lsp_width } from lsp/positions
 import { character_in, compiler_source_slice, interpolation_end } from frontend/syntax/lexer
-import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string } from state/token_kinds
+import { token_kind_attribute, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string } from state/token_kinds
 import { unicode_identifier_upper } from support/unicode_identifiers
 import { compiler_string_bytes } from support/compiler_bytes
 import { load_integer } from support/storage
@@ -39,8 +39,14 @@ def document_range(doc: LspDocument, start: Integer, finish: Integer): String
 	return "{\"start\":" + document_position(doc, start) + ",\"end\":" + document_position(doc, finish) + "}"
 end
 
+# A field access such as @name and the external spelling .name share the
+# same editable name. The leading marker stays in the source during rename.
+def name_start(doc: LspDocument, index: Integer): Integer
+	return doc.starts[index] + (doc.kinds[index] == token_kind_attribute() ? 1 : 0)
+end
+
 def name_range(doc: LspDocument, index: Integer): String
-	return document_range(doc, doc.starts[index], doc.ends[index])
+	return document_range(doc, name_start(doc, index), doc.ends[index])
 end
 
 def upper_name(name: String): Boolean

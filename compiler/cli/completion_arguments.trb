@@ -1,4 +1,5 @@
 import { type_display } from frontend/resolution/type_resolution
+import { nominal_application_end } from frontend/syntax/generic_syntax
 import { token_is } from frontend/syntax/syntax_tokens
 import { CheckedParameter } from state/callable_state
 import { CompilerState } from state/state
@@ -41,16 +42,23 @@ def completion_call_open(tokens: CompilerState, offsets: Array<Integer>, offset:
 	return -1
 end
 
-# Scan both sides of the edit. Replace an existing label without duplicating
-# its colon, and exclude names already supplied anywhere else in the call.
-def completion_labels(state: CompilerState, tokens: CompilerState, offsets: Array<Integer>, opening: Integer, start: Integer, parameters: Array<CheckedParameter>): Array<CompletionLabel>
-	mut choices: Array<CompletionLabel> := []
-	if opening < 0 || parameters.empty?()
-		return choices
-	end
+record CompletionArguments
+	argument: Integer
+	keyword: String
+	used: Hash<String, Boolean>
+	positional: Integer
+	colon: Boolean
+end
+
+# Share one argument scan between Tab and signature help. Read the whole
+# label even when the caret precedes its colon. Use the parser's type
+# application boundary so a comma in first<A, B> is not an argument break.
+def completion_argument_context(tokens: CompilerState, offsets: Array<Integer>, opening: Integer, start: Integer): CompletionArguments
 	mut used: Hash<String, Boolean> := {}
 	mut positional := 0
 	mut colon := false
+	mut argument := 0
+	mut keyword := ""
 	mut depth := 0
 	mut first := true
 	mut i := opening + 1
@@ -61,13 +69,21 @@ def completion_labels(state: CompilerState, tokens: CompilerState, offsets: Arra
 		end
 		if depth == 0 && token_is(tokens, i, ",")
 			first = true
+			if offsets[i] < start
+				argument += 1
+				keyword = ""
+			end
 		elsif first && kind != token_kind_newline()
 			first = false
 			if kind == token_kind_identifier() && i + 1 < offsets.size() && token_is(tokens, i + 1, ":")
+				name := load_string(tokens.source_tokens.token_texts, i)
+				if offsets[i] <= start
+					keyword = name
+				end
 				if offsets[i] == start
 					colon = true
 				else
-					used[load_string(tokens.source_tokens.token_texts, i)] = true
+					used[name] = true
 				end
 			elsif offsets[i] < start
 				positional += 1
@@ -75,7 +91,12 @@ def completion_labels(state: CompilerState, tokens: CompilerState, offsets: Arra
 		end
 		if kind == token_kind_symbol()
 			symbol := load_string(tokens.source_tokens.token_texts, i)
-			if symbol == "(" || symbol == "[" || symbol == "{"
+			if depth == 0 && symbol == "<" && load_integer(tokens.source_tokens.token_kinds, i - 1) == token_kind_identifier()
+				finish := nominal_application_end(tokens, i - 1)
+				if finish > i
+					i = finish - 1
+				end
+			elsif symbol == "(" || symbol == "[" || symbol == "{"
 				depth += 1
 			elsif symbol == ")" || symbol == "]" || symbol == "}"
 				depth -= 1
@@ -83,6 +104,18 @@ def completion_labels(state: CompilerState, tokens: CompilerState, offsets: Arra
 		end
 		i += 1
 	end
+	return CompletionArguments.new(argument: argument, keyword: keyword, used: used, positional: positional, colon: colon)
+end
+
+# Scan both sides of the edit. Replace an existing label without duplicating
+# its colon, and exclude names already supplied anywhere else in the call.
+def completion_labels(state: CompilerState, tokens: CompilerState, offsets: Array<Integer>, opening: Integer, start: Integer, parameters: Array<CheckedParameter>): Array<CompletionLabel>
+	mut choices: Array<CompletionLabel> := []
+	if opening < 0 || parameters.empty?()
+		return choices
+	end
+	call := completion_argument_context(tokens, offsets, opening, start)
+	mut positional := call.positional
 	mut slot := 0
 	while slot < parameters.size()
 		parameter := parameters[slot]
@@ -92,9 +125,9 @@ def completion_labels(state: CompilerState, tokens: CompilerState, offsets: Arra
 			elsif !parameter.optional
 				return choices
 			end
-		elsif !used.key?(parameter.name)
+		elsif !call.used.key?(parameter.name)
 			detail := parameter.name + ": " + type_display(state, parameter.type_name)
-			insertion := colon ? parameter.name : parameter.name + ": "
+			insertion := call.colon ? parameter.name : parameter.name + ": "
 			choices.push(CompletionLabel.new(name: parameter.name + ":", detail: detail, insertion: insertion))
 		end
 		slot += 1

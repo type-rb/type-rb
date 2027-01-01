@@ -217,6 +217,74 @@ def document_point(text, offset):
     return {"line": len(lines) - 1, "character": len(lines[-1].encode("utf-16-le")) // 2}
 
 
+def on_type_session(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="trb-indent-") as tmp:
+        root = Path(tmp).resolve()
+        main, _, args = fixture(root, configured)
+        doc = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            provider = info["capabilities"].get("documentOnTypeFormattingProvider")
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native" and not provider:
+                return  # The pinned reference does not advertise this method.
+            assert provider, info
+            assert provider["firstTriggerCharacter"] == "\n", provider
+            assert set(provider["moreTriggerCharacter"]) == {")", "]", "}"}, provider
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(doc, version=1, languageId="trb", text=VALID)})
+
+            def check(version, marked, trigger, expected, spaces=True, width=2):
+                prefix, suffix = marked.split("‸")
+                source = prefix + suffix
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": [{"text": source}]})
+                params = {"textDocument": doc, "position": document_point(source, len(prefix)), "ch": trigger,
+                          "options": {"insertSpaces": spaces, "tabSize": width}}
+                actual = client.request("textDocument/onTypeFormatting", params, version)
+                wanted = []
+                if expected is not None:
+                    start = prefix.rfind("\n") + 1
+                    body = len(source) - len(source[start:].lstrip(" \t"))
+                    wanted.append({"range": {"start": document_point(source, start), "end": document_point(source, body)},
+                                   "newText": expected})
+                assert actual == wanted, (marked, trigger, actual, wanted)
+
+            check(2, 'def main()\n‸', "\n", "\t", False)
+            check(3, 'def main()\r\n\tputs("🍐")\r\n ‸# keep  this\r\nend\r\n', "\n", "    ", True, 4)
+            check(4, 'def show(\n  ‸name: String,\n): String', "\n", "    ")
+            check(5, 'def show(\nname: String,\n    )‸: String', ")", "  ")
+            check(6, 'def main()\n  items := [\n    "Ada",\n]‸\nend', "]", "  ")
+            check(7, 'def main()\n  row := {\n    name: "Ada",\n   }‸', "}", "  ")
+            check(8, 'def show(ok: Boolean)\nreturn if ok\n‸', "\n", "  ")
+            check(9, 'def main()\n name := "a" + # suffix\n‸', "\n", "    ")
+            check(10, 'def main()\n  if true\n  puts("x")\n    ‸else', "\n", "  ")
+            check(11, 'def main()\n  ‸', "\n", None)
+            check(12, 'def main()\n  puts(")")‸', ")", None)
+            check(13, 'def main()\n  value := "literal\n     ‸', "\n", None)
+            check(14, 'def main()\n   )‸', "]", None)
+            check(15, 'def main()\n ‸', "\n", None, True, 0)
+            check(16, 'def main()\n‸', "x", None)
+            check(17, 'def main()\n  # }‸', "}", None)
+            check(18, 'def main()\n  if true\n     ‸', "\n", "\t\t", False)
+            check(19, "def main()\n  return <<~SQL\n    ‸", "\n", None)
+            check(20, "def main()\n  return <<SQL\n    ‸SELECT 1\nSQL\nend", "\n", None)
+            check(21, "def main()\n  query := <<-'SQL'\n    ‸SQL\nend", "\n", None)
+            check(22, "def main()\n  query := <<~SQL\n(\"select\")\nSQL\n    ‸puts(query)", "\n", "  ")
+            check(23, "def main()\n  text := %q{hello\n    ‸world}", "\n", None)
+            check(24, "def main()\n  text := %Q(one (two) \\)\n   ‸three)", "\n", None)
+            check(25, "def main()\n  text := %w[hello\n   ‸world]", "\n", None)
+            check(26, "def main()\n  text := `message\n     ‸text`", "\n", None)
+            check(27, "def main()\n  t := \"hello <<~SQL\"\n   ‸puts(t)", "\n", "  ")
+            check(28, "def main()\n  # <<~SQL\n   ‸puts(\"ok\")", "\n", "  ")
+            check(29, "def main()\n  t := 3 % 2\n   ‸puts(t)", "\n", "  ")
+            check(30, "def main()\n    ‸end", "\n", "")
+            client.send("textDocument/didClose", {"textDocument": doc})
+            client.request("shutdown", None, 31)
+            client.send("exit", None)
+            assert client.proc.wait(timeout=5) == 0
+        assert main.read_text(encoding="utf-8") == VALID
+
+
 def retry_response(check, expected):
     deadline = time.monotonic() + 5
     while True:
@@ -490,6 +558,529 @@ def runnable_modes(executable, configured):
                 assert client.proc.wait(timeout=5) == 0
 
 
+def project_import_checks(client, main, query):
+    src = main.parent
+    helper = src / "helper.trb"
+    saved = helper.read_text()
+    text = saved + "\nrecord LocalDraft\n\tid: Integer\nend\n"
+    client.send("textDocument/didOpen", {"textDocument": dict(
+        uri=helper.as_uri(), version=1, languageId="trb", text=text)})
+    assert not client.diagnostics(helper.as_uri(), 1, nonempty=False)
+    (src / "dates.trb").write_text(
+        "record Date\n\tday: Integer\nend\n\nrecord Same\n\tx: String\nend\n"
+        "\ndef welcome(): String\n\treturn \"Hi\"\nend\n\ndef _internal()\nend\n")
+    (src / "other.trb").write_text("record Same\n\ty: String\nend\n")
+    (src / "values").mkdir()
+    (src / "values/index.trb").write_text("record ValueRow\n\tlabel: String\nend\n")
+    (src / "other_test.trb").write_text("record TestOnly\n\tid: Integer\nend\n")
+    for body, label, insertion, statement in [
+            ("Gree‸", "Greeting", "Greeting", "import { Greeting } from helper"),
+            ("Greeting.ne‸", "new", "new", "import { Greeting } from helper"),
+            ("Greeting.new(te‸)", "text:", "text: ", "import { Greeting } from helper"),
+            ("greeti‸", "greeting_text", "greeting_text", "import { greeting_text } from helper"),
+            ("welco‸", "welcome", "welcome()", "import { welcome } from dates"),
+            ("welcome().upc‸", "upcase", "upcase()", "import { welcome } from dates"),
+            ("LocalDr‸", "LocalDraft", "LocalDraft", "import { LocalDraft } from helper"),
+            ("ValueR‸", "ValueRow", "ValueRow", "import { ValueRow } from values")]:
+        items = query(body)["items"]
+        matches = [item for item in items if item["label"] == label]
+        assert len(matches) == 1, (body, items)
+        item = matches[0]
+        assert item["textEdit"]["newText"] == insertion, item
+        assert [edit["newText"] for edit in item["additionalTextEdits"]] == [statement + "\n"], item
+    for body, label in [("Da‸", "Date"), ("Date.ne‸", "new"), ("Sam‸", "Same"),
+                        ("_inte‸", "_internal"), ("TestOn‸", "TestOnly")]:
+        assert label not in {item["label"] for item in query(body)["items"]}, body
+    header = "import { Greeting as Row } from helper\n"
+    assert not query("Greeting.ne‸", declarations=header)["items"]
+    item = next(i for i in query("Row.ne‸", declarations=header)["items"] if i["label"] == "new")
+    assert "additionalTextEdits" not in item, item
+    client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
+    assert not query("LocalDr‸")["items"]
+    assert helper.read_text() == saved
+
+    # While moving a module between the two legal root layouts, neither
+    # ambiguous export may be offered. Other modules must stay usable.
+    index = src / "values/index.trb"
+    sibling = src / "values.trb"
+    for path, contents in [(index, index.read_text()),
+                           (sibling, "record SameRoot\n\tlabel: String\nend\n")]:
+        client.send("textDocument/didOpen", {"textDocument": dict(
+            uri=path.as_uri(), version=1, languageId="trb", text=contents)})
+    conflict = client.receive(lambda msg: msg.get("method") == "textDocument/publishDiagnostics"
+        and msg["params"]["uri"] in {index.as_uri(), sibling.as_uri()}
+        and msg["params"]["diagnostics"])["params"]["diagnostics"]
+    assert conflict[0]["code"] == "TRBN4003" and "same import root" in conflict[0]["message"], conflict
+
+    def unaffected():
+        for body, label in [("Gree‸", "Greeting"), ("Greeting.ne‸", "new"),
+                            ('name := "Ada"\n\tname.upc‸', "upcase"), ("Date.ne‸", None)]:
+            items = query(body)["items"]
+            if label is None:
+                assert not items, (body, items)
+            else:
+                assert label in {item["label"] for item in items}, (body, items)
+        items = query("", declarations="import { Gree‸ } from helper\n")["items"]
+        assert "Greeting" in {item["label"] for item in items}, items
+
+    unaffected()
+    for body in ["ValueR‸", "SameR‸"]:
+        assert not query(body)["items"], body
+    for path in [sibling, index]:
+        client.send("textDocument/didClose", {"textDocument": {"uri": path.as_uri()}})
+    assert any(i["label"] == "ValueRow" for i in query("ValueR‸")["items"])
+
+    # Retain completed declarations above an unfinished one in a separate
+    # editor. Published diagnostics must still report that unfinished code.
+    draft = src / "draft.trb"
+    broken = "record PendingRow\n\tlabel: String\nend\n\ndef unfinished("
+    client.send("textDocument/didOpen", {"textDocument": dict(
+        uri=draft.as_uri(), version=1, languageId="trb", text=broken)})
+    assert client.diagnostics(draft.as_uri(), 1, nonempty=True)[0]["code"] == "TRBN4002"
+    unaffected()
+    assert any(i["label"] == "PendingRow" for i in query("PendingR‸")["items"])
+    assert any(i["label"] == "new" for i in query("PendingRow.ne‸")["items"])
+    client.send("textDocument/didClose", {"textDocument": {"uri": draft.as_uri()}})
+    assert not query("PendingR‸")["items"]
+    assert not sibling.exists() and not draft.exists()
+
+
+def import_action_session(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="trb-actions-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, configured)
+        doc = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            assert info["capabilities"]["codeActionProvider"]
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=1, languageId="trb", text=VALID)})
+            client.diagnostics(doc["uri"], 1, nonempty=False)
+            version = 1
+
+            def update(text, invalid=True):
+                nonlocal version
+                version += 1
+                changes = [text] if isinstance(text, dict) else [{"text": text}]
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": changes})
+                return client.diagnostics(doc["uri"], version, nonempty=invalid)
+
+            def actions(selection, diagnostics=(), only=None):
+                context = {"diagnostics": diagnostics}
+                if only is not None:
+                    context["only"] = only
+                return client.request("textDocument/codeAction", {
+                    "textDocument": doc, "range": selection, "context": context}, 200 + version)
+
+            def point(text, at):
+                pos = document_point(text, at)
+                return {"start": pos, "end": pos}
+
+            # Applying a member and its inferred import must give the
+            # checker exactly the same bindings as the completion query.
+            def complete(example, label, insertion, statement):
+                before, after = example.split("‸")
+                source = before + after
+                update(source)
+                params = {"textDocument": doc, "position": document_point(source, len(before))}
+                result = client.request("textDocument/completion", params, 5000 + version)
+                matches = [item for item in result["items"] if item["label"] == label]
+                assert len(matches) == 1, (example, result)
+                item = matches[0]
+                edit = item["textEdit"]
+                assert edit["newText"] == insertion, item
+                if not statement:
+                    assert not item.get("additionalTextEdits"), item
+                    return
+                needed = {"range": point(source, 0), "newText": statement + "\n"}
+                assert item["additionalTextEdits"] == [needed], item
+                update({"range": edit["range"], "text": edit["newText"]})
+                assert not update({"range": needed["range"], "text": needed["newText"]}, False)
+                assert main.read_text() == VALID
+
+            calendar = "import { Date } from trb/std/time"
+            for example in (
+                    "def display(day: Date)\n\tputs(day.ye‸)\nend\n",
+                    "alias Birthday = Date\ndef display(day: Birthday)\n\tputs(day.ye‸)\nend\n",
+                    "def display(days: Array<Date>)\n\tputs(days[0].ye‸)\nend\n",
+                    "def display(days: Array<Date>)\n\tdays.map { |day| day.ye‸ }\nend\n",
+                    "def main()\n\td := Date.new(2025, 1, 2)\n\tday := d\n\tputs(day.ye‸)\nend\n"):
+                complete(example, "year", "year()", calendar)
+            complete("def display(day: Date)\n\tputs(day.year().to_s().upc‸)\nend\n",
+                     "upcase", "upcase()", calendar)
+            complete("def today(): Date\n\treturn Date.new(2025, 1, 2)\nend\n"
+                     "def main()\n\tputs(today().year().to_s().upc‸)\nend\n",
+                     "upcase", "upcase()", calendar)
+            complete("def display(out: Process::Output)\n\tputs(out.stdo‸)\nend\n",
+                     "stdout", "stdout", "import trb/std/process")
+            complete("def display(day: Date, name: String)\n\tputs(name.upc‸)\nend\n",
+                     "upcase", "upcase()", "")
+            complete('def display(day: Date)\n\t["Ada"].map { |day| day.upc‸ }\nend\n',
+                     "upcase", "upcase()", "")
+            if configured:
+                complete("def display(row: Greeting)\n\tputs(row.te‸)\nend\n",
+                         "text", "text", "import { Greeting } from helper")
+
+            def repair(text, target, insertion, at=0, skip_literal=False):
+                errors = update(text)
+                start = text.rindex(target) if skip_literal else text.index(target)
+                if skip_literal:
+                    assert not actions(point(text, text.index(target)), errors)
+                expected = {"start": document_point(text, start),
+                            "end": document_point(text, start + len(target))}
+                assert errors[0]["range"] == expected, (text, errors)
+                fix, = actions(expected, errors)
+                edit = {"range": point(text, at), "text": insertion}
+                assert fix == {"title": "Add import for " + target.split("::")[0], "kind": "quickfix",
+                    "edit": {"changes": {doc["uri"]: [{"range": edit["range"], "newText": insertion}]}}}, fix
+                assert actions(point(text, start + len(target)), only=["quickfix"]) == [fix]
+                assert not actions(point(text, start - 1), errors)
+                assert not actions(expected, errors, ["source.organizeImports"])
+                assert not actions(expected, errors, [])
+                assert not update(edit, False)
+                assert not actions(expected, errors), "stale diagnostic recreated a resolved import"
+                assert main.read_text() == VALID
+
+            repair("def display(out: Process::Output)\n\tputs(out.stdout)\nend\n",
+                   "Process::Output", "import trb/std/process\n")
+            header = "# calendar\r\n"
+            repair(header + 'def main()\r\n\tputs("📆" + Date.new(2025, 1, 2).year().to_s())\r\nend\r\n',
+                   "Date", "import { Date } from trb/std/time\r\n", len(header))
+            header = "import {\n  TimeOfDay as Clock,\n} from trb/std/time\n"
+            repair(header + "def display(day: Date, clock: Clock)\n\tputs(day.year())\nend\n",
+                   "Date", ",\n  Date", header.index("Clock,") + len("Clock"))
+            repair("def ok(): Result<Integer, String>\n\treturn Result<Integer, String>::Ok(1)\nend\n",
+                   "Result", "import trb/std/result\n")
+            repair("def display(days: Array<Date>)\n\tputs(days.size())\nend\n",
+                   "Date", "import { Date } from trb/std/time\n")
+            repair("alias Birthday = Date\ndef main()\nend\n",
+                   "Date", "import { Date } from trb/std/time\n")
+            repair("alias Output = Process::Output\ndef main()\nend\n",
+                   "Process::Output", "import trb/std/process\n")
+            repair("def main()\n\tf := now\n\tf()\nend\n", "now", "import { now } from trb/std/time\n")
+            for target, method in (("Date", "year"), ("Array<Date>", "size")):
+                text = f"alias Local = {target}\ndef inspect(value: Local)\n\tputs(value.{method}())\nend\n"
+                errors = update(text)
+                fix, = actions(errors[0]["range"])
+                assert fix["title"] == "Add import for Date", fix
+                assert actions(point(text, text.index("Date") + 1)) == [fix]
+                assert not actions(point(text, text.index("Local")))
+                edit, = fix["edit"]["changes"][doc["uri"]]
+                assert not update({"range": edit["range"], "text": edit["newText"]}, False)
+            repair("def main()\n\tnow()\nend\n", "now", "import { now } from trb/std/time\n")
+            repair('def main()\n\tputs("Date 🌕 #{Date.new(2025, 1, 2).year().to_s()}")\nend\n',
+                   "Date", "import { Date } from trb/std/time\n", skip_literal=True)
+            repair('def main()\r\n\tputs("🌕 #{Path.new("file").to_s()}")\r\nend\r\n',
+                   "Path", "import trb/std/path\r\n")
+            repair('def main()\n\tputs("#{Process.argv().size().to_s()}")\nend\n',
+                   "Process", "import trb/std/process\n")
+            repair('def main()\n\tout := Process::Output.new(stdout: "ok", stderr: "", status: 0, success: true)\n\tputs(out.stdout)\nend\n',
+                   "Process::Output", "import trb/std/process\n")
+            for text in ('def main()\n\tputs("upcas".upcas())\nend\n',
+                         'def main()\n\tputs("upcas 🌍 #{"Ada".upcas()}")\nend\n'):
+                errors = update(text)
+                at = text.rindex("upcas")
+                assert errors[0]["range"] == {"start": document_point(text, at),
+                    "end": document_point(text, at + len("upcas"))}, (text, errors)
+                assert not actions(errors[0]["range"], errors)
+            errors = update("def read(day: Date, path: Path)\nend\n")
+            for name in ("Date", "Path"):
+                assert name in errors[0]["message"], errors
+                fix, = actions(errors[0]["range"])
+                assert fix["title"] == "Add import for " + name, fix
+                edit, = fix["edit"]["changes"][doc["uri"]]
+                errors = update({"range": edit["range"], "text": edit["newText"]}, name == "Date")
+            assert not errors
+            source = "def display(day: Date)\n\tmissing(day)\nend\n"
+            errors = update(source)
+            fix, = actions(errors[0]["range"])
+            assert fix["title"] == "Add import for Date", fix
+            later = update("import { Date } from trb/std/time\n" + source)
+            assert "missing" in later[0]["message"], later
+            for invalid in ('def main()\n\tDate.new("Ada")\nend\n',
+                            'def main()\n\tputs("🌕 #{Date.new(2025, 1, 2).year()}")\nend\n',
+                            'def main()\n\tputs("Date".missing()) # Date\nend\n',
+                            "def display(out: Process::Missing)\nend\n",
+                            "import { Date as Day } from trb/std/time\ndef f(day: Date)\nend\n"):
+                errors = update(invalid)
+                assert not actions(errors[0]["range"], errors), (invalid, errors)
+            if configured:
+                overlay = helper.read_text() + "record Account\n\tid: Integer\nend\n"
+                client.send("textDocument/didOpen", {"textDocument": {
+                    "uri": helper.as_uri(), "version": 1, "languageId": "trb", "text": overlay}})
+                client.diagnostics(helper.as_uri(), 1)
+                repair("def display(row: Account)\n\tputs(row.id)\nend\n",
+                       "Account", "import { Account } from helper\n")
+                assert "Account" not in helper.read_text()
+                (main.parent / "another.trb").write_text("record Account\n\tid: Integer\nend\n")
+                errors = update("def display(row: Account)\n\tputs(row.id)\nend\n")
+                assert not actions(errors[0]["range"], errors), "ambiguous project import"
+            client.request("shutdown", None, 999)
+            client.send("exit", None)
+            assert client.proc.wait(timeout=5) == 0
+        print(("project" if configured else "standalone") + " import quick fixes passed")
+
+
+def instance_member_checks(query):
+    header = """class Profile
+    @name: String
+    @_secret: String
+    def initialize(name: String)
+        @name = name
+        @_secret = "hidden"
+    end
+    def greeting(): String
+        return @name
+    end
+    def _join(prefix: String): String
+        return prefix + @_secret
+    end
+    def display(): String
+        return EXPRESSION
+    end
+end
+"""
+
+    def ask(expression, method="completion"):
+        return query("", method, header.replace("EXPRESSION", expression))
+
+    for expression, name, insertion in [
+        ("@na‸", "@name", "@name"),
+        ("@_se‸cret", "@_secret", "@_secret"),
+        ('"🍐 #{@na‸me}"', "@name", "@name"),
+        ("self._sec‸", "_secret", "_secret"),
+        ("self._jo‸", "_join", "_join"),
+        ("gree‸", "greeting", "greeting()"),
+        ("_jo‸in(\"hello\")", "_join", "_join"),
+        ("greeting().upc‸", "upcase", "upcase()"),
+    ]:
+        items = ask(expression)["items"]
+        item = next((item for item in items if item["label"] == name), None)
+        assert item and item["textEdit"]["newText"] == insertion, (expression, items)
+        if name.startswith("@"):
+            selection = item["textEdit"]["range"]
+            text = header.replace("EXPRESSION", expression.replace("‸", ""))
+            at = text.rindex("@")
+            assert selection["start"] == document_point(text, at), selection
+            original = "@na" if expression == "@na‸" else name
+            assert selection["end"] == document_point(text, at + len(original)), selection
+    assert {item["label"] for item in ask("@‸")["items"]} == {"@name", "@_secret"}
+    for expression, detail in [("@na‸me", "@name: String"), ("self._se‸cret", "_secret: String"),
+                               ("gre‸eting()", "greeting(): String"), ('_jo‸in("a")', "_join(prefix: String): String")]:
+        answer = ask(expression, "hover")
+        assert answer and detail in answer["contents"]["value"], (expression, answer)
+    for expression in ['_join(‸"a")', 'self._join(‸"a")']:
+        answer = ask(expression, "signatureHelp")
+        assert answer and answer["signatures"][0]["label"] == "_join(prefix: String): String", answer
+    # An instance of the same type does not confer self's access.
+    assert not ask('Profile.new("Ada")._‸')["items"]
+    collision = "def greeting(): Integer\n    return 42\nend\n\n" + header.replace("EXPRESSION", "gr‸eeting()")
+    target = query("", "definition", collision)
+    start = collision.index("greeting(): String")
+    assert target["range"]["start"] == document_point(collision, start), target
+    callback = "record Call\n    run: (String) -> String\nend\n" + (
+        'def show(c: Call): String\n    return c.ru‸n("hi")\nend\n')
+    assert "run" in {item["label"] for item in query("", declarations=callback)["items"]}
+    assert "run:" in query("", "hover", callback)["contents"]["value"]
+    outside = header.replace("EXPRESSION", "greeting()")
+    for expression in ['Profile.new("Ada")._‸', '@na‸', '_jo‸']:
+        items = query(expression, declarations=outside)["items"]
+        assert not any(item["label"] in {"@name", "_join", "_secret"} for item in items), items
+
+
+def binding_hover_checks(query):
+    for body, declaration, expected in [
+        ('["🍐"].each { |na‸me| puts(name) }', "", "name: String"),
+        ('["A"].map { |na‸me| name.upcase() }', "", "name: String"),
+        ('["A"].each.with_index { |_, ro‸w| puts(row) }', "", "row: Integer"),
+        ('{"a" => 2}.each { |key, va‸lue| puts(key + value.to_s()) }', "", "value: Integer"),
+        ('puts([1, 2].reduce(0) { |su‸m, n| sum + n })', "", "sum: Integer"),
+        ('name := 1\n ["A"].each { |na‸me| puts(name) }\n puts(name)', "", "name: String"),
+        ('["A"].each { |_na‸me| puts("done") }', "", "_name: String"),
+        ('label := fn(na‸me: String): String\n return name\n end\n puts(label("Ada"))',
+         "", "name: String"),
+        ('outcome := Result<Integer, String>::Ok(7)\n value := outcome catch |pr‸oblem|\n'
+         '  puts(problem)\n  9\n end\n puts(value)', "import trb/std/result\n", "problem: String"),
+        ("", 'def show(value: Integer | String): String\n case value\n when String(te‸xt)\n'
+             '  return text.upcase()\n when Integer(n)\n  return n.to_s()\n end\nend\n', "text: String"),
+        ("", 'enum Entry\n Named(text: String)\n Number(n: Integer)\nend\n'
+             'def show(value: Entry): String\n case value\n when Entry::Named(te‸xt)\n'
+             '  return text.upcase()\n when Entry::Number(n)\n  return n.to_s()\n end\nend\n', "text: String"),
+        ("", "import trb/std/file\nimport trb/std/path\nimport trb/std/result\n"
+             "import { FileSystemError } from trb/std/errors\n"
+             "def read(path: Path): Result<String, FileSystemError>\n return File.open(path) do |fi‸le|\n"
+             "  try file.read_text(max_bytes: 32)\n end\nend\n", "file: File"),
+        ("", "def show(na‸me: String? = nil)\nend\n", "name: String?"),
+        ("", "alias Label = String\ndef show(na‸me: Label)\n puts(name)\nend\n", "name: Label"),
+        ("", 'def collect(mut it‸ems: Array<String>)\n items.push("a")\nend\n', "items: Array<String>"),
+        ("", "def identity<T>(va‸lue: T): T\n return value\nend\n", "value: T"),
+        ("", "def run(tr‸ansform: (Integer) -> String): String\n return transform(1)\nend\n",
+         "transform: (Integer) -> String"),
+        ("", "def show(\n *,\n va‸lue: Array<Hash<String, Array<Integer>>>,\n)\n puts(value.size())\nend\n",
+         "value: Array<Hash<String, Array<Integer>>>"),
+        ("", "class Label\n def show(na‸me: String): String\n  return name\n end\nend\n", "name: String"),
+    ]:
+        answer = query(body, "hover", declaration)
+        assert answer and expected in answer["contents"]["value"], (expected, answer)
+        source = declaration + "def main()\n\t" + body + "\nend\n"
+        name = expected.split(":")[0]
+        start = source.index("‸")
+        while start and (source[start - 1].isalnum() or source[start - 1] == "_"):
+            start -= 1
+        source = source.replace("‸", "")
+        assert source[start:start + len(name)] == name
+        assert answer["range"] == {"start": document_point(source, start),
+                                   "end": document_point(source, start + len(name))}, answer
+    for body, decl, detail in [
+            ('item := {a: 1}\n puts(it‸em.unknown())', "", "item: Hash<String, Integer>"),
+            ('item := Row.new(text: "hi")\n puts(it‸em.unknown())',
+             "record Row\n text: String\nend\n", "item: Row"),
+            ("", "def size(name: String): Integer\n return na‸me.siz\nend\n", "name: String"),
+            ("", "def show(n: Integer): String\n return ‸n.to_\nend\n", "n: Integer")]:
+        result = query(body, "hover", decl, expect_diagnostic=True)
+        assert result and detail in result["contents"]["value"], (body, decl, result)
+    assert not query('["Ada"].each { |‸_| puts("ignored") }', "hover")
+    assert not query("", "hover", "def show(‸_: String)\nend\n")
+    keyword = "def show(*, text: String)\n puts(text)\nend\n"
+    hovered = query('text := 1\n show(te‸xt: "Ada")', "hover", keyword)
+    assert hovered and "text: String" in hovered["contents"]["value"], hovered
+    assert not query('show(unkn‸own: "Ada")', "hover", keyword, expect_diagnostic=True)
+    assert not query("", "hover", "def show(te‸xt: )\nend\n", expect_diagnostic=True)
+
+
+def guarded_transfer_checks(query):
+    for guard in [
+        'return "yes" if ok',
+        'return name.upcase() if ok',
+        'return (\n name.upcase()\n ) if ok',
+        'while ok\n  break if ok\n end',
+        'while ok\n  next if ok\n end',
+        'while ok\n  break if ok',
+        'if ok\n  return name\n end',
+    ]:
+        source = "def render(name: String, ok: Boolean): String\n " + guard + "\n return name.upc‸"
+        items = query(None, declarations=source, expect_diagnostic=True)["items"]
+        assert any(i["label"] == "upcase" and i["textEdit"]["newText"] == "upcase()" for i in items), (source, items)
+    for body in ['return if ok\n puts(name.upc‸)', 'value := if ok\n  name.upc‸']:
+        source = "def render(name: String, ok: Boolean)\n " + body
+        items = query(None, declarations=source, expect_diagnostic=True)["items"]
+        assert any(i["label"] == "upcase" for i in items), (source, items)
+
+
+def multiline_closer_checks(query):
+    for value in ['(\n name\n )', '[name][\n 0\n ]', '(\n [name][\n 0\n ]\n )']:
+        source = 'def display(name: String): String\n return ' + value + '.upc‸'
+        items = query(None, declarations=source, expect_diagnostic=True)["items"]
+        assert any(i["label"] == "upcase" for i in items), (source, items)
+
+
+def unfinished_case_checks(query):
+    for header, pattern in [
+        ("def show(entry: Integer | String): String\n", "String(label)"),
+        ("enum Entry\n Named(text: String)\n Empty\nend\n"
+         "def show(entry: Entry): String\n", "Entry::Named(label)"),
+    ]:
+        # Missing alternatives must still be diagnosed in the editor.
+        prefix = header + " case entry\n when " + pattern + "\n  return "
+        for expression, name in [("lab‸", "label"), ("label.upc‸", "upcase"),
+                                 ('"🍐 #{label.upc‸}"', "upcase")]:
+            source = prefix + expression + "\n end\nend\n"
+            answer = query("", declarations=source, expect_diagnostic=True)
+            item = next((i for i in answer["items"] if i["label"] == name), None)
+            assert item and "String" in item["detail"], (source, name, answer)
+            assert item["textEdit"]["newText"] == ("label" if name == "label" else "upcase()")
+        # An existing else hides the binding.
+        source = prefix + 'label\n else\n  return lab‸\n end\nend\n'
+        assert "label" not in {item["label"] for item in query("", declarations=source)["items"]}
+    prefix = 'choice: Integer | String := "a"\n case choice\n when String(label)\n  '
+    for suffix in ["", "\n end", "; end", '\n else\n  puts("default")\n end']:
+        result = query(prefix + 'puts(label.upc‸)' + suffix, expect_diagnostic=True)
+        assert any(item["label"] == "upcase" for item in result["items"]), result
+    for body in [
+        'role: "editor" | "reader" := "editor"\n case role\n when "editor"\n  puts(role.upc‸)\n end',
+        'lhs: Integer | String := "a"\n rhs: Integer | String := 2\n case lhs\n when String(label)\n'
+        '  case rhs\n  when Integer(count)\n   puts(label.upc‸)\n  end\n end',
+    ]:
+        result = query(body, expect_diagnostic=True)
+        assert any(item["label"] == "upcase" for item in result["items"]), result
+    mixed = query("choice: Integer | String := 1\n puts(choice.upc‸)")
+    assert "upcase" not in {item["label"] for item in mixed["items"]}
+
+
+def argument_position_checks(query):
+    header = ("def first<A, B>(one: A, two: B): A\n return one\nend\n"
+              "def take(id: Integer, value: String, *, text: String, last: String): String\n"
+              " puts(id)\n return value + text + last\nend\n")
+    for expr in ['first<Integer, String>(1, "Ada")', 'first<Integer, Array<String>>(1, ["Ada"])']:
+        head = 'puts(take(' + expr + ', '
+        premature = query(head + 'te‸))', declarations=header, expect_diagnostic=True)
+        assert not any(item["label"] == "text:" for item in premature["items"]), premature
+        labels = query(head + '"Ok", te‸))', declarations=header, expect_diagnostic=True)
+        assert any(item["label"] == "text:" for item in labels["items"]), labels
+        for tail, index in [('‸"A", text: "B", last: "C"', 1),
+                            ('"A, (:‸)", text: "B", last: "C"', 1),
+                            ('"A", la‸st: "B", text: "C"', 3),
+                            ('"A", last: 1 < 2 ? "B" : "C‸", text: "D"', 3),
+                            ('"A", last: "B", text‸: "C"', 2)]:
+            reply = query(head + tail + '))', "signatureHelp", header)
+            assert reply and reply["activeParameter"] == index, (expr, tail, reply)
+    comparison = ("Limit := 5\n"
+                  "def accept(flag: Boolean, *, label: String)\n puts(label)\nend\n")
+    for expr in ["Limit < 6", "Limit < n", "(Limit < n)", "n < Limit"]:
+        labels = query("n := 8\n accept(" + expr + ", la‸)", declarations=comparison)
+        assert any(item["label"] == "label:" for item in labels["items"]), (expr, labels)
+    call = 'puts(take(1, "A", # text: ‸\n last: "B", text: "C"))'
+    assert not query(call, "signatureHelp", header)
+    assert not query('puts("text: te‸")', "hover", header)
+    assert not query('puts("text: te‸")', declarations=header)["items"]
+
+
+def payload_pattern_checks(query):
+    header = ("enum Entry<T>\n Named(id: Integer, *, text: T, old: String)\n"
+              " Missing(*, text: String)\nend\n"
+              "def show(row: Entry<String>, text: Integer): String\n case row\n")
+    first = " when Entry::Named(id, old: prev, text: label)\n  return label.upcase() + prev + id.to_s()\n"
+    rest = " when Entry::Missing(text: label)\n  return label + text.to_s()\n end\nend\n"
+    for fragment, insertion in [("te‸", "text: "), ("te‸xt: label", "text")]:
+        source = header + first.replace("text: label", fragment) + rest
+        items = query("", declarations=source)["items"]
+        assert len(items) == 1, items
+        item = items[0]
+        assert item["label"] == "text:" and item["detail"] == "text: String", item
+        assert item["textEdit"]["newText"] == insertion, item
+    for fragment in ["text: la‸", "text: label, te‸"]:
+        source = header + first.replace("text: label", fragment) + rest
+        assert not query("", declarations=source)["items"]
+    variants = query("", declarations=header + first.replace("Named", "Na‸") + rest)["items"]
+    assert any(item["label"] == "Named" and "text: String" in item["detail"]
+               for item in variants), variants
+    call = "puts(show(Entry<String>::Named(1, old: \"!\", text: \"Ada\"), 2))"
+    for at, detail in [("text: T", "text: T"), ("text: label", "text: String"),
+                       ("text: \"Ada\"", "text: String"), ("label.upcase", "label: String")]:
+        body, decl = call, header + first + rest
+        marked = at[:2] + "‸" + at[2:]
+        if at in body:
+            body = body.replace(at, marked, 1)
+        else:
+            decl = decl.replace(at, marked, 1)
+        result = query(body, "hover", declarations=decl)
+        assert result and detail in result["contents"]["value"], (at, result)
+    signature = query(call, "signatureHelp", declarations=(
+        header + first.replace("text: label", "text: ‸label") + rest))
+    assert signature and signature["activeParameter"] == 1, signature
+    assert "id: Integer, *, text: String" in signature["signatures"][0]["label"], signature
+    for pos in ("‸text", "te‸xt", "text‸"):
+        for inside in [True, False]:
+            pattern = first.replace("text: label", pos + ": label") if inside else first
+            body = call if inside else call.replace("text:", pos + ":")
+            reply = query(body, "signatureHelp", declarations=header + pattern + rest)
+            assert reply and reply["activeParameter"] == 1, (pos, inside, reply)
+
+
 def member_session(executable, configured):
     with tempfile.TemporaryDirectory(prefix="trb-members-") as tmp:
         root = Path(tmp).resolve()
@@ -503,17 +1094,20 @@ def member_session(executable, configured):
             client.diagnostics(doc["uri"], 1, nonempty=False)
             version = 1
 
-            def query(body, method="completion", declarations="", expect_diagnostic=False):
+            def query(body, method="completion", declarations="", expect_diagnostic=False, trigger=None):
                 nonlocal version
                 version += 1
-                prefix, suffix = (declarations + "def main()\n\t" + body + "\nend\n").split("‸")
+                marked = declarations if body is None else declarations + "def main()\n\t" + body + "\nend\n"
+                prefix, suffix = marked.split("‸")
                 source = prefix + suffix
                 client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
                     "contentChanges": [{"text": source}]})
                 if expect_diagnostic:
                     assert client.diagnostics(doc["uri"], version, nonempty=True)
-                return client.request("textDocument/" + method, {"textDocument": doc,
-                    "position": document_point(source, len(prefix))}, 100 + version)
+                params = {"textDocument": doc, "position": document_point(source, len(prefix))}
+                if trigger:
+                    params["context"] = {"triggerKind": 2, "triggerCharacter": trigger}
+                return client.request("textDocument/" + method, params, 100 + version)
 
             for body in ['name := "Ada"\n\tname.upc‸', '"Ada".upc‸']:
                 result = query(body)
@@ -523,6 +1117,114 @@ def member_session(executable, configured):
 
             # The pinned CLI predates live iteration and index receivers.
             if info.get("serverInfo", {}).get("name") == "TypeRB Native":
+                instance_member_checks(query)
+                binding_hover_checks(query)
+                guarded_transfer_checks(query)
+                multiline_closer_checks(query)
+                unfinished_case_checks(query)
+                payload_pattern_checks(query)
+                argument_position_checks(query)
+                # Keep an existing argument list and the spacing around it.
+                for access, gap in [(".", " "), (" .  ", "\t"), (" .\t", "  ")]:
+                    expr = '"Ada"' + access
+                    choices = query(expr + "upc‸ase" + gap + "()")["items"]
+                    edit = next(item for item in choices if item["label"] == "upcase")["textEdit"]
+                    assert edit["newText"] == "upcase", edit
+                    assert edit["range"] == {
+                        "start": {"line": 1, "character": 1 + len(expr)},
+                        "end": {"line": 1, "character": 1 + len(expr) + len("upcase")},
+                    }, edit
+                choices = query('"Ada" . upc‸\n\t("next")')["items"]
+                assert any(i["textEdit"]["newText"] == "upcase()" for i in choices), choices
+                triggers = info["capabilities"]["completionProvider"]["triggerCharacters"]
+                assert {".", ":", "/", "@"} <= set(triggers), triggers
+                assert not query("puts(4 /‸2)", trigger="/")["items"]
+                assert not query('puts("trb/std/‸")', trigger="/")["items"]
+                for header, expected in [("import trb/std/‸", "trb/std/path"),
+                                         ("import { Date } from trb/std/‸", "trb/std/time")]:
+                    items = query("", declarations=header + "\n", trigger="/")["items"]
+                    assert expected in {item["label"] for item in items}, items
+                # While authoring an import, replace the existing name or
+                # path in place. No call or second import is appropriate.
+                import_cases = [
+                    ("import trb/std/pa‸", "trb/std/path", "trb/std/pa"),
+                    ("import trb/std/pa‸th as Location", "trb/std/path", "trb/std/path"),
+                    ("import trb/std/encoding/ba‸", "trb/std/encoding/base64", "trb/std/encoding/ba"),
+                    ("import { Dat‸ } from trb/std/time", "Date", "Dat"),
+                    ("import {\n\tDate as Day,\n\tno‸\n} from trb/std/time", "now", "no"),
+                    ("import { Date, now } from trb/std/t‸", "trb/std/time", "trb/std/t")]
+                if configured:
+                    import_cases += [
+                        ("import { Gre‸ } from helper", "Greeting", "Gre"),
+                        ("import { Greeting } from he‸", "helper", "he")]
+                for text, label, old in import_cases:
+                    items = query("", declarations=text + "\n")["items"]
+                    matches = [item for item in items if item["label"] == label]
+                    assert len(matches) == 1, (text, items)
+                    item = matches[0]
+                    assert "additionalTextEdits" not in item, item
+                    line = text[:text.index("‸")].count("\n")
+                    column = text.replace("‸", "").splitlines()[line].index(old)
+                    assert item["textEdit"] == {"newText": label, "range": {
+                        "start": {"line": line, "character": column},
+                        "end": {"line": line, "character": column + len(old)}}}, item
+                for text in ["import { Date as Da‸ } from trb/std/time", "import trb/std/process as R‸",
+                             "import { Date } from trb/std/d‸", "import { IO‸ } from trb/std/io"]:
+                    assert not query("", declarations=text + "\n")["items"], text
+                for text in [
+                        "import { Date, Da‸ } from trb/std/time\n",
+                        "import { Date as Day } from trb/std/time\nimport { Da‸ } from trb/std/time\n",
+                        "import { Da‸ } from trb/std/time\nimport {\n Date,\n} from trb/std/time\n"]:
+                    names = {item["label"] for item in query("", declarations=text)["items"]}
+                    assert "Date" not in names and "DateTime" in names, (text, names)
+                for header in ["import trb/std/path as Location", "import { Path } from trb/std/path"]:
+                    assert not query("", declarations=header + "\nimport trb/std/pa‸\n")["items"], header
+                # Only completion gets the temporary import. The additional
+                # edit and method edit both address the original document.
+                for body, label, insertion, statement in [
+                        ("Proce‸", "Process", "Process", "import trb/std/process"),
+                        ("exp‸", "expect", "expect", "import { expect } from trb/std/test"),
+                        ("no‸", "now", "now()", "import { now } from trb/std/time"),
+                        ("no‸()", "now", "now", "import { now } from trb/std/time"),
+                        ("Math.sq‸(4.0)", "sqrt", "sqrt", "import trb/std/math"),
+                        ("IO.pu‸", "puts", "puts", "import trb/std/io"),
+                        ("Process.ar‸", "argv", "argv()", "import trb/std/process"),
+                        ("Date.new(2025, 1, 2).ye‸", "year", "year()", "import { Date } from trb/std/time"),
+                        ("Digest.sh‸", "sha256", "sha256", "import trb/std/digest"),
+                        ("Process::Output.new(stdou‸)", "stdout:", "stdout: ", "import trb/std/process"),
+                        ("Result<Integer, String>::O‸", "Ok", "Ok", "import trb/std/result"),
+                        ("item: Process::Ou‸", "Output", "Output", "import trb/std/process"),
+                        ("item: Proc‸", "Process::Output", "Process::Output", "import trb/std/process"),
+                        ('puts("🍎 #{Process.ar‸}")', "argv", "argv()", "import trb/std/process")]:
+                    header = "# Sample\nimport trb/std/path\n"
+                    result = query(body, declarations=header, expect_diagnostic=True)
+                    matches = [item for item in result["items"] if item["label"] == label]
+                    assert len(matches) == 1, (body, result)
+                    item = matches[0]
+                    assert item["textEdit"]["newText"] == insertion, item
+                    cursor = document_point("\t" + body, 1 + body.index("‸"))
+                    assert item["textEdit"]["range"]["end"] == {**cursor, "line": 3}, item
+                    point = {"line": 2, "character": 0}
+                    assert item["additionalTextEdits"] == [
+                        {"range": {"start": point, "end": point}, "newText": statement + "\n"}], item
+                for header, body, reject in [
+                        ("import trb/std/process as Runner\n", "Process.ar‸", "argv"),
+                        ("import { Date as Day } from trb/std/time\n", "Date.ne‸", "new"),
+                        ("module Math\nend\n", "Math.sq‸", "sqrt"),
+                        ("record Process\n label: String\nend\n", "Process.ar‸", "argv"),
+                        ("", "arg‸", "argv"), ("", "sha‸", "sha1"), ("", "DIG‸", "DIGIT_RANGES"),
+                        ("import { Date as Day } from trb/std/time\ndef f(d: Date)\n d.ye‸\nend\n", "", "year"),
+                        ("def f(d: Date)\n d := 42\n d.ye‸\nend\n", "", "year"),
+                        ("", "Hash.sha‸", "sha256"), ("", "Missing.Process.ar‸", "argv")]:
+                    items = query(body, declarations=header)["items"]
+                    assert not any(item["label"] == reject for item in items), (body, items)
+                for header, body, name in [
+                        ("import trb/std/process\n", "Process.ar‸", "argv"),
+                        ("import trb/std/process as Runner\n", "Runner.ar‸", "argv"),
+                        ("record Date\n stamp: Integer\nend\n", "Date.ne‸", "new")]:
+                    item = next(i for i in query(body, declarations=header)["items"] if i["label"] == name)
+                    assert "additionalTextEdits" not in item, item
+                assert not query("Process.ar‸gv()", method="hover")
                 # Methods are checked in a separate template program. No
                 # constructor or call site should be necessary to edit them.
                 for decl in [
@@ -536,21 +1238,43 @@ def member_session(executable, configured):
                 for body in [
                         'name := "Ada"\n\tage: Integer := true\n\tname.upc‸',
                         'name := "Ada"\n\tunknown()\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tname.upc‸',
+                        'name := "Ada"\n\tputs(name.missing())\n\tname.upc‸',
+                        'name := "Ada"\n\tother := name.missing()\n\tname.upc‸',
+                        'name := "Ada"\n\t7%q\n\tname.upc‸',
+                        'name := "Ada"\n\t/a/\n\tname.upc‸',
+                        'name := "Ada"\n\t"🍐".missing()\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(\n\t\tname\n\t)\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tother()\n\tname.upc‸',
                         'name := "Ada"\n\tother.\n\tname.upc‸',
                         'name := "Ada"\n\tname.upc‸\n\tputs(',
                         'name := "Ada"\n\tname.upc‸\n\tputs("',
                         'name := "Ada"\n\tname.upc‸\n\tother.']:
                     matches = query(body, expect_diagnostic=True)
                     assert matches["isIncomplete"], matches
-                    assert [item["textEdit"]["newText"] for item in matches["items"]] == ["upcase()"], matches
+                    assert [item["textEdit"]["newText"] for item in matches["items"]] == ["upcase()"], (body, matches)
                 for body in [
                         'name := "Ada"\n\tname := 42\n\tname.upc‸',
                         'name := "Ada"\n\tname = 42\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tname := 42\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown(name)\n\tname = 42\n\tname.upc‸',
+                        'name := "Ada"\n\tname := unknown(\n\t\t42\n\t)\n\tname.upc‸',
                         'name := "Ada"\n\tif true\n\t\tname: Integer := "Ada"\n\t\tname.upc‸\n\tend',
                         'name := 42\n\tunknown()\n\tname.upc‸',
                         'name := 42\n\tname.upc‸\n\tputs(']:
                     assert not query(body)["items"], body
                 names = 'names := ["Ada", "Grace"]\n\t'
+                for body, visible in [
+                        ('names.map { |_| ‸ }', set()),
+                        ('names.map { |_word| ‸ }', {'_word'}),
+                        ('names.each.with_index { |word, i| ‸ }', {'word', 'i'}),
+                        ('{"key" => "Ada"}.each { |key, word| ‸ }', {'key', 'word'}),
+                        ('names.map { |word| puts("🍐 #{‸}") }', {'word'}),
+                        ('(‸)', set()), ('puts((‸))', set()), ('puts(‸, "next")', set())]:
+                    choices = query(names + body)["items"]
+                    labels = {item["label"] for item in choices}
+                    assert visible | {"names"} <= labels, (body, labels)
+                    assert not any(not s or s == "_" or "$" in s for s in labels), (body, labels)
                 for body, label, insertion in [
                         (names + 'names.map { |name| name.upc‸ }', 'upcase', 'upcase()'),
                         (names + 'names.map { |name| name.upc‸', 'upcase', 'upcase()'),
@@ -598,6 +1322,13 @@ def member_session(executable, configured):
                 for body in ['# name.upc‸', '"name.upc‸"', r'"literal \#{name.upc‸}"',
                              "'#{name.upc‸}'", '"#{name} name.upc‸"']:
                     assert not query('name := "Ada"\n\t' + body)["items"], body
+                for body in ['%q{put‸}', '%w[one\nput‸\n]', '<<~SQL\nput‸\nSQL',
+                             '`put‸`', '/put‸/', '/a[b/]put‸/', 'puts %q{put‸}',
+                             'puts <<~SQL\nput‸\nSQL', 'yes && /put‸/', 'x + %q{put‸}']:
+                    assert not query(body)["items"], body
+                for body in ['7 % put‸', '7 / put‸', '7%q\n\tput‸', 'v<<q\n\tput‸', '%q{text}\n\tput‸',
+                             '<<~SQL\ntext\nSQL\n\tput‸', '/text/\n\tput‸']:
+                    assert "puts" in {item["label"] for item in query(body)["items"]}, body
                 hover = query('name := "Ada"\n\tputs("🍐 #{name.upc‸ase()}")', "hover")
                 assert "upcase(): String" in hover["contents"]["value"], hover
                 hover = query('puts("Ada".upc‸ase())', "hover")
@@ -801,6 +1532,31 @@ end
                     assert labels == expected, (body, labels)
                 result = query('Box<String>.new("label", "Ada").re‸ad()', "hover", declarations)
                 assert "read(): String" in result["contents"]["value"], result
+                for declaration in ["TimeOfDay", "TimeOfDay as Clock", "TimeOfDay,"]:
+                    header = "import { " + declaration + " } from trb/std/time # keep\n"
+                    item = next(i for i in query("Date.ne‸", declarations=header)["items"] if i["label"] == "new")
+                    edit, = item["additionalTextEdits"]
+                    offset = header.index(declaration) + len(declaration.rstrip(","))
+                    point = {"line": 0, "character": offset}
+                    assert edit == {"range": {"start": point, "end": point}, "newText": ", Date"}, item
+                for newline, indent, name in [("\n", "  ", "TimeOfDay"), ("\r\n", "\t", "TimeOfDay as Clock")]:
+                    header = newline.join(["import {", indent + name + ",", "} from trb/std/time", ""])
+                    item = next(i for i in query("Date.ne‸", declarations=header)["items"] if i["label"] == "new")
+                    point = {"line": 1, "character": len(indent + name)}
+                    assert item["additionalTextEdits"] == [{"range": {"start": point, "end": point},
+                        "newText": "," + newline + indent + "Date"}], item
+                commented = "import {\n  TimeOfDay, # keep\n} from trb/std/time\n"
+                item = next(i for i in query("Date.ne‸", declarations=commented)["items"] if i["label"] == "new")
+                edit, = item["additionalTextEdits"]
+                assert edit["newText"] == "import { Date } from trb/std/time\n", item
+                crlf = "# example\r\n\r\nimport trb/std/path\r\n"
+                item = next(i for i in query("Digest.sha25‸", declarations=crlf)["items"]
+                            if i["label"] == "sha256")
+                point = {"line": 3, "character": 0}
+                assert item["additionalTextEdits"] == [{"range": {"start": point, "end": point},
+                    "newText": "import trb/std/digest\r\n"}], item
+                if configured:
+                    project_import_checks(client, main, query)
                 # Like check, both workspace kinds must accept library-only buffers.
                 library = "def normalize(value: String): String\n\treturn value.upcase()\nend\n"
                 version += 1
@@ -827,10 +1583,412 @@ end
         print(f"{'configured' if configured else 'standalone'} member completion passed")
 
 
+def import_definition_session(executable, links):
+    with tempfile.TemporaryDirectory(prefix="trb-import-definition-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, True)
+        dest = helper.parent / "models/index.trb"
+        dest.parent.mkdir()
+        helper.rename(dest)
+        content = VALID.replace("from helper", "from models")
+        main.write_text(content)
+        doc = {"uri": main.as_uri()}
+        capabilities = {"textDocument": {"definition": {"linkSupport": links}}}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": capabilities}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=1, languageId="trb", text=content)})
+            assert not client.diagnostics(doc["uri"], 1)
+            zero = {"line": 0, "character": 0}
+            point = {"start": zero, "end": zero}
+            for n, spec in enumerate(("models", "models/index", '"./models.trb"', '"./models/index.trb"'), 2):
+                source = content.replace("from models", "from " + spec + " # models")
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=n),
+                    "contentChanges": [{"text": source}]})
+                assert not client.diagnostics(doc["uri"], n)
+                start = source.index(spec)
+                end = start + len(spec)
+                expected = {"uri": dest.as_uri(), "range": point}
+                if links:
+                    expected = [{"originSelectionRange": {"start": document_point(source, start),
+                        "end": document_point(source, end)}, "targetUri": dest.as_uri(),
+                        "targetRange": point, "targetSelectionRange": point}]
+                for at in [start, start + len(spec) // 2, end, end + 4]:
+                    where = client.request("textDocument/definition", {"textDocument": doc,
+                        "position": document_point(source, at)}, 100 * n + at)
+                    assert where == (expected if at <= end else None), (spec, at, where)
+            source = source.splitlines()[0] + "\n\ndef unfinished("
+            client.send("textDocument/didChange", {"textDocument": dict(doc, version=n + 1),
+                "contentChanges": [{"text": source}]})
+            client.diagnostics(doc["uri"], n + 1, nonempty=True)
+            target = client.request("textDocument/definition", {"textDocument": doc,
+                "position": document_point(source, start + 1)}, 700)
+            assert target == expected, target
+            assert main.read_text() == content
+        print("Checked project import definitions passed", links)
+
+
+def implementation_session(executable):
+    with tempfile.TemporaryDirectory(prefix="trb-implementations-") as tmp:
+        root = Path(tmp).resolve()
+        main, contract, args = fixture(root, True)
+        content = "interface Labeler\n\tlabel(input: String): String\nend\n"
+        contract.write_text(content)
+        # Identical names and signatures in separate modules exercise the
+        # checked identity, not a global name or a structural match.
+        other = contract.with_name("other.trb")
+        other.write_text(content)
+        usage = ("import { Labeler as Source } from helper\n"
+                 "def show(value: Source): String\n\treturn value.label(\"hi\")\nend\n"
+                 "def main()\nend\n")
+        main.write_text(usage)
+
+        def implementation(name, module):
+            return ("import { Labeler as Source } from " + module + "\n"
+                    "class " + name + " implements Source\n"
+                    "\tdef label(input: String): String\n\t\treturn input\n\tend\nend\n")
+
+        alpha = main.with_name("a.trb")
+        beta = main.with_name("b.trb")
+        gamma = main.with_name("c.trb")
+        alpha.write_text(implementation("First", "helper"))
+        beta.write_text(implementation("Second", "helper"))
+        gamma.write_text(implementation("Third", "other"))
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            assert info["capabilities"]["implementationProvider"]
+            client.send("initialized", {})
+
+            def opened(path, text):
+                client.send("textDocument/didOpen", {"textDocument": dict(
+                    uri=path.as_uri(), version=1, text=text, languageId="trb")})
+                assert not client.diagnostics(path.as_uri(), 1)
+
+            def location(path, name, source=None):
+                text = source or path.read_text()
+                pos = text.index(name)
+                return {"uri": path.as_uri(), "range": {"start": document_point(text, pos),
+                    "end": document_point(text, pos + len(name))}}
+
+            sequence = 2
+
+            def request(path, marker, method="implementation"):
+                nonlocal sequence
+                sequence += 1
+                text = path.read_text()
+                at = text.index(marker.replace("‸", "")) + marker.index("‸")
+                return client.request("textDocument/" + method,
+                    {"textDocument": {"uri": path.as_uri()}, "position": document_point(text, at)}, sequence)
+
+            opened(main, usage)
+            opened(contract, content)
+            types = [location(alpha, "First"), location(beta, "Second")]
+            methods = [location(alpha, "label"), location(beta, "label")]
+            for path, marker, want in [(contract, "La‸beler", types),
+                                       (contract, "lab‸el(", methods),
+                                       (main, "value: So‸urce", types),
+                                       (main, ".lab‸el(", methods),
+                                       (alpha, "implements Sou‸rce", types),
+                                       (other, "Lab‸eler", [location(gamma, "Third")]),
+                                       (alpha, "Fir‸st", [])]:
+                result = request(path, marker)
+                assert result == want, (path.name, marker, result)
+            assert request(main, "value: Sou‸rce", "definition") == location(contract, "Labeler")
+            assert request(main, ".la‸bel(", "definition") == location(contract, "label")
+            symbols = client.request("textDocument/documentSymbol",
+                {"textDocument": {"uri": contract.as_uri()}}, 100)
+            assert symbols[0]["children"][0]["name"] == "label", symbols
+            updated = implementation("Moved", "other")
+            opened(beta, updated)
+            assert request(main, ".lab‸el(") == methods[:1]
+            assert request(other, "Lab‸eler") == [location(beta, "Moved", updated), location(gamma, "Third")]
+            client.send("textDocument/didClose", {"textDocument": {"uri": beta.as_uri()}})
+            assert request(contract, "Lab‸eler") == types
+            assert beta.read_text() == implementation("Second", "helper")
+            # An uninstantiated generic class still has an authored
+            # contract. The same type name outside the module is unrelated.
+            nested = ("module Views\n"
+                      "\tinterface Labeler<T>\n\t\tlabel(input: T): T\n\tend\n"
+                      "\tclass Identity<T> implements Labeler<T>\n"
+                      "\t\tdef label(input: T): T\n\t\t\treturn input\n\t\tend\n\tend\nend\n"
+                      "def display(value: Views::Labeler<String>): String\n"
+                      "\treturn value.label(\"value\")\nend\n")
+            view = main.with_name("view.trb")
+            view.write_text(nested)
+            opened(view, nested)
+            assert request(view, "interface La‸beler") == [location(view, "Identity")]
+            assert request(view, "Views::Lab‸eler") == [location(view, "Identity")]
+            assert request(view, "Views::Lab‸eler", "definition") == location(view, "Labeler")
+            actual = request(view, ".la‸bel(")
+            at = nested.index("label(input", nested.index("class Identity"))
+            assert actual == [{"uri": view.as_uri(), "range": {"start": document_point(nested, at),
+                "end": document_point(nested, at + len("label"))}}], actual
+            # The generic implementation is never instantiated. An alias can
+            # forward its type argument through another module and back.
+            forwarding = main.with_name("forwarding.trb")
+            forwarding.write_text("alias Forward<T> = T\n")
+            aliased = main.with_name("aliased.trb")
+            body = ("import { Forward as Link } from forwarding\n"
+                    "interface Printable<T>\n\tprint_value(input: T): T\nend\n"
+                    "alias Printer<T> = Link<Printable<T>>\n"
+                    "class PrinterImpl<T> implements Printer<T>\n"
+                    "\tdef print_value(input: T): T\n\t\treturn input\n\tend\nend\n")
+            aliased.write_text(body)
+            opened(aliased, body)
+            assert request(aliased, "interface Prin‸table") == [location(aliased, "PrinterImpl")]
+            at = body.index("print_value", body.index("class PrinterImpl"))
+            assert request(aliased, "print_‸value(") == [{"uri": aliased.as_uri(),
+                "range": {"start": document_point(body, at),
+                          "end": document_point(body, at + len("print_value"))}}]
+        print("Configured interface and method implementations passed")
+
+
+def test_document_session(executable):
+    with tempfile.TemporaryDirectory(prefix="trb-test-editor-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, True)
+        test = main.with_name("helper_test.trb")
+        unrelated = main.with_name("other_test.trb")
+        unrelated.write_text("def unfinished(")
+        imports = "import { describe, test, expect } from trb/std/test\n"
+        record = "import { Greeting } from helper\n"
+        calendar = "import { Date } from trb/std/time\n"
+
+        def suite(body, header=""):
+            return (header + imports + 'describe("🍋") do\n\ttest("greet") do\n'
+                    '\t\tname := "Ada"\n\t\t' + body + "\n\tend\nend\n")
+
+        valid = suite('expect(name).to_equal("Ada")')
+        test.write_text(valid)
+        doc = {"uri": test.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {
+                "workspace": {"workspaceEdit": {"documentChanges": True}}}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            version = 1
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=version, languageId="trb", text=valid)})
+            assert not client.diagnostics(doc["uri"], version)
+
+            def change(source):
+                nonlocal version
+                version += 1
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                    "contentChanges": [{"text": source}]})
+                return client.diagnostics(doc["uri"], version)
+
+            def request(example, method="completion", header=""):
+                left, right = suite(example, header).split("‸")
+                source = left + right
+                diagnostics = change(source)
+                if method in ("definition", "hover"):
+                    assert not diagnostics, (source, diagnostics)
+                params = {"textDocument": doc, "position": document_point(source, len(left))}
+                return client.request("textDocument/" + method, params, 100 + version)
+
+            for example, label, expected in [
+                    ("name.upc‸", "upcase", ""),
+                    ("expect(na‸)", "name", ""),
+                    ("Greeting.ne‸", "new", record),
+                    ("Date.new(2025, 1, 2).ye‸", "year", calendar)]:
+                items = request(example)["items"]
+                matches = [i for i in items if i["label"] == label]
+                assert len(matches) == 1, (example, items)
+                edits = matches[0].get("additionalTextEdits", [])
+                assert [edit["newText"] for edit in edits] == ([expected] if expected else []), matches
+            assert "name: String" in str(request('expect(na‸me).to_equal("Ada")', "hover"))
+            signature = request("name.upcase(‸)", "signatureHelp")
+            assert signature["signatures"][0]["label"] == "upcase(): String", signature
+            for example, header, target, word in [
+                    ('expect(na‸me).to_equal("Ada")', "", test, "name"),
+                    ("expect(Gree‸ting.new(text: name).text).to_equal(name)", record, helper, "Greeting"),
+                    ("expect(Greeting.new(text: name).te‸xt).to_equal(name)", record, helper, "text")]:
+                location = request(example, "definition", header)
+                assert location and location["uri"] == target.as_uri(), (example, location)
+                contents = valid if target == test else target.read_text()
+                at = contents.index(word)
+                assert location["range"] == {"start": document_point(contents, at),
+                    "end": document_point(contents, at + len(word))}, location
+
+            source = suite('expect(name).to_equal("Ada")\n\t\texpect(Date.new(2025, 1, 2).year()).to_equal(2025)')
+            errors = change(source)
+            assert len(errors) == 1 and "Date" in errors[0]["message"], errors
+            items = client.request("textDocument/codeAction", {"textDocument": doc,
+                "range": errors[0]["range"], "context": {"diagnostics": errors}}, 500)
+            assert len(items) == 1, items
+            edit = items[0]["edit"]
+            assert "changes" not in edit, edit
+            entry, = edit["documentChanges"]
+            assert entry["textDocument"] == dict(doc, version=version), entry
+            assert [item["newText"] for item in entry["edits"]] == [calendar], entry
+            # A newly requested fix must refer to the new version even when
+            # the diagnostic and the proposed import have not moved.
+            errors = change(source + "\n")
+            refreshed, = client.request("textDocument/codeAction", {"textDocument": doc,
+                "range": errors[0]["range"], "context": {"diagnostics": errors}}, 501)
+            current, = refreshed["edit"]["documentChanges"]
+            assert current == dict(entry, textDocument=dict(doc, version=version)), current
+            assert not change(calendar + source)
+            assert test.read_text() == valid and main.read_text() == VALID
+        print("Configured test document queries and import quick fixes passed")
+
+
 def rejected_rename(client, params, name, prefix):
     client.send("textDocument/rename", dict(params, newName=name), 70)
     error = client.receive(lambda m: m.get("id") == 70)["error"]
     assert error["code"] == -32803 and error["message"].startswith(prefix), error
+
+
+def unfinished_navigation(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="navigation-edit-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, configured)
+        doc = {"uri": main.as_uri()}
+        original = helper.read_text()
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            version = 0
+
+            def edit(text, invalid=True):
+                nonlocal version
+                version += 1
+                if version == 1:
+                    client.send("textDocument/didOpen", {"textDocument": dict(
+                        doc, version=version, languageId="trb", text=text)})
+                else:
+                    client.send("textDocument/didChange", {"textDocument": dict(
+                        doc, version=version), "contentChanges": [{"text": text}]})
+                client.diagnostics(doc["uri"], version, nonempty=invalid)
+
+            def location(file, text, marker, name):
+                at = text.index(marker)
+                return {"uri": file.as_uri(), "range": {
+                    "start": document_point(text, at), "end": document_point(text, at + len(name))}}
+
+            def at(marker, delta=1):
+                return {"textDocument": doc, "position": document_point(src, src.index(marker) + delta)}
+
+            def request(method, marker, delta=1, **options):
+                return client.request("textDocument/" + method, dict(at(marker, delta), **options), 108)
+
+            for prefix, tail in [("", "row."), ("", "row.te"), ("", "row.text.upc"),
+                                 ("", "puts(row.text.)"), ("", "unknown()"),
+                                 ('puts(1 + true)\n\t', ""), ('missing("🍋")\n\t', "")]:
+                src = VALID.replace('\tputs("🍋"', "\t" + prefix + 'puts("🍋"').replace(
+                    "\nend\n", "\n\t" + tail + "\nend\n").replace("\n", "\r\n")
+                edit(src)
+                local = location(main, src, "row :=", "row")
+                assert request("definition", "row.text") == local, (prefix, tail)
+                assert request("definition", "helper")["uri"] == helper.as_uri()
+                assert request("definition", "Greeting.new") == location(helper, original, "Greeting", "Greeting")
+                assert request("definition", "row.text", 5) == location(helper, original, "text:", "text")
+                assert request("definition", "greeting_text(row)") == location(helper, original, "greeting_text(", "greeting_text")
+                detail = request("hover", "row.text")
+                assert detail and "Greeting" in detail["contents"]["value"], detail
+                refs = request("references", "row.text", context={"includeDeclaration": True})
+                expected = 4 if "row." in tail else 3
+                assert len(refs) == expected and local in refs, (prefix, tail, refs)
+                assert len(request("documentHighlight", "row.text")) == expected
+                if tail.startswith("row."):
+                    assert request("definition", "\t" + tail + "\r\n", 2) == local
+                if "row.text" in tail:
+                    field = request("definition", "\t" + tail + "\r\n", tail.index("text") + 2)
+                    assert field == location(helper, original, "text:", "text"), (tail, field)
+                if tail == "row.te":
+                    assert request("definition", "row.te\r\n", 5) is None
+                rejected_rename(client, at("row.text"), "message", "Fix the project before renaming:")
+
+            # A second open buffer can move a target during recovery.
+            shifted = "# unsaved\n\n" + original
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                uri=helper.as_uri(), version=1, languageId="trb", text=shifted)})
+            src = VALID.replace("\nend\n", "\n\trow.\nend\n")
+            edit(src)
+            assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
+            client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
+
+            # Leave the entire receiver in place while the rightmost
+            # member is unfinished. Names removed by the projection and
+            # unverified edits must stay unavailable.
+            method = "def display(person: String): String\n return person.upc\nend\n"
+            for body, declaration, use in [
+                    (method, "person:", "person.upc"),
+                    (method.replace("display(", "display<T>("), "person:", "person.upc"),
+                    ("class Speaker\n" + method.replace("display", "self.display") + "end\n",
+                     "person:", "person.upc"),
+                    (method.replace(".upc", "."), "person:", "person."),
+                    (method.split("end")[0], "person:", "person.upc"),
+                    ("def display(person: String)\n puts(person.upc)\nend\n", "person:", "person.upc"),
+                    ("def display(person: String)\n puts(person.upc\nend\n", "person:", "person.upc"),
+                    ("def display(person: String)\n puts(person.upcase().missing())\nend\n",
+                     "person:", "person.upcase"),
+                    ("def display(person: String)\n puts(person + unknown)\nend\n", "person:", "person +"),
+                    ("def display(item: Integer | String, person: Integer)\n case item\n"
+                     " when String(person)\n  puts(person.unknown())\n when Integer(_n)\n"
+                     "  puts(person)\n end\nend\n", "person)", "person.unknown")]:
+                src = VALID + "\n" + body.replace("\n", "\r\n")
+                edit(src)
+                local = location(main, src, declaration, "person")
+                assert request("definition", use) == local, body
+                refs = request("references", use, context={"includeDeclaration": True})
+                assert len(refs) == 2 and local in refs, (body, refs)
+                assert len(request("documentHighlight", use)) == 2
+                result = request("hover", use)
+                assert result and "String" in result["contents"]["value"], (body, result)
+                if "person.upc\r" in src:
+                    assert request("definition", "person.upc", 8) is None
+                rejected_rename(client, at(use), "other", "Fix the project before renaming:")
+
+            # An unused generic body is checked on the template fork.
+            # Its authored references are the same after specialization.
+            template = ("def choose<T>(person: T): T\n local := person\n return local\nend\n")
+            calls = 'def demo()\n puts(choose<String>("Ada"))\n puts(choose<Integer>(1))\nend\n'
+            for uses in ["", calls]:
+                src = VALID + "\n" + template + uses
+                edit(src, False)
+                for name, first, second in [("person", "person:", "person\n return"),
+                                            ("local", "local :=", "local\nend")]:
+                    expected = [location(main, src, m, name) for m in (first, second)]
+                    assert request("definition", second) == expected[0]
+                    assert request("references", second, context={"includeDeclaration": True}) == expected
+                    change = request("rename", first, newName="revised")
+                    edits = change["changes"][main.as_uri()]
+                    assert [op["range"] for op in edits] == [e["range"] for e in expected]
+                    assert all(op["newText"] == "revised" for op in edits)
+
+            # Never reuse an older binding or omit a conflicting declaration.
+            # Two independent errors still prevent navigation.
+            for damaged in ["row := 42", "row = 42", "unknown()\n\trow.", "if true", "missing(); row := 1"]:
+                src = VALID.replace('\tputs("🍋"', "\t" + damaged + '\n\tputs("🍋"')
+                edit(src)
+                assert request("definition", "row.text") is None, damaged
+                assert not request("references", "row.text", context={"includeDeclaration": True}), damaged
+            # Import paths are resolved during loading. The symbol can still
+            # be unused or followed by a declaration that does not parse.
+            for suffix in ["", "\ndef broken(", '\ndef unfinished()\n\tputs("']:
+                src = VALID.splitlines()[0] + "\n" + suffix
+                edit(src)
+                target = request("definition", "helper")
+                assert target and target["uri"] == helper.as_uri(), (suffix, target)
+            src = VALID.replace("from helper", "from absent")
+            edit(src)
+            assert request("definition", "absent") is None
+            src = VALID
+            edit(src, False)
+            assert request("definition", "row.text") == location(main, src, "row :=", "row")
+            assert client.request("textDocument/prepareRename", at("row.text"), 301)
+            assert main.read_text() == VALID and helper.read_text() == original
+        print("Read-only navigation during an incomplete edit passed", configured)
 
 
 def navigation(executable, configured):
@@ -926,6 +2084,56 @@ def navigation(executable, configured):
             assert (main.read_text().count("changed"), helper.read_text().count("changed")) == (2, 1)
         subprocess.run([executable, "check", *args], cwd=root, check=True)
         print("Navigation and checked workspace edits passed", configured)
+
+
+def payload_navigation(executable):
+    with tempfile.TemporaryDirectory(prefix="trb-pattern-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, True)
+        helper.write_text("enum Entry<T>\n Named(id: Integer, *, text: T, old: String)\n"
+                          " Missing(*, text: String)\nend\n")
+        source = ("import { Entry as Item } from helper\n"
+                  "def show(row: Item<String>): String\n case row\n"
+                  " when Item::Named(id, old: prev, text: text)\n"
+                  "  return text.upcase() + prev + id.to_s()\n"
+                  " when Item::Missing(text: text)\n  return text\n end\nend\n"
+                  "def main()\n puts(show(Item<String>::Named(1, old: \"!\", text: \"Ada\")))\nend\n")
+        main.write_text(source)
+        doc = {"uri": main.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            info = client.request("initialize", {"capabilities": {}}, 1)
+            if info.get("serverInfo", {}).get("name") != "TypeRB Native":
+                return
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, languageId="trb", version=1, text=source)})
+            assert not client.diagnostics(doc["uri"], 1)
+            for needle, new_name, markers, definition in [
+                    ("Named(id", "Titled", ["Named(id", "Named(1"], "Named(id"),
+                    ("text: text", "title", ["text: text", 'text: "Ada"'], "text: T"),
+                    ('text: "Ada"', "caption", ["text: text", 'text: "Ada"'], "text: T"),
+                    ("text.upcase", "value", ["text)\n  return text.upcase", "text.upcase"], ""),
+                    ("text)\n  return text\n", "value", ["text)\n  return text\n", "text\n end"], "")]:
+                at = {"textDocument": doc, "position": document_point(source, source.index(needle) + 1)}
+                expected = {main.as_uri(): [source.index(s) for s in markers]}
+                if definition:
+                    expected[helper.as_uri()] = [helper.read_text().index(definition)]
+                target = client.request("textDocument/definition", at, 2)
+                path = helper if definition else main
+                first = expected[path.as_uri()][0]
+                assert target and target["uri"] == path.as_uri(), (needle, target)
+                assert target["range"]["start"] == document_point(path.read_text(), first), target
+                refs = client.request("textDocument/references", dict(
+                    at, context={"includeDeclaration": True}), 3)
+                change = client.request("textDocument/rename", dict(at, newName=new_name), 4)
+                assert change and set(change["changes"]) == set(expected), (needle, change)
+                assert len(refs) == sum(map(len, expected.values())), refs
+                for uri, offsets in expected.items():
+                    content = source if uri == main.as_uri() else helper.read_text()
+                    edits = change["changes"][uri]
+                    assert [e["range"]["start"] for e in edits] == [
+                        document_point(content, offset) for offset in offsets], (needle, edits)
+                    assert all(e["newText"] == new_name for e in edits)
 
 
 def shadowing(executable):
@@ -1033,9 +2241,14 @@ def make(): Row
  return Row.new(text: "ok")
 end
 class Reader
- @number: Integer
+ readonly @number: Integer
+ @_offset: Integer
  def initialize(number: Integer)
   @number = number
+  @_offset = 2
+ end
+ def number(): Integer
+  return self.number + @_offset
  end
  def read(): Integer
   return @number
@@ -1044,7 +2257,7 @@ class Reader
   return extra
  end
  def again(): Integer
-  return self.read()
+  return self.read() + number()
  end
 end
 def read(): Integer
@@ -1065,6 +2278,7 @@ def main()
  puts(yes ? LIMIT : 0)
  puts(add(1, extra: 2))
  c := Reader.new(4)
+ puts("🍐 #{c.number.to_s()} #{c.number().to_s()}")
  puts(c.read() + c.again() + read() + Reader.bonus(extra: 1))
 end
 ''')
@@ -1080,7 +2294,8 @@ end
             def open_file(path, text):
                 client.send("textDocument/didOpen", {"textDocument": {
                     "uri": path.as_uri(), "version": 1, "text": text, "languageId": "trb"}})
-                assert not client.diagnostics(path.as_uri(), 1)
+                errors = client.diagnostics(path.as_uri(), 1)
+                assert not errors, errors
 
             def params(needle, name):
                 prefix = documents[main.as_uri()].split(needle, 1)[0] + needle.split(name, 1)[0]
@@ -1097,6 +2312,17 @@ end
             assert len(references(greet)) == 7
             documents[test.as_uri()] = "# unsaved\n" + test.read_text()
             open_file(test, documents[test.as_uri()])
+            # Instance markers belong to the syntax. The method number()
+            # and the initializer parameter number have separate identities.
+            field = params("@number:", "number")
+            declaration = {"uri": main.as_uri(), "range": {"start": field["position"],
+                "end": dict(field["position"], character=field["position"]["character"] + len("number"))}}
+            for needle in ("@number =", "return @number", "self.number +", "🍐 #{c.number.to_s"):
+                at = params(needle, "number")
+                assert client.request("textDocument/definition", at, 4) == declaration, needle
+                prepare = client.request("textDocument/prepareRename", at, 5)
+                assert prepare["placeholder"] == "number" and prepare["range"]["start"] == at["position"]
+                assert len(client.request("textDocument/documentHighlight", at, 6)) == 5
             for needle, name, replacement, count in [
                 ("name := greet", "greet", "welcome", 7),
                 ("🍋 #{name", "name", "message", 2),
@@ -1105,6 +2331,9 @@ end
                 ("extra: 2", "extra", "more", 3),
                 ("extra: 1", "extra", "score", 3),
                 ("c.read", "read", "fetch", 3),
+                ("@number =", "number", "value", 5),
+                ("@_offset:", "_offset", "_extra", 3),
+                ("+ number()", "number", "adjusted", 3),
                 ("+ read()", "read", "single", 2),
                 ("Reader.bonus", "bonus", "point", 2),
             ]:
@@ -1147,7 +2376,7 @@ end
             result = subprocess.run([executable, command], cwd=root, capture_output=True, text=True, timeout=90)
             assert result.returncode == 0, (command, result.stderr, result.stdout)
             if command == "run":
-                assert result.stdout == "other\n🍋 hello ok\nok\nok\n3\n3\n16\n", result.stdout
+                assert result.stdout == "other\n🍋 hello ok\nok\nok\n3\n3\n🍐 4 6\n22\n", result.stdout
         print("Checked rename across expressions and test modules passed")
 
 
@@ -1190,11 +2419,19 @@ if __name__ == "__main__":
         parser.error("--vscode and --extension must be supplied together")
     for configured in (True, False):
         navigation(args.executable.resolve(), configured)
+        unfinished_navigation(args.executable.resolve(), configured)
         exercise(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
         member_session(args.executable.resolve(), configured)
+        on_type_session(args.executable.resolve(), configured)
+        import_action_session(args.executable.resolve(), configured)
     shadowing(args.executable.resolve())
+    payload_navigation(args.executable.resolve())
     checked_rename(args.executable.resolve())
+    test_document_session(args.executable.resolve())
+    implementation_session(args.executable.resolve())
+    for links in (False, True):
+        import_definition_session(args.executable.resolve(), links)
     discovery_session(args.executable.resolve())
     if args.vscode:
         extension_host(args.executable.resolve(), args.vscode.resolve(), args.extension.resolve())

@@ -1,0 +1,192 @@
+import { CompletionDeclaration } from completion_declarations
+import { CompletionImport } from completion_imports
+import { import_path_value, standard_package_target } from frontend/resolution/import_resolution
+import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
+import { parse_import_statement } from frontend/syntax/parser
+import { token_is } from frontend/syntax/syntax_tokens
+import { CompilerState, compiler_new } from state/state
+import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_string } from state/token_kinds
+import { string_starts_with } from support/path
+import { load_integer, load_string } from support/storage
+
+# Completion inside an import only replaces the active name or path. Keep
+# the entire statement's extent for checking the other files in a project.
+record CompletionImportSite
+	kind: String
+	begin_at: Integer
+	end_at: Integer
+	start: Integer
+	finish: Integer
+	prefix: String
+	path: String
+	names: Array<String>
+end
+
+def completion_import_site(source: String, offset: Integer, start: Integer, finish: Integer, tokens: CompilerState, offsets: Array<Integer>): CompletionImportSite
+	absent := CompletionImportSite.new(kind: "", begin_at: 0, end_at: 0, start: 0, finish: 0, prefix: "", path: "", names: [])
+	mut i := offsets.size() - 1
+	while i >= 0
+		if offsets[i] < offset && token_is(tokens, i, "import") && (i == 0 || load_integer(tokens.source_tokens.token_kinds, i - 1) == token_kind_newline())
+			break
+		end
+		i -= 1
+	end
+	if i < 0 || offset <= offsets[i] + 6
+		return absent
+	end
+	begin_at := offsets[i]
+	i += 1
+	named := i < offsets.size() && token_is(tokens, i, "{")
+	mut closed := !named
+	mut path_expected := !named
+	mut path_start := -1
+	mut path_end := -1
+	mut names: Array<String> := []
+	mut want_name := false
+	mut name_site := false
+	mut blocked := false
+	mut end_at := source.size()
+	while i < offsets.size()
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		text := load_string(tokens.source_tokens.token_texts, i)
+		at := offsets[i]
+		if kind == token_kind_end_of_input()
+			break
+		elsif kind == token_kind_newline()
+			if closed && path_expected
+				end_at = at
+				break
+			end
+		elsif !closed
+			if token_is(tokens, i, "}")
+				closed = true
+			elsif token_is(tokens, i, "{") || token_is(tokens, i, ",")
+				want_name = true
+			elsif want_name && kind == token_kind_identifier()
+				if at != start
+					names.push(text)
+				end
+				want_name = false
+			end
+			if at < start
+				name_site = want_name && !closed
+			end
+		elsif !path_expected
+			if !token_is(tokens, i, "from")
+				end_at = at
+				break
+			end
+			path_expected = true
+			if offset <= at + 4 && !name_site
+				blocked = true
+			end
+		elsif token_is(tokens, i, "as")
+			if at <= offset
+				blocked = true
+			end
+			path_end = path_end < 0 ? at : path_end
+			# Keep the alias outside the path replacement.
+			while i + 1 < offsets.size() && load_integer(tokens.source_tokens.token_kinds, i + 1) == token_kind_identifier()
+				i += 1
+			end
+		else
+			if path_start < 0
+				path_start = at
+			end
+			if kind == token_kind_string()
+				blocked = true
+			end
+			path_end = at + text.size()
+		end
+		i += 1
+	end
+	if offset > end_at
+		return absent
+	end
+	mut path := ""
+	if path_start >= 0 && path_end >= path_start
+		path = compiler_source_slice(source, path_start, path_end)
+	end
+	mut site := "blocked"
+	mut first := start
+	mut last := finish
+	if !blocked && name_site
+		site = "name"
+	elsif !blocked && path_expected && (path_start < 0 || offset >= path_start && offset <= path_end)
+		site = named ? "from" : "bare"
+		if path_start >= 0
+			first = path_start
+			last = path_end
+		end
+	end
+	return CompletionImportSite.new(kind: site, begin_at: begin_at, end_at: end_at, start: first, finish: last, prefix: compiler_source_slice(source, first, offset), path: path, names: names)
+end
+
+# The in-progress statement is not a prior binding. Parse only the other
+# imports with the normal syntax rules so both bare and named aliases reserve
+# the original declaration without running a project check or evaluating code.
+def completion_existing_imports(source: String): Hash<String, Boolean>
+	mut known: Hash<String, Boolean> := {}
+	if !source.include?("import")
+		return known
+	end
+	mut state := compiler_new(source.size() + 8)
+	mut offsets: Array<Integer> := []
+	lex_source_offsets(state, source, token_kind_end_of_input(), offsets, true)
+	mut i := 0
+	while i + 1 < offsets.size()
+		if token_is(state, i, "import") && (i == 0 || load_integer(state.source_tokens.token_kinds, i - 1) == token_kind_newline())
+			mut position := [i]
+			parse_import_statement(state, position)
+		end
+		i += 1
+	end
+	graph := state.module_graph
+	i = 0
+	while i < graph.import_count[0]
+		path := import_path_value(load_string(graph.import_paths, i))
+		if path != ""
+			known[path + ":" + load_string(graph.import_declarations, i)] = true
+		end
+		i += 1
+	end
+	return known
+end
+
+def completion_import_choices(site: CompletionImportSite, available: Array<CompletionImport>, source: String, retained: String = ""): Array<CompletionDeclaration>
+	other := retained + compiler_source_slice(source, 0, site.begin_at) + compiler_source_slice(source, site.end_at, source.size())
+	known := completion_existing_imports(other)
+	mut items: Array<CompletionDeclaration> := []
+	mut supplied: Hash<String, Boolean> := {}
+	available.each do |item|
+		key := item.path + ":" + item.name
+		if item.name == item.owner && !known.key?(key) && !(known.key?(item.path + ":") && item.statement == "import " + item.path)
+			supplied[key] = true
+		end
+	end
+	mut seen: Hash<String, Boolean> := {}
+	available.each do |item|
+		mut allowed := site.kind != "blocked" && supplied.key?(item.path + ":" + item.name)
+		if site.kind == "bare"
+			allowed = allowed && item.statement == "import " + item.path
+		else
+			# Virtual receivers have no named exports.
+			allowed = allowed && standard_package_target(item.path) == -1
+			site.names.each do |name|
+				if !supplied.key?(item.path + ":" + name)
+					allowed = false
+				end
+			end
+		end
+		symbol := site.kind == "name"
+		if symbol
+			allowed = allowed && !site.names.include?(item.name) && (site.path == "" || item.path == import_path_value(site.path))
+		end
+		name := symbol ? item.name : item.path
+		if allowed && !seen.key?(name) && string_starts_with(name, site.prefix)
+			seen[name] = true
+			items.push(CompletionDeclaration.new(name: name, kind: symbol ? item.kind : "module", detail: symbol ? item.path : item.owner, function: -1))
+		end
+	end
+	return items
+end

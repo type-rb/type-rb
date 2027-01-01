@@ -1,5 +1,5 @@
 import { format_continues_expression } from format/printer
-import { format_lex } from format/tokens
+import { format_lex, format_literal_end } from format/tokens
 import { repl_style_callable, repl_style_comment, repl_style_incomplete, repl_style_keyword, repl_style_literal, repl_style_plain, repl_style_string, repl_style_type } from repl/display_kinds
 import { token_kind_identifier, token_kind_newline, token_kind_number, token_kind_string } from state/token_kinds
 import { token_is, skip_newlines } from frontend/syntax/syntax_tokens
@@ -10,6 +10,7 @@ import { compiler_new, has_diagnostic } from state/state
 import { load_integer, load_string } from support/storage
 import { character_in, compiler_source_slice, lex, interpolation_end, interpolation_quote_end } from frontend/syntax/lexer
 import { native_cli_scalar, native_cli_character, native_cli_cell_width } from host
+import { repl_grapheme_start, repl_grapheme_step } from repl/grapheme
 import { unicode_identifier_part, unicode_identifier_upper } from support/unicode_identifiers
 import { terminal_style } from terminal
 
@@ -57,7 +58,17 @@ def repl_syntax_flat(source: String): ReplSyntax
 		character := source[index]
 		mut kind := repl_style_plain()
 		index += 1
-		if character == "#"
+		mut literal_end := start
+		if character == "<" || character == "%" || character == "/"
+			literal_end = format_literal_end(source, start, previous)
+		end
+		if literal_end < 0
+			kind = repl_style_incomplete()
+			index = source.size()
+		elsif literal_end > start
+			kind = repl_style_string()
+			index = literal_end
+		elsif character == "#"
 			kind = repl_style_comment()
 			mut loop_2 := true
 			while loop_2
@@ -72,7 +83,7 @@ def repl_syntax_flat(source: String): ReplSyntax
 				end
 			end
 		else
-			if character == "\"" || character == "'"
+			if character == "\"" || character == "'" || character == "`"
 				kind = repl_style_string()
 				finish := interpolation_quote_end(source, source.size(), index, character, interpolation)
 				if finish < 0
@@ -267,183 +278,53 @@ def repl_color(kind: Integer): String
 	return terminal_style(kind)
 end
 
-def repl_block_open(word: String): Boolean
-	if word == "do" || word == "fn"
-		return true
-	end
-	mut condition_16 := word == "def"
-	if !condition_16
-		condition_16 = word == "record"
-	end
-	if !condition_16
-		condition_16 = word == "enum"
-	end
-	if !condition_16
-		condition_16 = word == "if"
-	end
-	if !condition_16
-		condition_16 = word == "while"
-	end
-	if !condition_16
-		condition_16 = word == "class"
-	end
-	if !condition_16
-		condition_16 = word == "module"
-	end
-	if !condition_16
-		condition_16 = word == "case"
-	end
-	if !condition_16
-		condition_16 = word == "enum"
-	end
-	if !condition_16
-		condition_16 = word == "interface"
-	end
-	if !condition_16
-		condition_16 = word == "do"
-	end
-	return condition_16
-end
-
-# Keep two-space interactive indentation, including partially written blocks.
-# Formatting never modifies bytes inside a string or comment.
-def repl_indent(source: String): String
-	spans := repl_syntax_flat(source)
-	mut depth := 0
-	mut output := ""
-	mut line_start := true
-	mut index := 0
-	while index < spans.words.size()
-		word := spans.words[index]
-		kind := spans.kinds[index]
-		mut condition_17 := !line_start
-		if !condition_17
-			mut condition_18 := word != " "
-			if condition_18
-				condition_18 = word != "\t"
-			end
-			condition_17 = condition_18
-		end
-		if condition_17
-			mut condition_19 := word == "end"
-			if !condition_19
-				condition_19 = word == ")"
-			end
-			if !condition_19
-				condition_19 = word == "]"
-			end
-			if !condition_19
-				condition_19 = word == "}"
-			end
-			closing := condition_19
-			mut condition_20 := word == "else"
-			if !condition_20
-				condition_20 = word == "elsif"
-			end
-			if !condition_20
-				condition_20 = word == "when"
-			end
-			if !condition_20
-				condition_20 = word == "catch"
-			end
-			branch := condition_20
-			mut condition_21 := kind != repl_style_string()
-			if condition_21
-				condition_21 = kind != repl_style_comment()
-			end
-			if condition_21
-				condition_21 = kind != repl_style_incomplete()
-			end
-			if condition_21
-				condition_21 = closing
-			end
-			if condition_21
-				depth -= 1
-				if depth < 0
-					depth = 0
-				end
-			end
-			mut condition_22 := line_start
-			if condition_22
-				condition_22 = word != "\n"
-			end
-			if condition_22
-				mut indent := depth
-				mut condition_23 := branch
-				if condition_23
-					condition_23 = indent > 0
-				end
-				if condition_23
-					indent -= 1
-				end
-				mut level := 0
-				while level < indent
-					output += "  "
-					level += 1
-				end
-			end
-			output += word
-			line_start = word == "\n"
-			mut condition_24 := kind != repl_style_string()
-			if condition_24
-				condition_24 = kind != repl_style_comment()
-			end
-			if condition_24
-				condition_24 = kind != repl_style_incomplete()
-			end
-			if condition_24
-				mut condition_25 := repl_block_open(word)
-				if !condition_25
-					condition_25 = word == "("
-				end
-				if !condition_25
-					condition_25 = word == "["
-				end
-				if !condition_25
-					condition_25 = word == "{"
-				end
-				if condition_25
-					depth += 1
-				end
-			end
-		end
-		index += 1
-	end
-	if line_start
-		mut level := 0
-		while level < depth
-			output += "  "
-			level += 1
-		end
-	end
-	return output
-end
-
-# Editor positions use the same code-point coordinates as String indexing.
-# Terminal cells are a separate quantity; combining code points can have width 0.
+# String offsets count code points. The editor advances one extended
+# grapheme at a time and measures its cells independently.
 record ReplGlyph
 	characters: Integer
 	width: Integer
 end
 
 def repl_glyph(text: String, start: Integer): ReplGlyph
-	codepoint := native_cli_scalar(text[start])
-	mut width := native_cli_cell_width(codepoint)
+	first := native_cli_scalar(text[start])
+	mut state := repl_grapheme_step(repl_grapheme_start(), first)
+	mut width := native_cli_cell_width(first)
 	if width < 0
 		width = 1
+	elsif state.properties >= 128 && !state.unpaired
+		width = 2
 	end
-	return ReplGlyph.new(characters: 1, width: width)
+	mut index := start + 1
+	while index < text.size()
+		point := native_cli_scalar(text[index])
+		step := repl_grapheme_step(state, point)
+		if step.boundary
+			break
+		end
+		# Count a flag, keycap or joined emoji once. Respect the text
+		# and emoji presentation selectors on pictographs.
+		if point == 65038 && state.pictograph == 1
+			width = 1
+		elsif(point == 65039 && state.pictograph == 1) || point == 8419 || state.unpaired && step.properties % 16 == 6 || state.pictograph == 2
+			width = 2
+		elsif step.properties % 16 != 4 && step.properties % 16 != 5 && step.properties % 16 != 8
+			cell := native_cli_cell_width(point)
+			if cell > width
+				width = cell
+			end
+		end
+		state = step
+		index += 1
+	end
+	return ReplGlyph.new(characters: index - start, width: width)
 end
 
 def repl_previous(text: String, cursor: Integer): Integer
 	mut previous := 0
 	mut index := 0
 	while index < cursor
-		glyph := repl_glyph(text, index)
-		if glyph.width != 0
-			previous = index
-		end
-		index += glyph.characters
+		previous = index
+		index += repl_glyph(text, index).characters
 	end
 	return previous
 end
@@ -452,23 +333,40 @@ def repl_next(text: String, cursor: Integer): Integer
 	if cursor >= text.size()
 		return text.size()
 	end
-	mut index := cursor + repl_glyph(text, cursor).characters
-	mut loop_31 := true
-	while loop_31
-		mut condition_30 := index < text.size()
-		if condition_30
-			condition_30 = repl_glyph(text, index).width == 0
-		end
-		if condition_30
-			index += repl_glyph(text, index).characters
-		else
-			loop_31 = false
-		end
-	end
-	return index
+	return cursor + repl_glyph(text, cursor).characters
 end
 
-def repl_incomplete(text: String): Boolean
+# Only frame the submission here. The original source goes to the checker.
+# A rejected multiline literal still owns every line up to its delimiter.
+# In particular, do not submit a line of literal text as a separate command.
+def repl_incomplete(source: String): Boolean
+	mut text := source
+	command := source.strip()
+	if string_starts_with(command, ":type ")
+		text = compiler_source_slice(command, 6, command.size())
+	end
+	if !text.include?("\"") && !text.include?("'") && !text.include?("`") && !text.include?("<<") && !text.include?("%") && !text.include?("/")
+		return repl_code_incomplete(text)
+	end
+	lexed := format_lex(text, true)
+	if lexed.error == "unterminated quoted literal"
+		return true
+	end
+	mut framed := ""
+	mut copied := 0
+	lexed.tokens.each do |item|
+		if item.kind == 3 && (item.text.include?("\n") || character_in(item.text[0], "`/%<"))
+			framed += compiler_source_slice(text, copied, item.start) + "\"\""
+			copied = item.finish
+		end
+	end
+	if copied > 0
+		text = framed + compiler_source_slice(text, copied, text.size())
+	end
+	return repl_code_incomplete(text)
+end
+
+def repl_code_incomplete(text: String): Boolean
 	mut state := compiler_new(text.size() * 3 + 16)
 	lex(state, text)
 	if has_diagnostic(state)

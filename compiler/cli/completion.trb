@@ -8,7 +8,6 @@ import { array_query_comparable } from frontend/checking/builtins/array_queries
 import { literal_scalar_type } from frontend/checking/nominal/literal_cases
 import { array_element_type, type_display } from frontend/resolution/type_resolution
 import { hash_key_type, hash_value_type } from frontend/types/hash_types
-import { literal_type_base } from frontend/types/literal_types
 import { CompilerState } from state/state
 
 def completion_iteration(mut items: Array<CompletionMember>, element: String, array: Boolean)
@@ -135,9 +134,9 @@ def completion_receiver_dot(tokens: CompilerState, dot: Integer): Integer
 	return dot
 end
 
-def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed: Boolean = false): Array<CompletionMember>
+def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed: Boolean = false, internal: Boolean = false): Array<CompletionMember>
 	mut items: Array<CompletionMember> := []
-	base := literal_type_base(receiver.type_name)
+	base := literal_scalar_type(receiver.type_name)
 	type_name := base == "" ? receiver.type_name : base
 	if indexed
 		if type_name == "Range<Integer>" || array_element_type(type_name) != ""
@@ -195,7 +194,7 @@ def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed:
 	elsif hash_key_type(type_name) != ""
 		completion_hash(items, type_display(state, hash_key_type(type_name)), type_display(state, hash_value_type(type_name)))
 	else
-		completion_nominal(items, state, receiver)
+		completion_nominal(items, state, receiver, internal)
 	end
 	return items
 end

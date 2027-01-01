@@ -69,6 +69,30 @@ declarations, conditional branches and collection blocks as you type.
 After a collection and its dot, choose the `each` or `map` snippet to insert
 a block with a linked parameter name.
 
+Use **Snippets: Insert Snippet** to try `case`, `when`, `while`, `fn` and
+`interface`. For example, inside `main`, enter `status := "ok"`, then insert
+**Case with fallback**. The selector is linked to its use in the fallback.
+After `transform := `, insert **Function literal**. Tab moves through the
+parameter and types before selecting the returned expression.
+
+New TypeRB buffers default to tabs, matching the file formatter. VS Code
+can still detect indentation in an existing file. To align the current line
+as you type, use a compiler with on-type formatting and enable this setting
+for TypeRB in your VS Code settings.
+
+```json
+{
+  "[trb]": {
+    "editor.formatOnType": true
+  }
+}
+```
+
+Press Enter after `def greet(` or type a closing `)`, `]` or `}` at the
+start of a line. Only leading whitespace on that line changes. The edit
+uses the active document’s tab or space settings. **Format Document**
+applies the canonical whole-file format.
+
 Open or create a `.trb` file. The extension starts a standalone TypeRB language
 server automatically. Standalone editing and Run default to Go. To build
 native executables, set `"typerb.standalone.mode": "trb"`. Opening a folder

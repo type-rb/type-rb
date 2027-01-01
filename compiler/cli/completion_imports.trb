@@ -1,0 +1,167 @@
+import { CompletionDeclaration, completion_local_declarations, completion_types } from completion_declarations
+import { ascii_fold, import_path_value, path_root_key, standard_package_io, standard_package_math, standard_package_root } from frontend/resolution/import_resolution
+import { token_is } from frontend/syntax/syntax_tokens
+import { load_standard_source, standard_source_kind, standard_source_name } from project/standard_library
+import { import_kind_module } from state/import_kinds
+import { standard_source_official_start, standard_source_root } from state/standard_source_kinds
+import { CompilerState, compiler_new, has_diagnostic } from state/state
+import { token_kind_identifier } from state/token_kinds
+import { path_basename, path_directory, string_starts_with } from support/path
+import { load_integer, load_string } from support/storage
+
+record CompletionImport
+	name: String
+	kind: String
+	owner: String
+	path: String
+	statement: String
+	empty_call: Boolean
+end
+
+def completion_root_import(name: String, kind: String, path: String, empty_call: Boolean = false): CompletionImport
+	mut statement := "import " + path
+	if kind == "function" || ascii_fold(name) != path_root_key(path_basename(path))
+		statement = "import { " + name + " } from " + path
+	end
+	return CompletionImport.new(name: name, kind: kind, owner: name, path: path, statement: statement, empty_call: empty_call)
+end
+
+# Read declaration names from the same public source modules as the loader.
+# An isolated catalog needs no project, dependency resolution or evaluation.
+def completion_package_imports(mut items: Array<CompletionImport>, path: String, kind: Integer)
+	mut state := compiler_new(64)
+	owner := load_standard_source(state, kind, 1)
+	if owner < 0 || has_diagnostic(state)
+		return
+	end
+	completion_module_imports(items, state, owner, path, standard_source_root(kind))
+end
+
+def completion_import_insertion(item: CompletionImport, interactive: Boolean, called: Boolean): String
+	if item.kind == "function" && !called
+		if item.empty_call
+			return item.name + "()"
+		elsif interactive
+			return item.name + "("
+		end
+	end
+	return item.name
+end
+
+def completion_module_imports(mut items: Array<CompletionImport>, state: CompilerState, owner: Integer, path: String, exported_root: String = "")
+	completion_local_declarations(state, owner).each do |item|
+		# Respect the same root-only exports as validate_import_bindings.
+		exported := exported_root == "" || exported_root == item.name
+		if exported && item.name[0] != "_" && item.name != "main" && !item.name.include?(".") && item.kind != "variable"
+			empty_call := item.function >= 0 && load_integer(state.declarations.function_parameter_counts, item.function) == 0
+			root := completion_root_import(item.name, item.kind, path, empty_call)
+			items.push(root)
+			if item.kind == "module"
+				mut nested: Array<CompletionDeclaration> := []
+				completion_types(nested, state, owner, item.name + "::")
+				nested.each do |member|
+					items.push(CompletionImport.new(name: item.name + "::" + member.name, kind: member.kind, owner: item.name, path: path, statement: root.statement, empty_call: false))
+				end
+			end
+		end
+	end
+	return
+end
+
+def completion_standard_imports(): Array<CompletionImport>
+	mut items := [
+		completion_root_import(standard_package_root(standard_package_math()), "module", "trb/std/math"),
+		completion_root_import(standard_package_root(standard_package_io()), "module", "trb/std/io"),
+	]
+	mut kind := 1
+	while kind < standard_source_official_start()
+		path := path_directory(standard_source_name(kind))
+		# Unassigned source IDs may fall back to another module's path.
+		if string_starts_with(path, "trb/std/") && standard_source_kind(path) == kind
+			completion_package_imports(items, path, kind)
+		end
+		kind += 1
+	end
+	return items
+end
+
+# Never choose between two public declarations with the same spelling.
+# A module's nested types share the disambiguation of its import root.
+def completion_unique_imports(items: Array<CompletionImport>): Array<CompletionImport>
+	mut paths: Hash<String, String> := {}
+	items.each do |item|
+		if paths.key?(item.owner) && paths[item.owner] != item.path
+			paths[item.owner] = ""
+		else
+			paths[item.owner] = item.path
+		end
+	end
+	mut unique: Array<CompletionImport> := []
+	items.each do |item|
+		if paths[item.owner] == item.path
+			unique.push(item)
+		end
+	end
+	return unique
+end
+
+# Reserve both the local name and the original name of an alias. An
+# unresolved bare import may not have its declaration populated yet.
+def completion_missing_imports(state: CompilerState, owner: Integer, declarations: Array<CompletionDeclaration>, available: Array<CompletionImport>): Array<CompletionImport>
+	mut visible: Hash<String, Boolean> := {}
+	declarations.each { |row| visible[row.name] = true }
+	graph := state.module_graph
+	mut paths: Hash<String, Boolean> := {}
+	mut i := load_integer(graph.module_import_starts, owner)
+	finish := i + load_integer(graph.module_import_counts, owner)
+	while i < finish
+		visible[load_string(graph.import_symbols, i)] = true
+		visible[load_string(graph.import_declarations, i)] = true
+		if load_integer(graph.import_kinds, i) == import_kind_module()
+			paths[import_path_value(load_string(graph.import_paths, i))] = true
+		end
+		i += 1
+	end
+	mut result: Array<CompletionImport> := []
+	completion_unique_imports(available).each do |item|
+		if !visible.key?(item.owner) && !(paths.key?(item.path) && item.statement == "import " + item.path)
+			result.push(item)
+		end
+	end
+	return result
+end
+
+# Walk the current access chain only. An identifier in a call argument
+# or string is never evidence that the outer receiver needs an import.
+def completion_import_owner(tokens: CompilerState, target: Integer): String
+	mut i := target - 1
+	while i >= 0
+		if token_is(tokens, i, ")") || token_is(tokens, i, "]") || token_is(tokens, i, ">") || token_is(tokens, i, ">>")
+			angle := token_is(tokens, i, ">") || token_is(tokens, i, ">>")
+			closing := angle ? ">" : load_string(tokens.source_tokens.token_texts, i)
+			opening := angle ? "<" : (closing == ")" ? "(" : "[")
+			mut depth := 0
+			while i >= 0
+				if token_is(tokens, i, closing)
+					depth += 1
+				elsif angle && token_is(tokens, i, ">>")
+					depth += 2
+				elsif token_is(tokens, i, opening)
+					depth -= 1
+				end
+				i -= 1
+				if depth <= 0
+					break
+				end
+			end
+		elsif load_integer(tokens.source_tokens.token_kinds, i) == token_kind_identifier()
+			if i < 1 || !(token_is(tokens, i - 1, ".") || token_is(tokens, i - 1, "::") || token_is(tokens, i - 1, "&."))
+				return load_string(tokens.source_tokens.token_texts, i)
+			end
+			i -= 2
+		else
+			return ""
+		end
+	end
+	return ""
+end

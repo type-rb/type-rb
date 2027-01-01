@@ -487,7 +487,7 @@
           "title": "Language-server everyday editing",
           "status": "available",
           "scopes": ["language", "workflow"],
-          "description": "Use compiler-backed diagnostics, formatting, completion, hover, signature help, navigation, rename, symbols, selection, folding, highlights, and quick fixes.",
+          "description": "Use compiler-backed diagnostics, formatting, completion, hover, signature help, definitions, interface implementations, rename, symbols, selection, folding, highlights, and quick fixes. Completion and quick fixes can add an unambiguous standard or project import.",
           "evidence": { "label": "Editor support", "source": "editor-support.md" }
         },
         {
@@ -522,7 +522,7 @@
           "title": "REPL, playground, and guided tour",
           "status": "available",
           "scopes": ["language", "workflow"],
-          "description": "Explore persistent typed state, formatting, inspection and interrupts. In a local terminal, complete methods, block parameters and argument labels with Tab.",
+          "description": "Explore persistent typed state, formatting, inspection and interrupts. In a local terminal, complete methods, block parameters and argument labels with Tab and review suggested standard imports before submitting. Move across a joined emoji or delete it in one step.",
           "evidence": { "label": "Command-line reference", "source": "cli.md" }
         },
         {

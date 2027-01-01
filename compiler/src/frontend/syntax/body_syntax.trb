@@ -173,6 +173,9 @@ def grouped_identifier(state: CompilerState, mut first: Integer, mut last: Integ
 		while first < last && load_integer(state.source_tokens.token_kinds, first) == token_kind_newline()
 			first += 1
 		end
+		while first < last && load_integer(state.source_tokens.token_kinds, last) == token_kind_newline()
+			last -= 1
+		end
 	end
 	if first == last && load_integer(state.source_tokens.token_kinds, first) == token_kind_identifier()
 		return first
@@ -283,6 +286,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 					if !parse_expression_syntax(state, position, 1)
 						return false
 					end
+					skip_newlines(state, position)
 					if !expect(state, position, ")")
 						return false
 					end
@@ -402,6 +406,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 					if !parse_expression_syntax(state, position, 1)
 						return false
 					end
+					skip_newlines(state, position)
 					if !expect(state, position, "]")
 						return false
 					end

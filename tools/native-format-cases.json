@@ -252,6 +252,14 @@
       "native_status": "supported"
     },
     {
+      "id": "multiline-index-and-group",
+      "source": "names:=[\"Ada\"]\nlabel:=(\nnames[\n0\n]\n).upcase()\n",
+      "reference_status": 0,
+      "formatted": "names := [\"Ada\"]\nlabel := (\n\tnames[\n\t\t0\n\t]\n).upcase()\n",
+      "reference_error": "",
+      "native_status": "supported"
+    },
+    {
       "id": "multiline-call",
       "source": "puts(\n1,\n2,\n)\n",
       "reference_status": 0,

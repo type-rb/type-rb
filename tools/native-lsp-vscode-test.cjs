@@ -14,6 +14,33 @@ async function waitFor(description, check) {
 	throw new Error("Timed out waiting for " + description);
 }
 
+async function checkTyping(document) {
+	const replace = async (text) => {
+		const edit = new vscode.WorkspaceEdit();
+		edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), text);
+		assert.ok(await vscode.workspace.applyEdit(edit));
+	};
+	const editor = await vscode.window.showTextDocument(document);
+	const command = vscode.commands.executeCommand;
+	const incomplete = "def greet(\n";
+	await replace(incomplete);
+	const start = document.positionAt(incomplete.length);
+	const edits = await command("vscode.executeFormatOnTypeProvider", document.uri, start, "\n",
+		{ tabSize: 2, insertSpaces: true });
+	assert.equal(edits?.length, 1);
+	assert.equal(edits[0].newText, "    ");
+	assert.ok(edits[0].range.isEqual(new vscode.Range(start, start)));
+
+	const prefix = "def main()\n\ttransform := ";
+	await replace(prefix);
+	const point = document.positionAt(prefix.length);
+	editor.selection = new vscode.Selection(point, point);
+	await command("editor.action.insertSnippet", { langId: "trb", name: "Function literal" });
+	await command("type", { text: "word" });
+	await command("leaveSnippet");
+	assert.match(document.getText(), /fn\(word: String\): String\n[ \t]+return word\n[ \t]+end/);
+}
+
 exports.run = async function () {
 	const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
 	const extension = vscode.extensions.getExtension("type-rb.typerb");
@@ -35,6 +62,45 @@ exports.run = async function () {
 		await waitFor(folder + " imported record", findTarget);
 		const callPosition = document.positionAt(original.indexOf("greeting_text(row)"));
 		const invoke = (command, ...args) => vscode.commands.executeCommand("vscode." + command, ...args);
+		const importPath = document.positionAt(original.indexOf("from helper") + "from he".length);
+		const modules = await invoke("executeDefinitionProvider", uri, importPath);
+		assert.ok(modules?.some(item => (item.uri ?? item.targetUri).fsPath === helper.fsPath), modules);
+
+		const protocol = [
+			"interface Labeler", "\tlabel(input: String): String", "end", "",
+			"class Plain implements Labeler", "\t@prefix: String",
+			"\tdef initialize(prefix: String)", "\t\t@prefix = prefix", "\tend",
+			"\tdef label(input: String): String", "\t\treturn @prefix + input", "\tend", "end", "",
+		].join("\n");
+		const append = new vscode.WorkspaceEdit();
+		append.insert(uri, document.positionAt(original.length), "\n" + protocol);
+		assert.ok(await vscode.workspace.applyEdit(append));
+		await waitFor(folder + " interface method implementation", async () => {
+			const source = document.getText();
+			const cursor = document.positionAt(source.indexOf("label(input") + 2);
+			const items = await invoke("executeImplementationProvider", uri, cursor);
+			const item = items?.find(result => (result.uri ?? result.targetUri).fsPath === uri.fsPath);
+			if (!item) return false;
+			const target = item.range ?? item.targetSelectionRange;
+			return document.offsetAt(target.start) === source.lastIndexOf("label(input") &&
+				document.getText(target) === "label";
+		});
+		const fieldAt = document.positionAt(document.getText().lastIndexOf("@prefix") + 4);
+		const fields = await invoke("executeCompletionItemProvider", uri, fieldAt);
+		const prefix = fields.items.find(item => item.label === "@prefix");
+		assert.equal(prefix?.textEdit?.newText, "@prefix");
+		const renameField = await invoke("executeDocumentRenameProvider", uri, fieldAt, "tag");
+		const edits = renameField.get(uri);
+		assert.equal(edits.length, 3);
+		for (const edit of edits) {
+			assert.equal(document.getText(edit.range), "prefix");
+			assert.equal(document.getText()[document.offsetAt(edit.range.start) - 1], "@");
+			assert.equal(edit.newText, "tag");
+		}
+		const remove = new vscode.WorkspaceEdit();
+		remove.delete(uri, new vscode.Range(document.positionAt(original.length), document.positionAt(document.getText().length)));
+		assert.ok(await vscode.workspace.applyEdit(remove));
+		assert.equal(document.getText(), original);
 		const references = await invoke("executeReferenceProvider", uri, callPosition);
 		assert.equal(references.filter(item => item.uri.fsPath === helper.fsPath).length, 1);
 		assert.equal(references.filter(item => item.uri.fsPath === uri.fsPath).length, 2);
@@ -83,6 +149,11 @@ exports.run = async function () {
 		assert.ok(await vscode.workspace.applyEdit(edit));
 		await waitFor(folder + " unsaved diagnostic", () => vscode.languages.getDiagnostics(uri)
 			.some((d) => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line === 4));
+		await waitFor(folder + " definition during an unsaved error", findTarget);
+		const refAt = document.positionAt(document.getText().lastIndexOf("row)") + 1);
+		const local = await invoke("executeDefinitionProvider", uri, refAt);
+		assert.ok(local.some(item => document.getText(item.range ?? item.targetSelectionRange) === "row"));
+		assert.ok(vscode.languages.getDiagnostics(uri).some(d => d.range.start.line === 4));
 		const repair = new vscode.WorkspaceEdit();
 		repair.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 1)), "row.text");
 		assert.ok(await vscode.workspace.applyEdit(repair));
@@ -115,6 +186,89 @@ exports.run = async function () {
 		restore.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
 		assert.ok(await vscode.workspace.applyEdit(restore));
 		assert.equal(document.getText(), original);
+		const chain = "Date.new(2025, 1, 2).ye.to_s()";
+		const missing = new vscode.WorkspaceEdit();
+		missing.replace(uri, new vscode.Range(document.positionAt(start), document.positionAt(start + 8)), chain);
+		assert.ok(await vscode.workspace.applyEdit(missing));
+		const year = document.positionAt(start + chain.indexOf(".ye") + 3);
+		await waitFor(folder + " completion with an import", async () => {
+			const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", uri, year);
+			const item = result?.items.find((entry) => entry.label === "year" && entry.additionalTextEdits?.length);
+			if (!item) return false;
+			assert.equal(item.insertText, "year()");
+			assert.equal(item.additionalTextEdits.length, 1);
+			const range = item.range.replacing ?? item.range;
+			assert.equal(document.getText(range), "ye");
+			const accept = new vscode.WorkspaceEdit();
+			accept.replace(uri, range, item.insertText);
+			for (const change of item.additionalTextEdits) {
+				accept.replace(uri, change.range, change.newText);
+			}
+			return vscode.workspace.applyEdit(accept);
+		});
+		assert.ok(document.getText().includes("Date.new(2025, 1, 2).year().to_s()"));
+		assert.equal(document.getText().split("import { Date } from trb/std/time").length, 2);
+		await waitFor(folder + " accepted import resolves", async () => {
+			const point = document.positionAt(document.getText().indexOf(".year()") + 2);
+			const items = await vscode.commands.executeCommand("vscode.executeHoverProvider", uri, point);
+			return items?.some((item) => item.contents.some((entry) => entry.value?.includes("year(): Integer"))) &&
+				vscode.languages.getDiagnostics(uri).length === 0;
+		});
+		assert.equal(await readFile(uri.fsPath, "utf8"), original);
+		const pathCursor = document.positionAt(document.getText().indexOf("trb/std/time") + "trb/std/".length);
+		await waitFor(folder + " automatic import path after a slash", async () => {
+			const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", uri, pathCursor, "/");
+			const item = result?.items.find((entry) => entry.label === "trb/std/time" && entry.range);
+			if (!item) return false;
+			assert.equal(item.insertText, "trb/std/time");
+			assert.equal(document.getText(item.range.replacing ?? item.range), "trb/std/time");
+			assert.equal(item.additionalTextEdits?.length ?? 0, 0);
+			return true;
+		});
+		const resolved = document.getText();
+		const dateHeader = "import { Date } from trb/std/time\n";
+		const offset = resolved.indexOf(dateHeader);
+		assert.ok(offset >= 0);
+		const dateCall = "Date.new(2025, 1, 2).year().to_s()";
+		for (const expression of [dateCall, '"Date 🌕 #{' + dateCall + '}"']) {
+			const remove = new vscode.WorkspaceEdit();
+			remove.delete(uri, new vscode.Range(document.positionAt(offset), document.positionAt(offset + dateHeader.length)));
+			if (expression !== dateCall) {
+				const at = resolved.indexOf(dateCall);
+				remove.replace(uri, new vscode.Range(document.positionAt(at), document.positionAt(at + dateCall.length)), expression);
+			}
+			assert.ok(await vscode.workspace.applyEdit(remove));
+			const atDate = document.positionAt(document.getText().indexOf("Date.new") + 2);
+			await waitFor(folder + " missing Date", () => vscode.languages.getDiagnostics(uri)
+				.some((d) => d.message.includes("Date") && document.getText(d.range) === "Date" && d.range.contains(atDate)));
+			const version = document.version;
+			let quickFix;
+			// VS Code can cancel a provider request as diagnostics arrive.
+			// Wait for the action only while the same diagnostic still applies.
+			await waitFor(folder + " Date import action", async () => {
+				assert.equal(document.version, version);
+				assert.ok(vscode.languages.getDiagnostics(uri).some((d) => d.range.contains(atDate)));
+				try {
+					const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider",
+						uri, new vscode.Range(atDate, atDate), vscode.CodeActionKind.QuickFix.value);
+					if (!actions.length) return false;
+					quickFix = actions.find((entry) => entry.title === "Add import for Date");
+					assert.ok(quickFix?.edit);
+					return true;
+				} catch (error) {
+					if (error.name === "Canceled" && error.message === "Canceled") return false;
+					throw error;
+				}
+			});
+			assert.equal(document.version, version);
+			assert.ok(await vscode.workspace.applyEdit(quickFix.edit));
+			assert.equal(document.getText(), resolved.replace(dateCall, expression));
+			await waitFor(folder + " quick fix clears the error", () => vscode.languages.getDiagnostics(uri).length === 0);
+			assert.equal(await readFile(uri.fsPath, "utf8"), original);
+		}
+		const revert = new vscode.WorkspaceEdit();
+		revert.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
+		assert.ok(await vscode.workspace.applyEdit(revert));
 		const binding = original.indexOf("row := ");
 		const compact = new vscode.WorkspaceEdit();
 		compact.replace(uri, new vscode.Range(document.positionAt(binding), document.positionAt(binding + 7)), "row:=");
@@ -128,8 +282,9 @@ exports.run = async function () {
 			return vscode.workspace.applyEdit(formatted);
 		});
 		assert.ok(document.getText().includes("row := Greeting.new"));
+		await checkTyping(document);
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
-		console.log(folder + " extension-host navigation, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
+		console.log(folder + " extension-host navigation, implementation lookup, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
 	}
 	const project = path.join(root, "repl project");
 	const source = vscode.Uri.file(path.join(project, "src", "main.trb"));
