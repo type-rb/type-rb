@@ -118,7 +118,6 @@ end
 # Record fields are immutable; parser state lives in scalar array cells.
 # Boolean flags use 0/1 within the current Native array subset.
 record CliOptions
-	diagnostic_format: Array<String>
 	command: Array<String>
 	source: Array<String>
 	config: Array<String>
@@ -133,6 +132,7 @@ record CliOptions
 	copy_files: Array<Integer>
 	arguments: Array<String>
 	error: Array<String>
+	diagnostic_format: Array<String> = [""]
 end
 
 def cli_name(): String
@@ -178,6 +178,21 @@ end
 
 def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut index: Array<Integer>)
 	mut argument := arguments[index[0]]
+	if argument == "--diagnostic-format" || string_starts_with(argument, "--diagnostic-format=")
+		index[0] += 1
+		mut format := ""
+		if argument != "--diagnostic-format"
+			format = argument.slice("--diagnostic-format=".size()...argument.size())
+		elsif index[0] < arguments.size()
+			format = arguments[index[0]]
+			index[0] += 1
+		end
+		if format == "" || string_starts_with(format, "--")
+			options.error[0] = "missing value for --diagnostic-format"
+		end
+		options.diagnostic_format[0] = format
+		return
+	end
 	mut inline_value := ""
 	mut has_inline := false
 	mut separator := 0
@@ -190,7 +205,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		separator += 1
 	end
 	if has_inline && argument != "--copy"
-		if argument != "--diagnostic-format" && !cli_any(cli_any(cli_any(argument == "--mode", argument == "--config"), cli_any(argument == "--outfile", argument == "--runtime")), cli_any(argument == "--frozen", argument == "--offline"))
+		if !cli_any(cli_any(cli_any(argument == "--mode", argument == "--config"), cli_any(argument == "--outfile", argument == "--runtime")), cli_any(argument == "--frozen", argument == "--offline"))
 			options.error[0] = "unexpected option value for " + argument
 			return
 		end
@@ -251,7 +266,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		options.command[0] = "version"
 		return
 	end
-	if argument == "--diagnostic-format" || cli_any(cli_any(argument == "--mode", argument == "--config"), cli_any(argument == "--outfile", argument == "--runtime"))
+	if cli_any(cli_any(argument == "--mode", argument == "--config"), cli_any(argument == "--outfile", argument == "--runtime"))
 		mut value := inline_value
 		if !has_inline
 			if index[0] >= arguments.size()
@@ -264,9 +279,6 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 		if cli_any(value == "", string_starts_with(value, "--"))
 			options.error[0] = "missing value for " + argument
 			return
-		end
-		if argument == "--diagnostic-format"
-			options.diagnostic_format[0] = value
 		end
 		if argument == "--mode"
 			options.mode[0] = value
@@ -312,7 +324,7 @@ def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut in
 end
 
 def cli_parse(arguments: Array<String>): CliOptions
-	mut options := CliOptions.new(diagnostic_format: [""], command: [""], source: [""], config: [""], mode: [""], runtime: [""], output: [""], compile: [0], debug: [0], stdout: [0], frozen: [-1], offline: [-1], copy_files: [-1], arguments: [], error: [""])
+	mut options := CliOptions.new(command: [""], source: [""], config: [""], mode: [""], runtime: [""], output: [""], compile: [0], debug: [0], stdout: [0], frozen: [-1], offline: [-1], copy_files: [-1], arguments: [], error: [""])
 	mut index := [0]
 	while index[0] < arguments.size()
 		cli_parse_argument(options, arguments, index)
