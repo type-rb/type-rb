@@ -1447,6 +1447,11 @@ supplement the extension's syntax highlighting. Use the document outline,
 workspace symbol search, folding and selection expansion to navigate
 the current source.
 
+Enable [inlay hints](editor-support.md#show-inferred-types) to see the
+types inferred for variables, block parameters and pattern bindings.
+For example, after `import { User as Author } from people`, a value
+constructed with `Author.new(...)` shows `: Author`.
+
 Use **Go to Type Definition** on a variable, parameter, field or call
 result to open its project type. For example, `post.author` can take you to
 `record Post` or `record User`, depending on the selected name. Try the

@@ -37,6 +37,18 @@ for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
 editing. Use the Go implementation's `trbg repl` for projects configured
 for Go, Ruby or TypeScript.
 
+## Show inferred types
+
+With inlay hints enabled, `name := "Ada"` shows `: String` beside `name`.
+In `names.map { |name| name.upcase() }` the block parameter also gets a
+hint. The text on disk stays the same. Writing `name: String := "Ada"`
+makes the type explicit and removes the hint.
+
+In VS Code, set **Editor › Inlay Hints: Enabled** to **on**. In Neovim,
+run `:lua vim.lsp.inlay_hint.enable(true, { bufnr = 0 })` for this buffer.
+If an edit changes an imported function's return type, clients that
+support refresh can update the caller's hints before you save.
+
 ## Navigate to the type of a value
 
 Open this file and put the cursor on `post` in the last line of `main`.

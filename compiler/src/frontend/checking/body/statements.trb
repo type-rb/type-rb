@@ -37,7 +37,7 @@ import { mir_control_branch, mir_control_enter, mir_control_prepare } from mir/b
 import { binary_operator_id, declaration_start, syntax_block_end, syntax_conditional_tail, syntax_loop_transfer_kind } from frontend/syntax/syntax_forms
 import { string_starts_with } from support/path
 import { array_element_type, find_record_type, resolve_type_name } from frontend/resolution/type_resolution
-import { CompilerState, diagnostic, has_diagnostic, local_add, local_block_binding, terminal_token } from state/state
+import { CompilerState, checked_local_type, diagnostic, has_diagnostic, local_add, local_block_binding, terminal_token } from state/state
 import { CheckedLocals, local_bind, local_find, local_require_use } from state/local_state
 import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
 import { check_expression, check_expression_use, checked_scope_at } from frontend/checking/body/expressions
@@ -169,7 +169,7 @@ def check_declaration(
 	if added && value.type_name != "Never"
 		mir_binding_initialize(state, locals, locals.count[0] - 1, value, origin)
 	end
-	store_string(state.callables.checked[0].local_types, origin, local_type)
+	checked_local_type(state, origin, local_type)
 	mut presentation := ""
 	if declared_type == ""
 		presentation = value.presentation

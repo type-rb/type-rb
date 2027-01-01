@@ -51,6 +51,23 @@ describe("Generic fork fresh owners") do
 		expect(parent.type_resolution.generic_template_mode[0]).to_be_false()
 	end
 
+	test("reports an inferred generic binding without exposing a detached type ID") do
+		source := "def first<T>(items: Array<T>): T\nvalue := items[0]\nreturn value\nend\ndef main()\nend\n"
+		mut parent := logical_checked_source(source)
+		expect(parent.callables.binding_types.size()).to_equal(0)
+		parent.callables.binding_types.push([])
+		expect(generic_program_fork(parent).callables.binding_types.size()).to_equal(0)
+		expect(check(parent)).to_be_true()
+		expect(parent.callables.binding_types[0].size()).to_equal(1)
+		if parent.callables.binding_types[0].size() == 1
+			binding := parent.callables.binding_types[0][0]
+			expect(load_string(parent.source_tokens.token_texts, binding.origin)).to_equal("value")
+			expect(binding.type_name).to_equal("")
+			expect(binding.presentation).to_equal("T")
+		end
+		expect(parent.type_resolution.generic_template_mode[0]).to_be_false()
+	end
+
 	test("keeps the selected inference mode without changing generic fork isolation") do
 		[false, true].each do |interactive|
 			parent := compiler_new_with_mode(64, interactive)

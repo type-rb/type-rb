@@ -106,6 +106,14 @@ exports.run = async function () {
 		const modules = await invoke("executeDefinitionProvider", uri, importPath);
 		assert.ok(modules?.some(item => (item.uri ?? item.targetUri).fsPath === helper.fsPath), modules);
 
+		const bindingEnd = document.positionAt(original.indexOf("row := Greeting.new") + "row".length);
+		await waitFor(folder + " inferred type", async () => {
+			const hints = await invoke("executeInlayHintProvider", uri, new vscode.Range(0, 0, document.lineCount, 0));
+			return hints?.some(item => item.position.isEqual(bindingEnd) &&
+				item.kind === vscode.InlayHintKind.Type && item.label === ": Greeting");
+		});
+		assert.equal(document.getText(), original);
+
 		const typePosition = document.positionAt(original.indexOf("row.text") + 1);
 		const types = await invoke("executeTypeDefinitionProvider", uri, typePosition);
 		assert.equal(types?.length, 1);

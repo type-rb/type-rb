@@ -10,7 +10,7 @@ import { completion_blank, completion_block, completion_call_follows, completion
 import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
 import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
-import { type_display } from frontend/resolution/type_resolution
+import { type_display, type_display_for } from frontend/resolution/type_resolution
 import { index_document } from lsp/document
 import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
@@ -21,7 +21,7 @@ import { repl_keyword } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation } from state/source_state
 import { CompilerState, compiler_new, has_diagnostic } from state/state
-import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
@@ -262,7 +262,7 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			end
 		end
 		if !type_position
-			choices := completion_members(state, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
+			choices := completion_members(state, owner, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
 			choices.each do |choice|
 				if lsp_hidden_field(choices, choice, called)
 					next
@@ -281,10 +281,10 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 				lsp_candidate(items, label.name, 5, label.detail, label.insertion, range, prefix, additional)
 			end
 			bindings.keys().each do |name|
-				lsp_candidate(items, name, 6, type_display(state, bindings[name]), name, range, prefix)
+				lsp_candidate(items, name, 6, type_display_for(state, owner, bindings[name]), name, range, prefix)
 			end
 			if bindings.key?("self")
-				completion_self_members(state, bindings["self"]).each do |choice|
+				completion_self_members(state, owner, bindings["self"]).each do |choice|
 					lsp_candidate(items, choice.name, choice.field ? 5 : 2, choice.detail, completion_insertion(choice, false, called), range, prefix)
 				end
 			end
@@ -305,7 +305,7 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			elsif(!type_position || completion_type_kind(item.kind)) && string_starts_with(name, prefix) && !items.key?(name)
 				if item.function >= 0
 					insertion := !called && load_integer(catalog.function_parameter_counts, item.function) == 0 ? name + "()" : name
-					lsp_candidate(items, name, 3, repl_function_detail(state, item.function), insertion, range, prefix)
+					lsp_candidate(items, name, 3, repl_function_detail(state, item.function, owner), insertion, range, prefix)
 				else
 					lsp_candidate(items, name, lsp_declaration_kind(item.kind), item.detail, name, range, prefix)
 				end
@@ -356,7 +356,7 @@ end
 def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, name: String, cursor: LspCursor): String
 	called := lsp_syntax_token(cursor, cursor.word + 1, "(")
 	if member
-		choices := completion_members(state, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
+		choices := completion_members(state, owner, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
 		mut i := 0
 		while i < choices.size()
 			choice := choices[i]
@@ -368,7 +368,7 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 		return ""
 	end
 	if types.key?(name)
-		return name + ": " + type_display(state, types[name])
+		return name + ": " + type_display_for(state, owner, types[name])
 	end
 	if completion_visible_local(name)
 		annotation := lsp_parameter_type(state, cursor)
@@ -377,7 +377,7 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 		end
 	end
 	if types.key?("self")
-		completion_self_members(state, types["self"]).each do |item|
+		completion_self_members(state, owner, types["self"]).each do |item|
 			if item.name == name
 				return item.field ? name + ": " + item.detail : item.detail
 			end
@@ -392,7 +392,7 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 		item := declarations[index]
 		if item.name == name
 			if item.function >= 0
-				return repl_function_detail(state, item.function)
+				return repl_function_detail(state, item.function, owner)
 			elsif item.kind == "keyword"
 				return ""
 			elsif item.kind == "constant" || item.kind == "variable"
@@ -448,7 +448,7 @@ def lsp_generic_help(mut state: CompilerState, owner: Integer, cursor: LspCursor
 					return "null"
 				end
 				mut items: Array<CompletionMember> := []
-				completion_template(items, state, applied, index, arguments, "")
+				completion_template(items, state, owner, applied, index, arguments, "")
 				if !items.empty?()
 					return lsp_member_signature(items[0], argument, keyword)
 				end
@@ -479,7 +479,7 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 	mut constructor := -1
 	mut function := -1
 	if lsp_member_access(cursor, i - 2)
-		choices := completion_members(state, receiver, false, lsp_spelling(cursor, i - 3) == "self")
+		choices := completion_members(state, owner, receiver, false, lsp_spelling(cursor, i - 3) == "self")
 		mut choice := 0
 		while choice < choices.size()
 			if choices[choice].name == name && !choices[choice].field
@@ -494,7 +494,7 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 			return "null"
 		end
 	elsif types.key?("self")
-		completion_self_members(state, types["self"]).each do |choice|
+		completion_self_members(state, owner, types["self"]).each do |choice|
 			if choice.name == name && !choice.field
 				return lsp_member_signature(choice, argument, keyword)
 			end
@@ -513,16 +513,16 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 		end
 		start = load_integer(catalog.function_parameter_starts, function)
 		count = load_integer(catalog.function_parameter_counts, function)
-		label = repl_function_detail(state, function)
+		label = repl_function_detail(state, function, owner)
 	end
 	mut n := 0
 	while n < count
 		slot := start + n
 		parameter := constructor >= 0 ? load_string(catalog.field_names, slot) : load_string(catalog.parameter_names, slot)
 		type_name := constructor >= 0 ? load_string(catalog.field_types, slot) : load_string(catalog.parameter_types, slot)
-		mut field := repl_package_parameter(state, function, slot)
+		mut field := repl_package_parameter(state, function, slot, owner)
 		if field == ""
-			field = parameter + ": " + type_display(state, type_name)
+			field = parameter + ": " + type_display_for(state, owner, type_name)
 		end
 		if keyword == parameter
 			argument = n
@@ -695,7 +695,10 @@ def lsp_isolated_member(state: CompilerState, path: String, source: String, curs
 	if target < 0
 		return ""
 	end
+	return lsp_without_statement(source, cursor, offset, target)
+end
 
+def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, target: Integer): String
 	# Only omit a complete statement. A call can span several lines, but
 	# its last delimiter must close before the line being edited.
 	mut first := 0
@@ -742,6 +745,18 @@ def lsp_isolated_member(state: CompilerState, path: String, source: String, curs
 			end
 			if kind == token_kind_identifier() && names.key?(word)
 				return ""
+			end
+			# A later interpolation can be the only use of this binding.
+			# Never let it resolve to an outer declaration in the draft.
+			if kind == token_kind_interpolation()
+				doc := index_document("", word, -1, true)
+				mut nested := 0
+				while nested < doc.words.size()
+					if doc.kinds[nested] == token_kind_identifier() && names.key?(doc.words[nested])
+						return ""
+					end
+					nested += 1
+				end
 			end
 		elsif kind == token_kind_identifier()
 			if repl_keyword(word)
@@ -1288,7 +1303,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	if label_hover && opening >= 0
 		parameters.each do |parameter|
 			if parameter.named && parameter.name == lsp_spelling(cursor, cursor.word)
-				detail = parameter.name + ": " + type_display(state, parameter.type_name)
+				detail = parameter.name + ": " + type_display_for(state, owner, parameter.type_name)
 			end
 		end
 	else
