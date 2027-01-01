@@ -6,8 +6,17 @@ import subprocess
 import tempfile
 
 
-TRANSPORT = """import { HttpClient } from trb/platform/typescript/browser
+TRANSPORT = """import { File, HttpClient } from trb/platform/typescript/browser
 import trb/std/result
+
+def contents(file: File): String
+ case file.read_text()
+ when Result::Ok(text)
+  return text
+ when Result::Err(_error)
+  return "recovered"
+ end
+end
 
 def read(path: String, timeout: Integer = 5000): String
  client := HttpClient.new("https://example.test")
@@ -40,7 +49,7 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import { runWithSignal as run } from "./dist/trb/runtime/cancellation.ts";
 import { twice, with_default } from "./dist/main.ts";
-import { read } from "./dist/transport.ts";
+import { contents, read } from "./dist/transport.ts";
 
 function track() {
   const controller = new AbortController();
@@ -61,13 +70,48 @@ let calls = 0;
 await assert.rejects(run(stopped.s, () => ++calls), e => e === reason);
 assert.equal(calls, 0);
 stopped.clean();
+for (const throws of [false, true]) {
+  const nested = track();
+  await assert.rejects(run(nested.s, () => {
+    nested.abort(reason);
+    if (throws) throw new Error("interrupted");
+    return Promise.reject(new Error("interrupted"));
+  }), e => e === reason);
+  nested.clean();
+}
 const active = track();
 await assert.rejects(run(active.s, () => { throw reason; }), e => e === reason);
 await assert.rejects(run(active.s, () => Promise.reject(reason)), e => e === reason);
 active.clean();
 
+const fileOwner = track();
+const file = new File(["hello"], "example.txt");
+assert.equal(await run(fileOwner.s, contents, file), "hello");
+let startedRead;
+const reading = new Promise(resolve => { startedRead = resolve; });
+file.text = () => new Promise(() => startedRead());
+const pending = run(fileOwner.s, contents, file);
+await reading;
+fileOwner.abort(reason);
+await assert.rejects(pending, e => e === reason);
+await new Promise(resolve => setImmediate(resolve));
+fileOwner.clean();
+
 // The replacement calls the real implementation synchronously. Hold either
 // Fetch or its response body open and observe the actual transport signal.
+const alarms = new Set();
+const cleared = new Set();
+const {setTimeout: start, clearTimeout: stop} = globalThis;
+globalThis.setTimeout = (fn, ms, ...rest) => {
+  const id = start(fn, ms, ...rest);
+  if (ms === 5000) alarms.add(id);
+  return id;
+};
+globalThis.clearTimeout = id => {
+  assert.ok(!cleared.has(id));
+  if (alarms.delete(id)) cleared.add(id);
+  stop(id);
+};
 for (const body of [false, true]) {
   const owner = track();
   let started, done, next = 0;
@@ -83,13 +127,17 @@ for (const body of [false, true]) {
   };
   const task = run(owner.s, twice, "a");
   await ready;
+  assert.equal(alarms.size, 1);
   owner.abort(reason);
   assert.equal(await aborted, reason);
   await assert.rejects(task, e => e === reason);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(next, 1);
+  assert.equal(alarms.size, 0);
   owner.clean();
 }
+globalThis.setTimeout = start;
+globalThis.clearTimeout = stop;
 globalThis.fetch = () => new Promise(() => {});
 assert.equal(await run(active.s, read, "deadline", 5), "recovered");
 active.clean();
@@ -101,7 +149,13 @@ function random(n) {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
   return (seed >>> 8) % n;
 }
-const tick = () => random(2) ? Promise.resolve() : new Promise(r => setImmediate(r));
+const tick = () => {
+  switch (random(3)) {
+    case 0: return Promise.resolve();
+    case 1: return new Promise(r => setImmediate(r));
+    default: return new Promise(r => setTimeout(r, random(2)));
+  }
+};
 for (let i=0; i<64; ++i) {
   const owners = Array.from({length:4}, track);
   const victim = random(4);
@@ -165,3 +219,19 @@ export function read(...args) {
 """)
         (root / "probe.mjs").write_text(HOST)
         subprocess.run(["node", "probe.mjs"], cwd=root, check=True, timeout=45)
+
+        # A full rebuild can retire the public entry only while it is still ours.
+        entry = root / "dist/trb/runtime/cancellation.ts"
+        original = entry.read_text()
+        edited = original + "// local change\n"
+        entry.write_text(edited)
+        (root / "src/transport.trb").unlink()
+        (root / "src/main.trb").write_text("def plain(): Integer\n return 1\nend\n")
+        result = subprocess.run([compiler, "build"], cwd=root, capture_output=True, text=True, timeout=45)
+        assert result.returncode and "cancellation.ts" in result.stderr, result
+        assert entry.read_text() == edited
+        entry.write_text(original)
+        subprocess.run([compiler, "build"], cwd=root, check=True, timeout=45)
+        assert not entry.exists()
+        plain = (root / "dist/main.ts").read_text()
+        assert "$scope" not in plain and "$call" not in plain

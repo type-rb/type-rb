@@ -27,10 +27,9 @@ def package_runtime(cancellation: Boolean): String
 			"  if (!table) { table = new WeakMap(); byType.set(id, table); }",
 			"  return table;",
 			"}",
-		].join("\n")
+		].join("\n") + "\n"
 	end
-	return [
-		callbacks,
+	return callbacks +[
 		"function $callback(value: unknown) { if (typeof value !== 'function') throw new TypeError('expected callback'); return value; }",
 		"function $object(v: unknown): Record<string, unknown> {",
 		"  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new TypeError('expected npm object');",
