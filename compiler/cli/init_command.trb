@@ -8,7 +8,7 @@ import { ScriptArtifact, script_finish_output, script_lock_output, script_stage_
 import { path_basename, path_join, path_normalize, string_starts_with } from support/path
 
 def init_ruby_version(): String
-	return "4.0.10"
+	return "4.1.0"
 end
 
 def init_configuration(name: String, mode: String, go_module: String, runtime: String, web: Boolean): String
