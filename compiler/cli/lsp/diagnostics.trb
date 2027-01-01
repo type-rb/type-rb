@@ -13,15 +13,22 @@ import { CompilerState, has_diagnostic } from state/state
 import { string_starts_with } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
-def lsp_diagnostic_owner(state: CompilerState, path: String): Integer
+def lsp_diagnostic_file(state: CompilerState): String
 	if !has_diagnostic(state)
-		return -1
+		return ""
 	end
 	owner := load_integer(state.diagnostics.modules, 0)
-	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
+	if owner < 0 || owner >= state.module_graph.module_count[0]
+		return ""
+	end
+	return load_string(state.module_graph.module_files, owner)
+end
+
+def lsp_diagnostic_owner(state: CompilerState, path: String): Integer
+	if path == "" || lsp_diagnostic_file(state) != path
 		return -1
 	end
-	return owner
+	return load_integer(state.diagnostics.modules, 0)
 end
 
 def lsp_selects_name(token: LspToken, first: Integer, last: Integer): Boolean

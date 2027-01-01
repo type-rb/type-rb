@@ -12,7 +12,7 @@ import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display } from frontend/resolution/type_resolution
 import { index_document } from lsp/document
-import { lsp_offset, lsp_range } from lsp/positions
+import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { test_source_path } from project/test_selection
@@ -827,6 +827,62 @@ def lsp_read_suffix_end(cursor: LspCursor, mut token: Integer, limit: Integer): 
 	return -1
 end
 
+# Completion exposes the active interpolation with scalar offsets intact.
+# Navigation reuses the editor's UTF-16 position in the draft, so replace
+# each omitted supplementary character with two spaces instead of one.
+def lsp_navigation_text(source: String, line: Integer, column: Integer): String
+	if !source.include?("\#{")
+		return source
+	end
+	at := lsp_offset(source, line, column)
+	if at < 0
+		return source
+	end
+	context := completion_context(source, at)
+	text := context.source
+	if context.blocked || text == source || text.size() != source.size()
+		return source
+	end
+	mut segments: Array<String> := []
+	mut start := 0
+	mut i := 0
+	while i < text.size()
+		if text[i] != source[i] && lsp_width(source[i]) == 2
+			segments.push(compiler_source_slice(text, start, i))
+			segments.push(" ")
+			start = i
+		end
+		i += 1
+	end
+	segments.push(compiler_source_slice(text, start, i))
+	return segments.join("")
+end
+
+# Removing the last access in puts(post.author.na) leaves a record that
+# puts cannot display. Keep the receiver as a parenthesized expression.
+# Only do this for a single identifier chain with no other arguments.
+def lsp_output_chain(cursor: LspCursor, first: Integer, suffix: Integer, last: Integer, limit: Integer, open_call: Boolean): Boolean
+	if lsp_spelling(cursor, first) != "puts" || !lsp_syntax_token(cursor, first + 1, "(")
+		return false
+	end
+	mut i := first + 2
+	mut right := last
+	while lsp_syntax_token(cursor, i, "(") && lsp_syntax_token(cursor, right, ")")
+		i += 1
+		right -= 1
+	end
+	if suffix <= i || !open_call && (!lsp_syntax_token(cursor, right, ")") || cursor.offsets[right] != limit)
+		return false
+	end
+	while i < suffix
+		if load_integer(cursor.tokens.source_tokens.token_kinds, i) != token_kind_identifier() || !lsp_member_access(cursor, i + 1)
+			return false
+		end
+		i += 2
+	end
+	return i == suffix + 1
+end
+
 # A read can retry once on a private copy of this version of the document.
 # Keep declarations, assignments, block structure and the requested token
 # intact. The entire projected program must then pass checking. Rename,
@@ -919,13 +975,18 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 	elsif depth != 0 || lsp_spelling(cursor, first) == "return" || (first + 1 < i && !lsp_syntax_token(cursor, first + 1, "("))
 		return false
 	end
+	mut prefix := compiler_source_slice(source, 0, cut)
 	if line == row
 		at := lsp_offset(source, line, column)
 		if at < 0 || (at >= cut && at < finish)
 			return false
 		end
+		if lsp_output_chain(cursor, first, suffix, i - 1, limit, closing != "") && at >= cursor.offsets[first + 2] && at < cut
+			open := cursor.offsets[first + 1]
+			prefix = compiler_source_slice(source, 0, start) + completion_blank(source, start, open) + compiler_source_slice(source, open, cut)
+		end
 	end
-	mut projected := compiler_source_slice(source, 0, cut) + closing + completion_blank(source, cut + closing.size(), finish) + compiler_source_slice(source, finish, source.size())
+	mut projected := prefix + closing + completion_blank(source, cut + closing.size(), finish) + compiler_source_slice(source, finish, source.size())
 	if eof && suffix > first
 		closed := lsp_repair_expression(projected, lsp_cursor(projected, projected.size(), false), projected.size(), false, false)
 		if !closed.start_with?(projected)
@@ -1100,11 +1161,14 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut receivers: Array<CheckedReceiver> := []
 	mut parameters: Array<CheckedParameter> := []
 	if target >= 0
-		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, identifiers: [], members: [], count: count, receiver: receivers, parameters: parameters))
+		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, identifiers: [], members: [], count: count, value_type: [], receiver: receivers, parameters: parameters))
 	end
 	mut state := lsp_query_state(workspace, path, original, buffer, queries, completion)
 	incomplete := has_diagnostic(state)
-	if incomplete && method == "textDocument/hover"
+	# A complete function header already describes its own name. Recovery
+	# for a trailing unfinished expression must not discard that signature.
+	declaration := cursor.word > 0 && lsp_spelling(cursor, cursor.word - 1) == "def"
+	if incomplete && method == "textDocument/hover" && !declaration
 		if !recover_hover
 			return empty
 		end
