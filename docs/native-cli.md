@@ -1475,7 +1475,9 @@ argument list in place.
 Hover shows types and method signatures. A complete function header can
 still show its signature while you are editing the body. For a direct call
 through an unambiguous named import, **Go to Definition** can find the
-current declaration even when that body contains an error.
+current declaration even when that body contains an error. For example,
+after `import { greet as welcome } from helper`, the command on
+`welcome("Ada")` opens the declaration of `greet` in `helper.trb`.
 
 Signature help follows the active argument of a function, record
 constructor or supported method, including nested calls. These operations

@@ -2268,6 +2268,20 @@ def unfinished_navigation(executable, configured):
             assert request("definition", "greeting_text(row)") == target
             rejected_rename(client, at("greeting_text(row)"), "describe_row", "Fix the project before renaming:")
 
+            def change_caller(text):
+                nonlocal src, version
+                src, version = text, version + 1
+                client.send("textDocument/didChange", {
+                    "textDocument": dict(doc, version=version), "contentChanges": [{"text": src}]})
+
+            alias = VALID.replace("greeting_text }", "greeting_text as describe }").replace(
+                "greeting_text(row)", "describe(row)")
+            change_caller(alias)
+            assert request("definition", "describe(row)") == target
+            change_caller(alias.replace("\trow :=", "\tdescribe := 1\n\trow :="))
+            assert request("definition", "describe(row)") is None
+            change_caller(alias)
+
             for revision, replacement in enumerate([
                     broken.replace("greeting_text", "other"),
                     broken.split("def greeting_text")[0] + "gre\n",
@@ -2275,12 +2289,14 @@ def unfinished_navigation(executable, configured):
             ], start=2):
                 client.send("textDocument/didChange", {
                     "textDocument": dict(imported, version=revision), "contentChanges": [{"text": replacement}]})
+                assert request("definition", "describe(row)") is None, replacement
+                change_caller(VALID)
                 assert request("definition", "greeting_text(row)") is None, replacement
+                change_caller(alias)
             client.send("textDocument/didChange", {
                 "textDocument": dict(imported, version=5), "contentChanges": [{"text": broken}]})
-            src = VALID.replace("\trow :=", "\tgreeting_text := 1\n\trow :=")
-            client.send("textDocument/didChange", {
-                "textDocument": dict(doc, version=version + 1), "contentChanges": [{"text": src}]})
+            assert request("definition", "describe(row)") == target
+            change_caller(VALID.replace("\trow :=", "\tgreeting_text := 1\n\trow :="))
             assert request("definition", "greeting_text(row)") is None
             assert main.read_text() == VALID and helper.read_text() == original
         print("Read-only navigation during an incomplete edit passed", configured)

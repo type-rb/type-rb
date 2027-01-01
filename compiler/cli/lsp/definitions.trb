@@ -272,8 +272,8 @@ end
 
 # A named import and a complete function declaration can still identify a
 # direct call while the imported body has an error. Restrict this fallback
-# to those two files. A possible local binding, alias or member requires
-# the ordinary checked index.
+# to those two files. Check for shadows using the caller's spelling,
+# then verify the exported name in the target module.
 def imported_call_definition(workspace: LspWorkspace, mut state: CompilerState, path: String, line: Integer, column: Integer): String
 	graph := state.module_graph
 	mut owner := 0
@@ -295,7 +295,11 @@ def imported_call_definition(workspace: LspWorkspace, mut state: CompilerState, 
 	end
 	name := lsp_spelling(cursor, cursor.word)
 	binding := find_import_binding(state, owner, name)
-	if name.start_with?("_") || binding < 0 || load_integer(graph.import_targets, binding) != target || load_string(graph.import_declarations, binding) != name
+	if binding < 0 || load_integer(graph.import_targets, binding) != target
+		return "null"
+	end
+	exported := load_string(graph.import_declarations, binding)
+	if exported == "" || exported.start_with?("_")
 		return "null"
 	end
 	# The import must be the sole non-call occurrence in the caller.
@@ -316,18 +320,18 @@ def imported_call_definition(workspace: LspWorkspace, mut state: CompilerState, 
 		return "null"
 	end
 	function := find_visible_function(state, owner, name)
-	if function < 0 || load_integer(state.declarations.function_modules, function) != target
+	if function < 0 || load_integer(state.declarations.function_modules, function) != target || load_string(state.declarations.function_names, function) != exported
 		return "null"
 	end
 	i = 0
 	while i < state.declarations.function_count[0]
-		if i != function && load_integer(state.declarations.function_modules, i) == target && load_string(state.declarations.function_names, i) == name
+		if i != function && load_integer(state.declarations.function_modules, i) == target && load_string(state.declarations.function_names, i) == exported
 			return "null"
 		end
 		i += 1
 	end
 	authored := lsp_source(workspace, file)
-	found := lsp_token(authored, -1, load_integer(state.declarations.function_lines, function), -1, name)
+	found := lsp_token(authored, -1, load_integer(state.declarations.function_lines, function), -1, exported)
 	if found.start < 0 || found.previous != "def"
 		return "null"
 	end
