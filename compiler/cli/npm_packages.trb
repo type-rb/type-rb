@@ -1,13 +1,5 @@
-import { compiler_collect_project_sources } from compiler
-import { import_path_value } from frontend/resolution/import_resolution
-import { lex } from frontend/syntax/lexer
-import { parse_module } from frontend/syntax/parser
-import { cli_absolute } from main
-import { compiler_new } from state/state
-import { path_normalize } from support/path
-import { load_string, sparse_integer_at } from support/storage
-import { compiler_file_exists, compiler_read_source } from compiler
-import { native_cli_cwd, native_cli_execute } from host
+import { compiler_read_source } from compiler
+import { native_cli_cwd, native_cli_execute, native_cli_directory_stat } from host
 import { cli_error, cli_find_program } from main
 import { cli_package_save } from packages
 import { ProjectConfig } from project/config
@@ -79,7 +71,12 @@ def cli_npm_sync(root: String, manifest: CliNpmManifest): String
 		return manifest.error
 	end
 	path := path_join(root, "package.json")
-	if compiler_file_exists(path) && compiler_read_source(path) == manifest.text
+	mut kind := [0]
+	status := native_cli_directory_stat(path, 0, kind)
+	if status != 2 && (status != 0 || kind[0] != 0)
+		return "cannot replace package manifest " + path
+	end
+	if status == 0 && compiler_read_source(path) == manifest.text
 		return ""
 	end
 	return cli_package_save(path, manifest.text)
@@ -110,25 +107,6 @@ def cli_npm_install(root: String, config: ProjectConfig, required: Array<Package
 		return native_cli_execute([program, "install", "--cwd", root], 0)
 	end
 	return native_cli_execute([program, "--prefix", root, "install"], 0)
-end
-
-# Installation precedes resolution of third-party declarations. Discover
-# official imports from the source syntax without evaluating the program.
-def cli_imports_react(root: String, config: ProjectConfig): Boolean
-	bundle := compiler_collect_project_sources(path_normalize(cli_absolute(config.source_dir, root)), path_normalize(cli_absolute(config.out_dir, root)))
-	bundle.sources.each do |source|
-		mut state := compiler_new(source.size() * 3 + 16)
-		if lex(state, source) && parse_module(state, 0, 0)
-			mut index := 0
-			while index < state.module_graph.import_count[0]
-				if sparse_integer_at(state.module_graph.quoted_imports, index) == 0 && import_path_value(load_string(state.module_graph.import_paths, index)) == "trb/platform/typescript/react"
-					return true
-				end
-				index += 1
-			end
-		end
-	end
-	return false
 end
 
 def cli_react_dependencies(mut required: Array<PackageNativeDependency>)
