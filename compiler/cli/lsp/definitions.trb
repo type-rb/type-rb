@@ -8,7 +8,7 @@ import { lsp_diagnostic_file } from lsp/diagnostics
 import { LspDocument, name_range, quoted_end, upper_name, word } from lsp/document
 import { lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { ReferenceIndex, checked_index, checked_key, identifier_at, member_key, module_key, reference_query, reference_target, token_key } from lsp/references
-import { lsp_cursor, lsp_member_access, lsp_recover_read, lsp_spelling, lsp_syntax_token } from lsp/semantics
+import { lsp_cursor, lsp_member_access, lsp_navigation_text, lsp_recover_read, lsp_spelling, lsp_syntax_token } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_draft, lsp_load, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CompilerState, has_diagnostic } from state/state
@@ -338,6 +338,24 @@ def imported_call_definition(workspace: LspWorkspace, mut state: CompilerState, 
 	return "{\"uri\":" + package_json_quote(lsp_document_uri(workspace, file)) + ",\"range\":" + lsp_range(authored, found.start, found.finish) + "}"
 end
 
+# Try one read-only correction in the document that owns the diagnostic.
+# The caller must check the draft again before it can use any positions.
+def recover_navigation(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, allow_sibling: Boolean): Boolean
+	sibling := lsp_diagnostic_file(state)
+	if sibling == path
+		if draft.text.key?(path) && line == load_integer(state.diagnostics.lines, 0) - 1
+			draft.text[path] = lsp_navigation_text(draft.text[path], line, column)
+		end
+		return lsp_recover_read(draft, state, path, line, column)
+	end
+	if !allow_sibling || !lsp_owns(draft, sibling)
+		return false
+	end
+	source := lsp_source(draft, sibling)
+	draft.text[sibling] = source
+	return lsp_recover_read(draft, state, sibling, -1, -1)
+end
+
 def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean, implementation: Boolean, recover: Boolean = true): String
 	empty := implementation ? "[]" : "null"
 	if !lsp_owns(workspace, path)
@@ -354,15 +372,8 @@ def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer,
 	if has_diagnostic(state)
 		if recover
 			mut draft := lsp_draft(workspace)
-			if lsp_recover_read(draft, state, path, line, column)
+			if recover_navigation(draft, state, path, line, column, !implementation)
 				return checked_navigation(draft, path, line, column, links, implementation, false)
-			end
-			sibling := lsp_diagnostic_file(state)
-			if !implementation && sibling != path && lsp_owns(workspace, sibling)
-				draft.text[sibling] = lsp_source(workspace, sibling)
-				if lsp_recover_read(draft, state, sibling, -1, -1)
-					return checked_navigation(draft, path, line, column, links, false, false)
-				end
 			end
 		end
 		code := load_string(state.diagnostics.codes, 0)

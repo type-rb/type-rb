@@ -1879,16 +1879,55 @@ end
             check("writer: contributor", "contributor", helper, "User")
             check("Found(writer: author", "writer", helper, "User")
             check("credited(writer", "credited", main, "Writer", prefix="alias ")
+
+            # A partial access must preserve both ends of the link, including
+            # the UTF-16 origin after an emoji inside a string.
+            saved = source
+            for version, (old, draft, receiver) in enumerate([
+                ("puts(item.author.name)", "puts(item.author.na)", "item"),
+                ("puts(item.author.name)", "puts(item.author.na", "item"),
+                ("puts(item.author.name)", "puts((item.author.na))", "item"),
+                ("📚 #{entry.author.name}", "📚 #{entry.author.na}", "entry"),
+            ], 2):
+                source = saved.replace(old, draft)
+                client.send("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": source}]})
+                assert client.diagnostics(uri, version)
+                chain = receiver + ".author.na"
+                check(chain, receiver, main, "Post")
+                check(chain, "author", helper, "User")
+                check(chain, "na")
+                request_id += 1
+                field = source.index(chain) + len(receiver) + 1
+                target = client.request("textDocument/definition", {
+                    "textDocument": {"uri": uri}, "position": document_point(source, field + 1)}, request_id)
+                assert target == {"uri": uri, "range": span(source, source.index("\tauthor: Author") + 1, "author")}, target
+
+            source = saved.replace("puts(item.author.name)", "puts(item.author.na, missing())")
+            client.send("textDocument/didChange", {
+                "textDocument": {"uri": uri, "version": 6}, "contentChanges": [{"text": source}]})
+            assert client.diagnostics(uri, 6)
+            check("item.author.na", "author")
+            source = saved
+            client.send("textDocument/didChange", {
+                "textDocument": {"uri": uri, "version": 7}, "contentChanges": [{"text": source}]})
+            assert not client.diagnostics(uri, 7)
             if configured:
                 moved = "\n\n" + model
                 client.send("textDocument/didOpen", {"textDocument": dict(
                     uri=helper.as_uri(), version=1, languageId="trb", text=moved)})
                 assert not client.diagnostics(helper.as_uri(), 1)
                 check("entry.author", "author", helper, "User", moved)
+                changed = moved + "\ndef extra()\n\tmissing()\nend\n"
                 client.send("textDocument/didChange", {
                     "textDocument": {"uri": helper.as_uri(), "version": 2},
-                    "contentChanges": [{"text": "record User\n"}]})
+                    "contentChanges": [{"text": changed}]})
                 assert client.diagnostics(helper.as_uri(), 2)
+                check("entry.author", "author", helper, "User", changed)
+                client.send("textDocument/didChange", {
+                    "textDocument": {"uri": helper.as_uri(), "version": 3},
+                    "contentChanges": [{"text": "record User\n"}]})
+                assert client.diagnostics(helper.as_uri(), 3)
                 check("entry.author", "author")
             client.request("shutdown", None, 100)
             client.send("exit", None)

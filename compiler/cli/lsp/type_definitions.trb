@@ -6,12 +6,12 @@ import { find_newtype_type } from frontend/types/newtype_types
 import { nullable_element } from frontend/types/nullable_types
 import { find_object_type } from frontend/types/object_types
 import { LspDocument, index_document, name_range, upper_name, word } from lsp/document
-import { navigation_scope } from lsp/definitions
+import { navigation_scope, recover_navigation } from lsp/definitions
 import { declaration_global, declaration_object } from frontend/types/declaration_kinds
 import { outline } from lsp/outline
 import { lsp_offset } from lsp/positions
 import { identifier_at } from lsp/references
-import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_owns, lsp_source } from lsp/workspace
+import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState, has_diagnostic } from state/state
@@ -209,7 +209,7 @@ def selected_site(mut state: CompilerState, query: CheckedScopeQuery, doc: LspDo
 	return written_site(state, doc, token)
 end
 
-def type_definition(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean): String
+def type_definition(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean, recover: Boolean = true): String
 	if !lsp_owns(workspace, path)
 		return "null"
 	end
@@ -223,6 +223,12 @@ def type_definition(mut workspace: LspWorkspace, path: String, line: Integer, co
 	query := CheckedScopeQuery.new(path: path, line: probe.rows[probe.starts[token]] + 1, column: probe.lexical_columns[token], bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [], value_type: [""])
 	mut state := lsp_analyze(workspace, [query], false, path)
 	if has_diagnostic(state)
+		if recover
+			mut draft := lsp_draft(workspace)
+			if recover_navigation(draft, state, path, line, column, true)
+				return type_definition(draft, path, line, column, links, false)
+			end
+		end
 		return "null"
 	end
 	mut owner := 0

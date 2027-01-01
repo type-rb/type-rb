@@ -60,8 +60,10 @@ end
 ```
 
 The language server follows imports, including aliases, to project sources.
-A built-in type such as `String` has no declaration in this project. Fix
-diagnostics before using type navigation.
+A built-in type such as `String` has no declaration in this project.
+While you type `post.author.na`, you can still jump from `author` to
+`record User` if the rest of the expression checks. The diagnostic for
+`na` stays visible until you finish the name.
 
 ## Navigate to an implementation
 
