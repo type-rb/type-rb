@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acceptance, cliCoverage, hostSteps, additionalSteps, changedFiles, changedPaths, classify, macReport, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs, regressionInputs, ormInputs } from './ci-plan.mjs';
+import { acceptance, cliCoverage, cliPlan, hostSteps, linuxSteps, changedFiles, changedPaths, classify, macReport, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs, regressionInputs, ormInputs } from './ci-plan.mjs';
 
 test('main recovery selects only changed compiler modules and fails closed on unknown inputs', () => {
   const modules = new Set(['compiler', 'lexer', 'parser', 'mir']);
@@ -527,8 +527,8 @@ test('exact CLI inputs run quick and CLI authorities without core measurements',
   assert(cache.includes('tools/native-bootstrap-test.py'));
   assert(cache.includes('native-cli-cache-${{ inputs.platform }}'));
   assert(cache.includes('if: always()') && cache.includes('if-no-files-found: error'));
-  assert.equal((workflow.match(/- runner: macos-15\r?$/gm) || []).length, 1, 'the Darwin arm64 smoke job stays independent');
-  assert.equal((workflow.match(/- runner: ubuntu-24.04-arm/g) || []).length, 3, 'smoke, cache and archive qualification retain Linux arm64');
+  assert.equal((workflow.match(/runs-on: macos-15\r?$/gm) || []).length, 1, 'the Darwin arm64 smoke job stays independent');
+  assert.equal((workflow.match(/runs-on: ubuntu-24.04-arm/g) || []).length, 5, 'crypto, compiler, libraries, checks and package use Linux arm64');
   assert.match(workflow, /  intel-archives:\n[^]*?if: inputs.focused_darwin != true\n    runs-on: macos-15-intel/);
   assert(network.includes('python3 tools/network_artifact_smoke.py'));
   assert(workflow.includes('python3 tools/native-network-distribution-test.py'));
@@ -760,16 +760,22 @@ test('the required Linux CLI job runs and verifies every registered regression g
   assert(cli.includes('\nrun_group("language", binary, args.regression_receipts)\n'));
   const workflow = readFileSync(new URL('../.github/workflows/native-cli.yml', import.meta.url), 'utf8');
   const build = workflow.split('\n  build:\n')[1].split('\n  cache:\n')[0];
-  assert(build.includes('platform: linux-arm64'));
+  assert(build.includes('CLI_PLATFORM: linux-arm64'));
   const verify = 'python3 tools/cli_regressions.py verify bin/trbn "$RUNNER_TEMP/cli-regressions"';
   const steps = build.split('\n      - name: ');
   const check = steps.find(step => step.includes(verify));
-  assert(check?.endsWith("        if: matrix.platform == 'linux-arm64'\n        run: " + verify));
+  assert(check?.endsWith("        if: steps.suite.outputs.regressions == 'true'\n        run: " + verify));
+  const selected = cliPlan({ platform: 'linux-arm64', lane: 'projects', focused: 'false',
+    event: 'pull_request', scope: 'pull-request' });
+  assert(selected.includes('regressions'));
   for (const group of Object.keys(groups)) {
     const prefix = group === 'language' ? 'native-cli-test.py bin/trbn --regression-receipts' :
       `cli_regressions.py ${group} bin/trbn`;
     const command = `python3 tools/${prefix} "$RUNNER_TEMP/cli-regressions"`;
     assert(build.indexOf(command) >= 0 && build.indexOf(command) < build.indexOf(verify), group);
+    const step = steps.find(s => s.includes(command));
+    const id = step.match(/^        id: (\w+)$/m)?.[1];
+    assert(selected.includes(id), group + ' must run with the receipt check');
   }
   execFileSync('python3', ['-B', fileURLToPath(new URL('./cli_regressions_test.py', import.meta.url))],
     { stdio: 'pipe' });
@@ -1125,22 +1131,70 @@ test('a focused macOS job must exercise host ABI checks without publishing archi
   assert(network.find(step => step.includes('build-oidc-dependencies.py')).includes("if: inputs.platform_only != 'true'"));
 });
 
-test('both CLI hosts require the host checks and only a focused Darwin PR can defer other suites', () => {
+test('four Linux lanes retain the full suite and Darwin is independent of their producers', () => {
   const workflow = readFileSync(new URL('../.github/workflows/native-cli.yml', import.meta.url), 'utf8');
-  const build = workflow.split('\n  build:\n')[1].split('\n  cache:\n')[0];
-  assert(build.includes('platform: darwin-arm64\n            focused: ${{ inputs.focused_darwin }}'));
-  assert(build.includes('platform: linux-arm64\n            focused: false'));
+  const [build, linux] = workflow.split('\n  build:\n')[1].split('\n  linux:\n');
+  assert(!build.includes('needs:'));
+  assert(build.includes('    steps: &cli-checks'));
+  assert.match(linux, /needs: \[linux-compiler, linux-libraries\]/);
+  assert.match(linux, /lane: \[language, projects, services, workers\]/);
+  assert.match(linux, /linux-package:\n    needs: \[linux, linux-compiler, linux-libraries\]/);
+  assert.equal(linux.split('steps: *cli-checks').length, 3);
+  for (const name of ['compiler', 'libraries']) {
+    assert(workflow.includes('python3 tools/ci_cli_inputs.py ' + name + ' "$RUNNER_TEMP/cli-bundle"'));
+    assert.equal(linux.split('needs.linux-' + name + '.outputs.digest').length, 3);
+  }
+  const restore = build.indexOf('tools/ci_cli_inputs.py restore');
+  assert(restore >= 0 && restore < build.indexOf('id: project_tests'));
   assert.match(build, /Require the selected CLI coverage\n        if: always\(\)[^]*?node tools\/ci-plan.mjs check-cli/);
   const blocks = build.split('\n      - name: ');
-  const ids = [...hostSteps, ...additionalSteps, 'host_cli'];
+  const ids = [...build.matchAll(/^\s+id: (\w+)$/gm)].map(m => m[1]).filter(id => id !== 'suite');
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) {
-    const block = blocks.filter(step => step.includes('\n        id: ' + id + '\n'));
-    assert.equal(block.length, 1, id);
-    assert.equal(block[0].includes('if: matrix.focused != true'), additionalSteps.includes(id), id);
+    const block = blocks.find(step => step.includes('\n        id: ' + id + '\n'));
+    assert(block.includes("if: steps.suite.outputs." + id + " == 'true'"), id);
   }
+  const plan = (lane, focused = 'false') => ({
+    platform: lane === 'darwin' ? 'darwin-arm64' : 'linux-arm64',
+    lane, focused, event: 'pull_request', scope: 'pull-request',
+  });
+  const darwin = cliPlan(plan('darwin'));
+  const tasks = Object.keys(linuxSteps).flatMap(lane => cliPlan(plan(lane)));
+  const setup = ['node', 'bun', 'ruby', 'typescript', 'setup_go'];
+  const tsc = blocks.find(step => step.includes('id: typescript\n'));
+  assert(tsc.includes('npm install --global "typescript@$(cat .typescript-version)"'));
+  for (const [lane, id] of [['projects', 'scripts'], ['workers', 'script_jobs']]) {
+    const selected = cliPlan(plan(lane));
+    assert(selected.includes(id));
+    for (const tool of setup) assert(selected.includes(tool), lane + ' needs ' + tool);
+    assert(workflow.indexOf(tsc) < workflow.indexOf('id: ' + id + '\n'));
+  }
+  // A clean worker runner does not inherit downloads from the projects job.
+  for (const lane of ['darwin', 'workers']) {
+    const order = ids.filter(id => cliPlan(plan(lane)).includes(id));
+    const sequence = order.filter(id => ['setup_go', 'submission', 'go_jobs'].includes(id));
+    assert.deepEqual(sequence, ['setup_go', 'submission', 'go_jobs'], lane);
+  }
+  assert.match(blocks.find(step => step.includes('id: submission\n')), /native-orm-schema-test\.py --native bin\/trbn --go-submission/);
+  assert.match(blocks.find(step => step.includes('id: go_jobs\n')), /native-worker-lifecycle-test\.py --native bin\/trbn --go /);
+  const linuxTests = tasks.filter(id => !setup.includes(id));
+  assert.equal(new Set(linuxTests).size, linuxTests.length);
+  const built = ['fixed_point', 'build_http', 'build_sqlite', 'build_oidc', 'reuse'];
+  for (const id of darwin) assert(tasks.includes(id) || built.includes(id), id);
+  assert(!tasks.includes('host_cli') && !darwin.includes('host_cli'));
+  assert(cliPlan(plan('darwin', 'true')).includes('host_cli'));
+  assert.deepEqual(new Set([...darwin, ...tasks, ...hostSteps]), new Set(ids));
+  for (const id of ['scripts', 'script_jobs', 'mysql', 'mysql_jobs', 'accounting', 'regressions']) {
+    assert(tasks.includes(id) && !darwin.includes(id));
+  }
+  assert.deepEqual(linuxSteps.package, ['package']);
+  const host = blocks.filter(step => hostSteps.some(id => step.includes('\n        id: ' + id + '\n'))).join('\n');
+  assert.equal(workflow.split('needs: linux-crypto').length, 3);
+  assert.equal(workflow.split('needs.linux-crypto.outputs.digest').length, 3);
+  assert.equal(workflow.split('./trbn --version').length, 4, 'both fixed points and the shared reuse check');
+  assert(action('network').includes('--sha256 "$CRYPTO_DIGEST" --target "$PLATFORM"'));
   const subset = blocks.find(step => step.includes('\n        id: host_cli\n'));
-  assert(subset.includes('if: matrix.focused == true'));
+  assert(subset.includes("if: steps.suite.outputs.host_cli == 'true'"));
   for (const test of ['native_cli_interrupts.py', 'native-repl-flow-test.py', 'native-callable-test.py',
     'native-git-package-test.py', 'native-time-test.py']) {
     assert(subset.includes('python3 tools/' + test + ' bin/trbn'), test);
@@ -1148,33 +1202,37 @@ test('both CLI hosts require the host checks and only a focused Darwin PR can de
   const full = readFileSync(new URL('./native-cli-test.py', import.meta.url), 'utf8');
   assert(full.includes('verify_run_interrupt(binary, root, env)'));
   assert(full.includes('verify_terminal(binary, root, env, version)'));
-  const host = blocks.filter(step => hostSteps.some(id => step.includes('\n        id: ' + id + '\n'))).join('\n');
   assert(host.includes('python3 tools/native-web-network-test.py bin/trbn --libraries bin/network\n'));
   for (const probe of ['./trbn --version', 'native-network-distribution-test.py', 'native-crypto-test.py',
     'native-process-test.py', 'native-cli-key-test.py', 'native-repl-editor-test.py', 'native-repl-usability-test.py',
     'native-time-service-test.py', 'native-filesystem-test.py', 'native-filesystem-check-test.py',
     'native-worker-lifecycle-test.py --native bin/trbn --report']) assert(host.includes(probe), probe);
   assert(!host.includes('--quick'));
-  for (const platform of ['linux-arm64', 'darwin-arm64']) {
-    for (const focused of ['true', 'false']) {
-      const skip = focused === 'true' && platform === 'darwin-arm64';
-      const steps = Object.fromEntries(ids.map(id => {
-        const omitted = id === 'host_cli' ? !skip : skip && additionalSteps.includes(id);
-        return [id, { outcome: omitted ? 'skipped' : 'success' }];
-      }));
-      const plan = { platform, focused, event: 'pull_request', scope: 'pull-request', steps };
-      assert.deepEqual(cliCoverage(plan), []);
+  for (const lane of ['darwin', ...Object.keys(linuxSteps)]) {
+    for (const flag of ['true', 'false']) {
+      const request = plan(lane, flag);
+      const selected = cliPlan(request);
+      if (lane !== 'darwin') assert.deepEqual(selected, cliPlan(plan(lane)));
+      const steps = Object.fromEntries(ids.map(id =>
+        [id, { outcome: selected.includes(id) ? 'success' : 'skipped' }]));
+      assert.deepEqual(cliCoverage(request, steps), []);
       for (const id of ids) {
         for (const outcome of [undefined, 'failure', 'cancelled', 'success', 'skipped']) {
           if (steps[id].outcome === outcome) continue;
-          assert(cliCoverage({ ...plan, steps: { ...steps, [id]: { outcome } } }).length, id);
+          assert(cliCoverage(request, { ...steps, [id]: { outcome } }).length, id);
         }
       }
       for (const event of ['push', 'schedule', 'workflow_dispatch']) {
-        assert.equal(cliCoverage({ ...plan, event, scope: 'complete' }).length === 0, focused === 'false');
+        const other = { ...request, event, scope: 'complete' };
+        if (flag === 'true') assert.throws(() => cliPlan(other));
+        else assert.deepEqual(cliPlan(other), selected);
       }
     }
   }
+  assert.throws(() => cliPlan(plan('unknown')));
+  assert.throws(() => cliPlan({ ...plan('darwin'), platform: 'linux-arm64' }));
+  execFileSync('python3', ['-B', fileURLToPath(new URL('./ci_cli_inputs_test.py', import.meta.url))],
+    { stdio: 'pipe' });
 });
 
 test('only modified registry and exact generated views select the tiered PR exception', () => {

@@ -259,26 +259,48 @@ const macFollowups = {
 };
 const macChecks = Object.keys(macFollowups);
 
-// Verify the observed outcomes independently of the matrix row. A missing
-// outcome is not proof that a required step ran or that a step was deferred.
-export const hostSteps = ['fixed_point', 'filesystem', 'time_service', 'relocated', 'link',
-  'branches', 'key_reader', 'process', 'children', 'terminal', 'reuse'];
-export const additionalSteps = ['project_tests', 'transport', 'oidc', 'go', 'http2', 'deadlines',
-  'conformance', 'metadata', 'cli', 'diagnostics', 'go_jobs', 'sqlite', 'submission', 'language', 'representative',
-  'projects', 'package'];
+// Each Linux test has one owner. Only toolchain setup repeats across lanes.
+// The package job waits for the entire matrix. Darwin never waits for Linux.
+export const linuxSteps = {
+  language: ['language', 'conformance', 'metadata', 'projects'],
+  projects: ['project_tests', 'go', 'scripts', 'cli', 'diagnostics', 'sqlite', 'mysql', 'regressions'],
+  services: ['filesystem', 'time_service', 'relocated', 'transport', 'oidc', 'http2', 'deadlines',
+    'link', 'branches', 'key_reader', 'process', 'accounting', 'representative'],
+  workers: ['children', 'script_jobs', 'submission', 'go_jobs', 'mysql_jobs', 'terminal'],
+  package: ['package'],
+};
+const scripts = ['node', 'bun', 'ruby', 'typescript'];
+const linuxOnly = ['scripts', 'script_jobs', 'mysql', 'mysql_jobs', 'accounting', 'regressions'];
+const darwinBuild = ['fixed_point', 'build_http', 'build_oidc', 'build_sqlite', 'reuse'];
+export const hostSteps = ['fixed_point', 'build_http', 'build_sqlite', 'filesystem', 'time_service',
+  'relocated', 'link', 'branches', 'key_reader', 'process', 'children', 'terminal', 'host_cli', 'reuse'];
+const allSteps = [...darwinBuild, ...Object.values(linuxSteps).flat(), 'host_cli', 'setup_go', ...scripts];
 
-export function cliCoverage({ platform, focused, event, scope, steps }) {
-  if (!['linux-arm64', 'darwin-arm64'].includes(platform) || !['true', 'false'].includes(focused) ||
+export function cliPlan({ platform, lane, focused, event, scope }) {
+  if (!['true', 'false'].includes(focused) ||
       (focused === 'true' && (event !== 'pull_request' || scope !== 'pull-request'))) {
-    return ['Invalid CLI validation plan'];
+    throw new Error('Invalid Darwin coverage request');
   }
-  const hostOnly = platform === 'darwin-arm64' && focused === 'true';
+  if (platform === 'darwin-arm64' && lane === 'darwin') {
+    // Full CLI tests already run the interruption cases directly.
+    return focused === 'true' ? hostSteps :
+      allSteps.filter(id => id !== 'host_cli' && !linuxOnly.includes(id) && !scripts.includes(id));
+  }
+  if (platform !== 'linux-arm64' || !Object.hasOwn(linuxSteps, lane)) {
+    throw new Error('Invalid CLI platform or lane');
+  }
+  const checks = [...linuxSteps[lane]];
+  if (['projects', 'workers', 'services'].includes(lane)) checks.push('setup_go');
+  if (['projects', 'workers'].includes(lane)) checks.push(...scripts);
+  return checks;
+}
+
+// A missing outcome is never proof that a check ran or was deferred.
+export function cliCoverage(plan, steps) {
+  const required = new Set(cliPlan(plan));
   const errors = [];
-  // The full CLI suite already exercises the interruption cases. Only the
-  // focused Darwin row needs to run them directly.
-  for (const id of [...hostSteps, ...additionalSteps, 'host_cli']) {
-    const required = id === 'host_cli' ? hostOnly : !hostOnly || hostSteps.includes(id);
-    const expected = required ? 'success' : 'skipped';
+  for (const id of allSteps) {
+    const expected = required.has(id) ? 'success' : 'skipped';
     const outcome = steps[id]?.outcome ?? 'missing';
     if (outcome !== expected) errors.push(id + ': expected ' + expected + ', got ' + outcome);
   }
@@ -434,13 +456,21 @@ export async function changedPaths(base, head, cwd, direct = false) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] === 'check-cli') {
-    const errors = cliCoverage({
-      platform: process.env.CLI_PLATFORM, focused: process.env.CLI_FOCUSED,
-      event: process.env.GITHUB_EVENT_NAME, scope: process.env.CLI_SCOPE, steps: JSON.parse(process.env.CLI_STEPS),
-    });
-    for (const error of errors) console.error(error);
-    process.exitCode = errors.length ? 1 : 0;
+  if (['plan-cli', 'check-cli'].includes(process.argv[2])) {
+    const plan = {
+      platform: process.env.CLI_PLATFORM, lane: process.env.CLI_LANE, focused: process.env.CLI_FOCUSED,
+      event: process.env.GITHUB_EVENT_NAME, scope: process.env.CLI_SCOPE,
+    };
+    if (process.argv[2] === 'plan-cli') {
+      if (plan.platform === 'linux-arm64' && (!process.env.COMPILER_BUNDLE || !process.env.LIBRARIES_BUNDLE)) {
+        throw new Error('Missing Linux producer outputs');
+      }
+      for (const id of cliPlan(plan)) appendFileSync(process.env.GITHUB_OUTPUT, id + '=true\n');
+    } else {
+      const errors = cliCoverage(plan, JSON.parse(process.env.CLI_STEPS));
+      for (const error of errors) console.error(error);
+      process.exitCode = errors.length ? 1 : 0;
+    }
   } else if (process.argv[2] === 'report-macos') {
     const report = macReport(JSON.parse(process.env.MACOS_PLAN), JSON.parse(process.env.MACOS_STEPS));
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, report.summary);
