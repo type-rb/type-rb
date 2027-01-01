@@ -82,6 +82,10 @@ To try this inside a string, replace the last `puts` in the example with
 leaving the dot after `author`. **Go to Definition** on `row` opens
 `|row|`. **Go to Type Definition** on `author` opens `record User`.
 
+If you keep `User` in a separate file, put its import at the top of your
+standalone entry. Leaving a trailing dot in the example keeps that import
+active, so the editor can still follow unsaved changes in the other file.
+
 ## Navigate to an implementation
 
 Place the cursor on `Labeler` in the interface below and choose **Go to

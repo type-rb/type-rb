@@ -2494,6 +2494,36 @@ def unfinished_navigation(executable, configured):
             src = VALID.replace("\nend\n", "\n\trow.\nend\n")
             edit(src)
             assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
+            # An editor uses the file list to decide which open buffers to
+            # share. Keep complete imports visible even if the body stops
+            # parsing. Removing or replacing the import must still take effect.
+            if not configured:
+                def files():
+                    return set(client.request("typerb/fileRootFiles", {}, 110))
+
+                body = ('def main()\n\trows := [Notice.new(text: "hi")]\n'
+                        '\trows.each do |item|\n\t\tputs("📚 #{item.} / #{item.text}")\n\tend\nend\n')
+                header = '# 📚\nimport {\n\tGreeting as Notice,\n} from "./helper.trb"\n\n'
+                src = (header + body).replace("\n", "\r\n")
+                problem = edit(src)
+                assert problem[0]["code"] == "TRBN4002", problem
+                assert files() == {str(main), str(helper)}, files()
+                assert request("typeDefinition", "item.") == location(helper, shifted, "Greeting", "Greeting")
+                assert files() == {str(main), str(helper)}, files()
+                rejected_rename(client, at("item."), "other", "Fix the project before renaming:")
+
+                sibling = main.with_name("other.trb")
+                sibling.write_text(original)
+                src = src.replace("helper.trb", "other.trb")
+                edit(src)
+                assert files() == {str(main), str(sibling)}, files()
+                src = '# import { Greeting } from helper\n' + body
+                edit(src)
+                assert files() == {str(main)}, files()
+                src = header + body
+                edit(src)
+                assert files() == {str(main), str(helper)}, files()
+                sibling.unlink()
             client.send("textDocument/didClose", {"textDocument": {"uri": helper.as_uri()}})
 
             # Leave the entire receiver in place while the rightmost

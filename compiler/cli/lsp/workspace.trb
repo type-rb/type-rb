@@ -7,10 +7,10 @@ import { resolve, resolve_without_entry } from frontend/checking/program/resolut
 import { cli_has_entry } from main
 import { find_function_in_module, find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { lsp_file_uri, lsp_offset, lsp_range, lsp_token } from lsp/positions
-import { lex_module } from frontend/syntax/lexer
-import { parse_module } from frontend/syntax/parser
-import { token_is } from frontend/syntax/syntax_tokens
-import { token_kind_newline } from state/token_kinds
+import { compiler_source_slice, lex_module, lex_source_offsets } from frontend/syntax/lexer
+import { parse_import_statement, parse_module, starts_import_statement } from frontend/syntax/parser
+import { skip_newlines, token_is } from frontend/syntax/syntax_tokens
+import { token_kind_end_of_input, token_kind_newline } from state/token_kinds
 import { parse_project_config } from project/config
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
@@ -156,20 +156,50 @@ def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, document
 	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, lsp_query_sources(paths, sources, completion ? document : ""), false, false, tests, packages, imports)
 end
 
+# A parser error in the entry stops the ordinary loader before it visits
+# imports. Editors use this list to keep unsaved helpers attached. Follow
+# just the current complete header for membership, leaving the original
+# diagnostics, tokens and checked program untouched.
+def lsp_entry_graph(state: CompilerState, entry: String, source: String, paths: Array<String>, sources: Array<String>): CompilerState
+	if !has_diagnostic(state) || state.module_graph.module_count[0] != 1 || load_string(state.diagnostics.codes, 0) != "TRBN4002" || load_integer(state.module_graph.module_import_counts, 0) == 0
+		return state
+	end
+	mut header := compiler_new(source.size() + 8)
+	mut offsets: Array<Integer> := []
+	if !lex_source_offsets(header, source, token_kind_end_of_input(), offsets, true)
+		return state
+	end
+	mut position := [0]
+	skip_newlines(header, position)
+	mut finish := 0
+	while position[0] < offsets.size() && starts_import_statement(header, position[0])
+		if !parse_import_statement(header, position) || position[0] >= offsets.size()
+			break
+		end
+		finish = offsets[position[0]]
+	end
+	if finish == 0
+		return state
+	end
+	return load_file_root_with_overlays(compiler_source_slice(source, 0, finish), entry, false, paths, sources)
+end
+
 def lsp_load(mut workspace: LspWorkspace, include_tests: Boolean, document: String, completion: Boolean): CompilerState
 	mut paths := workspace.text.keys()
 	mut sources: Array<String> := []
 	paths.each { |path| sources.push(workspace.text[path]) }
-	state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
+	entry := workspace.config == "" ? lsp_source(workspace, workspace.entry) : ""
+	state := workspace.config == "" ? load_file_root_with_overlays(entry, workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
 	# A syntax error in an imported file still belongs to that file.
 	# Dependencies discovered before the error form the current graph.
 	if workspace.config == ""
+		graph := lsp_entry_graph(state, workspace.entry, entry, paths, sources)
 		while !workspace.files.empty?()
 			workspace.files.pop()
 		end
 		mut i := 0
-		while i < state.module_graph.module_count[0]
-			path := load_string(state.module_graph.module_files, i)
+		while i < graph.module_graph.module_count[0]
+			path := load_string(graph.module_graph.module_files, i)
 			if string_starts_with(path, "/")
 				workspace.files.push(path)
 			end
