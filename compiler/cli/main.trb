@@ -12,6 +12,7 @@ import { cli_jobs_command } from jobs_command
 import { cli_format_command } from format_command
 import { cli_package_command, cli_package_install, cli_package_remove_tree, cli_package_save } from packages
 import { project_packages_lock } from project/packages
+import { check_project_error, check_state_report } from check_report
 import { cli_diagnostic } from diagnostics
 import { CompilerState, has_diagnostic } from state/state
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
@@ -37,11 +38,16 @@ end
 def compiler_file_main(source: String, path: String, mode: String, file_mode: Boolean): Integer
 	project := !string_ends_with(path, ".trb")
 	if mode == "check"
-		mut state := project ? load_configured_project_with_entry(source, path, false) : load_file_root(source, path)
-		return cli_compile_state(state, path, mode, file_mode, cli_has_entry(state, project))
+		return cli_check_file(source, path, file_mode, false)
 	end
 	mut state := project ? load_configured_project(source, path) : load_file_root(source, path)
 	return cli_compile_state(state, path, mode, file_mode, true)
+end
+
+def cli_check_file(source: String, path: String, file_mode: Boolean, json: Boolean): Integer
+	project := !string_ends_with(path, ".trb")
+	mut state := project ? load_configured_project_with_entry(source, path, false) : load_file_root(source, path)
+	return cli_compile_state(state, path, "check", file_mode, cli_has_entry(state, project), json)
 end
 
 # Checking accepts a library. A declared main keeps the executable-entry rules.
@@ -62,7 +68,7 @@ def cli_has_entry(mut state: CompilerState, project: Boolean): Boolean
 	return false
 end
 
-def cli_compile_state(mut state: CompilerState, path: String, mode: String, file_mode: Boolean, entry: Boolean): Integer
+def cli_compile_state(mut state: CompilerState, path: String, mode: String, file_mode: Boolean, entry: Boolean, json: Boolean = false): Integer
 	if !has_diagnostic(state)
 		if entry
 			resolve(state)
@@ -72,6 +78,9 @@ def cli_compile_state(mut state: CompilerState, path: String, mode: String, file
 	end
 	if !has_diagnostic(state)
 		check(state)
+	end
+	if json
+		return check_state_report(state, path)
 	end
 	if !has_diagnostic(state)
 		if mode == "check"
@@ -124,6 +133,7 @@ record CliOptions
 	copy_files: Array<Integer>
 	arguments: Array<String>
 	error: Array<String>
+	diagnostic_format: Array<String> = [""]
 end
 
 def cli_name(): String
@@ -162,6 +172,7 @@ def cli_usage(): Integer
 	puts("  " + tool + " repl                   Start a stateful REPL")
 	puts("  " + tool + " web client             Generate a typed browser client from endpoint contracts")
 	puts("  " + tool + " web openapi            Generate OpenAPI 3.1 from endpoint contracts")
+	puts("  " + tool + " check --diagnostic-format human|json [SOURCE] Choose diagnostic output")
 	puts("Options: --mode trb|go|ruby|typescript, --runtime node|bun, --config PATH, --outfile PATH, --stdout")
 	puts("Mode trb builds native executables. Go, Ruby and TypeScript emit source.")
 	return 0
@@ -169,6 +180,21 @@ end
 
 def cli_parse_argument(mut options: CliOptions, arguments: Array<String>, mut index: Array<Integer>)
 	mut argument := arguments[index[0]]
+	if argument == "--diagnostic-format" || string_starts_with(argument, "--diagnostic-format=")
+		index[0] += 1
+		mut format := ""
+		if argument != "--diagnostic-format"
+			format = argument.slice("--diagnostic-format=".size()...argument.size())
+		elsif index[0] < arguments.size()
+			format = arguments[index[0]]
+			index[0] += 1
+		end
+		if format == "" || string_starts_with(format, "--")
+			options.error[0] = "missing value for --diagnostic-format"
+		end
+		options.diagnostic_format[0] = format
+		return
+	end
 	mut inline_value := ""
 	mut has_inline := false
 	mut separator := 0
@@ -441,6 +467,15 @@ def native_cli_main(): Integer
 		end
 		command = "repl"
 	end
+	format := options.diagnostic_format[0]
+	if format != ""
+		if command != "check"
+			return cli_error("--diagnostic-format requires the check command")
+		elsif format != "human" && format != "json"
+			return cli_error("--diagnostic-format must be human or json")
+		end
+	end
+	json := format == "json"
 	if command != "run"
 		if options.arguments.size() > 0
 			return cli_error("program arguments are only accepted by run")
@@ -466,20 +501,20 @@ def native_cli_main(): Integer
 	end
 	cwd := native_cli_cwd()
 	if cwd == ""
-		return cli_error("cannot resolve the working directory")
+		return check_project_error(json, "cannot resolve the working directory")
 	end
 	# Do not walk back into the caller through a literal ".." component.
 	mut source := path_normalize(cli_absolute(options.source[0], cwd))
 	if options.source[0] != ""
 		if !compiler_file_exists(source)
-			return cli_error("cannot read source " + source)
+			return check_project_error(json, "cannot read source " + source)
 		end
 	end
 	mut config := options.config[0]
 	if config != ""
 		config = cli_absolute(config, cwd)
 		if !compiler_file_exists(config)
-			return cli_error("cannot read configuration " + config)
+			return check_project_error(json, "cannot read configuration " + config)
 		end
 	else
 		mut start := source
@@ -498,7 +533,7 @@ def native_cli_main(): Integer
 	if config != ""
 		project := parse_project_config(compiler_read_source(config))
 		if project.error != ""
-			return cli_error(project.error)
+			return check_project_error(json, project.error)
 		end
 		if project.mode != ""
 			mode = project.mode
@@ -515,7 +550,7 @@ def native_cli_main(): Integer
 	end
 	if options.mode[0] != ""
 		if cli_both(config != "", command != "repl")
-			return cli_error("--mode cannot override a project configuration")
+			return check_project_error(json, "--mode cannot override a project configuration")
 		end
 		mode = options.mode[0]
 	end
@@ -538,7 +573,7 @@ def native_cli_main(): Integer
 		runtime = "ruby"
 	end
 	if !project_config_declared_mode(mode)
-		return cli_error("mode must be go, ruby, typescript, or trb")
+		return check_project_error(json, "mode must be go, ruby, typescript, or trb")
 	end
 	if options.debug[0] == 1
 		if command != "build" || options.compile[0] == 0 || options.stdout[0] == 1
@@ -617,17 +652,17 @@ def native_cli_main(): Integer
 		return repl_run(config, version)
 	end
 	if !compiler_file_exists(source)
-		return cli_error("cannot read source " + source)
+		return check_project_error(json, "cannot read source " + source)
 	end
 	if cli_both(!string_ends_with(source, ".trb"), config == "")
-		return cli_error("no trbconfig.jsonc found; specify a .trb entry file")
+		return check_project_error(json, "no trbconfig.jsonc found; specify a .trb entry file")
 	end
 	if command == "check"
 		if config == "" && (mode == "ruby" || mode == "typescript")
 			mut state := cli_load_compile_source(source, mode)
-			return cli_compile_state(state, source, "check", true, cli_has_entry(state, false))
+			return cli_compile_state(state, source, "check", true, cli_has_entry(state, false), json)
 		end
-		return compiler_file_main(compiler_read_source(source), source, "check", true)
+		return cli_check_file(compiler_read_source(source), source, true, json)
 	end
 	if cli_both(command == "build", !(options.compile[0] != 0))
 		if (options.stdout[0] != 0)

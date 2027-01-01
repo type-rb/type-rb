@@ -2,6 +2,7 @@ import { ProjectFiles, project_files, project_reserve } from project_files
 import { go_module_text, go_checksums, go_mysql_requirements, go_sqlite_requirements } from go_module
 import { compiler_source_slice } from frontend/syntax/lexer
 import { check, compiler_collect_project_sources, compiler_read_source, load_configured_sources_with_mode } from compiler
+import { check_project_error, check_state_report } from check_report
 import { cli_diagnostic } from diagnostics
 import { resolve, resolve_without_entry } from frontend/checking/program/resolution
 import { go_source_bundle, GoSourceBundle } from go_source
@@ -204,7 +205,7 @@ def cli_go_project(config_path: String, options: CliOptions, check_only: Boolean
 	output := path_normalize(cli_absolute(config.out_dir, root))
 	bundle := compiler_collect_project_sources(source_dir, output)
 	if bundle.error != ""
-		return cli_error("cannot collect project source " + bundle.error)
+		return check_project_error(options.diagnostic_format[0] == "json", "cannot collect project source " + bundle.error)
 	end
 	mut state := load_configured_sources_with_mode(config, config_path, source_dir, output, bundle, false, false)
 	mut application := false
@@ -235,6 +236,9 @@ def cli_go_project(config_path: String, options: CliOptions, check_only: Boolean
 			end
 		end
 		contents = go_source_bundle(state, false, false, true, authored, entry)
+	end
+	if options.diagnostic_format[0] == "json"
+		return check_state_report(state, config_path)
 	end
 	if has_diagnostic(state)
 		native_cli_write(cli_diagnostic(state, config_path, 0) + "\n", 2)
