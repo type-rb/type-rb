@@ -329,6 +329,19 @@ local function check_imported_buffers()
 	expect_errors(1)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, integer)
 	expect_errors(0)
+
+	-- Closing a hidden helper with an unchanged return type does not
+	-- refresh the caller. Its existing hints must stay on screen.
+	vim.cmd("hide")
+	local current = vim.api.nvim_get_current_buf()
+	assert(current == callers[2])
+	expect_hint(current, ": Integer")
+	vim.api.nvim_buf_delete(buf, { force = true })
+	assert(vim.wait(5000, function() return client:is_stopped() end))
+	expect_errors(1)
+	expect_hint(current, ": Integer")
+	buf, client = open(helper)
+	expect_errors(1)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, string_price)
 	for _, other in ipairs(callers) do
 		expect_hint(other, ": String")

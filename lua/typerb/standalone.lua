@@ -67,11 +67,13 @@ local function sync(entry, source, event)
 	local client, path = entry.client, source.path
 	local sent = entry.sent[path]
 	local uri = vim.uri_from_fname(path)
+	-- Give Neovim the source buffer. Otherwise it can treat a forwarded
+	-- close as the current caller closing and clear its hints.
 	if event == "textDocument/didClose" or not eligible(entry, source) then
 		if sent then
 			entry.sent[path] = nil
 			entry.diagnostics[path] = nil
-			client:notify("textDocument/didClose", { textDocument = { uri = uri } })
+			client:notify("textDocument/didClose", { textDocument = { uri = uri } }, source.buf)
 		end
 		return
 	end
@@ -79,19 +81,19 @@ local function sync(entry, source, event)
 	if not sent then
 		if client:notify("textDocument/didOpen", {
 			textDocument = { uri = uri, version = version, languageId = "trb", text = snapshot(source.buf) },
-		}) then
+		}, source.buf) then
 			entry.sent[path] = version
 		end
 	elseif sent ~= version then
 		if client:notify("textDocument/didChange", {
 			textDocument = { uri = uri, version = version },
 			contentChanges = { { text = snapshot(source.buf) } },
-		}) then
+		}, source.buf) then
 			entry.sent[path] = version
 		end
 	end
 	if event == "textDocument/didSave" and entry.sent[path] then
-		client:notify(event, { textDocument = { uri = uri }, text = snapshot(source.buf) })
+		client:notify(event, { textDocument = { uri = uri }, text = snapshot(source.buf) }, source.buf)
 	end
 end
 
