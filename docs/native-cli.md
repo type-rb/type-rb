@@ -114,6 +114,7 @@ build may leave a lock that must be inspected before removing it.
 ./trbn install
 ./trbn install --frozen --offline
 ./trbn check examples/main.trb
+./trbn check --diagnostic-format json
 ./trbn build
 ./trbn build --stdout
 ./trbn build --compile
@@ -128,6 +129,18 @@ build may leave a lock that must be inspected before removing it.
 ./trbn web openapi --output docs/openapi.json
 ./trbn web client --name PublicClient --output generated/api_client.trb
 ```
+
+Use `trb check --diagnostic-format json` for a project or add a standalone
+file path. All four modes write one schema version 1 report to stdout.
+The exit status is 0 for a successful check and 1 on failure. The default
+`--diagnostic-format human` keeps the text output. Invalid options use stderr.
+
+The report contains `diagnostics` and a `summary` with error and warning
+counts. Native reports its first error with the same code and message as
+the text diagnostic. Source locations use a point span, a zero-based byte
+offset and the lexer's one-based line and column. A line-only diagnostic uses
+column zero and the line's starting offset. Project errors without a
+source location use `TRB4000` and omit `location`.
 
 In mode `trb`, `build` writes QBE source to the configured `outDir` (default `build`), named
 `<project-name>.ssa`. `build --compile` writes `bin/<project-name>` by default.
@@ -302,28 +315,19 @@ library module without writing the output tree, use
 also supports `trb build --stdout`. An application with a `main()` needs
 the generated entry and uses a tree build.
 
-For Go, Ruby and TypeScript source trees, `copyFiles` defaults to `true`.
-A build copies regular files from the **project root**, keeping relative
-paths, bytes and permission bits. For example, `index.html` goes to
-`dist/index.html` and `src/style.css` goes to `dist/src/style.css` with
-`outDir: "dist"`. Selecting one source still copies the whole file set.
-This includes tests, configuration files and dotfiles such as `.env`.
-Review the output before publishing it. For generated source only, set
-`"copyFiles": false` in the project or use `trb build --copy=false`.
-Use `--copy=true` to enable copying for a single build. `--stdout` does
-not copy files and `--compile` does not accept `--copy`.
+For Go, Ruby and TypeScript source trees, set
+[`copyFiles`](configuration.md#static-project-files) to a list such as
+`["index.html", "public/**", "src/**/*.css"]`. The default is no copies.
+Each pattern must match a file. Wildcards skip hidden names. A selected
+source build includes the entire configured selection. Use `--no-copy`
+to skip the selection once. A full build, including one with copying
+disabled, removes only obsolete copies whose bytes and permissions still
+match the receipt in `.trb`. A selected build keeps obsolete copies.
 
-Native rejects symlinks in the project-relative path to `outDir`.
-A full build can replace a copied file with a directory or the reverse
-when all displaced files match their recorded contents and permissions.
-
-The walk skips the output tree, symlinks, TypeRB sources, Git metadata,
-`.trb`, `node_modules`, and directories starting with `trb-run-` or
-`trb-test-`. Generated paths take priority. A copied file replaces a
-regular file at its destination. Unlike the reference CLI, Native does
-not clear the entire output directory. A full build removes stale copies
-only when their contents and permissions still match the receipt in
-`.trb`. A selected build leaves stale copies alone.
+Native rejects symlinks in the path to `outDir` and collisions with generated
+files. A full build can exchange a copied file and a directory when all
+displaced files match their receipts. A selected asset replaces a regular
+file at its destination.
 
 Generated TypeScript uses plain objects with named fields for records.
 Newtypes use the underlying value and nullable values use `null` for absence.
@@ -392,13 +396,17 @@ TypeRB line. At a statement breakpoint Delve can inspect authored parameters
 and visible locals by name. For example, after a branch updates a mutable
 local, its value at the join reflects the branch taken. A name declared
 inside that branch leaves scope at the join, and a shadowed outer name
-becomes visible again. These names must be ASCII Go identifiers available
-in the generated function.
+becomes visible again. Watches accept available Go identifiers, including
+Unicode letters and decimal digits after the first character. For example,
+`小計 := 単価 * 個数` exposes all three names at the next statement.
+For reserved or conflicting names, use the generated names shown by Delve.
 
 The official VS Code extension offers Run on the top-level `main()`
 declaration and Debug on a standalone Go entry. Compiled Go tests use
-the same authored locations and local-variable information. Restart reruns
-the current session executable. Starting a new session rebuilds edited source.
+the same authored locations and local-variable information. An application
+can stay paused while you debug a test in the same project. **Restart** above
+`main()` reruns the application's executable and leaves a paused test alone.
+Starting a new session rebuilds edited source.
 
 ```sh
 trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug
@@ -617,7 +625,35 @@ return bytes or text in a `Result` with a `FileReadError` on failure.
 
 The emitter propagates asynchronous calls to the enclosing functions. Use
 a callback for requests in React. Requests during rendering and global
-initialization are unsupported. Ambient cancellation remains unsupported.
+initialization are unsupported.
+
+Projects with asynchronous browser operations expose
+`trb/runtime/cancellation.ts` in the generated tree. Pass an AbortSignal,
+a generated function and its ordinary arguments to `runWithSignal`.
+
+```text
+import { runWithSignal } from "./dist/trb/runtime/cancellation.ts"
+import { load } from "./dist/catalog.ts"
+
+const controller = new AbortController()
+const pending = runWithSignal(controller.signal, load, "books")
+controller.abort(new Error("page closed"))
+```
+
+The returned promise rejects with `signal.reason` on cancellation. An
+already aborted signal prevents entry. Cancellation stops the request and
+body read and bypasses TypeRB Result recovery. A request's own timeout
+still produces a transport error. File reads can stop waiting but cannot
+interrupt the underlying browser operation.
+
+Generated functions retain their signal across suspension. Outgoing npm
+callbacks retain the signal they captured at registration even after the
+registering call finishes. After cancellation, synchronous callbacks can
+still return values and register callbacks. Asynchronous work started in
+that scope rejects with the original reason. A replacement that calls the
+original function synchronously forwards the signal. After the replacement's
+own `await` that propagation is not guaranteed. The same applies to handwritten
+async wrappers. Public function signatures do not include a scope parameter.
 
 ### MySQL models in generated Go
 
@@ -1240,8 +1276,17 @@ metadata. Each module must belong to a declared dependency or its subpath.
 Contributions from separate packages can add distinct names to one module.
 Catalogs and optional `adapterTests.typescript.config` must be regular files
 below the package root. Run `trb adapter check [PACKAGE]` to validate an adapter
-without installation. These commands never run the adapter test command.
-The JSON report and explicit adapter test runner remain separate work.
+without installation. Neither installation nor checking runs the package's
+test command. The explicit adapter test runner is still unavailable.
+
+For CI, use `trb adapter check --format json [PACKAGE]`. The default package
+root is the current directory. The command writes one protocol v2 report to
+stdout and exits with status 0 for success or 1 for validation errors.
+Check `summary.validAdapters` and `diagnostics` alongside the counts of
+modules, exports and supporting records. A readable catalog can report counts
+even if a module has no matching dependency. An invalid manifest omits the
+package identity. Invalid command options produce a usage error on stderr.
+Use `--format human` for the default text output.
 
 For example, a catalog for a package depending on `sample-text` can contain
 
@@ -1411,8 +1456,20 @@ path of the built `bin/trbn`. The extension starts `trbn lsp --config
 for a standalone file. The language server communicates over standard input
 and output. Each server owns its project or standalone import graph.
 
+Set the compiler, configuration, standalone mode, TypeScript runtime,
+REPL and debugger separately for each workspace folder. The extension
+reconnects affected language servers when you change the compiler,
+standalone mode, TypeScript runtime or project configuration.
+Unsaved text stays in the editor. After rebuilding the same executable,
+run **TypeRB: Restart Language Servers** to reload it. Existing terminals
+and debug sessions keep running.
+
 The server checks unsaved edits and publishes the Native checker's first
-diagnostic. Fixing an error or closing the document clears its diagnostic.
+diagnostic on the file that contains the error. An imported file can show
+an error even when its tab is closed. Closing a tab restores the version
+on disk. Fixing the error clears its diagnostic. A standalone file also
+stops reporting errors in a helper when it loses its last import of that
+helper.
 Use **Go to Definition** on a local binding, record field, argument label
 or method to find its declaration. A project import path opens the file
 the compiler selected. For example, the path in
@@ -1421,6 +1478,16 @@ positions and incremental edits use UTF-16 units. Semantic tokens
 supplement the extension's syntax highlighting. Use the document outline,
 workspace symbol search, folding and selection expansion to navigate
 the current source.
+
+Enable [inlay hints](editor-support.md#show-inferred-types) to see the
+types inferred for variables, block parameters and pattern bindings.
+For example, after `import { User as Author } from people`, a value
+constructed with `Author.new(...)` shows `: Author`.
+
+Use **Go to Type Definition** on a variable, parameter, field or call
+result to open its project type. For example, `post.author` can take you to
+`record Post` or `record User`, depending on the selected name. Try the
+[editor example](editor-support.md#navigate-to-the-type-of-a-value).
 
 The checkout extension provides **TypeRB: Start REPL**. It starts a new
 terminal in the active project or standalone file's directory. It selects
@@ -1454,10 +1521,17 @@ In a call, completion suggests remaining record fields and named parameters
 once the required positional arguments are present. For example, after the
 path in `File.open` it offers `mode: `. It leaves an existing colon or
 argument list in place.
-Hover shows types and method signatures. Signature help follows the active
-argument of a function, record constructor or supported method, including
-nested calls. These operations use unsaved buffers in the current project
-or standalone file.
+
+Hover shows types and method signatures. A complete function header can
+still show its signature while you are editing the body. For a direct call
+through an unambiguous named import, **Go to Definition** can find the
+current declaration even when that body contains an error. For example,
+after `import { greet as welcome } from helper`, the command on
+`welcome("Ada")` opens the declaration of `greet` in `helper.trb`.
+
+Signature help follows the active argument of a function, record
+constructor or supported method, including nested calls. These operations
+use unsaved buffers in the current project or standalone file.
 
 In a configured project, an open `*_test.trb` file is checked against
 the production sources. You can complete a local inside `expect(...)`,
@@ -1492,9 +1566,12 @@ in each class. A local import alias still leads to the original contract.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project
-and file runs use the ordinary `test --reporter json` command. Native
-supports file and directory selection. Test-name selection is
-[deferred for v0.5](https://github.com/type-rb/type-rb-native/issues/643).
+and file runs use the ordinary `test --reporter json` command.
+In Go mode, `textDocument/codeLens` offers **Run Test** and **Debug Test**
+above each case. VS Code passes the file and exact case names to the
+compiled test program. Other process modes offer **Run Test File** above
+the first suite. Browser projects have no test actions. CLI name patterns
+remain [deferred for v0.5](https://github.com/type-rb/type-rb/issues/1112).
 
 With **Editor: Format On Type** enabled for TypeRB, Enter and a leading
 `)`, `]` or `}` ask the server for the current line’s indentation. The reply

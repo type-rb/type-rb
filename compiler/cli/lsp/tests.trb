@@ -45,16 +45,28 @@ def lsp_test_positions(source: String, points: Array<Integer>, mut bytes_at: Has
 	return
 end
 
-def lsp_file_tests(path: String, uri: String, source: String, mut items: Array<String>)
+record LspTestItem
+	id: String
+	parent_id: String
+	kind: String
+	name: String
+	full_name: String
+	range_json: String
+end
+
+# Discovery and CodeLens use the same parse of the current document and
+# the same UTF-16 ranges. A lens request never needs to walk the project.
+def lsp_file_tests(path: String, source: String): Array<LspTestItem>
+	mut items: Array<LspTestItem> := []
 	mut state := compiler_new(source.size() + 8)
 	add_module(state, "test", path)
 	mut offsets: Array<Integer> := []
 	if !lex_source_offsets(state, source, token_kind_end_of_module(), offsets, true)
-		return
+		return items
 	end
 	parse_module_with_tests(state, 0, 0, true)
 	if test_import(state, "describe") < 0
-		return
+		return items
 	end
 	cases_imported := test_import(state, "test") >= 0
 	mut points: Array<Integer> := []
@@ -65,7 +77,7 @@ def lsp_file_tests(path: String, uri: String, source: String, mut items: Array<S
 		end
 	end
 	if points.empty?()
-		return
+		return items
 	end
 	mut bytes_at: Hash<Integer, Integer> := {}
 	mut positions: Hash<Integer, String> := {}
@@ -77,14 +89,42 @@ def lsp_file_tests(path: String, uri: String, source: String, mut items: Array<S
 		else
 			start := offsets[item.origin]
 			finish := offsets[item.closing_token] + load_string(state.source_tokens.token_texts, item.closing_token).size()
-			id := package_json_quote(path + ":" + integer_string(bytes_at[start]))
-			parent := item.parent < 0 ? "" : ",\"parentId\":" + ids[item.parent]
+			id := path + ":" + integer_string(bytes_at[start])
+			parent_id := item.parent < 0 ? "" : ids[item.parent]
 			kind := item.function_id < 0 ? "suite" : "test"
 			ids.push(id)
-			items.push("{\"id\":" + id + parent + ",\"kind\":" + package_json_quote(kind) + ",\"name\":" + package_json_quote(item.name) + ",\"fullName\":" + package_json_quote(item.full_name) + ",\"uri\":" + package_json_quote(uri) + ",\"range\":{\"start\":" + positions[start] + ",\"end\":" + positions[finish] + "}}")
+			range_json := "{\"start\":" + positions[start] + ",\"end\":" + positions[finish] + "}"
+			items.push(LspTestItem.new(id: id, parent_id: parent_id, kind: kind, name: item.name, full_name: item.full_name, range_json: range_json))
 		end
 	end
-	return
+	return items
+end
+
+def lsp_test_lens(item: LspTestItem, uri: String, debug: Boolean): String
+	title := debug ? "Debug Test" : "▶ Run Test"
+	command := debug ? "typerb.debugTest" : "typerb.runTest"
+	arguments := "[" + package_json_quote(uri) + "," + package_json_quote(item.full_name) + "]"
+	return "{\"range\":" + item.range_json + ",\"command\":{\"title\":" + package_json_quote(title) + ",\"command\":" + package_json_quote(command) + ",\"arguments\":" + arguments + "}}"
+end
+
+def lsp_test_lenses(workspace: LspWorkspace, path: String, uri: String, compiled_go: Boolean): String
+	if workspace.config == "" || !lsp_owns(workspace, path)
+		return "[]"
+	end
+	items := lsp_file_tests(path, lsp_source(workspace, path))
+	mut lenses: Array<String> := []
+	items.each do |item|
+		if item.kind == "test"
+			# Only compiled Go tests can select exact cases. Other runners
+			# expose a single file action above the first suite.
+			if !compiled_go
+				return "[{\"range\":" + items[0].range_json + ",\"command\":{\"title\":\"▶ Run Test File\",\"command\":\"typerb.runTestFile\",\"arguments\":[" + package_json_quote(uri) + "]}}]"
+			end
+			lenses.push(lsp_test_lens(item, uri, false))
+			lenses.push(lsp_test_lens(item, uri, true))
+		end
+	end
+	return "[" + lenses.join(",") + "]"
 end
 
 def lsp_discover_tests(workspace: LspWorkspace): String
@@ -105,7 +145,11 @@ def lsp_discover_tests(workspace: LspWorkspace): String
 	end
 	mut items: Array<String> := []
 	paths.keys().sort().each do |path|
-		lsp_file_tests(path, lsp_document_uri(workspace, path), lsp_source(workspace, path), items)
+		uri := package_json_quote(lsp_document_uri(workspace, path))
+		lsp_file_tests(path, lsp_source(workspace, path)).each do |item|
+			parent := item.parent_id == "" ? "" : ",\"parentId\":" + package_json_quote(item.parent_id)
+			items.push("{\"id\":" + package_json_quote(item.id) + parent + ",\"kind\":" + package_json_quote(item.kind) + ",\"name\":" + package_json_quote(item.name) + ",\"fullName\":" + package_json_quote(item.full_name) + ",\"uri\":" + uri + ",\"range\":" + item.range_json + "}")
+		end
 	end
 	return "[" + items.join(",") + "]"
 end

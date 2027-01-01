@@ -7,12 +7,13 @@ import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
 import { completion_blank, completion_block, completion_call_follows, completion_case_branch, completion_constructor_target, completion_context, completion_parameter_list, completion_pattern_list, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
-import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
+import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
-import { type_display } from frontend/resolution/type_resolution
-import { index_document } from lsp/document
-import { lsp_offset, lsp_range } from lsp/positions
+import { type_display, type_display_for } from frontend/resolution/type_resolution
+import { lsp_block_draft } from lsp/block_recovery
+import { LspCursor, index_document, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token } from lsp/document
+import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { test_source_path } from project/test_selection
@@ -20,61 +21,12 @@ import { repl_function_detail, repl_package_parameter } from repl/session
 import { repl_keyword } from repl/syntax
 import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/callable_state
 import { CheckedPresentation } from state/source_state
-import { CompilerState, compiler_new, has_diagnostic } from state/state
-import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { CompilerState, has_diagnostic } from state/state
+import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { compiler_string_bytes } from support/compiler_bytes
 import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
-
-# Buffer offsets always refer to the requested version of this document.
-record LspCursor
-	offsets: Array<Integer>
-	tokens: CompilerState
-	word: Integer
-	previous: Integer
-	start: Integer
-	finish: Integer
-end
-
-def lsp_cursor(source: String, offset: Integer, completion: Boolean): LspCursor
-	mut tokens := compiler_new(source.size() + 8)
-	mut offsets: Array<Integer> := []
-	lex_source_offsets(tokens, source, token_kind_end_of_input(), offsets, true)
-	mut previous := -1
-	mut word := -1
-	mut start := offset
-	mut finish := offset
-	mut i := 0
-	while i < offsets.size() && offsets[i] <= offset
-		name := load_string(tokens.source_tokens.token_texts, i)
-		last := offsets[i] + name.size()
-		kind := load_integer(tokens.source_tokens.token_kinds, i)
-		if (kind == token_kind_identifier() || kind == token_kind_attribute()) && (offset < last || completion && offset == last)
-			word = i
-			previous = i - 1
-			start = offsets[i]
-			finish = last
-			break
-		end
-		if offsets[i] < offset
-			previous = i
-		end
-		i += 1
-	end
-	return LspCursor.new(offsets: offsets, tokens: tokens, word: word, previous: previous, start: start, finish: finish)
-end
-
-def lsp_spelling(cursor: LspCursor, index: Integer): String
-	return index >= 0 && index < cursor.offsets.size() ? load_string(cursor.tokens.source_tokens.token_texts, index) : ""
-end
-
-def lsp_syntax_token(cursor: LspCursor, index: Integer, spelling: String): Boolean
-	return index >= 0 && index < cursor.offsets.size() && load_integer(cursor.tokens.source_tokens.token_kinds, index) == token_kind_symbol() && lsp_spelling(cursor, index) == spelling
-end
-
-def lsp_member_access(cursor: LspCursor, index: Integer): Boolean
-	return lsp_syntax_token(cursor, index, ".") || lsp_syntax_token(cursor, index, "&.") || lsp_syntax_token(cursor, index, "::")
-end
 
 def lsp_candidate(mut items: Hash<String, String>, name: String, kind: Integer, detail: String, insertion: String, range: String, prefix: String, additional: String = "")
 	if name != "" && string_starts_with(name, prefix) && !items.key?(name)
@@ -262,7 +214,7 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			end
 		end
 		if !type_position
-			choices := completion_members(state, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
+			choices := completion_members(state, owner, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
 			choices.each do |choice|
 				if lsp_hidden_field(choices, choice, called)
 					next
@@ -281,10 +233,10 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 				lsp_candidate(items, label.name, 5, label.detail, label.insertion, range, prefix, additional)
 			end
 			bindings.keys().each do |name|
-				lsp_candidate(items, name, 6, type_display(state, bindings[name]), name, range, prefix)
+				lsp_candidate(items, name, 6, type_display_for(state, owner, bindings[name]), name, range, prefix)
 			end
 			if bindings.key?("self")
-				completion_self_members(state, bindings["self"]).each do |choice|
+				completion_self_members(state, owner, bindings["self"]).each do |choice|
 					lsp_candidate(items, choice.name, choice.field ? 5 : 2, choice.detail, completion_insertion(choice, false, called), range, prefix)
 				end
 			end
@@ -305,7 +257,7 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			elsif(!type_position || completion_type_kind(item.kind)) && string_starts_with(name, prefix) && !items.key?(name)
 				if item.function >= 0
 					insertion := !called && load_integer(catalog.function_parameter_counts, item.function) == 0 ? name + "()" : name
-					lsp_candidate(items, name, 3, repl_function_detail(state, item.function), insertion, range, prefix)
+					lsp_candidate(items, name, 3, repl_function_detail(state, item.function, owner), insertion, range, prefix)
 				else
 					lsp_candidate(items, name, lsp_declaration_kind(item.kind), item.detail, name, range, prefix)
 				end
@@ -356,7 +308,7 @@ end
 def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<String, String>, member: Boolean, receiver: CheckedReceiver, indexed: Boolean, name: String, cursor: LspCursor): String
 	called := lsp_syntax_token(cursor, cursor.word + 1, "(")
 	if member
-		choices := completion_members(state, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
+		choices := completion_members(state, owner, receiver, indexed, lsp_spelling(cursor, cursor.previous - 1) == "self")
 		mut i := 0
 		while i < choices.size()
 			choice := choices[i]
@@ -368,7 +320,7 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 		return ""
 	end
 	if types.key?(name)
-		return name + ": " + type_display(state, types[name])
+		return name + ": " + type_display_for(state, owner, types[name])
 	end
 	if completion_visible_local(name)
 		annotation := lsp_parameter_type(state, cursor)
@@ -377,7 +329,7 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 		end
 	end
 	if types.key?("self")
-		completion_self_members(state, types["self"]).each do |item|
+		completion_self_members(state, owner, types["self"]).each do |item|
 			if item.name == name
 				return item.field ? name + ": " + item.detail : item.detail
 			end
@@ -392,7 +344,7 @@ def lsp_hover_detail(mut state: CompilerState, owner: Integer, types: Hash<Strin
 		item := declarations[index]
 		if item.name == name
 			if item.function >= 0
-				return repl_function_detail(state, item.function)
+				return repl_function_detail(state, item.function, owner)
 			elsif item.kind == "keyword"
 				return ""
 			elsif item.kind == "constant" || item.kind == "variable"
@@ -448,7 +400,7 @@ def lsp_generic_help(mut state: CompilerState, owner: Integer, cursor: LspCursor
 					return "null"
 				end
 				mut items: Array<CompletionMember> := []
-				completion_template(items, state, applied, index, arguments, "")
+				completion_template(items, state, owner, applied, index, arguments, "")
 				if !items.empty?()
 					return lsp_member_signature(items[0], argument, keyword)
 				end
@@ -479,7 +431,7 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 	mut constructor := -1
 	mut function := -1
 	if lsp_member_access(cursor, i - 2)
-		choices := completion_members(state, receiver, false, lsp_spelling(cursor, i - 3) == "self")
+		choices := completion_members(state, owner, receiver, false, lsp_spelling(cursor, i - 3) == "self")
 		mut choice := 0
 		while choice < choices.size()
 			if choices[choice].name == name && !choices[choice].field
@@ -494,7 +446,7 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 			return "null"
 		end
 	elsif types.key?("self")
-		completion_self_members(state, types["self"]).each do |choice|
+		completion_self_members(state, owner, types["self"]).each do |choice|
 			if choice.name == name && !choice.field
 				return lsp_member_signature(choice, argument, keyword)
 			end
@@ -513,16 +465,16 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 		end
 		start = load_integer(catalog.function_parameter_starts, function)
 		count = load_integer(catalog.function_parameter_counts, function)
-		label = repl_function_detail(state, function)
+		label = repl_function_detail(state, function, owner)
 	end
 	mut n := 0
 	while n < count
 		slot := start + n
 		parameter := constructor >= 0 ? load_string(catalog.field_names, slot) : load_string(catalog.parameter_names, slot)
 		type_name := constructor >= 0 ? load_string(catalog.field_types, slot) : load_string(catalog.parameter_types, slot)
-		mut field := repl_package_parameter(state, function, slot)
+		mut field := repl_package_parameter(state, function, slot, owner)
 		if field == ""
-			field = parameter + ": " + type_display(state, type_name)
+			field = parameter + ": " + type_display_for(state, owner, type_name)
 		end
 		if keyword == parameter
 			argument = n
@@ -695,7 +647,10 @@ def lsp_isolated_member(state: CompilerState, path: String, source: String, curs
 	if target < 0
 		return ""
 	end
+	return lsp_without_statement(source, cursor, offset, target)
+end
 
+def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, target: Integer): String
 	# Only omit a complete statement. A call can span several lines, but
 	# its last delimiter must close before the line being edited.
 	mut first := 0
@@ -742,6 +697,18 @@ def lsp_isolated_member(state: CompilerState, path: String, source: String, curs
 			end
 			if kind == token_kind_identifier() && names.key?(word)
 				return ""
+			end
+			# A later interpolation can be the only use of this binding.
+			# Never let it resolve to an outer declaration in the draft.
+			if kind == token_kind_interpolation()
+				doc := index_document("", word, -1, true)
+				mut nested := 0
+				while nested < doc.words.size()
+					if doc.kinds[nested] == token_kind_identifier() && names.key?(doc.words[nested])
+						return ""
+					end
+					nested += 1
+				end
 			end
 		elsif kind == token_kind_identifier()
 			if repl_keyword(word)
@@ -827,11 +794,67 @@ def lsp_read_suffix_end(cursor: LspCursor, mut token: Integer, limit: Integer): 
 	return -1
 end
 
+# Completion exposes the active interpolation with scalar offsets intact.
+# Navigation reuses the editor's UTF-16 position in the draft, so replace
+# each omitted supplementary character with two spaces instead of one.
+def lsp_navigation_text(source: String, line: Integer, column: Integer): String
+	if !source.include?("\#{")
+		return source
+	end
+	at := lsp_offset(source, line, column)
+	if at < 0
+		return source
+	end
+	context := completion_context(source, at)
+	text := context.source
+	if context.blocked || text == source || text.size() != source.size()
+		return source
+	end
+	mut segments: Array<String> := []
+	mut start := 0
+	mut i := 0
+	while i < text.size()
+		if text[i] != source[i] && lsp_width(source[i]) == 2
+			segments.push(compiler_source_slice(text, start, i))
+			segments.push(" ")
+			start = i
+		end
+		i += 1
+	end
+	segments.push(compiler_source_slice(text, start, i))
+	return segments.join("")
+end
+
+# Removing the last access in puts(post.author.na) leaves a record that
+# puts cannot display. Keep the receiver as a parenthesized expression.
+# Only do this for a single identifier chain with no other arguments.
+def lsp_output_chain(cursor: LspCursor, first: Integer, suffix: Integer, last: Integer, limit: Integer, open_call: Boolean): Boolean
+	if lsp_spelling(cursor, first) != "puts" || !lsp_syntax_token(cursor, first + 1, "(")
+		return false
+	end
+	mut i := first + 2
+	mut right := last
+	while lsp_syntax_token(cursor, i, "(") && lsp_syntax_token(cursor, right, ")")
+		i += 1
+		right -= 1
+	end
+	if suffix <= i || !open_call && (!lsp_syntax_token(cursor, right, ")") || cursor.offsets[right] != limit)
+		return false
+	end
+	while i < suffix
+		if load_integer(cursor.tokens.source_tokens.token_kinds, i) != token_kind_identifier() || !lsp_member_access(cursor, i + 1)
+			return false
+		end
+		i += 2
+	end
+	return i == suffix + 1
+end
+
 # A read can retry once on a private copy of this version of the document.
 # Keep declarations, assignments, block structure and the requested token
 # intact. The entire projected program must then pass checking. Rename,
 # code actions and published diagnostics always use the original sources.
-def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer): Boolean
+def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, navigation: Boolean = false): Boolean
 	if !has_diagnostic(state) || !draft.text.key?(path)
 		return false
 	end
@@ -839,10 +862,22 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
 		return false
 	end
-	source := draft.text[path]
+	mut source := draft.text[path]
 	code := load_string(state.diagnostics.codes, 0)
-	missing := lsp_missing_name(draft, state, owner)
 	mut row := load_integer(state.diagnostics.lines, 0) - 1
+	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0))
+	if block != nil
+		at := lsp_offset(source, line, column)
+		if at >= block.parameter && (at < block.limit || block.parameter < 0 && line != row)
+			draft.text[path] = block.text
+			return true
+		end
+		return false
+	end
+	if navigation && line == row
+		source = lsp_navigation_text(source, line, column)
+	end
+	missing := lsp_missing_name(draft, state, owner)
 	mut start := lsp_offset(source, row, 0)
 	if row < 0 || start < 0
 		return false
@@ -919,13 +954,18 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 	elsif depth != 0 || lsp_spelling(cursor, first) == "return" || (first + 1 < i && !lsp_syntax_token(cursor, first + 1, "("))
 		return false
 	end
+	mut prefix := compiler_source_slice(source, 0, cut)
 	if line == row
 		at := lsp_offset(source, line, column)
 		if at < 0 || (at >= cut && at < finish)
 			return false
 		end
+		if lsp_output_chain(cursor, first, suffix, i - 1, limit, closing != "") && at >= cursor.offsets[first + 2] && at < cut
+			open := cursor.offsets[first + 1]
+			prefix = compiler_source_slice(source, 0, start) + completion_blank(source, start, open) + compiler_source_slice(source, open, cut)
+		end
 	end
-	mut projected := compiler_source_slice(source, 0, cut) + closing + completion_blank(source, cut + closing.size(), finish) + compiler_source_slice(source, finish, source.size())
+	mut projected := prefix + closing + completion_blank(source, cut + closing.size(), finish) + compiler_source_slice(source, finish, source.size())
 	if eof && suffix > first
 		closed := lsp_repair_expression(projected, lsp_cursor(projected, projected.size(), false), projected.size(), false, false)
 		if !closed.start_with?(projected)
@@ -1099,12 +1139,29 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut count := [0]
 	mut receivers: Array<CheckedReceiver> := []
 	mut parameters: Array<CheckedParameter> := []
+	mut checked_text := buffer
 	if target >= 0
-		queries.push(CheckedScopeQuery.new(path: path, line: load_integer(probe.tokens.source_tokens.token_lines, target), column: load_integer(probe.tokens.source_tokens.token_columns, target), bindings: bindings, identifiers: [], members: [], count: count, receiver: receivers, parameters: parameters))
+		row := load_integer(probe.tokens.source_tokens.token_lines, target)
+		mut byte_column := load_integer(probe.tokens.source_tokens.token_columns, target)
+		if !recover_hover && method == "textDocument/hover" && context.source != source
+			# Recheck the complete interpolation. Another expression in
+			# the same string may be the only use of a shadowed variable.
+			# The exposed cursor retains scalar offsets, not byte columns.
+			first := lsp_offset(source, row - 1, 0)
+			if first < 0 || probe.offsets[target] < first || probe.offsets[target] > source.size()
+				return empty
+			end
+			byte_column = compiler_string_bytes(compiler_source_slice(source, first, probe.offsets[target])).size() + 1
+			checked_text = source
+		end
+		queries.push(CheckedScopeQuery.new(path: path, line: row, column: byte_column, bindings: bindings, identifiers: [], members: [], count: count, value_type: [], receiver: receivers, parameters: parameters))
 	end
-	mut state := lsp_query_state(workspace, path, original, buffer, queries, completion)
+	mut state := lsp_query_state(workspace, path, original, checked_text, queries, completion)
 	incomplete := has_diagnostic(state)
-	if incomplete && method == "textDocument/hover"
+	# A complete function header already describes its own name. Recovery
+	# for a trailing unfinished expression must not discard that signature.
+	declaration := cursor.word > 0 && lsp_spelling(cursor, cursor.word - 1) == "def"
+	if incomplete && method == "textDocument/hover" && !declaration
 		if !recover_hover
 			return empty
 		end
@@ -1224,7 +1281,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	if label_hover && opening >= 0
 		parameters.each do |parameter|
 			if parameter.named && parameter.name == lsp_spelling(cursor, cursor.word)
-				detail = parameter.name + ": " + type_display(state, parameter.type_name)
+				detail = parameter.name + ": " + type_display_for(state, owner, parameter.type_name)
 			end
 		end
 	else

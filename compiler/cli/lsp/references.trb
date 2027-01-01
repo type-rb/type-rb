@@ -1,6 +1,6 @@
 import { find_import_binding } from frontend/resolution/declaration_lookup
 import { compiler_source_slice } from frontend/syntax/lexer
-import { LspDocument, document_token, index_document, lsp_keyword, name_range, name_start, word } from lsp/document
+import { LspDocument, document_token, index_document, lsp_keyword, name_range, name_start, restore_columns, word } from lsp/document
 import { outline } from lsp/outline
 import { lsp_offset } from lsp/positions
 import { lsp_recover_read } from lsp/semantics
@@ -151,7 +151,7 @@ def register_local(mut index: ReferenceIndex, target: String, key: String)
 end
 
 def reference_query(): CheckedScopeQuery
-	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [])
+	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], value_type: [], receiver: [], parameters: [])
 end
 
 def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>, read_path: String = "", line: Integer = -1, column: Integer = -1): ReferenceIndex
@@ -160,7 +160,16 @@ def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>,
 	if read_path != "" && has_diagnostic(state)
 		mut draft := lsp_draft(workspace)
 		if lsp_recover_read(draft, state, read_path, line, column)
-			return reference_index(draft, diagnostics)
+			mut result := reference_index(draft, diagnostics)
+			mut i := 0
+			while i < result.documents.size()
+				if result.documents[i].path == read_path
+					restore_columns(result.documents[i], workspace.text[read_path])
+					break
+				end
+				i += 1
+			end
+			return result
 		end
 	end
 	return checked_index(workspace, state, query, diagnostics)

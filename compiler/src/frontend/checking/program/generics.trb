@@ -13,7 +13,8 @@ import { check_function_body, checked_function_locals } from frontend/checking/p
 import { declare_default_functions } from frontend/resolution/default_arguments
 import { resolve_function_body } from frontend/checking/program/resolution
 import { abstract_generic_arguments, generic_record_defaults } from frontend/types/generic_bindings
-import { instantiate_generic_nominal, resolve_alias_type, type_display } from frontend/resolution/type_resolution
+import { binding_type_display, instantiate_generic_nominal, resolve_alias_type, type_display } from frontend/resolution/type_resolution
+import { CheckedBindingType } from state/callable_state
 import { CompilerState, diagnostic, has_diagnostic } from state/state
 import { resolution_locals_new } from state/resolution_locals
 import { load_integer, load_string, store_integer, store_string } from support/storage
@@ -41,6 +42,9 @@ def check_generic_templates(mut state: CompilerState, mut queried: Array<Compile
 	# Abstract type indices stay with the fork for point queries only.
 	if state.callables.scope_queries.size() > 0
 		program.callables.scope_queries.push(state.callables.scope_queries[0])
+	end
+	if state.callables.binding_types.size() > 0
+		program.callables.binding_types.push([])
 	end
 	mut alias_index := 0
 	while alias_index < program.type_resolution.type_aliases.size() && !has_diagnostic(program)
@@ -105,9 +109,15 @@ def check_generic_templates(mut state: CompilerState, mut queried: Array<Compile
 	if !has_diagnostic(program)
 		declare_object_witnesses(program)
 	end
+	if program.callables.binding_types.size() > 0
+		program.callables.binding_types[0].each do |binding|
+			display := binding_type_display(program, binding.source_id, binding.type_name)
+			state.callables.binding_types[0].push(CheckedBindingType.new(source_id: binding.source_id, origin: binding.origin, type_name: "", presentation: display))
+		end
+	end
 	if program.callables.scope_queries.size() > 0
 		query := program.callables.scope_queries[0]
-		if query.path != "" && (query.receiver.size() > 0 || query.parameters.size() > 0 || query.count[0] > 0)
+		if query.path != "" && (query.receiver.size() > 0 || query.parameters.size() > 0 || query.count[0] > 0 || (query.value_type.size() > 0 && query.value_type[0] != ""))
 			queried.push(program)
 			return !has_diagnostic(program)
 		end

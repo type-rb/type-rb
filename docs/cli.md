@@ -270,9 +270,11 @@ the compatibility default; Bun projects use `bun run`. Browser projects are
 compiled for their application or bundler and report that `trb run` has no
 process entrypoint.
 
-`trb build` compiles every input before writing generated files. Directory
-builds copy non-`.trb` files by default, producing a runnable project tree. Use
-`--copy=false` when only generated source is wanted.
+`trb build` compiles every input before writing generated files. It
+copies only [configured static files](configuration.md#static-project-files).
+With no `copyFiles` patterns, a build emits generated files only. Use
+`--no-copy` to skip the configured files once. Full builds also remove
+unchanged obsolete copies. Selected builds keep them.
 
 In Go mode, `trb build --compile` generates Go source in a temporary directory,
 invokes `go build`, and keeps only the executable. The default output is
@@ -281,7 +283,7 @@ resolved from the project root. With one config-free `.trb` path, `--compile`
 builds that file-root program and its explicit import closure; its default
 output is `<entry-directory>/bin/<source-stem>`, and a relative `--outfile` is
 resolved from the entry directory. Both forms require a top-level `main()` and
-cannot be combined with `--stdout`, `--copy`, or `--out-dir`.
+cannot be combined with `--stdout`, `--no-copy`, or `--out-dir`.
 
 `--debug` is available with `--compile` in Go mode. It disables Go compiler
 optimizations and records the original `.trb` paths and lines for source
@@ -618,7 +620,7 @@ server serves that complete project instead and standalone mode or runtime
 overrides are rejected.
 
 The language server provides project-wide live diagnostics, completion, checked
-hover information, signature help, document formatting, and quick fixes backed
+hover information, signature help, inferred type hints, formatting, and quick fixes backed
 by structured compiler suggestions. Hover over a function parameter to see its
 written type, or over a block, pattern, or catch binding to see its inferred
 type before its first use. The discard `_` has no hover entry. Completion also
@@ -635,9 +637,10 @@ Renaming the second updates the binding and its uses in this branch.
 The server applies ordered incremental edits using
 UTF-16 LSP positions at the protocol boundary, then gives the compiler a
 complete UTF-8 source snapshot. Dependency-level recompilation remains a
-performance follow-up. Definition, reference, document highlight, and rename
-queries follow checked project declarations, receiver members, parameters, and
-local bindings rather than textual name matches.
+performance follow-up. Definition, reference, document highlight and rename
+queries follow checked project declarations, receiver members, parameters and
+local bindings. Go to Type Definition follows a checked value to its project
+type, including when the file uses an import alias.
 Project-wide symbol search and the document outline follow the lossless syntax
 tree, so classes, records, enums, modules, interfaces, fields, and methods
 remain visible while a file has type errors. Structural folding ranges use the

@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ import time
 from urllib.request import urlopen
 from zipfile import ZipFile
 
+from ci_archive_cache import candidate
 from network_artifacts import embed_identity, inspect, target_name, verify
 
 
@@ -128,9 +130,13 @@ def build(output, archive):
         publication = root / "publication"
         publication.mkdir()
         library = publication / "libsqlite3.a"
-        run(cc, "-O2", "-fPIC", "-ffile-prefix-map=" + str(root) + "=.",
-            *("-D" + option for option in OPTIONS), "-c", root / "sqlite3.c", "-o", root / "sqlite3.o")
-        run(ar, "rcs", library, root / "sqlite3.o")
+        cached = candidate("sqlite")
+        if cached:
+            shutil.copyfile(cached / "libsqlite3.a", library)
+        else:
+            run(cc, "-O2", "-fPIC", "-ffile-prefix-map=" + str(root) + "=.",
+                *("-D" + option for option in OPTIONS), "-c", root / "sqlite3.c", "-o", root / "sqlite3.o")
+            run(ar, "rcs", library, root / "sqlite3.o")
         notice = publication / "sqlite-PUBLIC-DOMAIN"
         notice.write_text("SQLite is in the public domain.\n" + pin["licenseURL"] + "\n")
         receipt = {

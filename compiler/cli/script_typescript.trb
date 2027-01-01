@@ -59,6 +59,10 @@ def script_typescript_changes(files: ProjectFiles, output: String, artifacts: Ar
 	if application && !requested.key?(bundle) && known.key?(cli_checksum(bundle))
 		paths.push(bundle)
 	end
+	cancellation := "trb/runtime/cancellation.ts"
+	if files.full && !requested.key?(cancellation) && known.key?(cli_checksum(cancellation))
+		paths.push(cancellation)
+	end
 	mut removals: Array<ScriptArtifact> := []
 	mut records := ["TypeRB outputs v1"]
 	mut replaced: Hash<String, Boolean> := {}

@@ -1,0 +1,211 @@
+import trb/std/json
+import { binding_type_display } from frontend/resolution/type_resolution
+import { compiler_source_slice } from frontend/syntax/lexer
+import { lsp_block_draft } from lsp/block_recovery
+import { index_document, lsp_cursor, restore_columns, word } from lsp/document
+import { lsp_offset } from lsp/positions
+import { lsp_repair_expression, lsp_without_statement } from lsp/semantics
+import { lsp_error, lsp_field, lsp_integer, lsp_result, lsp_send } from lsp/protocol
+import { checked_key, token_key } from lsp/references
+import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
+import { package_json_quote } from project/package_json
+import { CompilerState, has_diagnostic } from state/state
+import { integer_string } from support/literals
+import { load_integer, load_string } from support/storage
+
+record TypeHint
+	line: Integer
+	column: Integer
+	label: String
+end
+
+# Keep only the last requested hints for open documents. A client that
+# supports refresh supplies a counter for server-initiated request IDs.
+record HintSession
+	documents: Hash<String, Array<TypeHint>>
+	request: Array<Integer>
+	pending: Array<Boolean>
+end
+
+def hint_key(state: CompilerState, owner: Integer, origin: Integer): String
+	if load_string(state.source_tokens.token_texts, origin) == "mut"
+		return checked_key(state, owner, origin + 1)
+	end
+	return checked_key(state, owner, origin)
+end
+
+# Syntax and name resolution may stop before the checker runs. Check one
+# temporary copy without the failed statement when it is independent.
+# Otherwise restrict the check to the unchanged prefix. The editor keeps
+# the original source, token positions and diagnostics.
+def binding_hints(workspace: LspWorkspace, state: CompilerState, path: String): Array<TypeHint>
+	if !has_diagnostic(state) || !workspace.text.key?(path)
+		return checked_hints(workspace, state, path)
+	end
+	owner := load_integer(state.diagnostics.modules, 0)
+	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
+		return checked_hints(workspace, state, path)
+	end
+	source := workspace.text[path]
+	row := load_integer(state.diagnostics.lines, 0) - 1
+	finish := lsp_offset(source, row, 0)
+	if finish < 0
+		return checked_hints(workspace, state, path)
+	end
+	code := load_string(state.diagnostics.codes, 0)
+	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0))
+	# A failed interpolation can still leave partial binding types in
+	# the checker. Apply the same limit as for a rechecked copy.
+	if !state.callables.binding_types.empty?()
+		return checked_hints(workspace, state, path, "", block == nil ? -1 : block.parameter)
+	end
+	mut projected := block == nil ? "" : block.text
+	if code == "TRBN4003"
+		projected = lsp_without_statement(source, lsp_cursor(source, source.size(), false), source.size(), finish)
+	end
+	if projected == ""
+		if finish == 0
+			return []
+		end
+		prefix := compiler_source_slice(source, 0, finish)
+		projected = lsp_repair_expression(prefix, lsp_cursor(prefix, finish, false), finish, false, false)
+	end
+	mut draft := lsp_draft(workspace)
+	draft.text[path] = projected
+	checked := lsp_analyze(draft, [], false, path, false, true)
+	if block != nil
+		if has_diagnostic(checked)
+			return []
+		end
+		return checked_hints(draft, checked, path, source, block.parameter)
+	end
+	return checked_hints(workspace, checked, path)
+end
+
+def checked_hints(workspace: LspWorkspace, state: CompilerState, path: String, original: String = "", parameter: Integer = -1): Array<TypeHint>
+	mut result: Array<TypeHint> := []
+	if !lsp_owns(workspace, path) || state.callables.binding_types.empty?()
+		return result
+	end
+	mut owner := 0
+	while owner < state.module_graph.module_count[0] && load_string(state.module_graph.module_files, owner) != path
+		owner += 1
+	end
+	if owner == state.module_graph.module_count[0]
+		return result
+	end
+	mut labels: Hash<String, String> := {}
+	mut i := 0
+	while i < state.global_bindings.globals.size() && i < state.global_bindings.global_types.size()
+		row := state.global_bindings.globals[i]
+		if row.source_id == owner && row.annotation == ""
+			labels[hint_key(state, owner, row.origin)] = binding_type_display(state, owner, state.global_bindings.global_types[i])
+		end
+		i += 1
+	end
+	# Abstract templates precede their specializations. The type of a
+	# binding in generic source does not depend on which caller ran first.
+	state.callables.binding_types[0].each do |binding|
+		if binding.source_id == owner
+			key := hint_key(state, owner, binding.origin)
+			if !labels.key?(key)
+				labels[key] = binding.type_name == "" ? binding.presentation : binding_type_display(state, owner, binding.type_name)
+			end
+		end
+	end
+	if labels.empty?()
+		return result
+	end
+	# Walk the authored tokens once. The document already has UTF-16
+	# positions, including in interpolated expressions and after emoji.
+	mut doc := index_document(path, lsp_source(workspace, path), owner, true)
+	restore_columns(doc, original)
+	i = 0
+	while i < doc.words.size()
+		# A synthetic map result must never supply an inferred type for
+		# the enclosing assignment or for values computed from it.
+		if parameter >= 0 && doc.rows[doc.starts[i]] >= doc.rows[parameter] && doc.starts[i] != parameter
+			i += 1
+			next
+		end
+		key := token_key(doc, i)
+		if labels.key?(key) && labels[key] != "" && word(doc, i) != "_" && word(doc, i + 1) != ":"
+			finish := doc.ends[i]
+			result.push(TypeHint.new(line: doc.rows[finish], column: doc.columns[finish], label: ": " + labels[key]))
+		end
+		i += 1
+	end
+	return result
+end
+
+def hints_differ(before: Array<TypeHint>, after: Array<TypeHint>): Boolean
+	if before.size() != after.size()
+		return true
+	end
+	mut i := 0
+	while i < before.size()
+		if before[i].line != after[i].line || before[i].column != after[i].column || before[i].label != after[i].label
+			return true
+		end
+		i += 1
+	end
+	return false
+end
+
+def update_hints(mut hints: HintSession, workspace: LspWorkspace, state: CompilerState, path: String, changed: String)
+	if !hints.documents.key?(path)
+		return
+	end
+	current := binding_hints(workspace, state, path)
+	if path != changed && !hints.request.empty?() && hints_differ(hints.documents[path], current)
+		hints.pending[0] = true
+	end
+	hints.documents[path] = current
+end
+
+def refresh_hints(mut hints: HintSession): Boolean
+	if !hints.pending[0]
+		return true
+	end
+	hints.pending[0] = false
+	hints.request[0] += 1
+	return lsp_send("{\"jsonrpc\":\"2.0\",\"id\":\"typerb-inlay-" + integer_string(hints.request[0]) + "\",\"method\":\"workspace/inlayHint/refresh\"}")
+end
+
+def before_position(line: Integer, column: Integer, other_line: Integer, other_column: Integer): Boolean
+	return line < other_line || line == other_line && column < other_column
+end
+
+def inlay_hints(mut workspace: LspWorkspace, mut hints: HintSession, path: String, id: String, params: JSON::Value): Boolean
+	region := lsp_field(params, "range")
+	first := lsp_field(region, "start")
+	last := lsp_field(region, "end")
+	start_line := lsp_integer(lsp_field(first, "line"))
+	start_column := lsp_integer(lsp_field(first, "character"))
+	end_line := lsp_integer(lsp_field(last, "line"))
+	end_column := lsp_integer(lsp_field(last, "character"))
+	if start_line < 0 || start_column < 0 || end_line < 0 || end_column < 0 || before_position(end_line, end_column, start_line, start_column)
+		return lsp_error(id, -32602, "invalid inlay hint range")
+	end
+	if !lsp_owns(workspace, path)
+		return lsp_result(id, "[]")
+	end
+	mut rows: Array<TypeHint> := []
+	if hints.documents.key?(path)
+		rows = hints.documents[path]
+	else
+		state := lsp_analyze(workspace, [], false, path, false, true)
+		rows = binding_hints(workspace, state, path)
+		if workspace.text.key?(path)
+			hints.documents[path] = rows
+		end
+	end
+	mut items: Array<String> := []
+	rows.each do |hint|
+		if !before_position(hint.line, hint.column, start_line, start_column) && before_position(hint.line, hint.column, end_line, end_column)
+			position := "{\"line\":" + integer_string(hint.line) + ",\"character\":" + integer_string(hint.column) + "}"
+			items.push("{\"position\":" + position + ",\"label\":" + package_json_quote(hint.label) + ",\"kind\":1}")
+		end
+	end
+	return lsp_result(id, "[" + items.join(",") + "]")
+end

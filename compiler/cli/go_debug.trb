@@ -6,6 +6,7 @@ import { CompilerState } from state/state
 import { integer_string } from support/literals
 import { string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
+import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
 
 def go_debug_block_key(function: Integer, block: Integer): String
 	return integer_string(function) + ":" + integer_string(block)
@@ -39,12 +40,19 @@ end
 # A TypeRB name may be a keyword, a generated operand or an invalid Go
 # identifier. Keep those variables under their generated names.
 def go_source_debug_name(name: String): Boolean
-	if name == "" || name == "_" || string_starts_with(name, "typeRB") || character_in(name[0], "0123456789")
+	if name == "" || name == "_" || string_starts_with(name, "typeRB")
 		return false
 	end
-	mut index := 0
+	# Go identifiers start with a letter or underscore. Only subsequent
+	# characters can be decimal digits, including non-ASCII digits.
+	letters := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+	if !character_in(name[0], letters) && !unicode_identifier_start(name[0])
+		return false
+	end
+	parts := letters + "0123456789"
+	mut index := 1
 	while index < name.size()
-		if !character_in(name[index], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789")
+		if !character_in(name[index], parts) && !unicode_identifier_part(name[index])
 			return false
 		end
 		index += 1

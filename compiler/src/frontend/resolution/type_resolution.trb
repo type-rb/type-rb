@@ -41,7 +41,93 @@ def find_record_type(state: CompilerState, type_name: String): Integer
 	return -1
 end
 
+# A collection or generic instance can have a checked outer type while
+# one of its elements is still unknown. Keep such bindings unannotated.
+def known_binding_type(state: CompilerState, type_name: String): Boolean
+	if type_name == "" || type_name == "Invalid" || type_name == "Never" || type_name == "Nil" || type_name == "Any" || type_name == "Array" || type_name == "Hash"
+		return false
+	end
+	optional := nullable_element(type_name)
+	if optional != ""
+		return known_binding_type(state, optional)
+	end
+	mut parts := union_parts(type_name)
+	if parts.size() == 0
+		parts = callable_parts(type_name)
+	end
+	if parts.size() == 0
+		instance := generic_instance_for_type(state, type_name)
+		object_index := find_object_type(state, type_name)
+		if instance >= 0
+			parts = state.type_resolution.generic_instances[instance].arguments
+		elsif object_index >= 0
+			parts = state.nominal.object_instances[object_index].arguments
+		else
+			parts = generic_arguments(type_name)
+		end
+	end
+	mut i := 0
+	while i < parts.size()
+		if !known_binding_type(state, parts[i])
+			return false
+		end
+		i += 1
+	end
+	return true
+end
+
+def binding_type_display(state: CompilerState, owner: Integer, type_name: String): String
+	if type_name == "Void" || !known_binding_type(state, type_name)
+		return ""
+	end
+	base := literal_type_base(type_name)
+	if base != ""
+		return base
+	end
+	return type_display_for(state, owner, type_name)
+end
+
 def type_display(state: CompilerState, type_name: String): String
+	return type_display_for(state, -1, type_name)
+end
+
+# Match the declaration owner before substituting a local import name.
+# A module alias also qualifies nested declarations from the same source.
+def local_type_name(state: CompilerState, owner: Integer, source: Integer, name: String): String
+	if owner < 0 || owner == source
+		return name
+	end
+	visible := imported_type_name(state, owner, source, name)
+	if visible != ""
+		return visible
+	end
+	return name
+end
+
+def imported_type_name(state: CompilerState, owner: Integer, source: Integer, name: String): String
+	start := load_integer(state.module_graph.module_import_starts, owner)
+	finish := start + load_integer(state.module_graph.module_import_counts, owner)
+	mut i := start
+	while i < finish
+		if load_integer(state.module_graph.import_targets, i) == source
+			declared := load_string(state.module_graph.import_declarations, i)
+			local := load_string(state.module_graph.import_symbols, i)
+			if local != "" && declared != "" && (name == declared || string_starts_with(name, declared + "::"))
+				mut display := local
+				mut offset := declared.size()
+				while offset < name.size()
+					display += name[offset]
+					offset += 1
+				end
+				return display
+			end
+		end
+		i += 1
+	end
+	return ""
+end
+
+def type_display_for(state: CompilerState, owner: Integer, type_name: String): String
 	if string_starts_with(type_name, "TypeParameter#")
 		name := abstract_generic_type_name(state, type_name)
 		if name != ""
@@ -55,7 +141,7 @@ def type_display(state: CompilerState, type_name: String): String
 	if alternatives.size() > 0
 		mut names: Array<String> := []
 		alternatives.each do |alternative|
-			names.push(type_display(state, alternative))
+			names.push(type_display_for(state, owner, alternative))
 		end
 		# Display order uses public names, independently of internal nominal IDs.
 		mut ordered := union_parts(union_type(names))
@@ -79,21 +165,22 @@ def type_display(state: CompilerState, type_name: String): String
 			if index > 1
 				display += ", "
 			end
-			display += type_display(state, parts[index])
+			display += type_display_for(state, owner, parts[index])
 			index += 1
 		end
-		return display + ") -> " + type_display(state, parts[0])
+		return display + ") -> " + type_display_for(state, owner, parts[0])
 	end
 	instance := generic_instance_for_type(state, type_name)
 	if instance >= 0
 		row := state.type_resolution.generic_instances[instance]
-		mut display := state.type_resolution.generic_definitions[row.definition].name + "<"
+		definition := state.type_resolution.generic_definitions[row.definition]
+		mut display := local_type_name(state, owner, definition.source_id, definition.name) + "<"
 		mut index := 0
 		row.arguments.each do |argument|
 			if index > 0
 				display += ", "
 			end
-			display += type_display(state, argument)
+			display += type_display_for(state, owner, argument)
 			index += 1
 		end
 		return display + ">"
@@ -101,40 +188,44 @@ def type_display(state: CompilerState, type_name: String): String
 	optional := nullable_element(type_name)
 	if optional != ""
 		if union_parts(optional).size() > 0 || callable_parts(optional).size() > 0
-			return "(" + type_display(state, optional) + ")?"
+			return "(" + type_display_for(state, owner, optional) + ")?"
 		end
-		return type_display(state, optional) + "?"
+		return type_display_for(state, owner, optional) + "?"
 	end
 	if hash_key_type(type_name) != ""
-		return "Hash<" + type_display(state, hash_key_type(type_name)) + ", " + type_display(state, hash_value_type(type_name)) + ">"
+		return "Hash<" + type_display_for(state, owner, hash_key_type(type_name)) + ", " + type_display_for(state, owner, hash_value_type(type_name)) + ">"
 	end
 	object_index := find_object_type(state, type_name)
 	if object_index >= 0
 		row := state.nominal.object_instances[object_index]
 		mut arguments: Array<String> := []
 		row.arguments.each do |argument|
-			arguments.push(type_display(state, argument))
+			arguments.push(type_display_for(state, owner, argument))
 		end
+		definition := state.nominal.objects[row.definition]
+		name := local_type_name(state, owner, definition.source_id, definition.name)
 		if arguments.size() == 0
-			return state.nominal.objects[row.definition].name
+			return name
 		end
-		return generic_application(state.nominal.objects[row.definition].name, arguments)
+		return generic_application(name, arguments)
 	end
 	newtype_index := find_newtype_type(state, type_name)
 	if newtype_index >= 0
-		return state.nominal.newtypes[newtype_index].name
+		item := state.nominal.newtypes[newtype_index]
+		return local_type_name(state, owner, item.source_id, item.name)
 	end
 	enum_index := find_enum_type(state, type_name)
 	if enum_index >= 0
-		return state.nominal.enums[enum_index].name
+		item := state.nominal.enums[enum_index]
+		return local_type_name(state, owner, item.source_id, item.name)
 	end
 	record_index := find_record_type(state, type_name)
 	if record_index >= 0
-		return load_string(state.declarations.record_names, record_index)
+		return local_type_name(state, owner, load_integer(state.declarations.record_modules, record_index), load_string(state.declarations.record_names, record_index))
 	end
 	element := array_element_type(type_name)
 	if element != ""
-		return "Array<" + type_display(state, element) + ">"
+		return "Array<" + type_display_for(state, owner, element) + ">"
 	end
 	return type_name
 end

@@ -17,10 +17,10 @@ for the current Native scope.
 - Checked completion for declarations, instantiated generic and transparent
   alias members, and call arguments
 - Auto-imports for unambiguous declaration roots and exact named declarations
-- Hover information and signature help
-- Go to definition from declarations, uses, and complete project-import paths;
-  implementation navigation, references, symbol rename, and project-wide
-  symbol search
+- Hover information, signature help and inlay hints for inferred types
+- Go to Definition from declarations, uses and complete project-import paths
+- Go to Type Definition from checked variables, parameters, fields and call results
+- Implementation navigation, references, symbol rename and project-wide symbol search
 - Independent language servers for nested projects in monorepo workspaces
 - Checked symbol occurrence highlighting within the current document
 - Syntax-aware expanding and shrinking selections
@@ -110,16 +110,27 @@ and Debug. A standalone entry additionally provides **Debug** above its
 `main()` and **TypeRB: Debug File** in the Command Palette. TypeRB emits Go
 debug information that refers directly to the original TypeRB source, so
 Visual Studio Code's standard stepping, call stack, variables, watches, and
-debug console are available. Each standalone debug session uses a private
-temporary executable that is removed after the session. Use **Run Without
-Debugging** for native, Ruby and server-side TypeScript programs.
+debug console are available. **Watch** accepts source identifiers such as
+`saved_title` and `小計`. For reserved or conflicting names, use the name
+shown in **Variables**.
 
-Open the Testing view to run every TypeRB test, a nested `describe` suite, or
-one `test` case. The extension also shows **▶ Run Test** above individual test
-declarations. For Go projects, choose the Testing view's **Debug Test** action
-or the CodeLens action to stop at `.trb` breakpoints and inspect variables.
-Failures link to the original assertion in the `.trb` source. The project must
-use a process runtime; TypeScript browser test hosting is not yet available.
+Each application or test debug session gets its own temporary executable.
+You can leave the application paused at a breakpoint while debugging a test.
+**Restart** above `main()` restarts the application without ending the test.
+Stopping a session removes its executable. Use **Run Without Debugging**
+for native, Ruby and server-side TypeScript programs.
+
+Use Test Explorer to run a project or a file. Failures link to the original
+assertion in the `.trb` source.
+
+- In Go projects, use **▶ Run Test** or **Debug Test** above a case. The same
+  commands in the Command Palette use the case under the cursor. To run a
+  nested `describe` suite, select it in Test Explorer. The Native compiler
+  builds the test program and the extension selects the file and exact case
+  names when launching it.
+- In Native, Ruby and server-side TypeScript projects, the Native compiler
+  offers **▶ Run Test File** above the first suite. Browser projects do not
+  yet have a test host.
 
 To create a Go project and use its Go-mode REPL, install the Go companion.
 
@@ -145,6 +156,30 @@ Press Enter to evaluate `name.upcase()`. Use `:quit` to exit.
 
 ## Configuration
 
+VS Code reads these settings for each workspace folder. In a multi-root
+workspace, use the **Folder** tab in Settings or edit that folder’s
+`.vscode/settings.json`. Folder values take precedence over workspace and
+user settings.
+
+VS Code reloads affected language servers when you change the compiler,
+standalone mode or TypeScript runtime, add or remove a workspace folder,
+or save, create or remove a project configuration. Your editor buffers
+stay open, including unsaved edits. After updating a compiler at the same
+path, run **TypeRB: Restart Language Servers** from the Command Palette
+to reconnect all projects. Running terminals and debug sessions continue.
+
+For example, to edit a Ruby project with `trb` and start a Ruby-mode REPL
+with the Go companion, put the following in that folder’s settings file.
+`typerb.standalone.mode` also applies to files outside the project.
+
+```json
+{
+	"typerb.server.path": "trb",
+	"typerb.repl.path": "trbg",
+	"typerb.standalone.mode": "ruby"
+}
+```
+
 - `typerb.server.path` selects the `trb` executable. The default is `trb` from
   `PATH`; relative paths are resolved from the workspace folder.
 - `typerb.repl.path` optionally selects a separate executable for the REPL.
@@ -168,6 +203,10 @@ depend on its version. To try member completion, enter
 `names.map { |name| name.upc }` on the next line. Invoke **Trigger Suggest**
 just after `upc` and accept `upcase`. Hover over the completed call to see
 its return type.
+
+With `editor.inlayHints.enabled` set to `"on"`, the editor shows
+`: Array<String>` beside `names` and `: String` beside the block parameter.
+Explicit annotations take the place of these hints.
 
 TypeRB enables quick suggestions while identifiers are typed. If an inline
 completion provider is configured to hide the suggestion widget whenever
@@ -227,7 +266,7 @@ python3 tools/native-lsp-test.py bin/trbn --vscode "$VSCODE" --extension editors
 ```
 
 The host test covers standalone and project files, including unsaved edits,
-diagnostics, completion, hover, signature help and formatting. It also runs a
+diagnostics, completion, hover, type hints, signature help and formatting. It also runs a
 REPL in the integrated terminal. The test uses a separate profile and leaves
 your installed extension unchanged.
 

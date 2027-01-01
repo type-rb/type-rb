@@ -487,7 +487,7 @@
           "title": "Language-server everyday editing",
           "status": "available",
           "scopes": ["language", "workflow"],
-          "description": "Use compiler-backed diagnostics, formatting, completion, hover, signature help, definitions, interface implementations, rename, symbols, selection, folding, highlights, and quick fixes. Completion and quick fixes can add an unambiguous standard or project import.",
+          "description": "Use compiler-backed diagnostics, formatting, completion, hover, signature help, inferred type hints, Go to Definition, Go to Type Definition, interface implementations, rename, symbols, selection, folding, highlights, and quick fixes. Completion and quick fixes can add an unambiguous standard or project import.",
           "evidence": { "label": "Editor support", "source": "editor-support.md" }
         },
         {

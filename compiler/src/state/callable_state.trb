@@ -44,6 +44,18 @@ record CheckedScopeQuery
 	count: Array<Integer>
 	receiver: Array<CheckedReceiver>
 	parameters: Array<CheckedParameter>
+	# A type-definition request supplies one result slot. Keep the
+	# resolved identity in the same checked catalog as the expression.
+	value_type: Array<String>
+end
+
+# Local types belong to the program that checked them. A detached generic
+# template supplies its presentation before its declaration catalog goes away.
+record CheckedBindingType
+	source_id: Integer
+	origin: Integer
+	type_name: String
+	presentation: String
 end
 
 # Debug builds keep the checked lexical bindings at unoptimized MIR positions.
@@ -62,6 +74,8 @@ end
 record CompilerCallableAnalysis
 	source_debug: Array<Array<SourceDebugScope>>
 	scope_queries: Array<CheckedScopeQuery>
+	# A single opt-in result slot for inferred binding types.
+	binding_types: Array<Array<CheckedBindingType>>
 	# Reachability is discovered from checked call identities, including defaults.
 	concurrent_functions: Array<Integer>
 	concurrent_checked: Array<Integer>
@@ -83,7 +97,7 @@ end
 
 def compiler_callable_analysis_new(capacity: Integer): CompilerCallableAnalysis
 	return CompilerCallableAnalysis.new(
-		source_debug: [], scope_queries: [],
+		source_debug: [], scope_queries: [], binding_types: [],
 		concurrent_functions: [], concurrent_checked: [], concurrent_audit: [0],
 		call_blocks: [], call_block_origins: integer_storage(capacity),
 		lambdas: [], lambda_origins: integer_storage(capacity),
@@ -97,7 +111,7 @@ end
 
 def compiler_callable_analysis_fork(source: CompilerCallableAnalysis, capacity: Integer): CompilerCallableAnalysis
 	return CompilerCallableAnalysis.new(
-		source_debug: [], scope_queries: [],
+		source_debug: [], scope_queries: [], binding_types: [],
 		concurrent_functions: [], concurrent_checked: [], concurrent_audit: [0],
 		call_blocks: source.call_blocks, call_block_origins: source.call_block_origins,
 		lambdas: source.lambdas, lambda_origins: source.lambda_origins,

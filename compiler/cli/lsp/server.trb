@@ -6,21 +6,27 @@ import { compiler_source_slice } from frontend/syntax/lexer
 import { cli_absolute, cli_error, cli_find_config } from main
 import { native_cli_cwd } from host
 import { lsp_offset, lsp_range, lsp_uri_path } from lsp/positions
-import { lsp_diagnostics, lsp_import_actions } from lsp/diagnostics
-import { lsp_discover_tests } from lsp/tests
+import { lsp_diagnostic_file, lsp_diagnostics, lsp_import_actions } from lsp/diagnostics
+import { lsp_discover_tests, lsp_test_lenses } from lsp/tests
 import { lsp_error, lsp_field, lsp_id, lsp_integer, lsp_read, lsp_result, lsp_send, lsp_text } from lsp/protocol
 import { navigate, navigation_capabilities, navigation_method, requested } from lsp/navigation
 import { checked_navigation } from lsp/definitions
+import { type_definition } from lsp/type_definitions
+import { HintSession, inlay_hints, refresh_hints, update_hints } from lsp/inlay_hints
 import { lsp_semantic } from lsp/semantics
-import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_files, lsp_owns, lsp_run_lens, lsp_source } from lsp/workspace
+import { LspWorkspace, lsp_accepts_document, lsp_analyze, lsp_document_uri, lsp_files, lsp_owns, lsp_run_lens, lsp_source } from lsp/workspace
 import { parse_project_config, project_config_declared_mode } from project/config
 import { package_json_quote } from project/package_json
 import { test_source_path } from project/test_selection
 import { integer_string } from support/literals
 import { path_directory, path_normalize, string_ends_with, string_starts_with } from support/path
 
-def lsp_publish(uri: String, version: Integer, diagnostics: String): Boolean
-	return lsp_send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + package_json_quote(uri) + ",\"version\":" + integer_string(version) + ",\"diagnostics\":" + diagnostics + "}}")
+def lsp_publish(uri: String, version: Integer?, diagnostics: String): Boolean
+	mut revision := ""
+	if version != nil
+		revision = ",\"version\":" + integer_string(version)
+	end
+	return lsp_send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + package_json_quote(uri) + revision + ",\"diagnostics\":" + diagnostics + "}}")
 end
 
 def lsp_document_change(initial: String, changes: JSON::Value): String?
@@ -58,17 +64,18 @@ def lsp_document_change(initial: String, changes: JSON::Value): String?
 	end
 end
 
-def lsp_publish_test(mut workspace: LspWorkspace, path: String): Boolean
-	state := lsp_analyze(workspace, [], false, path)
+def lsp_publish_test(mut workspace: LspWorkspace, mut hints: HintSession, path: String, changed: String): Boolean
+	state := lsp_analyze(workspace, [], false, path, false, hints.documents.key?(path))
+	update_hints(hints, workspace, state, path, changed)
 	return lsp_publish(lsp_document_uri(workspace, path), workspace.versions[path], lsp_diagnostics(workspace, state, path))
 end
 
-def lsp_recheck(mut workspace: LspWorkspace, changed: String = ""): Boolean
+def lsp_recheck(mut workspace: LspWorkspace, mut published: Hash<String, String>, mut hints: HintSession, changed: String = ""): Boolean
 	if workspace.config != "" && changed != "" && test_source_path(changed)
-		return !workspace.text.key?(changed) || lsp_publish_test(workspace, changed)
+		return !workspace.text.key?(changed) || lsp_publish_test(workspace, hints, changed, changed)
 	end
 	before := lsp_files(workspace)
-	state := lsp_analyze(workspace)
+	state := lsp_analyze(workspace, [], false, "", false, !hints.documents.empty?())
 	after := lsp_files(workspace)
 	if workspace.config == "" && before != after
 		if !lsp_send("{\"jsonrpc\":\"2.0\",\"method\":\"typerb/fileRootFilesChanged\",\"params\":{\"files\":" + after + "}}")
@@ -76,19 +83,53 @@ def lsp_recheck(mut workspace: LspWorkspace, changed: String = ""): Boolean
 		end
 	end
 	mut paths := workspace.text.keys()
+	problem := lsp_diagnostic_file(state)
+	if problem != "" && lsp_owns(workspace, problem) && !workspace.text.key?(problem)
+		paths.push(problem)
+	end
+	# Retire the old URI when an import disappears, a closed file becomes
+	# valid or the editor opens it with a different URI spelling.
+	previous := published.keys()
 	mut i := 0
-	while i < paths.size()
-		path := paths[i]
-		if workspace.config != "" && test_source_path(path)
-			if !lsp_publish_test(workspace, path)
+	while i < previous.size()
+		path := previous[i]
+		if !paths.include?(path) || !lsp_owns(workspace, path) || published[path] != lsp_document_uri(workspace, path)
+			if !lsp_publish(published[path], nil, "[]")
 				return false
 			end
-		elsif !lsp_publish(lsp_document_uri(workspace, path), workspace.versions[path], lsp_diagnostics(workspace, state, path))
-			return false
+			published.delete(path)
 		end
 		i += 1
 	end
-	return true
+	i = 0
+	while i < paths.size()
+		path := paths[i]
+		if workspace.config == "" || !test_source_path(path)
+			update_hints(hints, workspace, state, path, changed)
+		end
+		if workspace.config != "" && test_source_path(path)
+			if !lsp_publish_test(workspace, hints, path, changed)
+				return false
+			end
+		elsif lsp_owns(workspace, path)
+			uri := lsp_document_uri(workspace, path)
+			diagnostics := lsp_diagnostics(workspace, state, path)
+			mut version: Integer? := nil
+			if workspace.versions.key?(path)
+				version = workspace.versions[path]
+			end
+			if !lsp_publish(uri, version, diagnostics)
+				return false
+			end
+			if diagnostics != "[]"
+				published[path] = uri
+			elsif published.key?(path)
+				published.delete(path)
+			end
+		end
+		i += 1
+	end
+	return refresh_hints(hints)
 end
 
 def lsp_format(workspace: LspWorkspace, path: String): String
@@ -155,14 +196,14 @@ def lsp_on_type(workspace: LspWorkspace, path: String, line: Integer, column: In
 	return "[{\"range\":" + lsp_range(source, start, body) + ",\"newText\":" + package_json_quote(replacement) + "}]"
 end
 
-def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::Value): Boolean
+def lsp_notification(mut workspace: LspWorkspace, mut published: Hash<String, String>, mut hints: HintSession, method: String, params: JSON::Value): Boolean
 	if method == "workspace/didChangeWatchedFiles"
 		case lsp_field(params, "changes")
 		when JSON::Value::Array(events)
 			mut i := 0
 			while i < events.size()
-				if lsp_owns(workspace, lsp_uri_path(lsp_text(lsp_field(events[i], "uri"))))
-					return lsp_recheck(workspace)
+				if lsp_accepts_document(workspace, lsp_uri_path(lsp_text(lsp_field(events[i], "uri"))))
+					return lsp_recheck(workspace, published, hints)
 				end
 				i += 1
 			end
@@ -174,7 +215,7 @@ def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::
 	doc := lsp_field(params, "textDocument")
 	uri := lsp_text(lsp_field(doc, "uri"))
 	path := lsp_uri_path(uri)
-	if !lsp_owns(workspace, path)
+	if !lsp_accepts_document(workspace, path)
 		return true
 	end
 	version := lsp_integer(lsp_field(doc, "version"))
@@ -206,14 +247,20 @@ def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::
 		when JSON::Value::String(text)
 			workspace.text[path] = text
 		else
-			return lsp_recheck(workspace, path)
+			return lsp_recheck(workspace, published, hints, path)
 		end
 	elsif method == "textDocument/didClose"
 		if !workspace.text.key?(path)
 			return true
 		end
-		if !lsp_publish(uri, workspace.versions[path], "[]")
+		if lsp_owns(workspace, path) && !lsp_publish(workspace.uris[path], workspace.versions[path], "[]")
 			return false
+		end
+		if published.key?(path)
+			published.delete(path)
+		end
+		if hints.documents.key?(path)
+			hints.documents.delete(path)
 		end
 		workspace.text.delete(path)
 		workspace.uris.delete(path)
@@ -221,14 +268,18 @@ def lsp_notification(mut workspace: LspWorkspace, method: String, params: JSON::
 	else
 		return true
 	end
-	return lsp_recheck(workspace, path)
+	return lsp_recheck(workspace, published, hints, path)
 end
 
-def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
-	position_methods := ["textDocument/definition", "textDocument/implementation", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp", "textDocument/onTypeFormatting"]
+def lsp_serve(mut workspace: LspWorkspace, mode: String, runtime: String): Integer
+	runnable := mode != "typescript" || runtime != "browser"
+	position_methods := ["textDocument/definition", "textDocument/typeDefinition", "textDocument/implementation", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp", "textDocument/onTypeFormatting"]
+	mut published: Hash<String, String> := {}
+	mut hints := HintSession.new(documents: {}, request: [], pending: [false])
 	mut initialized := false
 	mut versioned := false
 	mut definition_links := false
+	mut type_definition_links := false
 	mut shutdown := false
 	mut failure := [""]
 	while true
@@ -246,18 +297,26 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 		id := lsp_id(lsp_field(packet, "id"))
 		params := lsp_field(packet, "params")
 		mut ok := true
-		if method == "exit"
+		if method == "" && string_starts_with(id, "\"typerb-inlay-")
+			# A response to our refresh request needs no reply.
+		elsif method == "exit"
 			return shutdown ? 0 : 1
 		elsif id == ""
 			if initialized && !shutdown
-				ok = lsp_notification(workspace, method, params)
+				ok = lsp_notification(workspace, published, hints, method, params)
 			end
 		elsif method == "initialize" && !initialized
 			initialized = true
-			definition_links = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "textDocument"), "definition"), "linkSupport"))
-			versioned = requested(lsp_field(lsp_field(lsp_field(lsp_field(params, "capabilities"), "workspace"), "workspaceEdit"), "documentChanges"))
+			document_capabilities := lsp_field(lsp_field(params, "capabilities"), "textDocument")
+			definition_links = requested(lsp_field(lsp_field(document_capabilities, "definition"), "linkSupport"))
+			type_definition_links = requested(lsp_field(lsp_field(document_capabilities, "typeDefinition"), "linkSupport"))
+			workspace_capabilities := lsp_field(lsp_field(params, "capabilities"), "workspace")
+			versioned = requested(lsp_field(lsp_field(workspace_capabilities, "workspaceEdit"), "documentChanges"))
+			if requested(lsp_field(lsp_field(workspace_capabilities, "inlayHint"), "refreshSupport"))
+				hints.request.push(0)
+			end
 			lens := runnable ? "\"codeLensProvider\":{\"resolveProvider\":false}," : ""
-			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\",\"@\"]},\"hoverProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"implementationProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"documentOnTypeFormattingProvider\":{\"firstTriggerCharacter\":\"\\n\",\"moreTriggerCharacter\":[\")\",\"]\",\"}\"]}},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
+			ok = lsp_result(id, "{\"capabilities\":{" + lens + navigation_capabilities() + "\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\",\":\",\"/\",\"@\"]},\"hoverProvider\":true,\"inlayHintProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},\"definitionProvider\":true,\"typeDefinitionProvider\":true,\"implementationProvider\":true,\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"documentOnTypeFormattingProvider\":{\"firstTriggerCharacter\":\"\\n\",\"moreTriggerCharacter\":[\")\",\"]\",\"}\"]}},\"serverInfo\":{\"name\":\"TypeRB Native\"}}")
 		elsif !initialized
 			ok = lsp_error(id, -32002, "server is not initialized")
 		elsif shutdown || method == "initialize"
@@ -272,16 +331,24 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			ok = lsp_result(id, lsp_files(workspace))
 		elsif method == "typerb/discoverTests"
 			ok = lsp_result(id, lsp_discover_tests(workspace))
-		elsif method == "textDocument/formatting" || method == "textDocument/codeLens" || method == "textDocument/codeAction"
+		elsif method == "textDocument/inlayHint" || method == "textDocument/formatting" || method == "textDocument/codeLens" || method == "textDocument/codeAction"
 			doc := lsp_field(params, "textDocument")
 			uri := lsp_text(lsp_field(doc, "uri"))
 			path := lsp_uri_path(uri)
 			if path == ""
 				ok = lsp_error(id, -32602, "expected a local file URI")
+			elsif method == "textDocument/inlayHint"
+				ok = inlay_hints(workspace, hints, path, id, params)
 			elsif method == "textDocument/codeAction"
 				ok = lsp_result(id, lsp_import_actions(workspace, path, params, versioned))
 			elsif method == "textDocument/codeLens"
-				ok = lsp_result(id, runnable ? lsp_run_lens(workspace, path, uri) : "[]")
+				if !runnable
+					ok = lsp_result(id, "[]")
+				elsif test_source_path(path)
+					ok = lsp_result(id, lsp_test_lenses(workspace, path, uri, mode == "go"))
+				else
+					ok = lsp_result(id, lsp_run_lens(workspace, path, uri))
+				end
 			else
 				ok = lsp_result(id, lsp_format(workspace, path))
 			end
@@ -297,6 +364,8 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 				ok = lsp_error(id, -32602, "expected a local file URI and document position")
 			elsif method == "textDocument/onTypeFormatting"
 				ok = lsp_result(id, lsp_on_type(workspace, path, line, column, params))
+			elsif method == "textDocument/typeDefinition"
+				ok = lsp_result(id, type_definition(workspace, path, line, column, type_definition_links))
 			elsif method == "textDocument/definition" || method == "textDocument/implementation"
 				ok = lsp_result(id, checked_navigation(workspace, path, line, column, definition_links, method == "textDocument/implementation"))
 			else
@@ -363,5 +432,5 @@ def cli_lsp_command(arguments: Array<String>): Integer
 		return cli_error("lsp expects a project or standalone .trb file with a supported mode")
 	end
 	mut workspace := LspWorkspace.new(imports: [], typescript_cache: [], config: config, entry: entry, root: root, output: output, text: {}, uris: {}, versions: {}, files: [])
-	return lsp_serve(workspace, mode != "typescript" || runtime != "browser")
+	return lsp_serve(workspace, mode, runtime)
 end

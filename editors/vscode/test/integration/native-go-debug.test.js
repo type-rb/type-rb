@@ -52,11 +52,7 @@ suite("Native Go application debugging", () => {
 		const folder = vscode.workspace.workspaceFolders[0];
 		const project = path.join(folder.uri.fsPath, "trbconfig.jsonc");
 		const totals = vscode.Uri.file(path.join(folder.uri.fsPath, "src", "totals.trb"));
-		const extension = vscode.extensions.getExtension("type-rb.typerb");
-		const compiler = path.join(extension.extensionPath, ".vscode-test", "bin", process.platform === "win32" ? "trb.exe" : "trb");
-		const settings = vscode.workspace.getConfiguration("typerb");
-		await settings.update("server.path", compiler, vscode.ConfigurationTarget.Global);
-		await extension.activate();
+		await vscode.extensions.getExtension("type-rb.typerb").activate();
 		const breakpoints = [2, 13, 19, 23].map((line) => lineBreakpoint(totals, line));
 		vscode.debug.addBreakpoints(breakpoints);
 		const sessions = new Map();
@@ -88,6 +84,7 @@ suite("Native Go application debugging", () => {
 			const second = await start("TypeRB session two");
 			await until(() => stops.get(second.id), "the second TypeRB breakpoint");
 
+			assert.equal(first.configuration.command, path.resolve(folder.uri.fsPath, "../../../.vscode-test/bin/trb"));
 			const program = first.configuration.program;
 			const otherProgram = second.configuration.program;
 			assert.notEqual(path.dirname(program), path.dirname(otherProgram));
@@ -150,28 +147,32 @@ suite("Native Go application debugging", () => {
 			tracker.dispose();
 			listener.dispose();
 			vscode.debug.removeBreakpoints(breakpoints);
-			await settings.update("server.path", undefined, vscode.ConfigurationTarget.Global);
 		}
 	});
 
-	test("tracks branch and loop locals in the selected same-name test", async function () {
+	test("debugs a selected same-name test while the application restarts", async function () {
 		this.timeout(90000);
 		const folder = vscode.workspace.workspaceFolders[0];
-		const extension = vscode.extensions.getExtension("type-rb.typerb");
-		const compiler = path.join(extension.extensionPath, ".vscode-test", "bin", process.platform === "win32" ? "trb.exe" : "trb");
-		const settings = vscode.workspace.getConfiguration("typerb");
-		await settings.update("server.path", compiler, vscode.ConfigurationTarget.Global);
-		await extension.activate();
+		await vscode.extensions.getExtension("type-rb.typerb").activate();
 		const file = (name) => vscode.Uri.file(path.join(folder.uri.fsPath, "src", name));
 		const first = file("first_test.trb");
 		const second = file("second_test.trb");
 		const totals = file("totals.trb");
 		const breakpoints = [lineBreakpoint(first, 5), lineBreakpoint(second, 6), lineBreakpoint(totals, 13),
-			lineBreakpoint(totals, 37), lineBreakpoint(totals, 41), lineBreakpoint(totals, 54)];
+			lineBreakpoint(totals, 37), lineBreakpoint(totals, 41), lineBreakpoint(totals, 59), lineBreakpoint(totals, 54)];
 		let active;
 		let stopped;
+		let application;
+		let applicationThread;
+		const applicationBreakpoint = lineBreakpoint(totals, 2);
 		const tracker = vscode.debug.registerDebugAdapterTrackerFactory("typerb", {
 			createDebugAdapterTracker(session) {
+				if (typeof session.configuration.testFilter !== "string") {
+					application = session;
+					return { onDidSendMessage(message) {
+						if (message.type === "event" && message.event === "stopped") applicationThread = message.body.threadId;
+					} };
+				}
 				active = session;
 				return { onDidSendMessage(message) {
 					if (message.type === "event" && message.event === "stopped") stopped = message.body.threadId;
@@ -179,18 +180,48 @@ suite("Native Go application debugging", () => {
 			}
 		});
 		try {
+			const main = file("main.trb");
+			const project = path.join(folder.uri.fsPath, "trbconfig.jsonc");
+			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(main));
+			vscode.debug.addBreakpoints([applicationBreakpoint]);
+			assert.ok(await vscode.debug.startDebugging(folder, {
+				type: "typerb", request: "launch", name: "TypeRB application", config: project,
+			}));
+			await until(() => applicationThread, "the application breakpoint");
+			vscode.debug.removeBreakpoints([applicationBreakpoint]);
 			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(second));
 			vscode.debug.addBreakpoints(breakpoints);
-			await vscode.commands.executeCommand("typerb.debugTest", second, "Numbers / same name");
+			const actions = await until(async () => {
+				const lenses = await vscode.commands.executeCommand("vscode.executeCodeLensProvider", second);
+				const commands = lenses?.map((lens) => lens.command);
+				return commands?.length === 2 && commands;
+			}, "the selected test actions");
+			const command = (id) => actions.find((item) => item.command === id);
+			const run = command("typerb.runTest");
+			const debug = command("typerb.debugTest");
+			assert.deepEqual(run.arguments, [second.toString(), "Numbers / same name"]);
+			assert.deepEqual(debug.arguments, run.arguments);
+			assert.equal(await vscode.commands.executeCommand(run.command, ...run.arguments), true);
+			vscode.window.activeTextEditor.selection = new vscode.Selection(5, 2, 5, 2);
+			assert.equal(await vscode.commands.executeCommand("typerb.runTest"), true);
+			assert.equal(await vscode.commands.executeCommand("typerb.runTestFile"), true);
+			await vscode.commands.executeCommand(debug.command, ...debug.arguments);
 			const threadId = await until(() => stopped, "the selected test breakpoint");
 			const stack = await active.customRequest("stackTrace", { threadId, levels: 1 });
 			assert.equal(stack.stackFrames[0].source.path, second.fsPath);
 			assert.equal(stack.stackFrames[0].line, 6);
+			assert.ok(await exists(application.configuration.program), "debugging a test terminated the application");
+			await checkBindings(application, applicationThread, totals, 2, { left: "40", right: "2" });
+			await until(async () => {
+				const lenses = await vscode.commands.executeCommand("vscode.executeCodeLensProvider", main);
+				return lenses?.some((lens) => lens.command?.command === "typerb.runProject" && lens.command.title.includes("Restart"));
+			}, "the application Restart action while debugging tests");
 			for (const [line, bindings] of [
 				[13, { base: "40", total: "42", inside: "42", label: '"positive"' }],
 				[37, { round: "0", before: "40", after: "41", total: "41" }],
 				[37, { round: "1", before: "41", after: "42", total: "42" }],
 				[41, { round: "2", total: "42", before: null, after: null }],
+				[59, { "単価": "21", "個数": "2", "小計": "42" }],
 				[54, { saved_title: '"April"' }],
 			]) {
 				const currentThread = stopped;
@@ -200,14 +231,21 @@ suite("Native Go application debugging", () => {
 				await checkBindings(active, nextThread, totals, line, bindings);
 			}
 			const program = active.configuration.program;
+			applicationThread = undefined;
+			await vscode.commands.executeCommand("typerb.runProject", main.toString());
+			await until(() => applicationThread, "the application to restart beside a paused test");
+			await checkBindings(application, applicationThread, totals, 13, { total: "42" });
+			await checkBindings(active, stopped, totals, 54, { saved_title: '"April"' });
 			await vscode.debug.stopDebugging(active);
 			await until(async () => !(await exists(program)), "the test executable to be released");
 			active = undefined;
+			await checkBindings(application, applicationThread, totals, 13, { total: "42" });
 		} finally {
 			if (active) await vscode.debug.stopDebugging(active);
+			if (application) await vscode.debug.stopDebugging(application);
+			vscode.debug.removeBreakpoints([applicationBreakpoint]);
 			tracker.dispose();
 			vscode.debug.removeBreakpoints(breakpoints);
-			await settings.update("server.path", undefined, vscode.ConfigurationTarget.Global);
 		}
 	});
 });

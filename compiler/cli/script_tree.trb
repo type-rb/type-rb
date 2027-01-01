@@ -185,12 +185,19 @@ def script_helper_exports(mut tree: ScriptTree, helper: String)
 	end
 end
 
-def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, application: Boolean)
+def script_tree_finish(m: MirModule, mut tree: ScriptTree, react: Boolean, application: Boolean, cancellation: Boolean)
 	shared := tree.units[0]
 	mut exports: Array<Hash<String, Boolean>> := []
 	mut type_exports: Hash<String, Boolean> := {}
 	tree.units.each do |_unit|
 		exports.push({})
+	end
+	if cancellation
+		mut runtime := exports[0]
+		runtime["$runWithSignal"] = true
+		entry := "trb/runtime/cancellation.ts"
+		path := script_relative_import(entry, script_unit_file(shared))
+		tree.artifacts.push(ScriptArtifact.new(path: entry, text: "export { $runWithSignal as runWithSignal } from " + path + ";\n"))
 	end
 	mut contents: Array<String> := []
 	tree.units.each.with_index do |unit, index|

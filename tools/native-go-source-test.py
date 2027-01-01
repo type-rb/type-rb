@@ -149,13 +149,14 @@ end
         "def pick(v0: Integer, fmt: Integer): Integer\n"
         "    if v0 > 0\n        return fmt\n    end\n"
         "    return v0\nend\n"
+        "def double(値: Integer): Integer\n    値２ := 値 + 値\n    return 値２\nend\n"
         "def main()\n    go := pick(1, 42)\n"
-        "    alias_value := go\n    puts(alias_value)\n    puts(pick(0, 9))\nend\n"
+        "    alias_value := go\n    puts(alias_value)\n    puts(pick(0, 9))\n    puts(double(21))\nend\n"
     )
     branch_debug = root / "branches debug"
     run([native, "build", "--mode", "go", "--compile", "--debug",
          "--outfile", branch_debug, branches], root)
-    assert run([branch_debug], root).stdout == "42\n0\n"
+    assert run([branch_debug], root).stdout == "42\n0\n42\n"
     locations = run(["go", "tool", "objdump", "-s", r"main\.function[0-9]+$", branch_debug], root).stdout
     assert "branches.trb:3" in locations and "branches.trb:5" in locations, locations
 

@@ -116,13 +116,39 @@ local function check_import_action(buf, client)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, previous)
 end
 
+local function check_inlay_hints(buf, client)
+	assert(client:supports_method("textDocument/inlayHint", buf))
+	local filter = { bufnr = buf }
+	local original = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	vim.lsp.inlay_hint.enable(true, filter)
+	local function expect(label)
+		assert(vim.wait(10000, function()
+			for _, item in ipairs(vim.lsp.inlay_hint.get(filter)) do
+				local hint = item.inlay_hint
+				if item.client_id == client.id and hint.position.line == 1 and hint.position.character == 4
+					and hint.kind == 1 and hint.label == label then
+					return true
+				end
+			end
+		end, 25), "missing inlay hint " .. label)
+	end
+	expect(": String")
+	assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), original))
+	vim.api.nvim_buf_set_lines(buf, 1, 3, false, { "name := 1", "puts(name)" })
+	expect(": Integer")
+	vim.lsp.inlay_hint.enable(false, filter)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, original)
+end
+
 local function check_implementation(buf, client)
 	assert(client:supports_method("textDocument/implementation", buf))
+	assert(client:supports_method("textDocument/typeDefinition", buf))
 	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
 		"interface Labeler", "\tlabel(input: String): String", "end", "",
 		"class Plain implements Labeler", "\tdef label(input: String): String",
-		"\t\treturn input", "\tend", "end", "", "def main()", "end",
+		"\t\treturn input", "\tend", "end", "",
+		"def display(value: Labeler): String", '\treturn value.label("hello")', "end", "", "def main()", "end",
 	})
 	local uri = vim.uri_from_bufnr(buf)
 	assert(vim.wait(10000, function()
@@ -133,6 +159,15 @@ local function check_implementation(buf, client)
 		local item = type(reply.result) == "table" and reply.result[1]
 		return item and item.uri == uri and item.range.start.line == 5 and item.range.start.character == 5
 	end, 100), "missing implementation in the unsaved buffer")
+	local reply, err = client:request_sync("textDocument/typeDefinition", {
+		textDocument = { uri = uri }, position = { line = 11, character = 10 },
+	}, 5000, buf)
+	assert(reply and not reply.err, vim.inspect(err or reply))
+	local item = type(reply.result) == "table" and (reply.result[1] or reply.result)
+	assert(item and (item.uri or item.targetUri) == uri, vim.inspect(reply))
+	local range = item.range or item.targetSelectionRange
+	assert(range.start.line == 0 and range.start.character == 10 and range["end"].character == 17,
+		"expected the parameter type to point to Labeler")
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
 end
 
@@ -167,6 +202,7 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_inlay_hints(buf, client)
 	check_incomplete_navigation(buf, client)
 	check_import_completion(buf, client)
 	check_import_action(buf, client)
@@ -195,4 +231,4 @@ for _, client in ipairs(vim.lsp.get_clients()) do
 end
 vim.fn.delete(root, "rf")
 assert(ok, err)
-print("Neovim standalone and project completion, implementation lookup, REPL and formatting passed")
+print("Neovim standalone and project completion, inlay hints, type and implementation lookup, REPL and formatting passed")

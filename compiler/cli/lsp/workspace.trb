@@ -7,10 +7,10 @@ import { resolve, resolve_without_entry } from frontend/checking/program/resolut
 import { cli_has_entry } from main
 import { find_function_in_module, find_visible_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { lsp_file_uri, lsp_offset, lsp_range, lsp_token } from lsp/positions
-import { lex_module } from frontend/syntax/lexer
-import { parse_module } from frontend/syntax/parser
-import { token_is } from frontend/syntax/syntax_tokens
-import { token_kind_newline } from state/token_kinds
+import { compiler_source_slice, lex_module, lex_source_offsets } from frontend/syntax/lexer
+import { parse_import_statement, parse_module, starts_import_statement } from frontend/syntax/parser
+import { skip_newlines, token_is } from frontend/syntax/syntax_tokens
+import { token_kind_end_of_input, token_kind_newline } from state/token_kinds
 import { parse_project_config } from project/config
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
@@ -51,6 +51,18 @@ def lsp_owns(workspace: LspWorkspace, path: String): Boolean
 		return path == workspace.entry || workspace.files.include?(path)
 	end
 	if !string_starts_with(path, workspace.root + "/") || string_starts_with(path, workspace.output + "/")
+		return false
+	end
+	return !path.include?("/.trb/") && !path.include?("/.git/") && !path.include?("/node_modules/")
+end
+
+# An editor can send a helper before the entry imports it. Retain its
+# buffer for import resolution without making it a member of the graph.
+def lsp_accepts_document(workspace: LspWorkspace, path: String): Boolean
+	if workspace.config != "" || path == workspace.entry
+		return lsp_owns(workspace, path)
+	end
+	if !string_ends_with(path, ".trb") || !string_starts_with(path, workspace.root == "/" ? "/" : workspace.root + "/")
 		return false
 	end
 	return !path.include?("/.trb/") && !path.include?("/.git/") && !path.include?("/node_modules/")
@@ -144,18 +156,74 @@ def lsp_configured(mut workspace: LspWorkspace, include_tests: Boolean, document
 	return load_configured_package_sources(config, workspace.config, workspace.root, workspace.output, lsp_query_sources(paths, sources, completion ? document : ""), false, false, tests, packages, imports)
 end
 
+# Editors use this list to keep unsaved helpers attached. Follow complete
+# imports for membership only. Keep diagnostics and navigation on the
+# original source even when the entry stops the loader early.
+def lsp_entry_graph(state: CompilerState, entry: String, source: String, paths: Array<String>, sources: Array<String>): CompilerState
+	if !has_diagnostic(state) || load_integer(state.diagnostics.modules, 0) != state.module_graph.entry_module[0]
+		return state
+	end
+	code := load_string(state.diagnostics.codes, 0)
+	mut prefix := source
+	if code == "TRBN4001" || (code == "TRBN4003" && string_starts_with(load_string(state.diagnostics.messages, 0), "cannot resolve project import "))
+		# An unfinished string can prevent even the first import from
+		# parsing. Exclude the damaged line, including any partial path.
+		stop := lsp_offset(source, load_integer(state.diagnostics.lines, 0) - 1, 0)
+		if stop <= 0
+			return state
+		end
+		prefix = compiler_source_slice(source, 0, stop)
+	elsif code != "TRBN4002" || load_integer(state.module_graph.module_import_counts, 0) == 0
+		return state
+	end
+	mut header := compiler_new(prefix.size() + 8)
+	mut offsets: Array<Integer> := []
+	if !lex_source_offsets(header, prefix, token_kind_end_of_input(), offsets, true)
+		return state
+	end
+	# A complete import may now end at the end of the prefix.
+	offsets.push(prefix.size())
+	mut position := [0]
+	skip_newlines(header, position)
+	mut finish := 0
+	while position[0] < offsets.size() && starts_import_statement(header, position[0])
+		if !parse_import_statement(header, position) || position[0] >= offsets.size()
+			break
+		end
+		finish = offsets[position[0]]
+	end
+	if finish == 0
+		return state
+	end
+	graph := load_file_root_with_overlays(compiler_source_slice(source, 0, finish), entry, false, paths, sources)
+	# A missing import can interrupt traversal before the loader reaches
+	# indirect dependencies. Only extend the files it already found.
+	mut i := 1
+	while i < state.module_graph.module_count[0]
+		if i >= graph.module_graph.module_count[0] || load_string(state.module_graph.module_files, i) != load_string(graph.module_graph.module_files, i)
+			return state
+		end
+		i += 1
+	end
+	return graph
+end
+
 def lsp_load(mut workspace: LspWorkspace, include_tests: Boolean, document: String, completion: Boolean): CompilerState
 	mut paths := workspace.text.keys()
 	mut sources: Array<String> := []
 	paths.each { |path| sources.push(workspace.text[path]) }
-	state := workspace.config == "" ? load_file_root_with_overlays(lsp_source(workspace, workspace.entry), workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
-	if !has_diagnostic(state) && workspace.config == ""
+	entry := workspace.config == "" ? lsp_source(workspace, workspace.entry) : ""
+	state := workspace.config == "" ? load_file_root_with_overlays(entry, workspace.entry, false, paths, sources) : lsp_configured(workspace, include_tests, document, completion)
+	# A syntax error in an imported file still belongs to that file.
+	# Dependencies discovered before the error form the current graph.
+	if workspace.config == ""
+		graph := lsp_entry_graph(state, workspace.entry, entry, paths, sources)
 		while !workspace.files.empty?()
 			workspace.files.pop()
 		end
 		mut i := 0
-		while i < state.module_graph.module_count[0]
-			path := load_string(state.module_graph.module_files, i)
+		while i < graph.module_graph.module_count[0]
+			path := load_string(graph.module_graph.module_files, i)
 			if string_starts_with(path, "/")
 				workspace.files.push(path)
 			end
@@ -165,7 +233,7 @@ def lsp_load(mut workspace: LspWorkspace, include_tests: Boolean, document: Stri
 	return state
 end
 
-def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, document: String = "", completion: Boolean = false): CompilerState
+def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, document: String = "", completion: Boolean = false, binding_types: Boolean = false): CompilerState
 	mut state := lsp_load(workspace, include_tests, document, completion)
 	if !has_diagnostic(state)
 		# Match check for libraries and partially authored programs. Keep
@@ -177,6 +245,9 @@ def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> =
 		end
 	end
 	if !has_diagnostic(state)
+		if binding_types
+			state.callables.binding_types.push([])
+		end
 		queries.each { |query| state.callables.scope_queries.push(query) }
 		if !queries.empty?()
 			return check_scope_program(state)
@@ -219,7 +290,7 @@ end
 # Parse the active document independently so a type error elsewhere in the
 # project cannot hide the launch command for a declared entry point.
 def lsp_run_lens(workspace: LspWorkspace, path: String, uri: String): String
-	if !lsp_owns(workspace, path) || (workspace.config == "" && path != workspace.entry) || string_ends_with(path, "_test.trb")
+	if !lsp_owns(workspace, path) || (workspace.config == "" && path != workspace.entry)
 		return "[]"
 	end
 	source := lsp_source(workspace, path)

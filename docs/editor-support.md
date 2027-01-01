@@ -37,6 +37,55 @@ for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
 editing. Use the Go implementation's `trbg repl` for projects configured
 for Go, Ruby or TypeScript.
 
+## Show inferred types
+
+With inlay hints enabled, `name := "Ada"` shows `: String` beside `name`.
+In `names.map { |name| name.upcase() }` the block parameter also gets a
+hint. The text on disk stays the same. Writing `name: String := "Ada"`
+makes the type explicit and removes the hint.
+
+In VS Code, set **Editor › Inlay Hints: Enabled** to **on**. In Neovim,
+run `:lua vim.lsp.inlay_hint.enable(true, { bufnr = 0 })` for this buffer.
+If an edit changes an imported function's return type, clients that
+support refresh can update the caller's hints before you save.
+
+## Navigate to the type of a value
+
+Open this file and put the cursor on `post` in the last line of `main`.
+Choose **Go to Type Definition** to open `record Post`. Now put the cursor
+on `author`. The same command opens `record User`. **Go to Definition**
+on `author` instead opens the field inside `Post`.
+
+```trb
+record User
+  name: String
+end
+
+record Post
+  author: User
+end
+
+def main()
+  post := Post.new(author: User.new(name: "Ada"))
+  puts(post.author.name)
+end
+```
+
+The language server follows imports, including aliases, to project sources.
+A built-in type such as `String` has no declaration in this project.
+While you type `post.author.na`, you can still jump from `author` to
+`record User` if the rest of the expression checks. The diagnostic for
+`na` stays visible until you finish the name.
+
+To try this inside a string, replace the last `puts` in the example with
+`puts("📚 #{[post].map { |row| row.author.name }[0]}")`. Delete `name`,
+leaving the dot after `author`. **Go to Definition** on `row` opens
+`|row|`. **Go to Type Definition** on `author` opens `record User`.
+
+If you keep `User` in a separate file, put its import at the top of your
+standalone entry. The editor keeps tracking unsaved changes to `User` while
+you type a trailing dot or leave a string open in the function.
+
 ## Navigate to an implementation
 
 Place the cursor on `Labeler` in the interface below and choose **Go to

@@ -1,0 +1,265 @@
+import { find_visible_alias, find_visible_declaration, find_visible_enum, find_visible_generic, find_visible_newtype, find_visible_record } from frontend/resolution/declaration_lookup
+import { find_record_type } from frontend/resolution/type_resolution
+import { find_enum_type } from frontend/types/enum_types
+import { generic_base } from frontend/types/generic_arguments
+import { find_newtype_type } from frontend/types/newtype_types
+import { nullable_element } from frontend/types/nullable_types
+import { find_object_type } from frontend/types/object_types
+import { LspDocument, index_document, name_range, upper_name, word } from lsp/document
+import { navigation_scope, recover_navigation } from lsp/definitions
+import { declaration_global, declaration_object } from frontend/types/declaration_kinds
+import { outline } from lsp/outline
+import { lsp_offset } from lsp/positions
+import { identifier_at } from lsp/references
+import { LspWorkspace, lsp_analyze, lsp_document_uri, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
+import { package_json_quote } from project/package_json
+import { CheckedScopeQuery } from state/callable_state
+import { CompilerState, has_diagnostic } from state/state
+import { token_kind_attribute, token_kind_identifier } from state/token_kinds
+import { load_integer, load_string } from support/storage
+
+record TypeSite
+	owner: Integer
+	line: Integer
+	name: String
+end
+
+def type_site(owner: Integer, line: Integer, name: String): TypeSite
+	parts := generic_base(name).split("::")
+	return TypeSite.new(owner: owner, line: line, name: parts[parts.size() - 1])
+end
+
+# An instantiated type still belongs to its original declaration. Preserve
+# that module even when a local type has the same display name.
+def checked_site(state: CompilerState, mut type_name: String): TypeSite?
+	optional := nullable_element(type_name)
+	if optional != ""
+		type_name = optional
+	end
+	instance := find_object_type(state, type_name)
+	if instance >= 0
+		item := state.nominal.objects[state.nominal.object_instances[instance].definition]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	nominal := find_newtype_type(state, type_name)
+	if nominal >= 0
+		item := state.nominal.newtypes[nominal]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	enumeration := find_enum_type(state, type_name)
+	if enumeration >= 0
+		item := state.nominal.enums[enumeration]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	row := find_record_type(state, type_name)
+	if row >= 0
+		return type_site(load_integer(state.declarations.record_modules, row), load_integer(state.declarations.record_lines, row), load_string(state.declarations.record_names, row))
+	end
+	return nil
+end
+
+# A template parameter hides a declaration with the same spelling. Its
+# concrete type belongs to a particular call, never to the template.
+def template_parameter(doc: LspDocument, token: Integer, name: String): Boolean
+	outline(doc).each do |item|
+		if item.name < token && token <= item.finish && word(doc, item.name + 1) == "<"
+			mut parameter := item.name + 2
+			while parameter < item.finish && doc.kinds[parameter] == token_kind_identifier()
+				if word(doc, parameter) == name
+					return true
+				end
+				if word(doc, parameter + 1) != ","
+					break
+				end
+				parameter += 2
+			end
+		end
+	end
+	return false
+end
+
+def written_site(mut state: CompilerState, doc: LspDocument, mut token: Integer): TypeSite?
+	if word(doc, token + 1) == "as"
+		token += 2
+	end
+	if !upper_name(word(doc, token)) || word(doc, token - 1) == "."
+		return nil
+	end
+	mut name := word(doc, token)
+	mut i := token
+	while i >= 2 && word(doc, i - 1) == "::" && upper_name(word(doc, i - 2))
+		name = word(doc, i - 2) + "::" + name
+		i -= 2
+	end
+	if i == token && template_parameter(doc, token, name)
+		return nil
+	end
+	object_index := find_visible_declaration(state, doc.owner, name, declaration_object())
+	if object_index >= 0
+		item := state.nominal.objects[object_index]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	alias_index := find_visible_alias(state, doc.owner, name)
+	if alias_index >= 0
+		item := state.type_resolution.type_aliases[alias_index]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	generic := find_visible_generic(state, doc.owner, name)
+	if generic >= 0
+		item := state.type_resolution.generic_definitions[generic]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	nominal := find_visible_newtype(state, doc.owner, name)
+	if nominal >= 0
+		item := state.nominal.newtypes[nominal]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	enumeration := find_visible_enum(state, doc.owner, name)
+	if enumeration >= 0
+		item := state.nominal.enums[enumeration]
+		return type_site(item.source_id, item.line, item.name)
+	end
+	row := find_visible_record(state, doc.owner, name)
+	if row >= 0
+		return type_site(load_integer(state.declarations.record_modules, row), load_integer(state.declarations.record_lines, row), load_string(state.declarations.record_names, row))
+	end
+	return nil
+end
+
+# For a parameter, field or result, select the leaf of the outermost
+# authored type. A union has no single declaration. Its individual type
+# names remain navigable when selected directly.
+def annotation_site(mut state: CompilerState, doc: LspDocument, mut first: Integer): TypeSite?
+	while word(doc, first + 1) == "::" && upper_name(word(doc, first + 2))
+		first += 2
+	end
+	mut after := first + 1
+	if word(doc, after) == "<"
+		mut depth := 1
+		after += 1
+		while after < doc.words.size() && depth > 0
+			if word(doc, after) == "<"
+				depth += 1
+			elsif word(doc, after) == ">" || word(doc, after) == ">>"
+				depth -= word(doc, after).size()
+			end
+			after += 1
+		end
+	end
+	if word(doc, after) == "?"
+		after += 1
+	end
+	if word(doc, after) == "|"
+		return nil
+	end
+	return written_site(state, doc, first)
+end
+
+# Read the signature itself, including interfaces and unused generics.
+# A specialized function body can have a different result for each call.
+def result_site(mut state: CompilerState, doc: LspDocument, token: Integer, last: Integer): TypeSite?
+	mut i := token + 1
+	mut depth := 0
+	while i <= last
+		if word(doc, i) == "("
+			depth += 1
+		elsif word(doc, i) == ")"
+			depth -= 1
+			if depth == 0
+				if word(doc, i + 1) == ":"
+					return annotation_site(state, doc, i + 2)
+				end
+				return nil
+			end
+		end
+		i += 1
+	end
+	return nil
+end
+
+def selected_site(mut state: CompilerState, query: CheckedScopeQuery, doc: LspDocument, token: Integer): TypeSite?
+	if query.value_type[0] != ""
+		return checked_site(state, query.value_type[0])
+	end
+	name := word(doc, token)
+	mut i := query.count[0] - 1
+	while i >= 0
+		if query.bindings[i].name == name
+			return checked_site(state, query.bindings[i].type_name)
+		end
+		i -= 1
+	end
+	if word(doc, token + 1) == ":"
+		return annotation_site(state, doc, token + 2)
+	end
+	outline(doc).each do |item|
+		if item.name == token
+			if item.kind == 6 || item.kind == 12
+				return result_site(state, doc, token, item.finish)
+			elsif item.kind == 22
+				return written_site(state, doc, item.parent + 1)
+			elsif item.kind == 13 || item.kind == 14
+				binding := find_visible_declaration(state, doc.owner, name, declaration_global())
+				if binding >= 0 && binding < state.global_bindings.global_types.size()
+					return checked_site(state, state.global_bindings.global_types[binding])
+				end
+			end
+		end
+	end
+	return written_site(state, doc, token)
+end
+
+def type_definition(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean, recover: Boolean = true): String
+	if !lsp_owns(workspace, path)
+		return "null"
+	end
+	source := lsp_source(workspace, path)
+	probe := index_document(path, source, -1, true)
+	offset := lsp_offset(source, line, column)
+	token := identifier_at(probe, offset)
+	if token < 0 || offset > probe.ends[token] || (probe.kinds[token] != token_kind_identifier() && probe.kinds[token] != token_kind_attribute()) || word(probe, token) == "_"
+		return "null"
+	end
+	query := CheckedScopeQuery.new(path: path, line: probe.rows[probe.starts[token]] + 1, column: probe.lexical_columns[token], bindings: [], identifiers: [], members: [], count: [0], receiver: [], parameters: [], value_type: [""])
+	mut state := lsp_analyze(workspace, [query], false, path)
+	if has_diagnostic(state)
+		if recover
+			mut draft := lsp_draft(workspace)
+			if recover_navigation(draft, state, path, line, column, true)
+				return type_definition(draft, path, line, column, links, false)
+			end
+		end
+		return "null"
+	end
+	mut owner := 0
+	while owner < state.module_graph.module_count[0] && load_string(state.module_graph.module_files, owner) != path
+		owner += 1
+	end
+	if owner >= state.module_graph.module_count[0]
+		return "null"
+	end
+	doc := index_document(path, source, owner, true)
+	state.global_bindings.declaration_owner[0] = navigation_scope(doc, token)
+	site := selected_site(state, query, doc, token)
+	if site == nil || site.owner < 0 || site.owner >= state.module_graph.module_count[0]
+		return "null"
+	end
+	file := load_string(state.module_graph.module_files, site.owner)
+	if !lsp_owns(workspace, file)
+		return "null"
+	end
+	target := index_document(file, lsp_source(workspace, file), site.owner)
+	mut j := 1
+	while j < target.starts.size()
+		if target.rows[target.starts[j]] + 1 == site.line && word(target, j) == site.name &&["record", "alias", "enum", "newtype", "class", "interface"].include?(word(target, j - 1))
+			uri := package_json_quote(lsp_document_uri(workspace, file))
+			range := name_range(target, j)
+			if links
+				return "[{\"originSelectionRange\":" + name_range(doc, token) + ",\"targetUri\":" + uri + ",\"targetRange\":" + range + ",\"targetSelectionRange\":" + range + "}]"
+			end
+			return "{\"uri\":" + uri + ",\"range\":" + range + "}"
+		end
+		j += 1
+	end
+	return "null"
+end

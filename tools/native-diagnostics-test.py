@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare public diagnostic origins with the pinned reference renderer."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -29,6 +30,75 @@ def origin(text):
     match = re.fullmatch(r'(.+?):(\d+)(?::\d+)?: (error)(?:\[[A-Z0-9]+\])?: .+\n', text)
     assert match, text
     return match.groups()
+
+
+def check_report(tool, root, *args, errors=0):
+    result = run(tool, root, ('check', *args))
+    assert result.returncode == int(errors > 0) and result.stderr == '', result
+    report = json.loads(result.stdout)
+    assert report['schemaVersion'] == 1 and len(report['diagnostics']) == errors, report
+    assert report['summary'] == {'errors': errors, 'warnings': 0}, report
+    for issue in report['diagnostics']:
+        assert issue['severity'] == 'error' and issue['code'] and issue['message'], issue
+    return report
+
+
+def check_json(root):
+    root.mkdir()
+    entry = root / 'main.trb'
+    library = root / 'helper.trb'
+    config = root / 'trbconfig.jsonc'
+    flag = '--diagnostic-format=json'
+    tools = (binary, reference) if reference else (binary,)
+    for args in [(), ('missing.trb',), ('--config', 'missing.jsonc')]:
+        for tool in tools:
+            issue, = check_report(tool, root, flag, *args, errors=1)['diagnostics']
+            assert issue['code'] == 'TRB4000' and 'location' not in issue, issue
+    for mode in ['trb', 'go', 'ruby', 'typescript']:
+        project = {'name': 'sample', 'mode': mode, 'sourceDir': '.', 'packageManagement': 'external'}
+        if mode == 'go':
+            project['go'] = {'module': 'example.com/sample'}
+        for configured in (False, True):
+            if configured:
+                config.write_text(json.dumps(project))
+            args = ('--config', config) if configured else ('--mode', mode, entry)
+            entry.write_text('import { answer } from helper\ndef main()\n  puts(answer())\nend\n')
+            library.write_text('def answer(): Integer\n  return 1\nend\n')
+            success = check_report(binary, root, '--diagnostic-format', 'json', *args)
+            if reference:
+                assert success == check_report(reference, root, flag, *args)
+            assert run(binary, root, ('check', '--diagnostic-format=human', *args)).stdout == 'ok\n'
+
+            # The operator belongs to the imported file. A non-ASCII
+            # identifier makes the lexer column differ from the byte offset.
+            library.write_text('def answer(): Integer\n\t名前 := 1\n\treturn 名前 + "x"\nend\n')
+            issue, = check_report(binary, root, flag, *args, errors=1)['diagnostics']
+            point = {'offset': library.read_bytes().index(b'+'), 'line': 3, 'column': 12}
+            assert issue['location'] == {'path': str(library), 'span': {'start': point, 'end': point}}, issue
+            assert issue['code'] == 'TRBN4004' and 'operator +' in issue['message'], issue
+            if configured:
+                config.unlink()
+    entry.write_text('def main()\n  missing\nend\n')
+    issue, = check_report(binary, root, flag, entry, errors=1)['diagnostics']
+    assert issue['location']['span']['start'] == {'offset': 11, 'line': 2, 'column': 0}, issue
+    if reference:
+        other, = check_report(reference, root, flag, entry, errors=1)['diagnostics']
+        assert other['location']['path'] == issue['location']['path'] == str(entry)
+        assert other['location']['span']['start']['line'] == issue['location']['span']['start']['line']
+    entry.write_text('def main()\n  puts("あ🙂" + 2)\nend\n')
+    issue, = check_report(binary, root, flag, entry, errors=1)['diagnostics']
+    assert issue['location']['span']['start'] == {
+        'offset': entry.read_bytes().index(b'+'), 'line': 2, 'column': 18}, issue
+    config.write_text('{')
+    issue, = check_report(binary, root, flag, errors=1)['diagnostics']
+    assert issue['code'] == 'TRB4000', issue
+    for args in [('check', '--diagnostic-format'), ('check', '--diagnostic-format=xml'), ('build', flag)]:
+        result = run(binary, root, args)
+        assert result.returncode == 1 and result.stderr and not result.stdout, result
+
+
+with tempfile.TemporaryDirectory(prefix='check-report-') as temporary:
+    check_json(Path(temporary).resolve() / 'quoted "path"')
 
 
 with tempfile.TemporaryDirectory(prefix='native-diagnostics-') as temporary:

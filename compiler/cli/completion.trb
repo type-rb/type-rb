@@ -6,7 +6,7 @@ import { CheckedReceiver } from state/callable_state
 import { token_is } from frontend/syntax/syntax_tokens
 import { array_query_comparable } from frontend/checking/builtins/array_queries
 import { literal_scalar_type } from frontend/checking/nominal/literal_cases
-import { array_element_type, type_display } from frontend/resolution/type_resolution
+import { array_element_type, type_display_for } from frontend/resolution/type_resolution
 import { hash_key_type, hash_value_type } from frontend/types/hash_types
 import { CompilerState } from state/state
 
@@ -37,8 +37,8 @@ def completion_sequence(mut items: Array<CompletionMember>, name: String, elemen
 	completion_method(items, "try_fetch", "Result<" + element + ", IndexLookupError>", ["index: Integer"])
 end
 
-def completion_array(mut items: Array<CompletionMember>, state: CompilerState, element: String)
-	item := type_display(state, element)
+def completion_array(mut items: Array<CompletionMember>, state: CompilerState, file: Integer, element: String)
+	item := type_display_for(state, file, element)
 	array := "Array<" + item + ">"
 	completion_method(items, "size", "Integer")
 	completion_method(items, "push", "Void", ["value: " + item])
@@ -134,7 +134,7 @@ def completion_receiver_dot(tokens: CompilerState, dot: Integer): Integer
 	return dot
 end
 
-def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed: Boolean = false, internal: Boolean = false): Array<CompletionMember>
+def completion_members(state: CompilerState, file: Integer, receiver: CheckedReceiver, indexed: Boolean = false, internal: Boolean = false): Array<CompletionMember>
 	mut items: Array<CompletionMember> := []
 	base := literal_scalar_type(receiver.type_name)
 	type_name := base == "" ? receiver.type_name : base
@@ -190,11 +190,11 @@ def completion_members(state: CompilerState, receiver: CheckedReceiver, indexed:
 		completion_method(items, "to_a", "Array<Integer>")
 		completion_iteration(items, "Integer", false)
 	elsif array_element_type(type_name) != ""
-		completion_array(items, state, array_element_type(type_name))
+		completion_array(items, state, file, array_element_type(type_name))
 	elsif hash_key_type(type_name) != ""
-		completion_hash(items, type_display(state, hash_key_type(type_name)), type_display(state, hash_value_type(type_name)))
+		completion_hash(items, type_display_for(state, file, hash_key_type(type_name)), type_display_for(state, file, hash_value_type(type_name)))
 	else
-		completion_nominal(items, state, receiver, internal)
+		completion_nominal(items, state, file, receiver, internal)
 	end
 	return items
 end

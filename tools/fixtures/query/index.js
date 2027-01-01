@@ -1,6 +1,9 @@
 const React = require("react");
 const { useQueryClient } = require("@tanstack/react-query");
 
+exports.observe = format => { globalThis.formatLabel = format; };
+exports.schedule = work => { globalThis.pending = work(); };
+
 exports.Panel = function Panel({ label, items }) {
   const client = useQueryClient();
   globalThis.framesSeen.push([label, ...items]);
