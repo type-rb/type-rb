@@ -212,6 +212,72 @@ def exercise(executable, configured):
         print(f"{'configured' if configured else 'standalone'} editor session passed")
 
 
+def imported_diagnostics(executable, configured):
+    with tempfile.TemporaryDirectory(prefix="trb-imported-diagnostics-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, arguments = fixture(root, configured)
+        source = ('import { answer } from "./helper.trb"\n\n'
+                  'def main()\n\tputs(answer() + 1)\nend\n')
+        valid = 'def answer(): Integer\n\treturn 41\nend\n'
+        invalid = valid.replace("Integer", "MissingType")
+        main.write_text(source)
+        helper.write_text(invalid)
+        document = {"uri": main.as_uri()}
+        imported = {"uri": helper.as_uri()}
+        with server([executable, "lsp", *arguments], root) as client:
+            client.request("initialize", {"capabilities": {}, "rootUri": root.as_uri()}, 1)
+            client.send("initialized", {})
+
+            def opened(file, version, text):
+                client.send("textDocument/didOpen", {"textDocument": dict(
+                    file, version=version, languageId="trb", text=text)})
+
+            def change(file, version, text):
+                client.send("textDocument/didChange", {
+                    "textDocument": dict(file, version=version), "contentChanges": [{"text": text}]})
+
+            def write(text, event=2):
+                helper.write_text(text)
+                client.send("workspace/didChangeWatchedFiles", {"changes": [dict(imported, type=event)]})
+
+            # A closed file has no document version. Version zero is a real buffer.
+            opened(document, 1, source)
+            errors = client.diagnostics(helper.as_uri(), None, True)
+            assert any("MissingType" in item["message"] for item in errors), errors
+            write(valid)
+            client.diagnostics(helper.as_uri(), None, False)
+            write(invalid)
+            client.diagnostics(helper.as_uri(), None, True)
+            opened(imported, 0, valid)
+            client.diagnostics(helper.as_uri(), 0, False)
+            client.send("textDocument/didClose", {"textDocument": imported})
+            client.diagnostics(helper.as_uri(), None, True)
+
+            if not configured:
+                change(document, 2, "def main()\n\tputs(1)\nend\n")
+                client.diagnostics(helper.as_uri(), None, False)
+                helper.unlink()
+                opened(imported, 1, 'def answer(): String\n\treturn "overlay"\nend\n')
+                files = client.request("typerb/fileRootFiles", {}, 2)
+                assert set(files) == {str(main)}, files
+                change(document, 3, source)
+                client.diagnostics(main.as_uri(), 3, True)
+                files = client.request("typerb/fileRootFiles", {}, 3)
+                assert set(files) == {str(main), str(helper)}, files
+                change(imported, 2, valid)
+                client.diagnostics(main.as_uri(), 3, False)
+                assert not helper.exists()
+                client.send("textDocument/didClose", {"textDocument": imported})
+                client.diagnostics(main.as_uri(), 3, True)
+                write(valid, 1)
+                client.diagnostics(main.as_uri(), 3, False)
+
+            client.request("shutdown", None, 4)
+            client.send("exit", None)
+            assert client.proc.wait(timeout=5) == 0
+        print(f"{'configured' if configured else 'standalone'} imported diagnostics passed")
+
+
 def document_point(text, offset):
     lines = text[:offset].split("\n")
     return {"line": len(lines) - 1, "character": len(lines[-1].encode("utf-16-le")) // 2}
@@ -2187,6 +2253,35 @@ def unfinished_navigation(executable, configured):
             edit(src, False)
             assert request("definition", "row.text") == location(main, src, "row :=", "row")
             assert client.request("textDocument/prepareRename", at("row.text"), 301)
+
+            # Moving a complete signature in a broken dependency should still
+            # navigate to that signature, not to a stale line or a similar name.
+            imported = {"uri": helper.as_uri()}
+            broken = "\n\n" + original.replace("return row.text", "return missing(row)") + "gre\n"
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                imported, version=1, languageId="trb", text=broken)})
+            client.diagnostics(helper.as_uri(), 1, True)
+            target = location(helper, broken, "greeting_text(", "greeting_text")
+            pos = {"textDocument": imported, "position": target["range"]["start"]}
+            header = client.request("textDocument/hover", pos, 302)
+            assert header and "greeting_text" in header["contents"]["value"], header
+            assert request("definition", "greeting_text(row)") == target
+            rejected_rename(client, at("greeting_text(row)"), "describe_row", "Fix the project before renaming:")
+
+            for revision, replacement in enumerate([
+                    broken.replace("greeting_text", "other"),
+                    broken.split("def greeting_text")[0] + "gre\n",
+                    broken.replace("gre\n", "def greeting_text(n: Integer): Integer\n return n\nend\n")
+            ], start=2):
+                client.send("textDocument/didChange", {
+                    "textDocument": dict(imported, version=revision), "contentChanges": [{"text": replacement}]})
+                assert request("definition", "greeting_text(row)") is None, replacement
+            client.send("textDocument/didChange", {
+                "textDocument": dict(imported, version=5), "contentChanges": [{"text": broken}]})
+            src = VALID.replace("\trow :=", "\tgreeting_text := 1\n\trow :=")
+            client.send("textDocument/didChange", {
+                "textDocument": dict(doc, version=version + 1), "contentChanges": [{"text": src}]})
+            assert request("definition", "greeting_text(row)") is None
             assert main.read_text() == VALID and helper.read_text() == original
         print("Read-only navigation during an incomplete edit passed", configured)
 
@@ -2629,6 +2724,7 @@ if __name__ == "__main__":
         navigation(args.executable.resolve(), configured)
         unfinished_navigation(args.executable.resolve(), configured)
         exercise(args.executable.resolve(), configured)
+        imported_diagnostics(args.executable.resolve(), configured)
         semantic_session(args.executable.resolve(), configured)
         member_session(args.executable.resolve(), configured)
         on_type_session(args.executable.resolve(), configured)

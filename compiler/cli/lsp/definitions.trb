@@ -1,13 +1,14 @@
 import { completion_import_site } from completion_import_syntax
-import { find_import_binding, find_visible_alias, find_visible_declaration } from frontend/resolution/declaration_lookup
+import { find_import_binding, find_visible_alias, find_visible_declaration, find_visible_function } from frontend/resolution/declaration_lookup
 import { declaration_object } from frontend/types/declaration_kinds
 import { generic_arguments, generic_base } from frontend/types/generic_arguments
 import { namespace_parent } from frontend/types/namespace_model
 import { compiler_source_slice } from frontend/syntax/lexer
+import { lsp_diagnostic_file } from lsp/diagnostics
 import { LspDocument, name_range, quoted_end, upper_name, word } from lsp/document
-import { lsp_offset, lsp_range } from lsp/positions
+import { lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { ReferenceIndex, checked_index, checked_key, identifier_at, member_key, module_key, reference_query, reference_target, token_key } from lsp/references
-import { lsp_cursor, lsp_recover_read, lsp_spelling } from lsp/semantics
+import { lsp_cursor, lsp_member_access, lsp_recover_read, lsp_spelling, lsp_syntax_token } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_draft, lsp_load, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CompilerState, has_diagnostic } from state/state
@@ -269,6 +270,70 @@ def implementation_targets(mut state: CompilerState, index: ReferenceIndex, targ
 	return sites
 end
 
+# A named import and a complete function declaration can still identify a
+# direct call while the imported body has an error. Restrict this fallback
+# to those two files. A possible local binding, alias or member requires
+# the ordinary checked index.
+def imported_call_definition(workspace: LspWorkspace, mut state: CompilerState, path: String, line: Integer, column: Integer): String
+	graph := state.module_graph
+	mut owner := 0
+	while owner < graph.module_count[0] && load_string(graph.module_files, owner) != path
+		owner += 1
+	end
+	target := load_integer(state.diagnostics.modules, 0)
+	if owner >= graph.module_count[0] || target == owner || target < 0 || target >= graph.module_count[0]
+		return "null"
+	end
+	file := load_string(graph.module_files, target)
+	if !lsp_owns(workspace, file)
+		return "null"
+	end
+	source := lsp_source(workspace, path)
+	cursor := lsp_cursor(source, lsp_offset(source, line, column), false)
+	if cursor.word < 0 || lsp_member_access(cursor, cursor.previous) || !lsp_syntax_token(cursor, cursor.word + 1, "(")
+		return "null"
+	end
+	name := lsp_spelling(cursor, cursor.word)
+	binding := find_import_binding(state, owner, name)
+	if name.start_with?("_") || binding < 0 || load_integer(graph.import_targets, binding) != target || load_string(graph.import_declarations, binding) != name
+		return "null"
+	end
+	# The import must be the sole non-call occurrence in the caller.
+	mut occurrences := 0
+	mut i := 0
+	while i < cursor.offsets.size()
+		if load_integer(cursor.tokens.source_tokens.token_kinds, i) == token_kind_identifier() && lsp_spelling(cursor, i) == name
+			if lsp_spelling(cursor, i - 1) == "def"
+				return "null"
+			end
+			if !lsp_syntax_token(cursor, i + 1, "(")
+				occurrences += 1
+			end
+		end
+		i += 1
+	end
+	if occurrences != 1
+		return "null"
+	end
+	function := find_visible_function(state, owner, name)
+	if function < 0 || load_integer(state.declarations.function_modules, function) != target
+		return "null"
+	end
+	i = 0
+	while i < state.declarations.function_count[0]
+		if i != function && load_integer(state.declarations.function_modules, i) == target && load_string(state.declarations.function_names, i) == name
+			return "null"
+		end
+		i += 1
+	end
+	authored := lsp_source(workspace, file)
+	found := lsp_token(authored, -1, load_integer(state.declarations.function_lines, function), -1, name)
+	if found.start < 0 || found.previous != "def"
+		return "null"
+	end
+	return "{\"uri\":" + package_json_quote(lsp_document_uri(workspace, file)) + ",\"range\":" + lsp_range(authored, found.start, found.finish) + "}"
+end
+
 def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer, column: Integer, links: Boolean, implementation: Boolean, recover: Boolean = true): String
 	empty := implementation ? "[]" : "null"
 	if !lsp_owns(workspace, path)
@@ -288,6 +353,17 @@ def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer,
 			if lsp_recover_read(draft, state, path, line, column)
 				return checked_navigation(draft, path, line, column, links, implementation, false)
 			end
+			sibling := lsp_diagnostic_file(state)
+			if !implementation && sibling != path && lsp_owns(workspace, sibling)
+				draft.text[sibling] = lsp_source(workspace, sibling)
+				if lsp_recover_read(draft, state, sibling, -1, -1)
+					return checked_navigation(draft, path, line, column, links, false, false)
+				end
+			end
+		end
+		code := load_string(state.diagnostics.codes, 0)
+		if !implementation && (code == "TRBN4003" || code == "TRBN4004")
+			return imported_call_definition(workspace, state, path, line, column)
 		end
 		return empty
 	end

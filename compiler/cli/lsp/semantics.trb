@@ -1104,7 +1104,10 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	end
 	mut state := lsp_query_state(workspace, path, original, buffer, queries, completion)
 	incomplete := has_diagnostic(state)
-	if incomplete && method == "textDocument/hover"
+	# A complete function header already describes its own name. Recovery
+	# for a trailing unfinished expression must not discard that signature.
+	declaration := cursor.word > 0 && lsp_spelling(cursor, cursor.word - 1) == "def"
+	if incomplete && method == "textDocument/hover" && !declaration
 		if !recover_hover
 			return empty
 		end
