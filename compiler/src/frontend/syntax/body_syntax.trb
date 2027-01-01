@@ -12,7 +12,7 @@ import { nominal_application_end, nominal_application_name, type_application_end
 import { advance, expect, expect_identifier, finish_statement, parse_type, parse_type_arguments, skip_newlines, token_is, valid_identifier } from frontend/syntax/syntax_tokens
 import frontend/syntax/iteration_syntax
 import { CompilerState, diagnostic, has_diagnostic, terminal_token } from state/state
-import { ControlBranch, ControlSyntax } from state/source_state
+import { ControlBranch, ControlSyntax, LiteralNameOrigin } from state/source_state
 import { load_integer, load_string, sparse_integer_at, store_integer, store_string } from support/storage
 import { binary_operator_id, declaration_start, syntax_block_end, syntax_conditional_tail, syntax_expression_precedence, syntax_iteration_suffix, syntax_loop_transfer_kind, syntax_statement_boundary, syntax_transform_suffix } from frontend/syntax/syntax_forms
 import { test_declaration_name, test_syntax_error } from frontend/syntax/test_syntax
@@ -183,6 +183,11 @@ def grouped_identifier(state: CompilerState, mut first: Integer, mut last: Integ
 	return -1
 end
 
+def literal_name(mut state: CompilerState, origin: Integer)
+	state.source_tokens.literal_names.push(LiteralNameOrigin.new(source_id: state.module_graph.active_module[0], origin: origin))
+	store_integer(state.source_tokens.token_kinds, origin, token_kind_string())
+end
+
 def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>): Boolean
 	if !expand_quoted_token(state, position[0], true)
 		return false
@@ -198,7 +203,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 			diagnostic(state, "TRBN4002", load_integer(state.source_tokens.token_lines, position[0]), "expected a Symbol literal name")
 			return false
 		end
-		store_integer(state.source_tokens.token_kinds, position[0], token_kind_string())
+		literal_name(state, position[0])
 		advance(position)
 	end
 	if !symbol && token_is(state, position[0], "try")
@@ -237,7 +242,7 @@ def parse_primary_syntax(mut state: CompilerState, mut position: Array<Integer>)
 				# their evaluated key and are checked against the Hash key types.
 				first := grouped_identifier(state, key_start, position[0] - 1)
 				if first >= 0 && !token_is(state, first, "true") && !token_is(state, first, "false") && !token_is(state, first, "nil")
-					store_integer(state.source_tokens.token_kinds, first, token_kind_string())
+					literal_name(state, first)
 				end
 				store_string(state.source_tokens.token_texts, position[0], "=>")
 			end

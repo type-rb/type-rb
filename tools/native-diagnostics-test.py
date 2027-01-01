@@ -89,6 +89,14 @@ def check_json(root):
     issue, = check_report(binary, root, flag, entry, errors=1)['diagnostics']
     assert issue['location']['span']['start'] == {
         'offset': entry.read_bytes().index(b'+'), 'line': 2, 'column': 18}, issue
+    # Quoted text uses bytes, identifiers outside and inside it use scalars.
+    for line, token, column in [('  puts("📚 #{name.upc} / #{name}")', 'upc', 21),
+                                ('  表示 := "📚 #{名前.upc} / #{名前}"', 'upc', 20),
+                                ('  puts("📚 #{名前 + 2}")', '+', 19)]:
+        entry.write_text('def main()\n  name := "Ada"\n  名前 := name\n' + line + '\nend\n')
+        issue, = check_report(binary, root, flag, entry, errors=1)['diagnostics']
+        point = {'offset': entry.read_bytes().index(token.encode()), 'line': 4, 'column': column}
+        assert issue['location']['span'] == {'start': point, 'end': point}, issue
     config.write_text('{')
     issue, = check_report(binary, root, flag, errors=1)['diagnostics']
     assert issue['code'] == 'TRB4000', issue

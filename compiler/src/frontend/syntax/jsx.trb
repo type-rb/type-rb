@@ -1,5 +1,5 @@
 import { JsxMember } from state/catalog_state
-import { character_in, compiler_source_slice, interpolation_quote_end, lex_source_at_line, push_token } from frontend/syntax/lexer
+import { character_in, compiler_source_slice, interpolation_quote_end, lex_source_at_line, push_token, store_token_offset } from frontend/syntax/lexer
 import { token_jsx_attribute, token_jsx_begin, token_jsx_children, token_jsx_close, token_jsx_empty, token_jsx_end, token_jsx_open, token_jsx_string, token_jsx_text, token_kind_end_of_module, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { CompilerState, diagnostic } from state/state
 import { load_integer, load_string, store_integer } from support/storage
@@ -194,16 +194,6 @@ def jsx_element(source: String, start: Integer, mut parts: Array<JsxPart>): Inte
 	return -1
 end
 
-# A string literal fold can reuse a token slot, including for the last
-# token of a braced expression. Index by the emitted token, not by scans.
-def jsx_offset(mut offsets: Array<Integer>, count: Integer, start: Integer)
-	if offsets.size() < count
-		offsets.push(start)
-	else
-		offsets[count - 1] = start
-	end
-end
-
 # Ordinary expressions in braces use the regular lexer and source positions.
 def lex_jsx(mut state: CompilerState, source: String, mut position: Array<Integer>, mut line: Integer, mut column: Integer, mut offsets: Array<Integer>, capture: Boolean): Integer
 	mut parts: Array<JsxPart> := []
@@ -247,7 +237,7 @@ def lex_jsx(mut state: CompilerState, source: String, mut position: Array<Intege
 		end
 		push_token(state, kind, spelling, line)
 		if capture
-			jsx_offset(offsets, state.source_tokens.token_count[0], cursor)
+			store_token_offset(offsets, state.source_tokens.token_count[0], cursor)
 		end
 		if kind == token_jsx_begin()
 			first := state.source_tokens.token_count[0]
@@ -255,7 +245,7 @@ def lex_jsx(mut state: CompilerState, source: String, mut position: Array<Intege
 			# lex_source_at_line omits the terminal position. This terminal
 			# represents a closing brace in the enclosing stream.
 			if capture
-				jsx_offset(offsets, state.source_tokens.token_count[0], part.text.size())
+				store_token_offset(offsets, state.source_tokens.token_count[0], part.text.size())
 			end
 			mut index := first
 			while index < state.source_tokens.token_count[0]

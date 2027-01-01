@@ -5,10 +5,25 @@ import { mir_block } from mir/build/blocks
 import { logical_checked_source } from testing/pipeline
 import { check } from compiler
 import { has_diagnostic } from state/state
-import { load_string } from support/storage
+import { CheckedScopeQuery } from state/callable_state
+import { load_integer, load_string } from support/storage
 import { describe, expect, test } from trb/std/test
 
 describe("Checked program and MIR construction") do
+	test("keeps data out of local references while collecting an entire document") do
+		mut state := logical_checked_source("def main()\nname := \"Ada\"\nputs(\"name\")\n_tags := {name: :name}\nputs(name)\nend\n")
+		query := CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], value_type: [], receiver: [], parameters: [])
+		state.callables.scope_queries.push(query)
+		expect(check(state)).to_be_true()
+		mut lines: Array<Integer> := []
+		query.identifiers.each do |use|
+			if use.local && load_string(state.source_tokens.token_texts, use.origin) == "name"
+				lines.push(load_integer(state.source_tokens.token_lines, use.origin))
+			end
+		end
+		expect(lines).to_equal([2, 5])
+	end
+
 	test("rejects unsupported aggregate equality before either execution path") do
 		["==", "!="].each do |operator|
 			["Entry.new(value: 1)", "[1]", "{one: 1}"].each do |value|

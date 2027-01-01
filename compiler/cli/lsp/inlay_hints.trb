@@ -2,7 +2,7 @@ import trb/std/json
 import { binding_type_display } from frontend/resolution/type_resolution
 import { compiler_source_slice } from frontend/syntax/lexer
 import { lsp_block_draft } from lsp/block_recovery
-import { index_document, lsp_cursor, restore_columns, word } from lsp/document
+import { checked_document, lsp_cursor, restore_columns, word } from lsp/document
 import { lsp_offset } from lsp/positions
 import { lsp_repair_expression, lsp_without_statement } from lsp/semantics
 import { lsp_error, lsp_field, lsp_integer, lsp_result, lsp_send } from lsp/protocol
@@ -11,7 +11,7 @@ import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/w
 import { package_json_quote } from project/package_json
 import { CompilerState, has_diagnostic } from state/state
 import { integer_string } from support/literals
-import { load_integer, load_string } from support/storage
+import { load_integer, load_string, sparse_integer_at } from support/storage
 
 record TypeHint
 	line: Integer
@@ -53,7 +53,7 @@ def binding_hints(workspace: LspWorkspace, state: CompilerState, path: String): 
 		return checked_hints(workspace, state, path)
 	end
 	code := load_string(state.diagnostics.codes, 0)
-	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0))
+	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0), sparse_integer_at(state.diagnostics.columns, 0))
 	# A failed interpolation can still leave partial binding types in
 	# the checker. Apply the same limit as for a rechecked copy.
 	if !state.callables.binding_types.empty?()
@@ -118,7 +118,7 @@ def checked_hints(workspace: LspWorkspace, state: CompilerState, path: String, o
 	end
 	# Walk the authored tokens once. The document already has UTF-16
 	# positions, including in interpolated expressions and after emoji.
-	mut doc := index_document(path, lsp_source(workspace, path), owner, true)
+	mut doc := checked_document(path, lsp_source(workspace, path), owner, state)
 	restore_columns(doc, original)
 	i = 0
 	while i < doc.words.size()
