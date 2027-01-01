@@ -107,6 +107,23 @@ def extract(pin, directory, archives):
     return directory / pin['root']
 
 
+def build_tls(run, source, target, prefix):
+    # The pinned OpenSSL Makefile normally generates headers before the
+    # recursive library build. Keep that barrier for the direct archive target.
+    # Both build_libs and install_dev would rebuild the verified libcrypto.
+    run('perl', 'Configure', crypto_builder.TARGETS[target], *crypto_builder.OPTIONS,
+        '--prefix=/trbn/openssl', '--openssldir=/trbn/openssl/no-configuration', cwd=source)
+    run('make', '-j2', 'build_generated', cwd=source)
+    run('make', '-j2', 'libssl.a', cwd=source)
+    if (source / 'libcrypto.a').exists():
+        raise ValueError('unexpected second OpenSSL crypto archive')
+    # Match install_dev's public include tree without exposing internal headers.
+    headers = prefix / 'include/openssl'
+    headers.mkdir(parents=True)
+    for header in (source / 'include/openssl').glob('*.h'):
+        shutil.copy2(header, headers / header.name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archives', type=Path, required=True)
@@ -148,16 +165,10 @@ def main():
         def run(*argv, cwd=root):
             subprocess.run(list(map(str, argv)), cwd=cwd, env=environment, check=True, timeout=600)
 
-        run('perl', 'Configure', crypto_builder.TARGETS[target], *crypto_builder.OPTIONS,
-            '--prefix=/trbn/openssl', '--openssldir=/trbn/openssl/no-configuration', cwd=openssl)
-        run('make', '-j2', 'build_libs', cwd=openssl)
-        # Use the already accepted crypto archive everywhere, with headers and
-        # libssl from exactly the same source/configuration. No second provider.
-        run('make', 'install_dev', 'DESTDIR=' + str(root / 'stage'), cwd=openssl)
         prefix = root / 'stage/trbn/openssl'
-        crypto_library = next(prefix.glob('lib*/libcrypto.a'))
-        ssl_library = crypto_library.with_name('libssl.a')
-        shutil.copy2(args.crypto / 'libcrypto.a', crypto_library)
+        build_tls(run, openssl, target, prefix)
+        crypto_library = args.crypto / 'libcrypto.a'
+        ssl_library = openssl / 'libssl.a'
         zprefix = root / 'zlib-install'
         run('./configure', '--static', '--prefix=' + str(zprefix), cwd=zlib)
         run('make', '-j2', cwd=zlib)
@@ -267,12 +278,12 @@ def main():
                         if target.startswith('darwin-') else ['-lstdc++', '-pthread', '-ldl', '-lm'])
         run(cc, '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-Werror', '-I', curl / 'include',
             '-I', prefix / 'include', '-I', zprefix / 'include', '-I', icu / 'source/common', probe,
-            root / 'curl-build/lib/libcurl.a', openssl / 'libssl.a', args.crypto / 'libcrypto.a',
+            root / 'curl-build/lib/libcurl.a', ssl_library, crypto_library,
             zprefix / 'lib/libz.a', h2library, *icu_libraries, *system_flags, '-o', root / 'abi')
         run(root / 'abi')
         publication = root / 'publication'
         publication.mkdir()
-        for source, name in [(root / 'curl-build/lib/libcurl.a', 'libcurl.a'), (openssl / 'libssl.a', 'libssl.a'),
+        for source, name in [(root / 'curl-build/lib/libcurl.a', 'libcurl.a'), (ssl_library, 'libssl.a'),
                              (zprefix / 'lib/libz.a', 'libz.a'), (h2library, 'libnghttp2.a'),
                              (icu_libraries[0], 'libicuuc.a'), (icu_libraries[1], 'libicu-uts46.a'),
                              (icu / 'LICENSE', 'icu-LICENSE'),

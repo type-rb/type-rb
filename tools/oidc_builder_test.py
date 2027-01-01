@@ -15,7 +15,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 spec = importlib.util.spec_from_file_location('oidc_builder', Path(__file__).with_name('build-oidc-dependencies.py'))
 builder = importlib.util.module_from_spec(spec)
@@ -23,6 +23,32 @@ spec.loader.exec_module(builder)
 
 
 class OidcBuilderTest(unittest.TestCase):
+    def test_tls_uses_configured_headers_without_building_another_crypto_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            public = source / 'include/openssl'
+            public.mkdir(parents=True)
+            (public / 'ssl.h').write_text('configured')
+            (public / 'ssl.h.in').write_text('template')
+            (source / 'include/internal.h').write_text('internal')
+            for target, configuration in builder.crypto_builder.TARGETS.items():
+                with self.subTest(target=target):
+                    run = Mock()
+                    prefix = source / target
+                    builder.build_tls(run, source, target, prefix)
+                    staged = {p.relative_to(prefix).as_posix(): p.read_text()
+                              for p in prefix.rglob('*') if p.is_file()}
+                    self.assertEqual(staged, {'include/openssl/ssl.h': 'configured'})
+                    self.assertEqual(run.call_args_list, [
+                        call('perl', 'Configure', configuration, *builder.crypto_builder.OPTIONS,
+                             '--prefix=/trbn/openssl', '--openssldir=/trbn/openssl/no-configuration', cwd=source),
+                        call('make', '-j2', 'build_generated', cwd=source),
+                        call('make', '-j2', 'libssl.a', cwd=source),
+                    ])
+            (source / 'libcrypto.a').touch()
+            with self.assertRaisesRegex(ValueError, 'second OpenSSL crypto archive'):
+                builder.build_tls(Mock(), source, 'darwin-arm64', source / 'duplicate')
+
     def source_fixture(self):
         contents = io.BytesIO()
         with tarfile.open(fileobj=contents, mode='w:gz') as archive:
