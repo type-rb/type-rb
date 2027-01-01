@@ -8,7 +8,7 @@ unknown paths cannot silently truncate or bypass validation. Git failures reject
 
 ## Active MIR integration mode
 
-[Issue #439](mir-consolidation.md) establishes an explicit `mir-migration` mode
+[Issue #1171](https://github.com/type-rb/type-rb/issues/1171) establishes an explicit `mir-migration` mode
 for PR/main integration. All applicable correctness, recovery, target identity,
 process, memory-lifetime, sanitizer and cleanup jobs remain required. Compiler
 size is recorded as an observation without a limit, and smoke-time limits write
@@ -19,8 +19,8 @@ timing series; binary-format, dependency, generation, output and failure checks
 still execute.
 
 The strict comparative cost contract (the static String compactness workflow,
-the MIR transition size markers and the runtime A/B controller) is retired; see
-[retired experiment controllers](retired-experiment-tools.md). Daily and weekly
+the MIR transition size markers and the runtime A/B controller) is retired; see the
+[historical records](history.md). Daily and weekly
 measurements track compiler and application costs. Green CI must not be
 reported as a performance-qualified result.
 
@@ -292,7 +292,7 @@ the Pages workflow requires documentation validation, not compiler benchmarks.
    their own plans. A missing runner follows the same retry rules as other jobs.
    Recovery-artifact consumers stay in the Native job after recovery joins.
    The retired source-era benchmark controllers are no longer rebuilt or tested
-   against current source; see [their preserved versions](retired-experiment-tools.md).
+   against current source; see the [historical records](history.md).
 3. **Correctness and CLI.** On ready PRs, the planned Native, target, memory
    and CLI jobs start alongside quick after planning; under the tiered gate
    they run in their pre-merge scope unless `complete` is planned. Quick failure

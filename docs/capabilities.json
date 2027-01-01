@@ -53,8 +53,8 @@
           "title": "Generics and type inference",
           "status": "partial",
           "scopes": ["language", "applications"],
-          "description": "Generic aliases, records, enums, classes, functions, and instance methods exist; broader call-site inference and generic member forms remain.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "description": "Generic aliases, records, enums, classes, functions, and instance methods exist; inferred type arguments, generic interface methods, and generic class methods remain.",
+          "evidence": { "label": "Specification", "source": "specification.md" }
         },
         {
           "title": "Union, nullable, and discriminant narrowing",
@@ -82,28 +82,28 @@
           "status": "partial",
           "scopes": ["language", "applications"],
           "description": "Integer and Float behavior is portable and checked, while exact large integers, decimal values, rounding, and richer validated value objects remain.",
-          "evidence": { "label": "Current status", "source": "status.md" }
+          "evidence": { "label": "Specification", "source": "specification.md" }
         },
         {
           "title": "Mutation, suspension, and structured concurrency effects",
           "status": "partial",
           "scopes": ["language", "applications", "workflow"],
           "description": "Immutable parameters, explicit local mutation, hidden suspension propagation, cancellation, and bounded concurrent_map exist; general mutation and composition effects remain.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Specification", "source": "specification.md" }
         },
         {
           "title": "Tuples, destructuring, and typed projection",
           "status": "planned",
           "scopes": ["language", "applications"],
           "description": "Add position-typed local products, destructured returns, and precise projection without replacing named records at public boundaries.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Specification", "source": "specification.md" }
         },
         {
           "title": "Module visibility, initialization, and minimal runtime type information",
           "status": "exploring",
           "scopes": ["language", "workflow"],
           "description": "Complete public and file-local visibility, cross-file initialization, constant rules, and only the runtime type information justified by real workflows.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Specification", "source": "specification.md" }
         }
       ]
     },
@@ -117,14 +117,14 @@
           "status": "available",
           "scopes": ["language", "workflow"],
           "description": "Use one compiler-owned grammar and semantic pipeline for formatting, checking, generation, the language server, and the evaluator.",
-          "evidence": { "label": "Current status", "source": "status.md" }
+          "evidence": { "label": "Command-line reference", "source": "cli.md" }
         },
         {
           "title": "Go, Ruby, and TypeScript generation",
           "status": "available",
           "scopes": ["language", "applications", "workflow"],
           "description": "Generate all three target modes from the same checked TypeRB program while keeping target-only APIs behind explicit platform imports.",
-          "evidence": { "label": "Current status", "source": "status.md" }
+          "evidence": { "label": "Configuration", "source": "configuration.md" }
         },
         {
           "title": "Configured projects and file-root workflows",
@@ -145,7 +145,7 @@
           "status": "partial",
           "scopes": ["workflow"],
           "description": "Dependency-aware analysis and reusable compiler services exist, while phase-level invalidation, multi-file change sets, and persistent output caches remain.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Compiler tooling", "source": "guides/compiler-tooling.md" }
         },
         {
           "title": "TypeRB source maps, stack traces, and debugging",
@@ -159,7 +159,7 @@
           "status": "planned",
           "scopes": ["applications", "workflow"],
           "description": "Coordinate multiple applications and packages with affected builds, watch mode, process readiness, browser bundling, restart, and HMR where ordinary tools are insufficient.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Command-line reference", "source": "cli.md" }
         },
         {
           "title": "Read-only compiler tooling protocol",
@@ -173,7 +173,7 @@
           "status": "partial",
           "scopes": ["language", "applications", "workflow"],
           "description": "A large shared test suite exercises the modes, but 1.0 still needs explicit end-to-end conformance, performance baselines, and supported-toolchain reliability gates.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "v0.5 feature contract", "source": "v0.5-feature-contract.md" }
         }
       ]
     },
@@ -222,28 +222,28 @@
           "status": "planned",
           "scopes": ["language", "applications"],
           "description": "Add strict cross-backend URL parsing and resolution, a portable regular-expression subset, and canonical UUID parsing and generation.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Standard library", "source": "standard-library.md" }
         },
         {
           "title": "Streams, buffers, and scoped resource ownership",
           "status": "exploring",
           "scopes": ["language", "applications"],
           "description": "Define bounded-memory byte sources and sinks, partial reads, cancellation, and reliable close semantics from concrete file and network workflows.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Standard library", "source": "standard-library.md" }
         },
         {
           "title": "CSV, compression, archives, MIME, and multipart data",
           "status": "planned",
           "scopes": ["applications"],
           "description": "Process common structured and binary formats with explicit limits, encoding policy, safe archive paths, and streaming where input can be large.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Standard library", "source": "standard-library.md" }
         },
         {
           "title": "Additional collections and exact numeric values",
           "status": "planned",
           "scopes": ["language", "applications"],
           "description": "Add evidence-backed Set and queue structures, aggregation operations, BigInteger, and Decimal without changing current Integer or Float semantics.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Standard library", "source": "standard-library.md" }
         },
         {
           "title": "Structured logging, metrics, and tracing foundations",
@@ -257,7 +257,7 @@
           "status": "planned",
           "scopes": ["applications", "workflow"],
           "description": "Provide typed startup configuration and evidence-backed message, pluralization, number, currency, date, and locale facilities without exposing secrets.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Standard library", "source": "standard-library.md" }
         }
       ]
     },
@@ -306,7 +306,7 @@
           "status": "planned",
           "scopes": ["language", "applications"],
           "description": "Import ordinary public types from RBS-compatible metadata and Go type information while diagnosing unsupported shapes instead of producing Any.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Package guide", "source": "guides/packages.md" }
         },
         {
           "title": "Package-owned runtime adapters",
@@ -334,7 +334,7 @@
           "status": "planned",
           "scopes": ["applications", "workflow"],
           "description": "Complete package publication, signatures, advisories, vulnerability checks, stable cross-package type identity, and production cache policy.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Package guide", "source": "guides/packages.md" }
         }
       ]
     },
@@ -389,7 +389,7 @@
           "title": "ORM models, queries, writes, relations, and transactions",
           "status": "partial",
           "scopes": ["applications", "workflow"],
-          "description": "Typed models, associations, preload, locks, batches, writes, transactions, enums, time, and three database systems work across three modes; advanced queries and production policy remain.",
+          "description": "Typed models, associations, preload, locks, batches, writes, transactions, enums, time, and three database systems work across three modes; advanced queries, schema caching, production diagnostics, and compatibility policy remain.",
           "evidence": { "label": "ORM guide", "source": "guides/orm.md" }
         },
         {
@@ -403,7 +403,7 @@
           "title": "Background Jobs, schedules, retries, and recovery",
           "status": "partial",
           "scopes": ["applications", "workflow"],
-          "description": "Typed jobs, SQL queues, scheduling, retry, heartbeat, stale recovery, operations commands, and graceful stop work across supported modes and databases; adapters and production profiles remain.",
+          "description": "Typed jobs, SQL queues, scheduling, retry, heartbeat, stale recovery, operations commands, and graceful stop work across supported modes and databases; recurring schedules, structured payloads, transactional outbox delivery, metrics, and other adapters remain.",
           "evidence": { "label": "Jobs guide", "source": "guides/jobs.md" }
         },
         {
@@ -411,7 +411,7 @@
           "status": "planned",
           "scopes": ["applications", "workflow"],
           "description": "Add typed cache coordination, bounded streaming storage and uploads, and testable mail and notification contracts with provider adapters.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Web guide", "source": "guides/web.md" }
         },
         {
           "title": "React, JSX, components, events, and state",
@@ -432,7 +432,7 @@
           "status": "planned",
           "scopes": ["applications", "workflow"],
           "description": "Coordinate ordinary bundlers with TypeRB generation, CSS and static assets, code splitting, source maps, stale-chunk recovery, size budgets, and local HMR.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "React guide", "source": "guides/react.md" }
         },
         {
           "title": "Shared wire contracts, validation, and compatibility",
@@ -481,7 +481,7 @@
           "status": "planned",
           "scopes": ["workflow"],
           "description": "Map backend coverage to TypeRB source and add thresholds, affected selection, sharding, retries, flake visibility, and common CI report formats.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Testing guide", "source": "guides/testing.md" }
         },
         {
           "title": "Language-server everyday editing",
@@ -495,7 +495,7 @@
           "status": "partial",
           "scopes": ["applications", "workflow"],
           "description": "Project imports and generated ORM declarations participate in completion and navigation; packages, schemas, routes, jobs, contracts, components, and large workspaces need deeper indexing.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Editor support", "source": "editor-support.md" }
         },
         {
           "title": "Visual Studio Code integration",
@@ -523,7 +523,7 @@
           "status": "available",
           "scopes": ["language", "workflow"],
           "description": "Explore persistent typed state, formatting, inspection and interrupts. In a local terminal, complete methods, block parameters and argument labels with Tab.",
-          "evidence": { "label": "Current status", "source": "status.md" }
+          "evidence": { "label": "Command-line reference", "source": "cli.md" }
         },
         {
           "title": "Searchable reference, guides, and maintained tutorials",
@@ -558,42 +558,42 @@
           "status": "partial",
           "scopes": ["workflow"],
           "description": "Current toolchains and multiple installation paths are tested, while 1.0 needs an explicit supported matrix and complete target-runtime conformance.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Native targets", "source": "native-targets.md" }
         },
         {
           "title": "Signed releases, provenance, and SBOMs",
           "status": "partial",
           "scopes": ["workflow"],
           "description": "Release automation packages and attests important artifacts; the complete compiler, package, container, and dependency provenance story still needs a public support boundary.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Native dependency policy", "source": "native-dependency-policy.md" }
         },
         {
           "title": "Compatibility, deprecation, and migration policy",
           "status": "planned",
           "scopes": ["language", "applications", "workflow"],
           "description": "Define version and upgrade rules independently for language semantics, the standard library, official packages, extension protocols, generated wires, and database contracts.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Versioning", "source": "versioning.md" }
         },
         {
           "title": "Security audit and supply-chain response",
           "status": "partial",
           "scopes": ["applications", "workflow"],
           "description": "Checksums, secure primitives, typed Web defaults, and bounded extension principles exist; advisories, dependency audit, secret policy, and coordinated response remain.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Native dependency policy", "source": "native-dependency-policy.md" }
         },
         {
           "title": "Deployment, observability, and failure recovery",
           "status": "planned",
           "scopes": ["applications", "workflow"],
           "description": "Document and verify health, readiness, telemetry, redaction, schema and queue operations, rollback, and recovery for representative deployed applications.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Containers", "source": "containers.md" }
         },
         {
           "title": "Predictable release cadence and support policy",
           "status": "planned",
           "scopes": ["workflow"],
           "description": "Publish supported versions, security-update expectations, deprecation windows, release cadence, and lifecycle commitments before 1.0 stability is claimed.",
-          "evidence": { "label": "Roadmap", "source": "roadmap.md" }
+          "evidence": { "label": "Versioning", "source": "versioning.md" }
         }
       ]
     }

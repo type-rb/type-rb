@@ -77,8 +77,7 @@ Use the reference that owns the surface you are changing:
 - [Command-line reference](cli.md)
 - [Project configuration](configuration.md)
 - [Standard library](standard-library.md)
-- [Current capability and limitations](status.md)
-- [Language roadmap](roadmap.md)
+- [Capabilities and gaps](capabilities.md)
 
 The [documentation index](README.md) groups all application and contributor
 material.

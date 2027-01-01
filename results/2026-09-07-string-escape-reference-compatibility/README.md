@@ -734,7 +734,7 @@ restriction prevented the first timer invocation from reading `kern.clockrate`
 before any valid observation; that stopped infrastructure record is separate
 from this complete cohort. No failed performance sample was replaced.
 
-[Decision 0029](../../docs/decisions/0029-array-assignment-compiler-budget.md)
+[Decision 0029](https://github.com/type-rb/type-rb/blob/724fa6209bc8981362d64de9384078432e722136/docs/decisions/0029-array-assignment-compiler-budget.md)
 records the cost assessment and accepted Linux 328,000 / combined 678,000-byte
 budgets. [PR #344](https://github.com/type-rb/type-rb-native/pull/344) implements
 that policy separately. Its compiler source is unchanged from cumulative

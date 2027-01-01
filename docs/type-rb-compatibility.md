@@ -152,7 +152,7 @@ Snapshot validation, PR validation, worker memory, formal runtime/build benchmar
 the Linux amd64 workflow follow `TYPE_RB_REVISION`. Daily and weekly workflows
 derive it from the checked-out file before their reference checkout.
 Retired experiments keep their historical pins in the
-[retired workflows](retired-experiment-tools.md).
+[historical documentation](history.md).
 
 This is a strict check of the maintained block-mapping and shell spellings,
 not a general YAML or shell interpreter. Post-checkout Git identity and the
@@ -189,6 +189,6 @@ immutable seed manifest remains unchanged. See the
 [Decision 0026](https://github.com/type-rb/type-rb-native/blob/7726ff18e9230cd149e9f0c317577f6429f907fc/docs/decisions/0026-recovered-target-chain-evidence.md).
 Native SemVer is independently defined. TypeRB compatibility ranges, stable
 installation and release-support policies remain implementation work toward the
-[production-use goal](mir-consolidation.md). The current schema can express only
+[production-use goal](architecture.md#complete-toolchain-goal). The current schema can express only
 this exact verified TypeRB revision; broader claims require evidence and an
 explicit schema/policy update.

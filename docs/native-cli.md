@@ -1589,7 +1589,7 @@ history is `~/.cache/trbn/repl_history_trb`. `TRBN_HISTORY` overrides that file.
 History uses the reference REPL's JSON string-array format.
 
 The CLI currently implements part of `trb`. Full command and backend parity,
-stable CLI contracts and supported distribution are [project goals](mir-consolidation.md).
+stable CLI contracts and supported distribution are [project goals](architecture.md#complete-toolchain-goal).
 See the [ordinary coverage plan](native-language-coverage.md) for path-specific
 tracking; snapshot/recovery capabilities do not establish ordinary CLI support.
 The ordinary compiler's language and package restrictions still apply.
