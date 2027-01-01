@@ -56,6 +56,9 @@ class Client:
         packet = {"jsonrpc": "2.0", "method": method, "params": params}
         if request_id is not None:
             packet["id"] = request_id
+        self.write(packet)
+
+    def write(self, packet):
         payload = json.dumps(packet, ensure_ascii=False).encode()
         self.proc.stdin.write(f"Content-Length: {len(payload)}\r\n\r\n".encode() + payload)
         self.proc.stdin.flush()
@@ -1697,6 +1700,132 @@ def import_definition_session(executable, links):
         print("Checked project import definitions passed", links)
 
 
+def inlay_hint_session(executable, configured, refresh):
+    with tempfile.TemporaryDirectory(prefix="trb-inlay-") as tmp:
+        root = Path(tmp).resolve()
+        main, helper, args = fixture(root, configured)
+        model = ('record User\n\tname: String\nend\n\n'
+                 'def pick(): String\n\treturn "Ada"\nend\n')
+        source = """import { User as Author, pick } from helper
+
+record User
+	id: Integer
+end
+
+Title := "Hello"
+
+def first<T>(items: Array<T>): T
+	value := items[0]
+	return value
+end
+
+def main()
+	mut people := []
+	people.push(Author.new(name: Title))
+	author := first<Author>(people)
+	local := User.new(id: 1)
+	labels := ["📚", author.name].map { |text| text.upcase() }
+	typed: String := labels[0]
+	puts(typed)
+	puts(local.id)
+	choice := pick()
+	puts(choice)
+end
+"""
+        helper.write_text(model)
+        main.write_text(source)
+        doc = {"uri": main.as_uri()}
+        dependency = {"uri": helper.as_uri()}
+        with server([executable, "lsp", *args], root) as client:
+            caps = {"workspace": {"inlayHint": {"refreshSupport": refresh}}}
+            info = client.request("initialize", {"capabilities": caps}, 1)
+            if not info["capabilities"].get("inlayHintProvider"):
+                assert info.get("serverInfo", {}).get("name") != "TypeRB Native", info
+                return
+            client.send("initialized", {})
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                doc, version=1, text=source, languageId="trb")})
+            assert not client.diagnostics(main.as_uri(), 1)
+            start = document_point(source, 0)
+            end = document_point(source, len(source))
+            ids = iter(range(2, 100))
+            requests = set()
+
+            def hints(left=start, right=end, invalid=False):
+                identifier = next(ids)
+                region = {"start": left, "end": right}
+                client.send("textDocument/inlayHint", {"textDocument": doc, "range": region}, identifier)
+
+                def received(packet):
+                    if packet.get("method") == "workspace/inlayHint/refresh":
+                        assert refresh and packet["id"] not in requests, packet
+                        requests.add(packet["id"])
+                        client.write({"jsonrpc": "2.0", "id": packet["id"], "result": None})
+                    else:
+                        assert packet.get("id") not in requests, packet
+                    return packet.get("id") == identifier
+
+                response = client.receive(received)
+                if invalid:
+                    assert response["error"]["code"] == -32602, response
+                else:
+                    return response["result"]
+
+            def hint(name, label):
+                token = "|" + name + "|" if name == "text" else name + " :="
+                offset = source.index(token) + len(name) + int(name == "text")
+                return {"position": document_point(source, offset), "label": ": " + label, "kind": 1}
+
+            expected = [hint("Title", "String"), hint("value", "T"), hint("people", "Array<Author>"),
+                        hint("author", "Author"), hint("local", "User"), hint("labels", "Array<String>"),
+                        hint("text", "String"), hint("choice", "String")]
+            assert hints() == expected
+            point = expected[-2]["position"]
+            assert hints(point, expected[-1]["position"]) == expected[-2:-1]
+            assert hints(point, point) == []
+            hints(point, start, invalid=True)
+            hints({"line": 1}, end, invalid=True)
+
+            client.send("textDocument/didOpen", {"textDocument": dict(
+                dependency, version=1, text=model, languageId="trb")})
+            assert hints() == expected and not requests
+            updated = model.replace('pick(): String\n\treturn "Ada"', 'pick(): Integer\n\treturn 1')
+            client.send("textDocument/didChange", {"textDocument": dict(dependency, version=2),
+                                                   "contentChanges": [{"text": updated}]})
+            assert hints() == expected[:-1] + [hint("choice", "Integer")]
+            assert len(requests) == int(refresh)
+            client.send("textDocument/didClose", {"textDocument": dependency})
+            assert hints() == expected
+            assert len(requests) == 2 * int(refresh)
+
+            def change(version, draft, errors=True):
+                client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
+                                                       "contentChanges": [{"text": draft}]})
+                assert bool(client.diagnostics(main.as_uri(), version)) == errors
+                return hints(start, document_point(draft, len(draft)))
+
+            def at(draft, marker, label):
+                return {"position": document_point(draft, draft.index(marker) + len(marker)),
+                        "label": ": " + label, "kind": 1}
+
+            draft = 'def main()\n name := "Ada"\n other := missing()\n puts(name.upc)\nend\n'
+            assert change(2, draft) == [at(draft, "name", "String")]
+            draft = ('def main()\n names := ["Ada"]\n if names.size() > 0\n  names := missing()\n'
+                     '  text := "📚 #{names.map { |item| item.upcase() }[0]}"\n  puts(text)\n end\nend\n')
+            outer = at(draft, "names", "Array<String>")
+            assert change(3, draft) == [outer]
+            draft = draft.replace("names := missing", "other := missing")
+            assert change(4, draft) == [outer, at(draft, "text", "String"), at(draft, "|item", "String")]
+            draft = ('def take(value: Any): Any\n return value\nend\ndef main()\n untyped := take("A")\n'
+                     ' collection := [untyped]\n key := {"first": untyped}\n'
+                     ' puts(collection[0])\n puts(key["first"])\nend\n')
+            assert change(5, draft, errors=False) == []
+            assert main.read_text() == source and helper.read_text() == model
+            assert client.request("shutdown", None, next(ids)) is None
+            client.send("exit", None)
+        print("inferred types, ranges and dependency edits passed", configured, refresh)
+
+
 def type_definition_session(executable, configured, links):
     with tempfile.TemporaryDirectory(prefix="trb-type-definition-") as tmp:
         root = Path(tmp).resolve()
@@ -1831,6 +1960,23 @@ end
                         expected = [{"originSelectionRange": span(source, i, name),
                                      "targetUri": file.as_uri(), "targetRange": loc, "targetSelectionRange": loc}]
                 assert actual == expected, (fragment, name, actual, expected)
+
+            if info["capabilities"].get("inlayHintProvider"):
+                def detail(method, fragment, offset):
+                    nonlocal request_id
+                    request_id += 1
+                    params = {"textDocument": {"uri": uri},
+                              "position": document_point(source, source.index(fragment) + offset)}
+                    return client.request("textDocument/" + method, params, request_id)
+
+                field = "item.author.name"
+                hover = detail("hover", field, len("item.a"))
+                assert "author: Author" in hover["contents"]["value"], hover
+                choices = detail("completion", field, len("item.aut"))
+                assert any(item["label"] == "author" and item["detail"] == "Author"
+                           for item in choices["items"]), choices
+                call = detail("signatureHelp", "post(author)", len("post("))
+                assert "person: Author" in call["signatures"][0]["label"], call
 
             check("User as Author", "Author", helper, "User")
             check("Author as Byline", "Author", helper, "Author")
@@ -2780,6 +2926,8 @@ if __name__ == "__main__":
         unfinished_navigation(args.executable.resolve(), configured)
         exercise(args.executable.resolve(), configured)
         imported_diagnostics(args.executable.resolve(), configured)
+        for refresh in (True, False):
+            inlay_hint_session(args.executable.resolve(), configured, refresh)
         semantic_session(args.executable.resolve(), configured)
         member_session(args.executable.resolve(), configured)
         on_type_session(args.executable.resolve(), configured)

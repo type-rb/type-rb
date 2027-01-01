@@ -179,7 +179,7 @@ def lsp_load(mut workspace: LspWorkspace, include_tests: Boolean, document: Stri
 	return state
 end
 
-def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, document: String = "", completion: Boolean = false): CompilerState
+def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> = [], include_tests: Boolean = false, document: String = "", completion: Boolean = false, binding_types: Boolean = false): CompilerState
 	mut state := lsp_load(workspace, include_tests, document, completion)
 	if !has_diagnostic(state)
 		# Match check for libraries and partially authored programs. Keep
@@ -191,6 +191,9 @@ def lsp_analyze(mut workspace: LspWorkspace, queries: Array<CheckedScopeQuery> =
 		end
 	end
 	if !has_diagnostic(state)
+		if binding_types
+			state.callables.binding_types.push([])
+		end
 		queries.each { |query| state.callables.scope_queries.push(query) }
 		if !queries.empty?()
 			return check_scope_program(state)

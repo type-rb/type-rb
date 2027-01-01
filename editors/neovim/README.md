@@ -115,6 +115,11 @@ To open the project type of a variable or field, put the cursor on its
 name and run `:lua vim.lsp.buf.type_definition()`. For example, on `entry`
 in `entry := Entry.new(title: "sample")` this opens the `Entry` declaration.
 
+To show inferred types in the current buffer, run
+`:lua vim.lsp.inlay_hint.enable(true, { bufnr = 0 })`.
+For `name := "Ada"`, the editor shows `: String` after `name` without
+changing your source. Pass `false` to hide the hints again.
+
 Format the current buffer manually with:
 
 ```vim
@@ -148,7 +153,7 @@ plugin is owned by another manager.
 
 From the repository root, run the plugin tests and exercise a built server
 in standalone and project buffers. The second command checks unsaved
-completion edits, Tab in a project REPL and formatting on save.
+completion edits, inferred types, Tab in a project REPL and formatting on save.
 
 ```sh
 nvim --headless -u NONE -i NONE -n -l editors/neovim/test/plugin_test.lua

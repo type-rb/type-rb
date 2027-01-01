@@ -618,7 +618,7 @@ server serves that complete project instead and standalone mode or runtime
 overrides are rejected.
 
 The language server provides project-wide live diagnostics, completion, checked
-hover information, signature help, document formatting, and quick fixes backed
+hover information, signature help, inferred type hints, formatting, and quick fixes backed
 by structured compiler suggestions. Hover over a function parameter to see its
 written type, or over a block, pattern, or catch binding to see its inferred
 type before its first use. The discard `_` has no hover entry. Completion also
