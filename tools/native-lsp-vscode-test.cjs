@@ -41,6 +41,46 @@ async function checkTyping(document) {
 	assert.match(document.getText(), /fn\(word: String\): String\n[ \t]+return word\n[ \t]+end/);
 }
 
+async function checkFolderReload() {
+	const folder = vscode.workspace.workspaceFolders[1];
+	const file = vscode.Uri.joinPath(folder.uri, "main.trb");
+	const config = vscode.Uri.joinPath(folder.uri, "trbconfig.jsonc");
+	const settings = (uri) => vscode.workspace.getConfiguration("typerb", uri);
+	assert.equal(settings(vscode.workspace.workspaceFolders[0].uri).get("standalone.mode"), "go");
+	assert.equal(settings(file).get("standalone.mode"), "ruby");
+	const original = await readFile(file.fsPath, "utf8");
+	const document = await vscode.workspace.openTextDocument(file);
+	await vscode.window.showTextDocument(document, { preview: false });
+	const source = 'def main()\n\tcomment := "unsaved"\n\tputs(comment.downcase())\nend\n';
+	const edit = new vscode.WorkspaceEdit();
+	edit.replace(file, new vscode.Range(document.positionAt(0), document.positionAt(original.length)), source);
+	assert.ok(await vscode.workspace.applyEdit(edit));
+	const cursor = document.positionAt(source.indexOf("comment.downc") + "comment.downc".length);
+	const command = vscode.commands.executeCommand;
+	const check = async (debug, name) => {
+		await waitFor(name, async () => {
+			const lenses = await command("vscode.executeCodeLensProvider", file);
+			const has = (action) => lenses?.some((lens) => lens.command?.command === action);
+			if (!has("typerb.runProject") || has("typerb.debugFile") !== debug) return false;
+			const result = await command("vscode.executeCompletionItemProvider", file, cursor);
+			return result?.items.some((item) => (item.label.label ?? item.label) === "downcase");
+		});
+		assert.equal(document.getText(), source);
+		assert.ok(document.isDirty);
+		assert.equal(await readFile(file.fsPath, "utf8"), original);
+	};
+	await check(false, "standalone Ruby folder");
+	await settings(file).update("standalone.mode", "go", vscode.ConfigurationTarget.WorkspaceFolder);
+	await check(true, "standalone Go mode after settings change");
+	await vscode.workspace.fs.writeFile(config, Buffer.from('{"name":"demo","mode":"trb"}\n'));
+	await check(false, "new Native project");
+	await command("typerb.restartLanguageServers");
+	await check(false, "unsaved Native project after restart");
+	await vscode.workspace.fs.delete(config);
+	await check(true, "standalone Go mode after deleting the configuration");
+	console.log("folder settings, project rediscovery and unsaved completion after restart passed");
+}
+
 exports.run = async function () {
 	const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
 	const extension = vscode.extensions.getExtension("type-rb.typerb");
@@ -293,6 +333,7 @@ exports.run = async function () {
 		assert.equal(await readFile(uri.fsPath, "utf8"), original);
 		console.log(folder + " extension-host navigation, type and implementation lookup, rename, semantic tokens, diagnostics, definitions, formatting, completion, hover and signature help passed");
 	}
+	await checkFolderReload();
 	const project = path.join(root, "repl project");
 	const source = vscode.Uri.file(path.join(project, "src", "main.trb"));
 	const document = await vscode.workspace.openTextDocument(source);

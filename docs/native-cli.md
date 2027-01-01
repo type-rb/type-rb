@@ -1411,6 +1411,14 @@ path of the built `bin/trbn`. The extension starts `trbn lsp --config
 for a standalone file. The language server communicates over standard input
 and output. Each server owns its project or standalone import graph.
 
+Set the compiler, configuration, standalone mode, TypeScript runtime,
+REPL and debugger separately for each workspace folder. The extension
+reconnects affected language servers when you change the compiler,
+standalone mode, TypeScript runtime or project configuration.
+Unsaved text stays in the editor. After rebuilding the same executable,
+run **TypeRB: Restart Language Servers** to reload it. Existing terminals
+and debug sessions keep running.
+
 The server checks unsaved edits and publishes the Native checker's first
 diagnostic. Fixing an error or closing the document clears its diagnostic.
 Use **Go to Definition** on a local binding, record field, argument label

@@ -145,6 +145,30 @@ Press Enter to evaluate `name.upcase()`. Use `:quit` to exit.
 
 ## Configuration
 
+VS Code reads these settings for each workspace folder. In a multi-root
+workspace, use the **Folder** tab in Settings or edit that folder’s
+`.vscode/settings.json`. Folder values take precedence over workspace and
+user settings.
+
+VS Code reloads affected language servers when you change the compiler,
+standalone mode or TypeScript runtime, add or remove a workspace folder,
+or save, create or remove a project configuration. Your editor buffers
+stay open, including unsaved edits. After updating a compiler at the same
+path, run **TypeRB: Restart Language Servers** from the Command Palette
+to reconnect all projects. Running terminals and debug sessions continue.
+
+For example, to edit a Ruby project with `trb` and start a Ruby-mode REPL
+with the Go companion, put the following in that folder’s settings file.
+`typerb.standalone.mode` also applies to files outside the project.
+
+```json
+{
+	"typerb.server.path": "trb",
+	"typerb.repl.path": "trbg",
+	"typerb.standalone.mode": "ruby"
+}
+```
+
 - `typerb.server.path` selects the `trb` executable. The default is `trb` from
   `PATH`; relative paths are resolved from the workspace folder.
 - `typerb.repl.path` optionally selects a separate executable for the REPL.

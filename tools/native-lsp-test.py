@@ -2593,12 +2593,20 @@ def extension_host(executable, vscode, extension):
         (project / "trbconfig.jsonc").write_text(json.dumps({
             "name": "example", "mode": "trb", "sourceDir": "src"}))
         (project / "src" / "main.trb").write_text('def main()\n\tputs("run-entry")\nend\n')
-        settings = root / ".vscode"
-        settings.mkdir()
-        (settings / "settings.json").write_text(json.dumps({
-            "typerb.server.path": str(executable), "files.autoSave": "off",
-            "terminal.integrated.env.osx": {"TRBN_HISTORY": str(root / "history.json")},
-            "terminal.integrated.env.linux": {"TRBN_HISTORY": str(root / "history.json")}
+        second = stage / "second"
+        (second / ".vscode").mkdir(parents=True)
+        (second / ".vscode" / "settings.json").write_text(json.dumps({
+            "typerb.standalone.mode": "ruby"}))
+        (second / "main.trb").write_text('def main()\n\tputs("original")\nend\n')
+        workspace = stage / "editor.code-workspace"
+        workspace.write_text(json.dumps({
+            "folders": [{"path": root.name}, {"path": second.name}],
+            "settings": {
+                "typerb.server.path": str(executable), "typerb.standalone.mode": "go",
+                "files.autoSave": "off",
+                "terminal.integrated.env.osx": {"TRBN_HISTORY": str(root / "history.json")},
+                "terminal.integrated.env.linux": {"TRBN_HISTORY": str(root / "history.json")}
+            }
         }))
         suite = Path(__file__).with_name("native-lsp-vscode-test.cjs").resolve()
         subprocess.run([vscode, "--new-window", "--disable-gpu", "--skip-welcome",
@@ -2606,7 +2614,7 @@ def extension_host(executable, vscode, extension):
                         "--user-data-dir", str(stage / "profile"),
                         "--extensions-dir", str(stage / "extensions"),
                         f"--extensionDevelopmentPath={extension}", f"--extensionTestsPath={suite}",
-                        str(root)], check=True, timeout=120)
+                        str(workspace)], check=True, timeout=120)
 
 
 if __name__ == "__main__":

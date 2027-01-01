@@ -1,6 +1,6 @@
 "use strict";
 
-const { readFile } = require("node:fs/promises");
+const { readFile, stat } = require("node:fs/promises");
 const path = require("node:path");
 const vscode = require("vscode");
 const { LanguageClient, State } = require("vscode-languageclient/node");
@@ -51,13 +51,23 @@ async function activate(context) {
 			void projectManager?.stop();
 		}
 	});
-	await projectManager.start();
+	const configs = vscode.workspace.createFileSystemWatcher("**/trbconfig.jsonc");
+	const refresh = () => projectManager?.scheduleReload();
+	context.subscriptions.push(
+		configs, configs.onDidCreate(refresh), configs.onDidChange(refresh), configs.onDidDelete(refresh),
+		vscode.workspace.onDidChangeWorkspaceFolders(refresh),
+		vscode.workspace.onDidChangeConfiguration((event) => {
+			if (event.affectsConfiguration("typerb.server") || event.affectsConfiguration("typerb.standalone")) refresh();
+		}),
+		vscode.commands.registerCommand("typerb.restartLanguageServers", () => projectManager?.reload(true))
+	);
 	context.subscriptions.push(
 		vscode.workspace.onDidOpenTextDocument((document) => void projectManager?.openDocument(document)),
 		vscode.workspace.onDidChangeTextDocument((event) => void projectManager?.changeDocument(event)),
 		vscode.workspace.onDidSaveTextDocument((document) => void projectManager?.saveDocument(document)),
 		vscode.workspace.onDidCloseTextDocument((document) => void projectManager?.closeDocument(document))
 	);
+	await projectManager.reload();
 	typeRBTests = new TypeRBTestController(projectManager);
 	context.subscriptions.push(typeRBTests);
 	await typeRBTests.refresh();
@@ -99,35 +109,106 @@ class ProjectManager {
 		this.projects = [];
 		this.standalones = new Map();
 		this.nextStandaloneID = 0;
+		this.nextProjectID = 0;
+		this.configWatchers = new Map();
 		this.documentQueue = Promise.resolve();
 		this.standaloneDiagnostics = vscode.languages.createDiagnosticCollection("typerb-standalone");
 	}
 
-	async start() {
-		this.projects = await discoverProjects();
-		await Promise.all(this.projects.map(async (project, index) => {
+	// A save can deliver a create/change pair. Serialize rediscovery with
+	// document ownership changes and always read the latest editor buffers.
+	scheduleReload() {
+		if (this.stopping) return;
+		clearTimeout(this.reloadTimer);
+		this.reloadTimer = setTimeout(() => {
+			void this.reload().catch((error) => console.error("Cannot reload TypeRB projects:", error));
+		}, 100);
+	}
+
+	enqueue(action) {
+		const queued = this.documentQueue.then(() => this.stopping ? undefined : action());
+		this.documentQueue = queued.catch(() => {});
+		return queued;
+	}
+
+	reload(force = false) {
+		clearTimeout(this.reloadTimer);
+		return this.enqueue(() => this.reloadNow(force));
+	}
+
+	watchExplicitConfigs(configs) {
+		for (const [file, watcher] of this.configWatchers) {
+			if (!configs.has(file)) {
+				watcher.dispose();
+				this.configWatchers.delete(file);
+			}
+		}
+		for (const file of configs.keys()) {
+			if (this.configWatchers.has(file)) continue;
+			const watcher = vscode.workspace.createFileSystemWatcher(
+				new vscode.RelativePattern(path.dirname(file), literalGlobPattern(path.basename(file)))
+			);
+			const refresh = () => this.scheduleReload();
+			watcher.onDidCreate(refresh);
+			watcher.onDidChange(refresh);
+			watcher.onDidDelete(refresh);
+			this.configWatchers.set(file, watcher);
+		}
+	}
+
+	async reloadNow(force) {
+		const configs = explicitConfigs();
+		this.watchExplicitConfigs(configs);
+		const candidates = await discoverProjects(configs);
+		const retired = new Set(this.projects);
+		this.projects = candidates.map((project) => {
+			const previous = this.projectForConfigPath(project.configPath);
+			if (!force && previous?.client && previous.source === project.source
+				&& previous.workspaceFolder?.uri.fsPath === project.workspaceFolder?.uri.fsPath
+				&& previous.testCommand === project.server.command) {
+				retired.delete(previous);
+				return previous;
+			}
+			return project;
+		});
+		for (const [file, project] of this.standalones) {
+			const options = standaloneOptions(project.configUri);
+			if (!force && !this.configured(file) && project.mode === options.mode
+				&& (project.mode !== "typescript" || project.runtime === options.runtime)
+				&& project.testCommand === options.server.command
+				&& project.workspaceFolder?.uri.fsPath === options.workspaceFolder?.uri.fsPath) continue;
+			this.standalones.delete(file);
+			retired.add(project);
+		}
+		this.refreshStandaloneDiagnostics();
+		await Promise.all([...retired].map(async (project) => {
+			if (!project.standalone) typeRBTests?.removeProject(project);
+			await disposeClient(project);
+		}));
+		if (this.stopping) return;
+		const added = this.projects.filter((project) => !project.client);
+		await Promise.all(added.map(async (project) => {
 			try {
-				await this.startProject(project, index);
+				await this.startProject(project, this.nextProjectID++);
 			} catch (error) {
-				project.watcher?.dispose();
-				project.watcher = undefined;
+				await disposeClient(project);
 				project.client = undefined;
-				void vscode.window.showErrorMessage(`Cannot start TypeRB project ${project.configPath}: ${error.message}`);
+				void vscode.window.showErrorMessage(`Cannot start TypeRB project ${project.configPath}: ${error.message ?? error}`);
 			}
 		}));
-		await Promise.all(vscode.workspace.textDocuments.map((document) => this.openDocument(document)));
+		for (const document of vscode.workspace.textDocuments) {
+			await this.openDocumentNow(document);
+		}
+		runCodeLensProvider?.refresh();
+		await Promise.all(added.map((project) => typeRBTests?.refreshProject(project)));
+	}
+
+	configured(filename) {
+		return this.projects.some((project) => containsPath(project.root, filename) || containsPath(project.sourceRoot, filename));
 	}
 
 	async startProject(project, index) {
-		const settings = vscode.workspace.getConfiguration("typerb", project.configUri);
-		const workspaceRoot = project.workspaceFolder?.uri.fsPath;
-		const server = resolveServerOptions(
-			{
-				path: settings.get("server.path", "trb"),
-				config: project.configPath
-			},
-			workspaceRoot
-		);
+		const server = project.server;
 		project.watcher = vscode.workspace.createFileSystemWatcher(
 			new vscode.RelativePattern(project.sourceRoot, "**/*.trb")
 		);
@@ -164,9 +245,7 @@ class ProjectManager {
 	}
 
 	openDocument(document) {
-		const queued = this.documentQueue.then(() => this.openDocumentNow(document));
-		this.documentQueue = queued.catch(() => {});
-		return queued;
+		return this.enqueue(() => this.openDocumentNow(document));
 	}
 
 	async openDocumentNow(document) {
@@ -174,18 +253,20 @@ class ProjectManager {
 			return;
 		}
 		const filename = path.resolve(document.uri.fsPath);
-		if (
-			projectForPath(this.projects, filename) !== undefined ||
-			this.projects.some((project) => containsPath(project.root, filename)) ||
-			this.standalones.has(filename)
-		) {
+		if (this.configured(filename) || this.standalones.has(filename)) return;
+		// VS Code can retain a clean document after both its tab and the
+		// underlying directory go away. Never launch a server in a missing cwd.
+		try {
+			await stat(document.isDirty ? path.dirname(filename) : filename);
+		} catch (error) {
+			if (error.code !== "ENOENT" && error.code !== "ENOTDIR") {
+				void vscode.window.showErrorMessage(`Cannot read TypeRB file ${filename}: ${error.message}`);
+			}
 			return;
 		}
+		if (document.isClosed) return;
 		await this.reconcileStandaloneDocuments();
-		const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
-		const settings = vscode.workspace.getConfiguration("typerb", document.uri);
-		const mode = settings.get("standalone.mode", "go");
-		const runtime = settings.get("standalone.typescript.runtime", "node");
+		const { workspaceFolder, mode, runtime, server } = standaloneOptions(document.uri);
 		const root = path.dirname(filename);
 		const project = {
 			standalone: true,
@@ -206,14 +287,6 @@ class ProjectManager {
 		this.standalones.set(filename, project);
 		this.refreshStandaloneDiagnostics();
 		try {
-			const workspaceRoot = workspaceFolder?.uri.fsPath;
-			const server = resolveServerOptions({
-				path: settings.get("server.path", "trb"),
-				config: "",
-				file: filename,
-				mode,
-				runtime,
-			}, workspaceRoot);
 			project.watcher = vscode.workspace.createFileSystemWatcher(
 				new vscode.RelativePattern(root, "**/*.trb")
 			);
@@ -273,11 +346,9 @@ class ProjectManager {
 		} catch (error) {
 			this.standalones.delete(filename);
 			this.refreshStandaloneDiagnostics();
-			project.clientState?.dispose();
-			project.fileRootNotification?.dispose();
-			project.watcher?.dispose();
+			await disposeClient(project);
 			project.client = undefined;
-			void vscode.window.showErrorMessage(`Cannot start TypeRB standalone file ${filename}: ${error.message}`);
+			void vscode.window.showErrorMessage(`Cannot start TypeRB standalone file ${filename}: ${error.message ?? error}`);
 		}
 	}
 
@@ -315,9 +386,7 @@ class ProjectManager {
 	}
 
 	closeDocument(document) {
-		const queued = this.documentQueue.then(() => this.closeDocumentNow(document));
-		this.documentQueue = queued.catch(() => {});
-		return queued;
+		return this.enqueue(() => this.closeDocumentNow(document));
 	}
 
 	async closeDocumentNow(document) {
@@ -336,12 +405,7 @@ class ProjectManager {
 		if (project === undefined) {
 			return;
 		}
-		project.fileRootNotification?.dispose();
-		project.clientState?.dispose();
-		project.watcher?.dispose();
-		if (project.client !== undefined) {
-			await project.client.stop();
-		}
+		await disposeClient(project);
 		await this.reconcileStandaloneDocuments();
 		for (const candidate of vscode.workspace.textDocuments) {
 			await this.openDocumentNow(candidate);
@@ -474,21 +538,42 @@ class ProjectManager {
 		return [...this.projects, ...this.standalones.values()];
 	}
 
-	async stop() {
-		await this.documentQueue;
-		const projects = this.allProjects();
-		this.projects = [];
-		this.standalones.clear();
-		await Promise.all(projects.map(async (project) => {
-			project.clientState?.dispose();
-			project.fileRootNotification?.dispose();
-			project.watcher?.dispose();
-			if (project.client !== undefined) {
-				await project.client.stop();
-			}
-		}));
-		this.standaloneDiagnostics.dispose();
+	stop() {
+		if (this.stopping) return this.stopping;
+		clearTimeout(this.reloadTimer);
+		this.stopping = this.documentQueue.then(async () => {
+			this.watchExplicitConfigs(new Map());
+			const projects = this.allProjects();
+			this.projects = [];
+			this.standalones.clear();
+			await Promise.all(projects.map(disposeClient));
+			this.standaloneDiagnostics.dispose();
+		});
+		return this.stopping;
 	}
+}
+
+async function disposeClient(project) {
+	project.clientState?.dispose();
+	project.fileRootNotification?.dispose();
+	project.watcher?.dispose();
+	try {
+		if (project.client?.needsStop()) await project.client.dispose();
+	} catch (error) {
+		console.error(`Cannot dispose TypeRB client for ${project.label}:`, error);
+	}
+}
+
+function standaloneOptions(uri) {
+	const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
+	const settings = vscode.workspace.getConfiguration("typerb", uri);
+	const mode = settings.get("standalone.mode", "go");
+	const runtime = settings.get("standalone.typescript.runtime", "node");
+	const server = resolveServerOptions({
+		path: settings.get("server.path", "trb"),
+		file: uri.fsPath, mode, runtime
+	}, workspaceFolder?.uri.fsPath);
+	return { workspaceFolder, mode, runtime, server };
 }
 
 function languageClientRelativePattern(root, pattern) {
@@ -512,16 +597,12 @@ function textDocumentContentChange(change) {
 	};
 }
 
-async function discoverProjects() {
+function projectSettings(project) {
+	return vscode.workspace.getConfiguration("typerb", project.workspaceFolder?.uri ?? project.configUri);
+}
+
+function explicitConfigs() {
 	const candidates = new Map();
-	const found = await vscode.workspace.findFiles(
-		"**/trbconfig.jsonc",
-		"**/{.git,.trb,node_modules}/**"
-	);
-	for (const configUri of found) {
-		const workspaceFolder = vscode.workspace.getWorkspaceFolder(configUri);
-		candidates.set(path.resolve(configUri.fsPath), { configUri, workspaceFolder });
-	}
 	for (const workspaceFolder of vscode.workspace.workspaceFolders ?? []) {
 		const settings = vscode.workspace.getConfiguration("typerb", workspaceFolder.uri);
 		const configured = settings.get("server.config", "").trim();
@@ -536,6 +617,20 @@ async function discoverProjects() {
 			workspaceFolder
 		});
 	}
+	return candidates;
+}
+
+async function discoverProjects(explicit) {
+	const candidates = new Map();
+	const found = await vscode.workspace.findFiles(
+		"**/trbconfig.jsonc",
+		"**/{.git,.trb,node_modules}/**"
+	);
+	for (const configUri of found) {
+		const workspaceFolder = vscode.workspace.getWorkspaceFolder(configUri);
+		candidates.set(path.resolve(configUri.fsPath), { configUri, workspaceFolder });
+	}
+	for (const [file, candidate] of explicit) candidates.set(file, candidate);
 	const projects = [];
 	for (const [configPath, candidate] of candidates) {
 		try {
@@ -547,6 +642,11 @@ async function discoverProjects() {
 			projects.push({
 				...candidate,
 				...paths,
+				source,
+				server: resolveServerOptions({
+					path: projectSettings(candidate).get("server.path", "trb"),
+					config: configPath
+				}, candidate.workspaceFolder?.uri.fsPath),
 				configPath,
 				label: paths.name || relative
 			});
@@ -645,8 +745,19 @@ class TypeRBTestController {
 		await Promise.all(this.manager.projects.map((project) => this.refreshProject(project)));
 	}
 
+	removeProject(project) {
+		this.controller.items.delete(`project:${project.configPath}`);
+		this.clearMetadata(project);
+	}
+
+	clearMetadata(project) {
+		for (const [id, metadata] of this.metadata) {
+			if (metadata.project === project) this.metadata.delete(id);
+		}
+	}
+
 	async refreshProject(project) {
-		if (project?.client === undefined || project.standalone) {
+		if (project?.client === undefined || project.standalone || !this.manager.projects.includes(project)) {
 			return;
 		}
 		const revision = (project.testDiscoveryRevision ?? 0) + 1;
@@ -657,7 +768,7 @@ class TypeRBTestController {
 		} catch {
 			return;
 		}
-		if (revision !== project.testDiscoveryRevision) return;
+		if (revision !== project.testDiscoveryRevision || !this.manager.projects.includes(project)) return;
 		const rootID = `project:${project.configPath}`;
 		let root = this.controller.items.get(rootID);
 		if (root === undefined) {
@@ -665,11 +776,7 @@ class TypeRBTestController {
 			this.controller.items.add(root);
 		}
 		root.tags = project.mode === "go" ? [this.debugTag] : [];
-		for (const [id, metadata] of this.metadata) {
-			if (metadata.project === project) {
-				this.metadata.delete(id);
-			}
-		}
+		this.clearMetadata(project);
 		root.children.replace([]);
 		this.metadata.set(root.id, { project, kind: "project", fullName: "" });
 		const byID = new Map();
@@ -951,7 +1058,7 @@ async function startRepl() {
 	}
 	const resource = project?.configUri ?? uri;
 	const folder = project?.workspaceFolder ?? (resource && vscode.workspace.getWorkspaceFolder(resource));
-	const settings = vscode.workspace.getConfiguration("typerb", resource);
+	const settings = vscode.workspace.getConfiguration("typerb", folder?.uri ?? resource);
 	// The default standalone editing mode and server path do not select a
 	// REPL. A configured project or explicit setting supplies that context.
 	function explicit(key) {
@@ -1139,7 +1246,7 @@ class TypeRBDebugConfigurationProvider {
 		if (noDebug) {
 			return resolved;
 		}
-		const settings = vscode.workspace.getConfiguration("typerb", project.configUri);
+		const settings = projectSettings(project);
 		const test = typeof configuration.testFilter === "string";
 		const standalone = project.standalone && !test;
 		const name = test ? "tests" : "app";
@@ -1186,7 +1293,7 @@ class TypeRBDebugConfigurationProvider {
 }
 
 function debugConfigurationForProject(project, programArgs = [], noDebug = false) {
-	const settings = vscode.workspace.getConfiguration("typerb", project.configUri);
+	const settings = projectSettings(project);
 	const workspaceRoot = project.workspaceFolder?.uri.fsPath;
 	const run = resolveRunOptions(
 		project.standalone ? {
