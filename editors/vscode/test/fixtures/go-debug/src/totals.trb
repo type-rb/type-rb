@@ -53,3 +53,8 @@ def report_title(report: Report?): String
 	saved_title := report.title
 	return saved_title
 end
+
+def subtotal(単価: Integer, 個数: Integer): Integer
+	小計 := 単価 * 個数
+	return 小計
+end

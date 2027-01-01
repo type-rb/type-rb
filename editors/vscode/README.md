@@ -110,16 +110,27 @@ and Debug. A standalone entry additionally provides **Debug** above its
 `main()` and **TypeRB: Debug File** in the Command Palette. TypeRB emits Go
 debug information that refers directly to the original TypeRB source, so
 Visual Studio Code's standard stepping, call stack, variables, watches, and
-debug console are available. Each standalone debug session uses a private
-temporary executable that is removed after the session. Use **Run Without
-Debugging** for native, Ruby and server-side TypeScript programs.
+debug console are available. **Watch** accepts source identifiers such as
+`saved_title` and `小計`. For reserved or conflicting names, use the name
+shown in **Variables**.
 
-Open the Testing view to run every TypeRB test, a nested `describe` suite, or
-one `test` case. The extension also shows **▶ Run Test** above individual test
-declarations. For Go projects, choose the Testing view's **Debug Test** action
-or the CodeLens action to stop at `.trb` breakpoints and inspect variables.
-Failures link to the original assertion in the `.trb` source. The project must
-use a process runtime; TypeScript browser test hosting is not yet available.
+Each application or test debug session gets its own temporary executable.
+You can leave the application paused at a breakpoint while debugging a test.
+**Restart** above `main()` restarts the application without ending the test.
+Stopping a session removes its executable. Use **Run Without Debugging**
+for native, Ruby and server-side TypeScript programs.
+
+Use Test Explorer to run a project or a file. Failures link to the original
+assertion in the `.trb` source.
+
+- In Go projects, use **▶ Run Test** or **Debug Test** above a case. The same
+  commands in the Command Palette use the case under the cursor. To run a
+  nested `describe` suite, select it in Test Explorer. The Native compiler
+  builds the test program and the extension selects the file and exact case
+  names when launching it.
+- In Native, Ruby and server-side TypeScript projects, the Native compiler
+  offers **▶ Run Test File** above the first suite. Browser projects do not
+  yet have a test host.
 
 To create a Go project and use its Go-mode REPL, install the Go companion.
 
