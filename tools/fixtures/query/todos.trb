@@ -1,3 +1,18 @@
+def observe_title(prefix: String)
+	refresh := fn()
+		case API.request("/refresh")
+		when Result::Ok(_response)
+			return
+		when Result::Err(_error)
+			return
+		end
+	end
+	observe(fn(label: String): String
+		schedule(refresh)
+		return prefix + label
+	end)
+end
+
 def Todos(): ReactNode
 	query := useQuery<Todo, RequestError>(todo_options())
 	case query.status
