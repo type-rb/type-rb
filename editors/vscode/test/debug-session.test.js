@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
 const test = require("node:test");
 const { TypeRBDebugSession, TypeRBProcess, formatCommand } = require("../debug-session");
 
@@ -159,6 +160,22 @@ test("stops a TypeRB process tree and forwards output", async () => {
 		{ category: "stderr", text: "warning\n" },
 	]);
 	assert.deepEqual(signals, [{ processValue: child, signal: "SIGINT" }]);
+});
+
+test("keeps UTF-8 test names and error locations intact across pipe reads", () => {
+	const child = new EventEmitter();
+	child.stdout = new PassThrough();
+	child.stderr = new PassThrough();
+	const runner = new TypeRBProcess({ command: "trb", args: ["test"] }, { spawnProcess: () => child });
+	const output = { stdout: "", stderr: "" };
+	runner.on("output", (channel, text) => output[channel] += text);
+	runner.start();
+	for (const byte of Buffer.from("小計 🍋")) child.stdout.write(Buffer.from([byte]));
+	for (const byte of Buffer.from("価格.trb")) child.stderr.write(Buffer.from([byte]));
+	child.stdout.end();
+	child.stderr.end();
+	child.emit("close", 0);
+	assert.deepEqual(output, { stdout: "小計 🍋", stderr: "価格.trb" });
 });
 
 test("waits for process creation before stopping an immediate launch", async () => {

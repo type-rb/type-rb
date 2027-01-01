@@ -396,13 +396,17 @@ TypeRB line. At a statement breakpoint Delve can inspect authored parameters
 and visible locals by name. For example, after a branch updates a mutable
 local, its value at the join reflects the branch taken. A name declared
 inside that branch leaves scope at the join, and a shadowed outer name
-becomes visible again. These names must be ASCII Go identifiers available
-in the generated function.
+becomes visible again. Watches accept available Go identifiers, including
+Unicode letters and decimal digits after the first character. For example,
+`小計 := 単価 * 個数` exposes all three names at the next statement.
+For reserved or conflicting names, use the generated names shown by Delve.
 
 The official VS Code extension offers Run on the top-level `main()`
 declaration and Debug on a standalone Go entry. Compiled Go tests use
-the same authored locations and local-variable information. Restart reruns
-the current session executable. Starting a new session rebuilds edited source.
+the same authored locations and local-variable information. An application
+can stay paused while you debug a test in the same project. **Restart** above
+`main()` reruns the application's executable and leaves a paused test alone.
+Starting a new session rebuilds edited source.
 
 ```sh
 trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug
@@ -1534,9 +1538,12 @@ in each class. A local import alias still leads to the original contract.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project
-and file runs use the ordinary `test --reporter json` command. Native
-supports file and directory selection. Test-name selection is
-[deferred for v0.5](https://github.com/type-rb/type-rb-native/issues/643).
+and file runs use the ordinary `test --reporter json` command.
+In Go mode, `textDocument/codeLens` offers **Run Test** and **Debug Test**
+above each case. VS Code passes the file and exact case names to the
+compiled test program. Other process modes offer **Run Test File** above
+the first suite. Browser projects have no test actions. CLI name patterns
+remain [deferred for v0.5](https://github.com/type-rb/type-rb/issues/1112).
 
 With **Editor: Format On Type** enabled for TypeRB, Enter and a leading
 `)`, `]` or `}` ask the server for the current line’s indentation. The reply

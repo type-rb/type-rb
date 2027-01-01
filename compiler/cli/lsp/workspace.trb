@@ -236,7 +236,7 @@ end
 # Parse the active document independently so a type error elsewhere in the
 # project cannot hide the launch command for a declared entry point.
 def lsp_run_lens(workspace: LspWorkspace, path: String, uri: String): String
-	if !lsp_owns(workspace, path) || (workspace.config == "" && path != workspace.entry) || string_ends_with(path, "_test.trb")
+	if !lsp_owns(workspace, path) || (workspace.config == "" && path != workspace.entry)
 		return "[]"
 	end
 	source := lsp_source(workspace, path)

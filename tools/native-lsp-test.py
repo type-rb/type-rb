@@ -553,8 +553,21 @@ def discovery_session(executable):
                 client.send("workspace/didChangeWatchedFiles", {
                     "changes": [{"uri": second.as_uri(), "type": kind}]})
 
+            def lenses(path, cases):
+                nonlocal request_id
+                request_id += 1
+                got = client.request("textDocument/codeLens", {"textDocument": {"uri": path.as_uri()}}, request_id)
+                actions = [("▶ Run Test", "typerb.runTest"), ("Debug Test", "typerb.debugTest")]
+                want = [{"range": case["range"], "command": {
+                    "title": title, "command": command, "arguments": [path.as_uri(), case["fullName"]]}}
+                        for case in cases if case["kind"] == "test" for title, command in actions]
+                assert got == want, (got, want)
+
             one = expected(first, sample, "same")
             verify(one)
+            lenses(first, one)
+            lenses(first.with_name("decoy_test.trb"), [])
+            lenses(sibling.with_name("foreign_test.trb"), [])
             second.write_text(sample)
             watched(1)
             verify(one + expected(second, sample, "same"))
@@ -562,12 +575,15 @@ def discovery_session(executable):
             second.write_text(changed)
             watched(2)
             verify(one + expected(second, changed, "updated"))
-            edited = changed.replace('"updated"', '"unsaved"')
+            edited = changed.replace('"updated"', '"未保存 🍋"')
             client.send("textDocument/didOpen", {"textDocument": {
                 "uri": second.as_uri(), "languageId": "trb", "version": 1, "text": edited}})
-            verify(one + expected(second, edited, "unsaved"))
+            unsaved = expected(second, edited, "未保存 🍋")
+            verify(one + unsaved)
+            lenses(second, unsaved)
             client.send("textDocument/didClose", {"textDocument": {"uri": second.as_uri()}})
             verify(one + expected(second, changed, "updated"))
+            lenses(second, expected(second, changed, "updated"))
             second.unlink()
             watched(3)
             verify(one)
@@ -585,6 +601,7 @@ def discovery_session(executable):
                     raise AssertionError(rows)
                 time.sleep(0.1)
             assert rows[2]["parentId"] == rows[1]["id"] and rows[1]["parentId"] == rows[0]["id"]
+            lenses(second, rows)
             client.request("shutdown", None, 100000)
             client.send("exit", None)
             assert client.proc.wait(timeout=5) == 0
@@ -597,6 +614,10 @@ def runnable_modes(executable, configured):
         main, _, args = fixture(root, configured)
         source = "def main()\n\tputs(42)\nend\n"
         main.write_text(source)
+        tests = main.with_name("mode_test.trb")
+        tests.write_text('import { describe, test, expect } from trb/std/test\n'
+                         'describe("A") do\n\ttest("one") { expect(1).to_equal(1) }\nend\n'
+                         'describe("B") do\n\ttest("two") { expect(2).to_equal(2) }\nend\n')
         cases = [("trb", ""), ("ruby", ""), ("typescript", "node"), ("typescript", "bun")]
         if configured:
             cases.append(("typescript", "browser"))
@@ -622,7 +643,14 @@ def runnable_modes(executable, configured):
                 else:
                     assert "codeLensProvider" in caps and len(lenses) == 1, (mode, runtime, lenses)
                     assert lenses[0]["command"]["command"] == "typerb.runProject", lenses
-                client.request("shutdown", None, 3)
+                rows = client.request("textDocument/codeLens", {"textDocument": {"uri": tests.as_uri()}}, 3)
+                if configured and runtime != "browser":
+                    assert rows == [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 3, "character": 3}},
+                                     "command": {"title": "▶ Run Test File", "command": "typerb.runTestFile",
+                                                 "arguments": [tests.as_uri()]}}], (mode, runtime, rows)
+                else:
+                    assert rows == [], (mode, runtime, rows)
+                client.request("shutdown", None, 4)
                 client.send("exit", None)
                 assert client.proc.wait(timeout=5) == 0
 
