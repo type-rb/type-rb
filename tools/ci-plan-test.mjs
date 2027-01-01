@@ -799,6 +799,42 @@ test('only known, modified regression scripts with a required Linux execution ro
   }
 });
 
+test('diagnostic regression groups retain the core and CLI probes in order', () => {
+  const groups = JSON.parse(readFileSync(new URL('./ci-cli-regressions.json', import.meta.url)));
+  assert.deepEqual(groups.strings, ['native-string-index-test.py', 'native-string-allocation-test.py']);
+  assert.deepEqual(groups.storage, ['native-root-buffer-test.py', 'native-managed-storage-test.py']);
+  assert.deepEqual(groups.mark, ['native-gc-mark-test.py']);
+  assert.deepEqual(groups.text, ['native-json-test.py', 'native-utf8-test.py']);
+  const workflow = readFileSync(new URL('../.github/workflows/native-cli.yml', import.meta.url), 'utf8');
+  const step = workflow.split('\n        id: diagnostics\n')[1].split('\n      - name:')[0];
+  assert.deepEqual([...step.matchAll(/python3 tools\/cli_regressions\.py (\w+) /g)].map(m => m[1]),
+    ['strings', 'storage', 'mark', 'text']);
+});
+
+test('only the existing JSON adapter with its updated embedded source can defer recovery', () => {
+  const adapter = 'compiler/packages/internal/json.trb';
+  const catalog = 'compiler/src/project/official/json.trb';
+  const paths = [adapter, catalog];
+  const edits = paths.map(path => ({ path, status: 'M' }));
+  const tiered = classify(paths, false, 'tiered', edits);
+  assert.deepEqual(tiered, { ...classify(paths, false, 'complete', edits), complete: false });
+  assert(tiered.compiler_units && tiered.cli && tiered.memory && tiered.quick && !tiered.focused_darwin);
+  assert(classify([adapter], false, 'tiered', edits.slice(0, 1)).complete);
+  for (const status of ['A', 'D', 'T', 'R100', '?']) {
+    for (const path of paths) {
+      const changes = edits.map(edit => edit.path === path ? { path, status } : edit);
+      assert(classify(paths, false, 'tiered', changes).complete);
+    }
+  }
+  const source = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const literal = JSON.stringify(source(adapter)).replaceAll('#{', '\\#{');
+  assert(source(catalog).includes('def native_json_source(): String\n\treturn ' + literal + '\n'));
+  assert(source('compiler/src/project/standard_library.trb').includes('return native_json_source() +'));
+  assert(source('compiler/src/project/official/standard.trb').includes('import trb/internal/json as native_json'));
+  assert(source('tools/native-json-test.py').includes('import trb/std/json\n'));
+  assert(regressionInputs.has('tools/native-json-test.py'));
+});
+
 test('verified ORM adapters require a matching catalog edit and both database test groups', () => {
   const catalog = 'compiler/src/project/official/orm.trb';
   const groups = JSON.parse(readFileSync(new URL('./ci-cli-regressions.json', import.meta.url)));

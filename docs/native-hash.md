@@ -1,8 +1,7 @@
 # Ordinary Hash implementation
 
 Status: initial ordinary implementation accepted in [PR #401](https://github.com/type-rb/type-rb-native/pull/401).
-The separate [Hash cost decision](decisions/0033-hash-compiler-budget.md)
-records that acceptance budget. The [ordinary-language registry](../tools/native-language-cases.json)
+The [ordinary-language registry](../tools/native-language-cases.json)
 tracks subsequent coverage and remaining gaps; this document is not a claim of
 complete TypeRB library support.
 

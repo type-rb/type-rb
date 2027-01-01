@@ -4,19 +4,11 @@ Read for optimization acceptance, benchmark claims, diagnostic measurements,
 or changes to retained results. Paths below are repository-relative.
 Documentation-only edits do not start a new measurement cohort.
 
-- Follow `docs/mir-consolidation.md` during the active migration. Integration
-  explicitly observes intermediate cost overruns while correctness, safety and
-  reproducibility remain blocking. Use daily/weekly trends and assess performance
-  at coherent milestones; do not open a new size-budget review for each slice.
-- Outside that phase, use `docs/optimization-tradeoffs.md` and the selected strict
-  contract. Explicit standalone experiments retain exact identities, controls,
-  run budgets and observations. A diagnostic is not final qualification; do not
-  reuse historical source-specific exceptions or relabel a failed observation.
-- Distinguish the assessment result from the adoption decision. A candidate with
-  unmet numerical targets may be adopted without another confirmation when its
-  overall benefit justifies the measured costs and maintenance burden under
-  `docs/optimization-tradeoffs.md`. Record the rationale and every remaining
-  miss or unknown; all required correctness and CI authorities still apply.
+- Follow `docs/performance-policy.md`. It owns the goals, the temporary cost rules
+  during MIR consolidation, experiment registration and the adoption record.
+- Explicit standalone experiments retain exact identities, controls, run budgets
+  and observations. A diagnostic is not final qualification; do not reuse
+  source-specific exceptions or relabel a failed observation.
 - Preserve all earlier failed results. Compare actual application build/size and
   runtime separately from compiler self-build/text/QBE/distribution costs; old
   Go measurements do not establish current or general-purpose spare capacity.
@@ -38,7 +30,7 @@ lifecycle/global-budget check with the actual PR base before publishing results.
 For executable checks, run the same differential corpus through the optimized
 Go reference baseline and every active native candidate. Count frontend,
 serialization, lowering, code generation, assembly, linking, runtime, sidecar,
-and distribution costs according to `docs/experiment-plan.md`.
+and distribution costs according to `docs/performance-policy.md`.
 
 Interleave adjacent comparative measurements on shared runners, write medians
 before applying bounds, and retain evidence from failed as well as successful
