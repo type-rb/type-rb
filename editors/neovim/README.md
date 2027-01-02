@@ -115,6 +115,10 @@ To open the project type of a variable or field, put the cursor on its
 name and run `:lua vim.lsp.buf.type_definition()`. For example, on `entry`
 in `entry := Entry.new(title: "sample")` this opens the `Entry` declaration.
 
+When completing in the middle of `name.upcxx()`, put the cursor just before
+`xx` and accept `upcase` with `<C-y>`. The built-in menu replaces the whole
+name and keeps the existing parentheses. Use `<C-e>` to cancel instead.
+
 To show inferred types in the current buffer, run
 `:lua vim.lsp.inlay_hint.enable(true, { bufnr = 0 })`.
 For `name := "Ada"`, the editor shows `: String` after `name` without

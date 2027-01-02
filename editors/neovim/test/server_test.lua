@@ -55,6 +55,66 @@ local function check_terminal(buf, file)
 	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
 end
 
+-- Drive the built-in menu. Applying textEdit directly skips the handling
+-- of text after the cursor when an item is accepted in Insert mode.
+local function check_completion_range(buf)
+	local saved = vim.o.completeopt
+	vim.o.completeopt = "menuone,noselect"
+	local function complete(prefix, suffix, expected, cancel)
+		local original = prefix .. suffix
+		vim.api.nvim_buf_set_lines(buf, 2, 3, false, { original })
+		vim.api.nvim_win_set_cursor(0, { 3, #prefix })
+		local shown = false
+		local menu = vim.api.nvim_create_autocmd("CompleteChanged", {
+			buffer = buf,
+			callback = function()
+				if not shown and vim.fn.pumvisible() == 1 then
+					shown = true
+					local keys = cancel and "<C-n><C-e><Esc>" or "<C-n><C-y><Esc>"
+					vim.api.nvim_feedkeys(vim.keycode(keys), "n", false)
+				end
+			end,
+		})
+		local timeout = vim.defer_fn(function()
+			vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "n", false)
+		end, 5000)
+		vim.api.nvim_feedkeys(vim.keycode("i<C-g>u<C-x><C-o>"), "nx!", false)
+		if not timeout:is_closing() then
+			timeout:close()
+		end
+		vim.api.nvim_del_autocmd(menu)
+		assert(shown, "no completion menu for " .. original)
+		local line = vim.api.nvim_get_current_line()
+		assert(line == expected, original .. " became " .. line)
+		if original ~= expected then
+			vim.cmd("silent undo")
+			assert(vim.api.nvim_get_current_line() == original, "completion should be one undo step")
+		end
+	end
+	complete("puts(name.upc", "ase())", "puts(name.upcase())")
+	complete("puts(name.upc", "xx())", "puts(name.upcxx())", true)
+	complete('puts("📚 #{name.upc', 'xx()}")', 'puts("📚 #{name.upcase()}")')
+	complete("puts(name.upc", "xx)", "puts(name.upcase())")
+	-- A second handler may already have replaced the suffix. Leave the
+	-- following parentheses intact even if the cursor did not move.
+	local replaced = false
+	local other = vim.api.nvim_create_autocmd("CompleteDonePre", {
+		buffer = buf,
+		callback = function()
+			if vim.v.completed_item.word == "upcase" then
+				local col = vim.api.nvim_win_get_cursor(0)[2]
+				vim.api.nvim_buf_set_text(buf, 2, col, 2, col + 2, {})
+				replaced = true
+			end
+		end,
+	})
+	complete("puts(name.upc", "xx())", "puts(name.upcase())")
+	vim.api.nvim_del_autocmd(other)
+	assert(replaced, "the second handler did not run")
+	vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "puts(name.upcase())" })
+	vim.o.completeopt = saved
+end
+
 local function check_incomplete_navigation(buf, client)
 	vim.api.nvim_buf_set_lines(buf, 3, 3, false, { "name." })
 	local params = {
@@ -215,6 +275,7 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_completion_range(buf)
 	check_inlay_hints(buf, client)
 	check_incomplete_navigation(buf, client)
 	check_import_completion(buf, client)
