@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
-const { excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths } = require("../project-options");
+const { excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths, projectRunnable } = require("../project-options");
 const { resolveReplOptions, resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("../server-options");
 const { transitionStandaloneClient } = require("../standalone-client-state");
 
@@ -288,6 +288,12 @@ test("allows native projects and standalone files to run without the Go debugger
 	const project = projectPaths("/workspace/apps/native/trbconfig.jsonc", '{"mode":"trb"}');
 	assert.equal(project.runnable, true);
 	assert.equal(project.mode, "trb");
+	assert.equal(projectRunnable(project), true);
+	const client = { initializeResult: { serverInfo: { name: "TypeRB" } } };
+	assert.equal(projectRunnable({ ...project, client }), false);
+	client.initializeResult.serverInfo.name = "TypeRB Native";
+	assert.equal(projectRunnable({ ...project, client }), true);
+	assert.equal(projectRunnable({ ...project, client, mode: "typescript", runnable: false }), false);
 	assert.equal(modeRunnable("trb", "node"), true);
 	assert.equal(modeRunnable("go"), true);
 	assert.equal(modeRunnable("typescript", "browser"), false);

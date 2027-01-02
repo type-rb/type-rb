@@ -1,17 +1,17 @@
 "use strict";
 
-const { readFile, stat } = require("node:fs/promises");
+const { lstat, readFile, stat } = require("node:fs/promises");
 const path = require("node:path");
 const vscode = require("vscode");
 const { LanguageClient, State } = require("vscode-languageclient/node");
 const { TypeRBDebugSession, TypeRBProcess } = require("./debug-session");
 const { DlvDAPProcess } = require("./go-debug-adapter");
-const { containsPath, excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths } = require("./project-options");
+const { containsPath, excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths, projectRunnable } = require("./project-options");
 const { DebugArtifactSessions, DebugArtifactStore, reserveDebugArtifact } = require("./debug-artifacts");
 const { resolveReplOptions, resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("./server-options");
 const { transitionStandaloneClient } = require("./standalone-client-state");
-const { decodeTestEvent } = require("./test-events");
-const { runTests, testEnvironment, testSelection } = require("./test-runner");
+const { discoveredTestLenses, runTests, testEnvironment, testSelection } = require("./test-runner");
+const { decodeTestEvent, testFailureLocation } = require("./test-events");
 
 let projectManager;
 let runCodeLensProvider;
@@ -56,6 +56,7 @@ async function activate(context) {
 	const configs = vscode.workspace.createFileSystemWatcher("**/trbconfig.jsonc");
 	const refresh = () => projectManager?.scheduleReload();
 	context.subscriptions.push(
+		projectManager.watchDirectories(),
 		configs, configs.onDidCreate(refresh), configs.onDidChange(refresh), configs.onDidDelete(refresh),
 		vscode.workspace.onDidChangeWorkspaceFolders(refresh),
 		vscode.workspace.onDidChangeConfiguration((event) => {
@@ -165,7 +166,7 @@ class ProjectManager {
 		const retired = new Set(this.projects);
 		this.projects = candidates.map((project) => {
 			const previous = this.projectForConfigPath(project.configPath);
-			if (!force && previous?.client && previous.source === project.source
+			if (!force && previous?.client && !previous.rescanSources && previous.source === project.source
 				&& previous.workspaceFolder?.uri.fsPath === project.workspaceFolder?.uri.fsPath
 				&& previous.testCommand === project.server.command) {
 				retired.delete(previous);
@@ -209,8 +210,71 @@ class ProjectManager {
 		return this.projects.some((project) => containsPath(project.root, filename) || containsPath(project.sourceRoot, filename));
 	}
 
+	// When a directory moves VS Code can report just its path. Watch the
+	// workspace even when no project has been discovered yet.
+	watchDirectories(pattern = "**/*") {
+		const watcher = vscode.workspace.createFileSystemWatcher(pattern, false, true, false);
+		const ignored = (file) => file.split(path.sep).some((part) => [".git", ".trb", "node_modules"].includes(part))
+			|| this.projects.some((project) => containsPath(project.outputRoot, file));
+		watcher.onDidDelete(({ fsPath }) => {
+			if (ignored(fsPath)) return;
+			for (const project of this.projects) {
+				if (containsPath(fsPath, project.root)) this.scheduleReload();
+				if (containsPath(fsPath, project.sourceRoot)
+					|| (containsPath(project.sourceRoot, fsPath) && typeRBTests?.hasTestsBelow(project, fsPath))) {
+					project.rescanSources = true;
+					this.scheduleReload();
+				}
+			}
+		});
+		watcher.onDidCreate(async (uri) => {
+			const directory = uri.fsPath;
+			const folder = vscode.workspace.getWorkspaceFolder(uri);
+			if (ignored(directory)) return;
+			try {
+				if (!(await lstat(directory)).isDirectory()) return;
+				const contains = async (glob) => (await vscode.workspace.findFiles(
+					new vscode.RelativePattern(uri, glob), "**/{.git,.trb,node_modules}/**", 1
+				)).length > 0;
+				// Servers can cache file paths. Restart only the affected
+				// projects, keeping unsaved documents in the editor.
+				const owners = this.projects.filter((project) => containsPath(project.sourceRoot, directory));
+				const tests = owners.length > 0 && await contains("**/*_test.trb");
+				for (const project of this.projects) {
+					if (containsPath(directory, project.sourceRoot) || (tests && owners.includes(project))) {
+						project.rescanSources = true;
+						this.scheduleReload();
+					}
+				}
+				if (folder && await contains("**/trbconfig.jsonc")) this.scheduleReload();
+			} catch (error) {
+				if (error.code !== "ENOENT" && error.code !== "ENOTDIR") console.error("Cannot scan TypeRB directory:", error);
+			}
+		});
+		return watcher;
+	}
+
 	async startProject(project, index) {
 		const server = project.server;
+		// Deleting a whole project can produce only a directory event, with
+		// no individual changes for its configuration or test files.
+		project.rootWatcher = vscode.workspace.createFileSystemWatcher(
+			new vscode.RelativePattern(path.dirname(project.root), literalGlobPattern(path.basename(project.root))),
+			true, true, false
+		);
+		project.rootWatcher.onDidDelete(() => this.scheduleReload());
+		if (!vscode.workspace.getWorkspaceFolder(vscode.Uri.file(project.sourceRoot))) {
+			const root = containsPath(project.root, project.sourceRoot) ? project.root : project.sourceRoot;
+			project.directoryWatcher = this.watchDirectories(new vscode.RelativePattern(root, "**/*"));
+		}
+		// A server may exit at startup when sourceDir is absent. Keep the
+		// directory watcher alive until it returns, even for an empty folder.
+		try {
+			await stat(project.sourceRoot);
+		} catch (error) {
+			if (error.code === "ENOENT" || error.code === "ENOTDIR") return;
+			throw error;
+		}
 		project.watcher = vscode.workspace.createFileSystemWatcher(
 			new vscode.RelativePattern(project.sourceRoot, "**/*.trb")
 		);
@@ -528,7 +592,7 @@ class ProjectManager {
 	}
 
 	firstProject() {
-		return this.allProjects().find((project) => project.runnable);
+		return this.allProjects().find((project) => projectRunnable(project));
 	}
 
 	projectForConfigPath(configPath) {
@@ -558,6 +622,8 @@ class ProjectManager {
 async function disposeClient(project) {
 	project.clientState?.dispose();
 	project.fileRootNotification?.dispose();
+	project.rootWatcher?.dispose();
+	project.directoryWatcher?.dispose();
 	project.watcher?.dispose();
 	try {
 		if (project.client?.needsStop()) await project.client.dispose();
@@ -685,6 +751,12 @@ class RunCodeLensProvider {
 				{ textDocument: { uri: document.uri.toString() } },
 				token
 			);
+			if (items.length === 0 && /_test\.trb$/i.test(document.uri.fsPath)
+				&& testSelection(project) !== "none" && !token.isCancellationRequested) {
+				const tests = await project.client.sendRequest("typerb/discoverTests", {}, token);
+				const local = tests.filter((test) => vscode.Uri.parse(test.uri).fsPath === document.uri.fsPath);
+				items = discoveredTestLenses(project, document.uri.toString(), local);
+			}
 		} catch {
 			return [];
 		}
@@ -696,6 +768,10 @@ class RunCodeLensProvider {
 				item.range.end.line,
 				item.range.end.character
 			);
+			if (["typerb.runTest", "typerb.debugTest", "typerb.runTestFile"].includes(item.command?.command)) {
+				const selection = testSelection(project);
+				if (selection === "none" || (selection === "file" && item.command.command !== "typerb.runTestFile")) return [];
+			}
 			if (item.command?.command !== "typerb.runProject") {
 				return [new vscode.CodeLens(range, item.command)];
 			}
@@ -748,6 +824,15 @@ class TypeRBTestController {
 		await Promise.all(this.manager.projects.map((project) => this.refreshProject(project)));
 	}
 
+	hasTestsBelow(project, directory) {
+		for (const entry of this.metadata.values()) {
+			if (entry.project !== project || entry.kind !== "file") continue;
+			const file = entry.item.uri.fsPath;
+			if (file !== directory && containsPath(directory, file)) return true;
+		}
+		return false;
+	}
+
 	removeProject(project) {
 		this.controller.items.delete(`project:${project.configPath}`);
 		this.clearMetadata(project);
@@ -761,17 +846,36 @@ class TypeRBTestController {
 
 	async refreshProject(project) {
 		if (project?.client === undefined || project.standalone || !this.manager.projects.includes(project)) {
-			return;
+			return false;
 		}
 		const revision = (project.testDiscoveryRevision ?? 0) + 1;
 		project.testDiscoveryRevision = revision;
+		project.testDiscovery = this.discover(project, revision);
+		return project.testDiscovery;
+	}
+
+	async discover(project, revision) {
 		let discovered;
 		try {
 			discovered = await project.client.sendRequest("typerb/discoverTests", {});
 		} catch {
-			return;
+			// A save may supersede the command's request with a newer discovery.
 		}
-		if (revision !== project.testDiscoveryRevision || !this.manager.projects.includes(project)) return;
+		const missing = new Set();
+		// VS Code can retain a clean document after its last tab and file are
+		// gone. The server still sees an open document until didClose arrives.
+		await Promise.all(vscode.workspace.textDocuments.map(async (document) => {
+			const { uri } = document;
+			if (uri.scheme !== "file" || document.isDirty || !/_test\.trb$/i.test(uri.fsPath)
+				|| !containsPath(project.sourceRoot, uri.fsPath)) return;
+			try {
+				await stat(uri.fsPath);
+			} catch (error) {
+				if (error.code === "ENOENT" || error.code === "ENOTDIR") missing.add(uri.fsPath);
+			}
+		}));
+		if (revision !== project.testDiscoveryRevision) return project.testDiscovery;
+		if (!Array.isArray(discovered) || !this.manager.projects.includes(project)) return false;
 		const rootID = `project:${project.configPath}`;
 		let root = this.controller.items.get(rootID);
 		if (root === undefined) {
@@ -780,7 +884,7 @@ class TypeRBTestController {
 		}
 		const selection = testSelection(project);
 		const tags = selection === "none" ? [] : [this.runTag];
-		if (project.mode === "go") tags.push(this.debugTag);
+		if (project.mode === "go" && selection !== "none") tags.push(this.debugTag);
 		root.tags = tags;
 		this.clearMetadata(project);
 		root.children.replace([]);
@@ -789,6 +893,7 @@ class TypeRBTestController {
 		const byFile = new Map();
 		for (const raw of discovered) {
 			const uri = vscode.Uri.parse(raw.uri);
+			if (missing.has(uri.fsPath)) continue;
 			let file = byFile.get(raw.uri);
 			if (file === undefined) {
 				file = this.controller.createTestItem(`file:${project.configPath}:${raw.uri}`, path.relative(project.sourceRoot, uri.fsPath), uri);
@@ -805,6 +910,7 @@ class TypeRBTestController {
 			this.metadata.set(item.id, { project, item, kind: raw.kind, fullName: raw.fullName });
 			(byID.get(raw.parentId) ?? file).children.add(item);
 		}
+		return true;
 	}
 
 	async select(uriValue, kind, fullName, debug) {
@@ -812,11 +918,21 @@ class TypeRBTestController {
 		const project = uri && this.manager.projectForURI(uri);
 		if (!project || project.standalone) {
 			void vscode.window.showErrorMessage("Open a TypeRB project test file first.");
-			return;
+			return false;
 		}
 		const editor = vscode.window.activeTextEditor;
 		const cursor = editor?.document.uri.fsPath === uri.fsPath ? editor.selection.active : undefined;
-		await this.refreshProject(project);
+		const selection = testSelection(project);
+		if (selection === "none" || (selection === "file" && kind !== "file")) {
+			void vscode.window.showErrorMessage(selection === "none"
+				? "This project does not support running tests."
+				: "Run the entire test file or project with this compiler.");
+			return false;
+		}
+		if (!(await this.refreshProject(project))) {
+			void vscode.window.showErrorMessage("Could not refresh TypeRB tests. Check the language server and try again.");
+			return false;
+		}
 		let selected;
 		for (const metadata of this.metadata.values()) {
 			if (metadata.project !== project || metadata.kind !== kind) continue;
@@ -832,7 +948,7 @@ class TypeRBTestController {
 		if (selected === undefined) {
 			void vscode.window.showErrorMessage(fullName ? `TypeRB could not find test ${fullName}.` :
 				kind === "file" ? "Open a TypeRB test file." : "Place the cursor inside a TypeRB test.");
-			return;
+			return false;
 		}
 		const cancellation = new vscode.CancellationTokenSource();
 		try {
@@ -864,10 +980,12 @@ class TypeRBTestController {
 			void vscode.window.showErrorMessage("Save TypeRB project files before debugging tests.");
 			return;
 		}
+		if (token.isCancellationRequested) return;
 		const running = debugSessionFor(invocation.project.configPath, "test");
 		if (running !== undefined) {
 			await vscode.debug.stopDebugging(running);
 		}
+		if (token.isCancellationRequested) return;
 		const configuration = debugConfigurationForTest(invocation.project, invocation.filter, invocation.file, invocation.names);
 		const started = await vscode.debug.startDebugging(invocation.project.workspaceFolder, configuration);
 		if (!started) {
@@ -961,14 +1079,28 @@ class TypeRBTestController {
 			}
 			return;
 		}
+		if (token.isCancellationRequested) return false;
 		const byIdentity = new Map(invocation.tests.map((item, i) => [
 			testIdentity(invocation.names[i], item.uri.fsPath), item,
 		]));
-		const byName = new Map(invocation.tests.map((item, i) => [invocation.names[i], item]));
+		const byName = new Map();
+		for (const [i, name] of invocation.names.entries()) {
+			byName.set(name, byName.has(name) ? undefined : invocation.tests[i]);
+		}
 		const pending = new Set(invocation.tests);
 		let buffer = "";
 		let diagnostic = "";
-		let failures = 0;
+		const sources = new Map();
+		const failures = [];
+		const reportFailure = async (item, event) => {
+			const message = new vscode.TestMessage(event.message || "Test failed");
+			const position = await testFailureLocation(invocation.project, event, sources);
+			if (position) {
+				const { file, line, character } = position;
+				message.location = new vscode.Location(vscode.Uri.file(file), new vscode.Position(line, character));
+			}
+			testRun.failed(item, message);
+		};
 		let total;
 		const consume = (text) => {
 			buffer += text;
@@ -991,14 +1123,7 @@ class TypeRBTestController {
 				if (event.type === "test_passed" || event.type === "test_failed") pending.delete(item);
 				if (event.type === "test_started") testRun.started(item);
 				if (event.type === "test_passed") testRun.passed(item);
-				if (event.type === "test_failed") {
-					failures += 1;
-					const message = new vscode.TestMessage(event.message || "Test failed");
-					if (typeof event.file === "string" && typeof event.line === "number" && typeof event.column === "number") {
-						message.location = new vscode.Location(vscode.Uri.file(event.file), new vscode.Position(Math.max(0, event.line - 1), Math.max(0, event.column - 1)));
-					}
-					testRun.failed(item, message);
-				}
+				if (event.type === "test_failed") failures.push(reportFailure(item, event));
 			}
 		};
 		const execute = (specification, build) => {
@@ -1024,20 +1149,21 @@ class TypeRBTestController {
 		const names = invocation.filter === "" ? [] : invocation.names;
 		const status = await runTests(invocation.project, invocation.file, names, token, debugArtifacts, execute)
 			.catch((error) => ({ code: -1, error }));
+		if (!token.isCancellationRequested && buffer !== "") consume("\n");
+		await Promise.all(failures);
 		if (token.isCancellationRequested || !status) return false;
-		if (buffer !== "") consume("\n");
 		if (total !== undefined && total !== invocation.tests.length) {
 			const message = new vscode.TestMessage(`Expected ${invocation.tests.length} tests but the runner reported ${total}. Refresh Test Explorer and try again.`);
 			for (const item of invocation.tests) testRun.errored(item, message);
 			return false;
 		}
-		if (status.code !== 0 && failures === 0) {
+		if (status.code !== 0 && failures.length === 0) {
 			const message = new vscode.TestMessage(status.error?.message || diagnostic || `trb test exited with status ${status.code}`);
 			for (const item of invocation.tests) testRun.errored(item, message);
 		} else {
 			for (const item of pending) testRun.errored(item, new vscode.TestMessage("No test result received. Refresh Test Explorer and try again."));
 		}
-		return status.code === 0 && failures === 0 && pending.size === 0;
+		return status.code === 0 && failures.length === 0 && pending.size === 0;
 	}
 
 	dispose() {
@@ -1217,7 +1343,7 @@ class TypeRBDebugConfigurationProvider {
 
 	provideDebugConfigurations(folder) {
 		return this.manager.allProjects()
-			.filter((project) => project.runnable && (folder === undefined || project.workspaceFolder === folder))
+			.filter((project) => projectRunnable(project) && (folder === undefined || project.workspaceFolder === folder))
 			.map((project) => debugConfigurationForProject(
 				project,
 				[],
@@ -1231,8 +1357,10 @@ class TypeRBDebugConfigurationProvider {
 			void vscode.window.showErrorMessage("TypeRB could not find a runnable project for this debug configuration.");
 			return undefined;
 		}
-		if (!project.runnable) {
-			void vscode.window.showErrorMessage("TypeRB browser projects are started by their browser toolchain, not trb run.");
+		if (!projectRunnable(project)) {
+			void vscode.window.showErrorMessage(project.mode === "trb"
+				? "Use the Native compiler to run a trb project."
+				: "Start TypeRB browser projects with the browser toolchain.");
 			return undefined;
 		}
 		const programArgs = Array.isArray(configuration.args) ? configuration.args : [];
@@ -1298,7 +1426,7 @@ class TypeRBDebugConfigurationProvider {
 			return active;
 		}
 		return this.manager.allProjects().find((project) =>
-			project.runnable && (folder === undefined || project.workspaceFolder === folder)
+			projectRunnable(project) && (folder === undefined || project.workspaceFolder === folder)
 		);
 	}
 }
