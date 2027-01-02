@@ -1,7 +1,7 @@
 import { cli_diagnostic_path } from diagnostics
 import { compiler_file_exists, compiler_read_source } from compiler
 import { cli_error } from main
-import { lsp_token } from lsp/positions
+import { diagnostic_token } from lsp/document
 import { compiler_source_slice } from frontend/syntax/lexer
 import { package_json_quote } from project/package_json
 import { CompilerState, has_diagnostic } from state/state
@@ -16,7 +16,7 @@ def check_byte_offset(path: String, line: Integer, column: Integer): Integer
 	end
 	source := compiler_read_source(path)
 	if column > 0
-		token := lsp_token(source, -1, line, column, "")
+		token := diagnostic_token(source, line, column)
 		if token.start >= 0
 			return compiler_string_bytes(compiler_source_slice(source, 0, token.start)).size()
 		end

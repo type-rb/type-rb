@@ -1,4 +1,5 @@
-import { compiler_source_slice, interpolation_end, interpolation_quote_end, lex_source_offsets } from frontend/syntax/lexer
+import { compiler_source_slice, interpolation_end, interpolation_quote_end, lex, lex_source_offsets } from frontend/syntax/lexer
+import { parse_module_with_tests } from frontend/syntax/parser
 import { token_is } from frontend/syntax/syntax_tokens
 import { enum_uppercase } from frontend/types/enum_types
 import { repl_style_comment, repl_style_incomplete, repl_style_string } from repl/display_kinds
@@ -301,6 +302,37 @@ def completion_blank(source: String, mut start: Integer, finish: Integer): Strin
 	return text
 end
 
+# A colon can introduce a Symbol, a labelled value or the false branch
+# of a conditional. Parse just through the opening quote, substituting an
+# empty string so the parser can decide even while the user is typing.
+def completion_symbol_name(source: String): Boolean
+	mut state := compiler_new(source.size() + 8)
+	if !lex(state, source)
+		return false
+	end
+	parse_module_with_tests(state, 0, state.module_graph.entry_module[0], true)
+	last := state.source_tokens.token_count[0] - 2
+	state.source_tokens.literal_names.each do |item|
+		if item.origin == last
+			return true
+		end
+	end
+	return false
+end
+
+def completion_symbol_quote(source: String, quote: Integer): Boolean
+	mut i := quote
+	while i > 0 && (source[i - 1] == " " || source[i - 1] == "\t" || source[i - 1] == "\r")
+		i -= 1
+	end
+	if i == 0 || source[i - 1] != ":"
+		return false
+	end
+	prefix := compiler_source_slice(source, 0, quote) + "\"\""
+	# REPL expressions have no enclosing declaration.
+	return completion_symbol_name(prefix) || completion_symbol_name("def main()\n" + prefix)
+end
+
 # Expose the expression under the cursor to the ordinary checker, including
 # when the user has not typed the closing quote yet. Keep all scalar offsets
 # stable so edits and hover ranges still refer to the original buffer.
@@ -319,6 +351,9 @@ def completion_context(source: String, offset: Integer, signature: Boolean = fal
 	end
 	mut projected := source
 	spans.pending.each do |span|
+		if completion_symbol_quote(projected, span.quote)
+			return CompletionContext.new(source: source, blocked: true)
+		end
 		start := span.expression
 		preamble := compiler_source_slice(projected, 0, span.quote) + completion_blank(source, span.quote, start - 1) + "("
 		finish := interpolation_end(source, source.size(), start)

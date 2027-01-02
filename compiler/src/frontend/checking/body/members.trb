@@ -43,7 +43,7 @@ import { nullable_element, nullable_type } from frontend/types/nullable_types
 import { mir_value_complete, mir_value_exit, mir_value_join } from mir/build/value_control
 import { mir_checked_record_field } from mir/lowering/records
 import { mir_checked_array_index } from mir/lowering/arrays
-import { type_diagnostic } from frontend/checking/body/types
+import { type_diagnostic, type_diagnostic_at } from frontend/checking/body/types
 import { CheckedValue, checked_bound_value, checked_member_use, checked_mir_value, checked_nullable_target, checked_value, checked_view, scalar_mir_disable } from frontend/checking/body/values
 import { hash_key_type } from frontend/types/hash_types
 import { mir_checked_string_operation } from mir/lowering/strings
@@ -192,17 +192,13 @@ def check_member_value(mut state: CompilerState, mut position: Array<Integer>, m
 		end
 		record_index := find_record_type(state, value.type_name)
 		if record_index < 0
-			value = type_diagnostic(
-				state,
-				load_integer(state.source_tokens.token_lines, position[0]),
-				"field access requires a record value",
-			)
+			value = type_diagnostic_at(state, position[0] - 1, "field access requires a record value")
 		else
 			field_index := find_field(state, record_index, member)
 			if field_index < 0
-				value = type_diagnostic(
+				value = type_diagnostic_at(
 					state,
-					load_integer(state.source_tokens.token_lines, position[0]),
+					position[0] - 1,
 					"unknown field " + member + " on " + type_display(state, value.type_name),
 				)
 			else

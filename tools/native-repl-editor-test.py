@@ -326,6 +326,13 @@ def member_scenarios(binary):
             terminal.evaluate('salutation := "Hi "', 'String')
             terminal.evaluate('greet("Ada", prefix: salut\t)', '"Hi Ada" : String')
             terminal.evaluate('false ? "" : salut\t', '"Hi " : String')
+            # A quoted Symbol stores its contents verbatim. The same
+            # colon after a label or a conditional still allows completion.
+            terminal.send('tag := :"#{salut\t')
+            terminal.wait(lambda: 'no completions' in terminal.display, 'quoted Symbol')
+            terminal.send('\x03')
+            terminal.evaluate('false ? "" : "#{names[0].upc\t}"', '"ADA" : String')
+            terminal.evaluate('{key: "#{names[0].upc\t}"}', '"ADA"')
             terminal.send('data: Byt?\x1b[D\t')
             terminal.wait(lambda: 'data: Bytes?' in terminal.display, 'nullable suffix')
             terminal.send('\x03')

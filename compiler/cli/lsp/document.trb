@@ -1,5 +1,5 @@
-import { lsp_width } from lsp/positions
-import { character_in, compiler_source_slice, interpolation_end, lex_source_offsets } from frontend/syntax/lexer
+import { LspToken, lsp_token, lsp_width } from lsp/positions
+import { character_in, compiler_source_slice, interpolation_end, interpolation_quote_end, lex_source_offsets } from frontend/syntax/lexer
 import { CompilerState, compiler_new } from state/state
 import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string, token_kind_symbol } from state/token_kinds
 import { unicode_identifier_upper } from support/unicode_identifiers
@@ -70,6 +70,7 @@ record LspDocument
 	kinds: Array<Integer>
 	words: Array<String>
 	lexical_columns: Array<Integer>
+	literal_names: Hash<String, Boolean>
 	parent: Array<Integer>
 	closing: Array<Integer>
 end
@@ -135,24 +136,8 @@ end
 # A quoted token can contain escapes, interpolation and line breaks. Its
 # decoded spelling is neither its width nor a structural keyword.
 def quoted_end(source: String, start: Integer, limit: Integer): Integer
-	mut i := start + 1
-	mut finish := limit
-	while i < limit
-		if source[i] == "\\"
-			i += 1
-		elsif source[i] == source[start]
-			finish = i + 1
-			mut next_char := finish
-			while next_char < limit &&[" ", "\t", "\r"].include?(source[next_char])
-				next_char += 1
-			end
-			if next_char == limit || source[next_char] == "#"
-				return finish
-			end
-		end
-		i += 1
-	end
-	return finish
+	finish := interpolation_quote_end(source, limit, start + 1, source[start], [false])
+	return finish < 0 ? limit : finish + 1
 end
 
 # Only the reference index descends into interpolations. Reuse the language
@@ -187,7 +172,7 @@ def document_tokens(mut doc: LspDocument, source: String, base: Integer, prefix:
 	while i < cursor.offsets.size()
 		start := cursor.offsets[i]
 		limit := i + 1 < cursor.offsets.size() ? cursor.offsets[i + 1] : source.size()
-		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
+		mut kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
 		mut text := lsp_spelling(cursor, i)
 		mut finish := start + text.size()
 		if kind == token_kind_string() || kind == token_kind_interpolation()
@@ -200,6 +185,11 @@ def document_tokens(mut doc: LspDocument, source: String, base: Integer, prefix:
 		mut column := load_integer(cursor.tokens.source_tokens.token_columns, i)
 		if base > 0 && doc.rows[base + start] == doc.rows[base]
 			column += prefix
+		end
+		if doc.literal_names.size() > 0 && (kind == token_kind_identifier() || kind == token_kind_interpolation() || kind == token_kind_attribute()) && doc.literal_names.key?(literal_position(doc.rows[base + start] + 1, column))
+			# Keep a quoted Symbol opaque even when its text contains #{...}.
+			kind = token_kind_string()
+			text = ""
 		end
 		if expressions && kind == token_kind_interpolation()
 			interpolation_tokens(doc, source, base, start, finish, column)
@@ -217,8 +207,27 @@ def document_tokens(mut doc: LspDocument, source: String, base: Integer, prefix:
 	end
 end
 
+def literal_position(line: Integer, column: Integer): String
+	return integer_string(line) + ":" + integer_string(column)
+end
+
+def checked_document(path: String, source: String, owner: Integer, state: CompilerState): LspDocument
+	mut names: Hash<String, Boolean> := {}
+	tokens := state.source_tokens
+	tokens.literal_names.each do |item|
+		if item.source_id == owner
+			names[literal_position(load_integer(tokens.token_lines, item.origin), load_integer(tokens.token_columns, item.origin))] = true
+		end
+	end
+	return build_document(path, source, owner, true, names)
+end
+
 def index_document(path: String, source: String, owner: Integer, expressions: Boolean = false): LspDocument
-	mut doc := LspDocument.new(path: path, source: source, owner: owner, starts: [], ends: [], rows: [], columns: [], kinds: [], words: [], lexical_columns: [], parent: [], closing: [])
+	return build_document(path, source, owner, expressions, {})
+end
+
+def build_document(path: String, source: String, owner: Integer, expressions: Boolean, names: Hash<String, Boolean>): LspDocument
+	mut doc := LspDocument.new(path: path, source: source, owner: owner, starts: [], ends: [], rows: [], columns: [], kinds: [], words: [], lexical_columns: [], literal_names: names, parent: [], closing: [])
 	mut row := 0
 	mut column := 0
 	mut i := 0
@@ -256,6 +265,35 @@ def index_document(path: String, source: String, owner: Integer, expressions: Bo
 		i += 1
 	end
 	return doc
+end
+
+# A Symbol or Hash key can share its spelling with a local, function or
+# type. Match the parser's decision even when the editor token is a name.
+def literal_name_at(state: CompilerState, owner: Integer, line: Integer, column: Integer): Boolean
+	state.source_tokens.literal_names.each do |item|
+		if item.source_id == owner && load_integer(state.source_tokens.token_lines, item.origin) == line && load_integer(state.source_tokens.token_columns, item.origin) == column
+			return true
+		end
+	end
+	return false
+end
+
+# A diagnostic can name an exact token inside an interpolated string.
+# Use the same lexer coordinates for editor ranges and CLI byte offsets.
+def diagnostic_token(source: String, line: Integer, column: Integer): LspToken
+	direct := lsp_token(source, -1, line, column, "")
+	if direct.start >= 0 || column <= 0 || !source.include?("\#{")
+		return direct
+	end
+	doc := index_document("", source, -1, true)
+	mut i := 0
+	while i < doc.starts.size()
+		if doc.rows[doc.starts[i]] + 1 == line && doc.lexical_columns[i] == column
+			return LspToken.new(text: doc.words[i], start: doc.starts[i], finish: doc.ends[i], previous: word(doc, i - 1), following: word(doc, i + 1))
+		end
+		i += 1
+	end
+	return direct
 end
 
 # A read-only repair can change the width of one expression. Keep the
