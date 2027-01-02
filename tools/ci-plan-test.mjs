@@ -2,11 +2,38 @@ import { test } from 'node:test';
 import { profile, coreKey, localPaths } from './preflight.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acceptance, cliCoverage, cliPlan, hostSteps, linuxSteps, changedFiles, changedPaths, classify, macReport, mainAcceptance, recoveryModules, toolingTests, dailyMeasurementInputs, quickToolingTests, compilerTestInputs, cliInputs, regressionInputs, ormInputs } from './ci-plan.mjs';
+
+// Run these cheap checks in plan, before allocating any target runners.
+// Read the pins from the consumers so updates have only one source of truth.
+test('the Web deadline fixture matches the digest required by the services suite', () => {
+  const suite = readFileSync(new URL('./native-web-deadline-test.py', import.meta.url), 'utf8');
+  const pin = suite.match(/^MANIFEST_SHA256 = ['"]([a-f0-9]{64})['"]$/m);
+  assert(pin, 'missing Web deadline manifest digest');
+  const manifest = readFileSync(new URL('../fixtures/projects/native-web-deadlines.json', import.meta.url));
+  assert.equal(createHash('sha256').update(manifest).digest('hex'), pin[1],
+    'fixtures/projects/native-web-deadlines.json is immutable');
+});
+
+test('the dependency register identifies the site generator checked out by Pages', () => {
+  const pages = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+  const steps = pages.split(/^ +- /m).filter(step => /^ +path: \.site-generator$/m.test(step));
+  assert.equal(steps.length, 1, 'expected one site generator checkout');
+  assert.match(steps[0], /^ +repository: type-rb\/type-rb-go$/m);
+  const pin = steps[0].match(/^ +ref: ([a-f0-9]{40})$/m);
+  assert(pin, 'expected a pinned site generator revision');
+  const register = JSON.parse(readFileSync(new URL('../docs/native-dependencies.json', import.meta.url)));
+  const sites = register.dependencies.filter(entry => entry.id === 'site-generator');
+  assert.equal(sites.length, 1);
+  assert(sites[0].configuration.includes(pin[1]), 'stale site generator revision in configuration');
+  assert(sites[0].evidence.includes('https://github.com/type-rb/type-rb-go/tree/' + pin[1] + '/tools/site'),
+    'stale site generator evidence URL');
+});
 
 test('main recovery selects only changed compiler modules and fails closed on unknown inputs', () => {
   const modules = new Set(['compiler', 'lexer', 'parser', 'mir']);
@@ -192,7 +219,7 @@ test('complete compiler units run for code and CLI and fail closed', () => {
   const units = action('compiler-units');
   assert(workflow.includes("compiler_units: ${{ needs.plan.outputs.compiler_units == 'true' }}"));
   assert(macWorkflow.includes('runs-on: macos-15'), 'QBE execution tests assemble arm64_apple code');
-  assert(units.includes('ref: 223048f4f1ce758e414b21a058ce8ca97ee83b65'));
+  assert(units.includes('ref: fcb959e839e2a98654c9991044ba127e1e29739c'));
   assert(units.includes('test "$(cat TYPE_RB_REVISION)" = "$(git -C .type-rb rev-parse HEAD)"'));
   assert(units.includes('python3 tools/qbe_toolchain.py "$RUNNER_TEMP/qbe-1.3"'));
   const backend = JSON.parse(readFileSync(new URL('./qbe/backend.json', import.meta.url), 'utf8'));
@@ -1810,20 +1837,38 @@ test('compiler preflight joins both paths and stops on either failure', t => {
     plan) echo "\${LANE:-code}" ;;
     key) if [ "$FAIL" = changed ] && [ -f checked ]; then echo changed; else echo original; fi ;;
   esac`);
-  stub('python3', 'if [ "$1" = tools/native-web-compression-test.py ]; then echo gzip; test "$FAIL" != gzip; fi');
+  stub('python3', `if [ "$1" = tools/native-web-compression-test.py ]; then
+    touch compression-started
+    echo gzip
+    test "$FAIL" != gzip
+  fi`);
   stub('reference', 'if [ "$3" = compiler/trbconfig.jsonc ]; then echo types; test "$FAIL" != types; fi');
-  stub('tools/check-native-cli.sh', 'echo cli; test "$FAIL" != cli');
+  // Require progress on the foreground path before allowing the CLI to finish.
+  stub('tools/check-native-cli.sh', `if [ -z "$FAIL" ] || [ "$FAIL" = cli ]; then
+    i=0
+    while [ ! -f compression-started ]; do
+      i=$((i+1))
+      if [ "$i" -gt 200 ]; then echo "CLI ran serially"; exit 2; fi
+      sleep 0.02
+    done
+  fi
+  echo cli
+  test "$FAIL" != cli`);
   stub('tools/check-bootstrap-snapshot.sh', 'echo snapshot; if [ "$FAIL" = changed ]; then touch checked; fi; test "$FAIL" != snapshot');
-  for (const failure of ['', 'metadata', 'types', 'cli', 'snapshot']) {
+  for (const failure of ['', 'metadata', 'types', 'cli', 'snapshot', 'gzip']) {
+    rmSync(join(root, 'compression-started'), { force: true });
     const env = { ...process.env, PATH: root + ':' + process.env.PATH, FAIL: failure };
     const run = () => execFileSync('sh', ['tools/preflight.sh', './reference'],
       { cwd: root, env, stdio: 'pipe', encoding: 'utf8', timeout: 10000 });
     if (!failure) {
       const output = run();
-      for (const name of ['compiler types', 'CLI and core closure', 'bootstrap snapshot v4 closure']) {
+      for (const name of ['compiler types', 'bootstrap snapshot v4 closure']) {
         assert(output.includes(name));
         assert(output.indexOf(name) < output.indexOf('reference formatter observations'));
       }
+      assert(output.includes('gzip response reference contracts'));
+      assert(output.includes('CLI and core closure'));
+      assert(output.indexOf('CLI and core closure') < output.indexOf('browser client reference contracts'));
       assert.match(output, /preflight: passed/);
     } else {
       assert.throws(run, error => {
@@ -1834,7 +1879,11 @@ test('compiler preflight joins both paths and stops on either failure', t => {
         } else {
           assert.match(error.stderr, new RegExp('^' + failure + '$', 'm'));
         }
-        assert.doesNotMatch(error.stdout, /reference formatter observations|preflight: passed/);
+        if (['metadata', 'types', 'snapshot'].includes(failure)) {
+          assert.doesNotMatch(error.stdout, /reference formatter observations/);
+        }
+        if (failure === 'gzip') assert.doesNotMatch(error.stdout, /OIDC reference contracts/);
+        assert.doesNotMatch(error.stdout, /browser client reference contracts|preflight: passed/);
         return true;
       });
     }

@@ -182,38 +182,26 @@ def repl_quote_string(text: String): String
 			if width == 0
 				result += "\\x" + hex[point / 16] + hex[point % 16]
 				byte_index += 1
-			else
-				result += text[scalar_index]
-				byte_index += width
+				scalar_index += 1
+				next
 			end
-			scalar_index += 1
-			next
 		end
 		character := text[scalar_index]
-		if character == "\\"
-			result += "\\\\"
-		elsif character == "\""
-			result += "\\\""
-		elsif point == 7
-			result += "\\a"
-		elsif point == 8
-			result += "\\b"
-		elsif point == 9
+		scalar := native_cli_scalar(character)
+		if character == "\\" || character == "\"" || (character == "#" && byte_index + 1 < length && native_cli_byte(text, byte_index + 1) == 123)
+			result += "\\" + character
+		elsif scalar == 9
 			result += "\\t"
-		elsif point == 10
+		elsif scalar == 10
 			result += "\\n"
-		elsif point == 11
-			result += "\\v"
-		elsif point == 12
-			result += "\\f"
-		elsif point == 13
+		elsif scalar == 13
 			result += "\\r"
-		elsif point < 32 || point == 127
-			result += "\\x" + hex[point / 16] + hex[point % 16]
+		elsif scalar < 32 || (scalar >= 127 && scalar <= 160) || scalar == 8203 || scalar == 65279 || scalar == 8232 || scalar == 8233
+			result += "\\u" + hex[scalar / 4096] + hex[scalar / 256 % 16] + hex[scalar / 16 % 16] + hex[scalar % 16]
 		else
 			result += character
 		end
-		byte_index += 1
+		byte_index += native_cli_byte_length(character)
 		scalar_index += 1
 	end
 	return result + "\""

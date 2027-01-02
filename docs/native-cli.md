@@ -111,6 +111,7 @@ build may leave a lock that must be inspected before removing it.
 ## Commands and project configuration
 
 ```sh
+./trbn sync [--config PATH]
 ./trbn install
 ./trbn install --frozen --offline
 ./trbn check examples/main.trb
@@ -654,6 +655,18 @@ that scope rejects with the original reason. A replacement that calls the
 original function synchronously forwards the signal. After the replacement's
 own `await` that propagation is not guaranteed. The same applies to handwritten
 async wrappers. Public function signatures do not include a scope parameter.
+
+In TypeScript output, `Array#concurrent_map` suspends its caller. It limits
+active elements to eight by default and returns values in input order.
+A nested map shares the outer group's capacity. Its parent releases its
+slot while waiting and reacquires it before continuing. A smaller nested
+limit bounds that map's own workers. Browser requests may overlap.
+
+Cancellation or an escaping exception stops admission and signals active
+workers. The map waits for started work to settle. A host function that
+ignores cancellation can therefore delay completion. A returned `Result`
+is an ordinary element, including an `Err`. Generated mapping code uses
+`AbortSignal.any` to isolate calls that share a parent signal.
 
 ### MySQL models in generated Go
 
@@ -1240,7 +1253,15 @@ uses a content-addressed `.trb/packages` cache. Git must be installed and on
 SSH/HTTPS credentials. Password-bearing URLs, URL queries/fragments and
 unsupported version ranges are rejected before acquisition.
 
-For managed TypeScript projects, `trb install` merges the
+In a managed TypeScript project, run `trb sync` to refresh `package.json`
+without invoking npm or Bun. The command prints the manifest path. It finds
+the configuration from the current directory or accepts `--config PATH`.
+It reads project and package imports, including tests, and skips the output
+directory. If declared TypeRB packages need a new lock, run `trb install`
+first. Sync leaves lockfiles and installed packages alone. It rejects
+externally managed projects. Use `trbg sync` for Go and Ruby manifests.
+
+Both `trb sync` and `trb install` merge the
 `nativeDependencies.typescript` requirements of direct and transitive TypeRB
 packages with the project's npm dependencies. Matching versions can be shared.
 A conflicting requirement reports the package name and both versions. Existing
@@ -1784,9 +1805,10 @@ inside arrays. An array stored in `Any` uses the same array formatting.
 Hashes and records have no portable array display format. If an `Any`
 element contains one, output fails with `Any value cannot be printed`
 before writing the line.
-For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
-with escapes only for double quotes, backslashes and ASCII control characters
-(including DEL). Other Unicode characters are written unchanged. Compiled
+For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements use
+[double-quoted TypeRB literals](specification.md) so they can be read back
+without evaluating interpolation. This also applies to nested arrays.
+Printing a String directly preserves the original text. Compiled
 programs assemble the full line before writing it through the same output
 routine as scalar values. In the REPL and compiled programs, `puts` prints
 Float elements using the same decimal notation as individual Floats. Arguments are

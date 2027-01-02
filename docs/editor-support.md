@@ -37,6 +37,24 @@ for server capabilities and the [REPL guide](native-cli.md#repl) for terminal
 editing. Use the Go implementation's `trbg repl` for projects configured
 for Go, Ruby or TypeScript.
 
+With `name := "Ada"` in scope, try completion on each `name` in
+`{name: name}`. The first one spells a literal key. Only the second reads
+the variable. In `{name => 1}` the key is an expression and can also
+complete. For a Symbol, try `tag := :name.upc` and press Tab in the REPL.
+The completed expression returns `"NAME"`.
+
+VS Code can also suggest words found in the file, including in literal
+text. To disable those suggestions for TypeRB in one workspace, add this
+to its `settings.json` or merge the setting into an existing `[trb]` block.
+
+```json
+{
+  "[trb]": {
+    "editor.wordBasedSuggestions": "off"
+  }
+}
+```
+
 ## Show inferred types
 
 With inlay hints enabled, `name := "Ada"` shows `: String` beside `name`.
@@ -110,10 +128,11 @@ can check a copy of the current buffer with one unfinished expression
 omitted. It keeps earlier members of a chain when it can resolve them.
 References in the omitted part are unavailable until you finish typing.
 
-Member completion can also work past an earlier error, including a call
-that spans multiple lines. For example, if `unknown(name)` fails after
-`name := "Ada"`, you can still complete `name.upc` on the next line.
-A conflicting declaration or assignment can prevent that suggestion.
+Completion can also work past an earlier error, including a call that
+spans multiple lines. For example, if `unknown(name)` fails after
+`name := "Ada"`, you can still complete `nam` in `puts(nam)` or `upc` in
+`name.upc` on the next line. A conflicting declaration or assignment can
+prevent that suggestion.
 
 The diagnostic stays visible. Fix the error before you use **Rename Symbol**.
 The editor checks renames against the complete project, including unsaved

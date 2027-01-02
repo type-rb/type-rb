@@ -1,5 +1,5 @@
 -- Run from the repository root with an isolated Neovim profile and a built server.
-local root = vim.fn.tempname() .. " editor"
+local root = vim.fn.tempname() .. " 95%+ editor"
 local repository = vim.fn.getcwd()
 local executable = arg[1]
 if executable then
@@ -8,6 +8,13 @@ end
 vim.opt.runtimepath:prepend(repository)
 vim.cmd("filetype plugin on")
 vim.cmd("runtime plugin/typerb.lua")
+for name, expected in pairs({
+	["trbconfig.jsonc"] = "jsonc",
+	["trbpackage.jsonc"] = "jsonc",
+	["trb.lock"] = "json",
+}) do
+	assert(vim.filetype.match({ filename = name }) == expected, name .. " should open as " .. expected)
+end
 assert(vim.lsp.is_enabled("typerb"), "TypeRB must start without manual LSP configuration")
 
 local function attached(buf, name)
@@ -46,6 +53,66 @@ local function check_terminal(buf, file)
 	vim.api.nvim_buf_delete(term, { force = true })
 	assert(vim.api.nvim_get_current_buf() == buf and vim.bo[buf].modified, "lost pending edits")
 	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
+end
+
+-- Drive the built-in menu. Applying textEdit directly skips the handling
+-- of text after the cursor when an item is accepted in Insert mode.
+local function check_completion_range(buf)
+	local saved = vim.o.completeopt
+	vim.o.completeopt = "menuone,noselect"
+	local function complete(prefix, suffix, expected, cancel)
+		local original = prefix .. suffix
+		vim.api.nvim_buf_set_lines(buf, 2, 3, false, { original })
+		vim.api.nvim_win_set_cursor(0, { 3, #prefix })
+		local shown = false
+		local menu = vim.api.nvim_create_autocmd("CompleteChanged", {
+			buffer = buf,
+			callback = function()
+				if not shown and vim.fn.pumvisible() == 1 then
+					shown = true
+					local keys = cancel and "<C-n><C-e><Esc>" or "<C-n><C-y><Esc>"
+					vim.api.nvim_feedkeys(vim.keycode(keys), "n", false)
+				end
+			end,
+		})
+		local timeout = vim.defer_fn(function()
+			vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "n", false)
+		end, 5000)
+		vim.api.nvim_feedkeys(vim.keycode("i<C-g>u<C-x><C-o>"), "nx!", false)
+		if not timeout:is_closing() then
+			timeout:close()
+		end
+		vim.api.nvim_del_autocmd(menu)
+		assert(shown, "no completion menu for " .. original)
+		local line = vim.api.nvim_get_current_line()
+		assert(line == expected, original .. " became " .. line)
+		if original ~= expected then
+			vim.cmd("silent undo")
+			assert(vim.api.nvim_get_current_line() == original, "completion should be one undo step")
+		end
+	end
+	complete("puts(name.upc", "ase())", "puts(name.upcase())")
+	complete("puts(name.upc", "xx())", "puts(name.upcxx())", true)
+	complete('puts("📚 #{name.upc', 'xx()}")', 'puts("📚 #{name.upcase()}")')
+	complete("puts(name.upc", "xx)", "puts(name.upcase())")
+	-- A second handler may already have replaced the suffix. Leave the
+	-- following parentheses intact even if the cursor did not move.
+	local replaced = false
+	local other = vim.api.nvim_create_autocmd("CompleteDonePre", {
+		buffer = buf,
+		callback = function()
+			if vim.v.completed_item.word == "upcase" then
+				local col = vim.api.nvim_win_get_cursor(0)[2]
+				vim.api.nvim_buf_set_text(buf, 2, col, 2, col + 2, {})
+				replaced = true
+			end
+		end,
+	})
+	complete("puts(name.upc", "xx())", "puts(name.upcase())")
+	vim.api.nvim_del_autocmd(other)
+	assert(replaced, "the second handler did not run")
+	vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "puts(name.upcase())" })
+	vim.o.completeopt = saved
 end
 
 local function check_incomplete_navigation(buf, client)
@@ -136,6 +203,12 @@ local function check_inlay_hints(buf, client)
 	assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), original))
 	vim.api.nvim_buf_set_lines(buf, 1, 3, false, { "name := 1", "puts(name)" })
 	expect(": Integer")
+	-- An edit can affect another split while the current buffer has no hints.
+	vim.cmd("new")
+	vim.api.nvim_buf_set_lines(buf, 1, 2, false, { 'name := "Lin"' })
+	expect(": String")
+	vim.cmd("bwipeout!")
+	assert(vim.api.nvim_get_current_buf() == buf)
 	vim.lsp.inlay_hint.enable(false, filter)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, original)
 end
@@ -202,6 +275,7 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_completion_range(buf)
 	check_inlay_hints(buf, client)
 	check_incomplete_navigation(buf, client)
 	check_import_completion(buf, client)
@@ -222,13 +296,184 @@ local function exercise(configured)
 	end
 end
 
+local function check_save_as()
+	local project = vim.fs.joinpath(root, "renamed")
+	vim.fn.mkdir(vim.fs.joinpath(project, "src"), "p")
+	vim.fn.writefile({
+		'{"name":"sample","mode":"go","sourceDir":"src","go":{"module":"example.com/sample"}}',
+	}, vim.fs.joinpath(project, "trbconfig.jsonc"))
+	local original = vim.fs.joinpath(root, "before.trb")
+	local lines = { "def main()", '\tname := "Ada"', "\tputs(name)", "end" }
+	vim.fn.writefile(lines, original)
+	vim.cmd("edit " .. vim.fn.fnameescape(original))
+	local buf = vim.api.nvim_get_current_buf()
+	local client = attached(buf, "typerb-standalone")
+	-- A restart uses Neovim's default client matching even for manually
+	-- started clients. The entry must remain distinct from its neighbor.
+	local neighbor = vim.fs.joinpath(root, "neighbor.trb")
+	vim.fn.writefile({ "def main()", "\tn := 2", "\tputs(n)", "end" }, neighbor)
+	vim.cmd("vsplit " .. vim.fn.fnameescape(neighbor))
+	local other = vim.api.nvim_get_current_buf()
+	local sibling = attached(other, "typerb-standalone")
+	vim.cmd("wincmd p")
+	assert(vim.api.nvim_get_current_buf() == buf)
+	local old = client
+	vim.cmd("lsp restart")
+	assert(vim.wait(10000, function()
+		local active = vim.lsp.get_clients({ bufnr = buf, name = "typerb-standalone" })
+		return #active == 1 and active[1].id ~= old.id and active[1].id ~= sibling.id
+			and active[1].config.cmd[3] == vim.api.nvim_buf_get_name(buf)
+	end, 25), "restart reused the other standalone entry")
+	client = attached(buf, "typerb-standalone")
+	assert(attached(other, "typerb-standalone").id == sibling.id)
+	local function save(path, name)
+		local old = client
+		vim.cmd("silent saveas " .. vim.fn.fnameescape(path))
+		client = attached(buf, name)
+		if old.name == "typerb-standalone" then
+			assert(vim.wait(5000, function() return old:is_stopped() end), "old entry is still running")
+		end
+		local response, err = client:request_sync("textDocument/inlayHint", {
+			textDocument = { uri = vim.uri_from_bufnr(buf) },
+			range = { start = { line = 0, character = 0 }, ["end"] = { line = 4, character = 0 } },
+		}, 10000, buf)
+		assert(response and not response.err, vim.inspect(err or response))
+		assert(response.result[1] and response.result[1].label == ": String", vim.inspect(response))
+	end
+	save(vim.fs.joinpath(root, "after.trb"), "typerb-standalone")
+	assert(attached(other, "typerb-standalone").id == sibling.id)
+	vim.api.nvim_buf_delete(other, { force = true })
+	save(vim.fs.joinpath(project, "src", "main.trb"), "typerb")
+	save(vim.fs.joinpath(root, "back.trb"), "typerb-standalone")
+	assert(vim.deep_equal(vim.fn.readfile(original), lines))
+	vim.cmd("bwipeout!")
+end
+
+local function check_immediate_close()
+	local path = vim.fs.joinpath(root, "short.trb")
+	vim.fn.writefile({ "def main()", "end" }, path)
+	vim.cmd("edit " .. vim.fn.fnameescape(path))
+	local client
+	vim.api.nvim_create_autocmd("LspDetach", {
+		buffer = 0,
+		callback = function(args)
+			client = vim.lsp.get_client_by_id(args.data.client_id)
+		end,
+	})
+	vim.cmd("bwipeout!")
+	assert(client and vim.wait(5000, function() return client:is_stopped() end), "left standalone server running")
+end
+
+local function check_imported_buffers()
+	local dir = vim.fs.joinpath(root, "imports")
+	vim.fn.mkdir(dir, "p")
+	local helper = vim.fs.joinpath(dir, "price.trb")
+	local invalid = { "def price(): Integer", '\treturn "Ada"', "end" }
+	local integer = { "def price(): Integer", "\treturn 42", "end" }
+	local string_price = { "def price(): String", '\treturn "Ada"', "end" }
+	local caller = { 'import { price } from "./price.trb"', "", "def main()", "\tvalue := price()", "\tputs(value)", "end" }
+	vim.fn.writefile(invalid, helper)
+
+	local function open(path)
+		vim.cmd("split " .. vim.fn.fnameescape(path))
+		local buf = vim.api.nvim_get_current_buf()
+		return buf, attached(buf, "typerb-standalone")
+	end
+	local function expect_hint(buf, label)
+		assert(vim.wait(10000, function()
+			for _, item in ipairs(vim.lsp.inlay_hint.get({ bufnr = buf })) do
+				local hint = item.inlay_hint
+				if hint.position.line == 3 and hint.label == label then
+					return true
+				end
+			end
+		end, 25), "missing updated hint " .. label)
+	end
+	local function expect_errors(count)
+		assert(vim.wait(10000, function()
+			local buf = vim.fn.bufnr(helper)
+			return buf > 0 and #vim.diagnostic.get(buf) == count
+		end, 25), "expected " .. count .. " diagnostics for price.trb")
+	end
+
+	local callers = {}
+	for _, name in ipairs({ "first.trb", "second.trb" }) do
+		local path = vim.fs.joinpath(dir, name)
+		vim.fn.writefile(caller, path)
+		local buf = open(path)
+		vim.lsp.inlay_hint.enable(true, { bufnr = buf })
+		expect_hint(buf, ": Integer")
+		table.insert(callers, buf)
+	end
+	expect_errors(1)
+	local buf, client = open(helper)
+	expect_errors(1)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, integer)
+	expect_errors(0)
+
+	-- Closing a hidden helper with an unchanged return type does not
+	-- refresh the caller. Its existing hints must stay on screen.
+	vim.cmd("hide")
+	local current = vim.api.nvim_get_current_buf()
+	assert(current == callers[2])
+	expect_hint(current, ": Integer")
+	vim.api.nvim_buf_delete(buf, { force = true })
+	assert(vim.wait(5000, function() return client:is_stopped() end))
+	expect_errors(1)
+	expect_hint(current, ": Integer")
+	buf, client = open(helper)
+	expect_errors(1)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, string_price)
+	for _, other in ipairs(callers) do
+		expect_hint(other, ": String")
+		assert(#vim.lsp.get_clients({ bufnr = other }) == 1)
+	end
+	assert(#vim.lsp.get_clients({ bufnr = buf }) == 1)
+	assert(vim.deep_equal(vim.fn.readfile(helper), invalid), "saved imported edits")
+
+	-- Reload starts a fresh document version sequence even for the same path.
+	vim.cmd("edit!")
+	buf = vim.api.nvim_get_current_buf()
+	client = attached(buf, "typerb-standalone")
+	expect_hint(callers[1], ": Integer")
+	expect_errors(1)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, string_price)
+	expect_hint(callers[1], ": String")
+	expect_errors(0)
+
+	-- Discover a new file while the caller and both helpers are unsaved.
+	local first = callers[1]
+	vim.api.nvim_buf_set_lines(first, 0, 1, false, { 'import { price } from "./other.trb"' })
+	local other = open(vim.fs.joinpath(dir, "other.trb"))
+	vim.api.nvim_buf_set_lines(other, 0, -1, false, integer)
+	expect_hint(first, ": Integer")
+	expect_hint(callers[2], ": String")
+	assert(vim.fn.filereadable(vim.api.nvim_buf_get_name(other)) == 0)
+	vim.api.nvim_buf_set_lines(first, 0, 1, false, { caller[1] })
+	expect_hint(first, ": String")
+	vim.api.nvim_buf_delete(other, { force = true })
+
+	-- Discarding the helper restores disk contents for both importers.
+	vim.api.nvim_buf_delete(buf, { force = true })
+	assert(vim.wait(5000, function() return client:is_stopped() end))
+	for _, target in ipairs(callers) do
+		expect_hint(target, ": Integer")
+		expect_errors(1)
+		vim.api.nvim_buf_delete(target, { force = true })
+	end
+	expect_errors(0)
+end
+
 local ok, err = xpcall(function()
 	exercise(false)
 	exercise(true)
+	check_save_as()
+	check_immediate_close()
+	check_imported_buffers()
 end, debug.traceback)
 for _, client in ipairs(vim.lsp.get_clients()) do
 	client:stop(true)
 end
 vim.fn.delete(root, "rf")
 assert(ok, err)
-print("Neovim standalone and project completion, inlay hints, type and implementation lookup, REPL and formatting passed")
+print("Neovim standalone imports, project and standalone completion, inlay hints, type and implementation lookup, REPL and formatting passed")

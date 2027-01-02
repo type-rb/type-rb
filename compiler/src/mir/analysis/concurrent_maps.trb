@@ -1,0 +1,180 @@
+import { mir_scalar_inline_add } from mir/model/scalar_operators
+import { MirBlock, MirFunction, MirModule, mir_block_index } from mir/model/module
+import { mir_terminator_branch, mir_terminator_jump, mir_terminator_trap } from mir/model/control
+import { mir_op_array_load, mir_op_array_new, mir_op_array_push, mir_op_array_size, mir_op_guard, mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
+import { mir_guard_concurrent_limit } from mir/model/operation_modes
+import { binary_add, binary_greater, binary_less } from frontend/types/operators
+
+# Recover only the checked concurrent transform in the original verified MIR.
+# The guard identifies the operation. Ordinary array loops never qualify.
+# A worker owns every SSA binding defined between body entry and yield,
+# including the bindings of nested transforms until their own plans refine it.
+record MirMapRegion
+	limit: Integer
+	length: Integer
+	cursor: Integer
+	header: Integer
+	yield_at: Integer
+end
+
+record MirMapRegions
+	headers: Hash<Integer, MirMapRegion>
+	ends: Hash<Integer, Integer>
+	owners: Hash<Integer, Integer>
+end
+
+def mir_concurrent_guard(m: MirModule, position: Integer): Boolean
+	op := m.instructions[position]
+	return op.kind == mir_op_guard() && op.payload == mir_guard_concurrent_limit()
+end
+
+# After outlining, the worker has its own dispatch loop. No ordinary edge
+# may leave it except the final yield. A throwing path never yields.
+def mir_map_closed(m: MirModule, first: Integer, last: Integer): Boolean
+	mut members: Hash<Integer, Boolean> := {}
+	mut i := first
+	while i <= last
+		members[m.blocks[i].id] = true
+		i += 1
+	end
+	i = first
+	while i < last
+		b := m.blocks[i]
+		if b.terminator == mir_terminator_branch()
+			if !members.key?(b.first_target) || !members.key?(b.second_target)
+				return false
+			end
+		elsif b.terminator == mir_terminator_jump()
+			if !members.key?(b.first_target)
+				return false
+			end
+		elsif b.terminator != mir_terminator_trap()
+			return false
+		end
+		i += 1
+	end
+	return true
+end
+
+def mir_map_region(m: MirModule, f: MirFunction, index: Integer, guard: Integer): MirMapRegion?
+	entry := m.blocks[index]
+	if guard < entry.instruction_start + 2 || guard + 3 != entry.instruction_start + entry.instruction_count || entry.terminator != mir_terminator_jump()
+		return nil
+	end
+	zero := m.instructions[guard - 2]
+	test := m.instructions[guard - 1]
+	if zero.kind != mir_op_scalar_literal() || m.literal_texts[zero.payload] != "0" || test.kind != mir_op_scalar_binary() || test.payload != binary_greater() || test.second != zero.result || test.result != m.instructions[guard].first
+		return nil
+	end
+	output := m.instructions[guard + 1]
+	start := m.instructions[guard + 2]
+	if output.kind != mir_op_array_new() || start.kind != mir_op_scalar_literal() || m.literal_texts[start.payload] != "0"
+		return nil
+	end
+	n := entry.first_argument_count
+	if n < 3 || m.arguments[entry.first_argument_start + n - 1] != start.result || m.arguments[entry.first_argument_start + n - 3] != output.result
+		return nil
+	end
+	header := index + 1
+	if header + 1 >= f.block_start + f.block_count
+		return nil
+	end
+	head := m.blocks[header]
+	if head.parameter_count != n || head.id != entry.first_target || head.instruction_count != 2 || head.terminator != mir_terminator_branch() || head.first_argument_count != n || head.second_argument_count != n - 2
+		return nil
+	end
+	array := m.arguments[head.parameter_start + n - 2]
+	cursor := m.arguments[head.parameter_start + n - 1]
+	size := m.instructions[head.instruction_start]
+	before := m.instructions[head.instruction_start + 1]
+	if size.kind != mir_op_array_size() || size.first != array || before.kind != mir_op_scalar_binary() || before.payload != binary_less() || before.first != cursor || before.second != size.result || head.condition != before.result
+		return nil
+	end
+	body := m.blocks[header + 1]
+	if body.parameter_count != n || body.id != head.first_target || body.instruction_count == 0
+		return nil
+	end
+	element := m.instructions[body.instruction_start]
+	if element.kind != mir_op_array_load() || element.first != m.arguments[body.parameter_start + n - 2] || element.second != m.arguments[body.parameter_start + n - 1]
+		return nil
+	end
+	latch := mir_block_index(m, f, head.second_target) - 1
+	if latch <= header + 1 || !mir_map_closed(m, header + 1, latch - 1)
+		return nil
+	end
+	step := m.blocks[latch]
+	if step.first_argument_count != n || step.terminator != mir_terminator_jump() || step.first_target != head.id || step.instruction_count != 2 || step.parameter_count != n
+		return nil
+	end
+	one := m.instructions[step.instruction_start]
+	increment := m.instructions[step.instruction_start + 1]
+	if one.kind != mir_op_scalar_literal() || m.literal_texts[one.payload] != "1" || increment.kind != mir_op_scalar_binary() || (increment.payload != binary_add() && increment.payload != mir_scalar_inline_add()) || increment.first != m.arguments[step.parameter_start + n - 1] || increment.second != one.result
+		return nil
+	end
+	# The serial loop passes its bindings straight through on both arms.
+	# Only the cursor changes on the back edge. The exit drops receiver
+	# and cursor but retains the output array and all outer bindings.
+	mut slot := 0
+	while slot < n
+		source := m.arguments[head.parameter_start + slot]
+		if m.arguments[head.first_argument_start + slot] != source || (slot < n - 2 && m.arguments[head.second_argument_start + slot] != source)
+			return nil
+		end
+		back := slot == n - 1 ? increment.result : m.arguments[step.parameter_start + slot]
+		if m.arguments[step.first_argument_start + slot] != back
+			return nil
+		end
+		slot += 1
+	end
+	last := m.blocks[latch - 1]
+	if last.first_argument_count != n || last.terminator != mir_terminator_jump() || last.first_target != step.id || last.instruction_count == 0
+		return nil
+	end
+	push := m.instructions[last.instruction_start + last.instruction_count - 1]
+	if push.kind != mir_op_array_push() || push.first != m.arguments[last.first_argument_start + n - 3]
+		return nil
+	end
+	return MirMapRegion.new(header: header, yield_at: latch - 1, limit: test.first, length: size.result, cursor: cursor)
+end
+
+def mir_map_regions(m: MirModule, f: MirFunction): MirMapRegions
+	mut regions := MirMapRegions.new(headers: {}, ends: {}, owners: {})
+	mut index := f.block_start
+	while index < f.block_start + f.block_count
+		block := m.blocks[index]
+		mut i := block.instruction_start
+		while i < block.instruction_start + block.instruction_count
+			if mir_concurrent_guard(m, i)
+				plan := mir_map_region(m, f, index, i)
+				if plan != nil
+					regions.headers[plan.header] = plan
+					regions.ends[plan.yield_at] = plan.header
+					mut member := plan.header + 1
+					while member <= plan.yield_at
+						mir_map_bindings(m, regions, m.blocks[member], plan.header)
+						member += 1
+					end
+				end
+			end
+			i += 1
+		end
+		index += 1
+	end
+	return regions
+end
+
+def mir_map_bindings(m: MirModule, mut regions: MirMapRegions, block: MirBlock, owner: Integer)
+	mut i := 0
+	while i < block.parameter_count
+		regions.owners[m.arguments[block.parameter_start + i]] = owner
+		i += 1
+	end
+	i = block.instruction_start
+	while i < block.instruction_start + block.instruction_count
+		id := m.instructions[i].result
+		if id >= 0
+			regions.owners[id] = owner
+		end
+		i += 1
+	end
+end

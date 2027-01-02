@@ -19,6 +19,11 @@ def type_diagnostic(
 	return checked_value("Invalid", checked_category_value(), 9007199254740991, 0)
 end
 
+def type_diagnostic_at(mut state: CompilerState, origin: Integer, message: String): CheckedValue
+	diagnostic_at(state, "TRBN4004", origin, message)
+	return checked_value("Invalid", checked_category_value(), 9007199254740991, 0)
+end
+
 def numeric_type(type_name: String): Boolean
 	if type_name == "Integer"
 		return true
@@ -31,8 +36,7 @@ def operator_diagnostic(mut state: CompilerState, operator: String, left: String
 	if right != ""
 		message += " and " + type_display(state, right)
 	end
-	diagnostic_at(state, "TRBN4004", origin, message)
-	return checked_value("Invalid", checked_category_value(), 9007199254740991, 0)
+	return type_diagnostic_at(state, origin, message)
 end
 
 def check_expected(

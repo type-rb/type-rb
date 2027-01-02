@@ -85,6 +85,18 @@
       "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"sourceDir\":\"src/<>& 😀\"}",
       "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src/<>& 😀\",\"version\":\"1.0.0\"}}",
       "checksum": "sha256:582f86a72888cdd53c7c663ef2084f50e7ec32aaaca07641c48c1a455b2d69c8"
+    },
+    {
+      "name": "delete sorts after lowercase letters",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"nativeDependencies\":{\"typescript\":{\"\\u007f\":\"1\",\"z\":\"2\"}}}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{\"typescript\":{\"z\":\"2\",\"\u007f\":\"1\"}},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:d406933ddcc026f43e9bf8d1eac4e4567b3c099e289045069732b3cb60081413"
+    },
+    {
+      "name": "control characters sort by code point",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"nativeDependencies\":{\"typescript\":{\"\\b\":\"1\",\"\\u0001\":\"2\"}}}",
+      "canonical": "{\"kind\":\"package-manifest\",\"manifest\":{\"adapterTests\":{},\"declarationAdapters\":{},\"declarationProviders\":{},\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"nativeDependencies\":{\"typescript\":{\"\\u0001\":\"2\",\"\\b\":\"1\"}},\"packages\":{},\"runtimeAdapters\":{},\"sourceDir\":\"src\",\"version\":\"1.0.0\"}}",
+      "checksum": "sha256:45883920d76fabf15309a10172a8b4d62a4f94f17d0ae5e75540f7ff4b5934e5"
     }
   ],
   "invalid": [
@@ -291,6 +303,12 @@
       "kind": "lock",
       "name": "uppercase package checksum",
       "input": "{\"formatVersion\": 1, \"configChecksum\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", \"imports\": {\"acme/widgets\": \"github.com/acme/widgets\"}, \"packages\": {\"github.com/acme/widgets\": {\"version\": \"1.0.0\", \"source\": \"github.com/acme/widgets\", \"revision\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"checksum\": \"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}}"
+    },
+    {
+      "kind": "manifest",
+      "name": "native dependency name contains only whitespace controls",
+      "input": "{\"formatVersion\":1,\"name\":\"github.com/acme/contracts\",\"version\":\"1.0.0\",\"nativeDependencies\":{\"typescript\":{\"\\f\\u000b\":\"1\"}}}",
+      "error": "empty name or version"
     }
   ],
   "locks": [

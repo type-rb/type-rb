@@ -50,6 +50,16 @@ describe("JSX grammar") do
 		expect(load_integer(state.source_tokens.token_columns, 6)).to_equal(10)
 	end
 
+	test("keeps embedded tokens and closing braces aligned after literal folding") do
+		source := "<p x={\"a\" + \"b\" + label} y={\"c\" + \"d\"} />"
+		mut state := compiler_new(64)
+		mut offsets: Array<Integer> := []
+		expect(lex_source_offsets(state, source, token_kind_end_of_input(), offsets, true)).to_be_true()
+		expect(offsets.size() + 1).to_equal(state.source_tokens.token_count[0])
+		expect(load_string(state.source_tokens.token_texts, 5)).to_equal("label")
+		expect(offsets).to_equal([1, 3, 5, 6, 16, 18, 23, 25, 27, 28, 37, 39])
+	end
+
 	test("keeps quoted attributes and the following expression at their source offsets") do
 		source := "<p id=\"界\" n={v} />"
 		mut state := compiler_new(64)

@@ -1336,6 +1336,9 @@ def member_session(executable, configured):
                         'name := "Ada"\n\tage: Integer := true\n\tname.upc‸',
                         'name := "Ada"\n\tunknown()\n\tname.upc‸',
                         'name := "Ada"\n\tunknown(name)\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown({else: 1})\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown({(class): 1})\n\tname.upc‸',
+                        'if true\n\t name := "Ada"\n\t unknown(:end)\n\t name.upc‸\n\tend',
                         'name := "Ada"\n\tputs(name.missing())\n\tname.upc‸',
                         'name := "Ada"\n\tother := name.missing()\n\tname.upc‸',
                         'name := "Ada"\n\t7%q\n\tname.upc‸',
@@ -1410,6 +1413,10 @@ def member_session(executable, configured):
                     "class Box<Element>\n def wrap<Key>(value: ‸)\n end\nend\n"))
                 parameters = {item["label"] for item in scoped["items"] if item["kind"] == 25}
                 assert parameters == {"Key", "Element"}, scoped
+                scoped = query(None, declarations=(
+                    "def identity<Element>(arg: Element)\n _tag := {end: 1}\n"
+                    " item: Elem‸ := arg\n puts(item)\nend\n"))
+                assert [item["label"] for item in scoped["items"]] == ["Element"], scoped
                 edit = query('value: Byt‸es? := nil')["items"][0]["textEdit"]
                 assert edit["newText"] == "Bytes" and edit["range"]["end"]["character"] == 13, edit
                 entry = query('puts("🍋" + "Ada".upc‸)')["items"][0]
@@ -1417,8 +1424,37 @@ def member_session(executable, configured):
                     "start": {"line": 1, "character": 19}, "end": {"line": 1, "character": 22}}, entry
                 assert not query('number := 42\n\tnumber.upc‸')["items"]
                 for body in ['# name.upc‸', '"name.upc‸"', r'"literal \#{name.upc‸}"',
-                             "'#{name.upc‸}'", '"#{name} name.upc‸"']:
+                             "'#{name.upc‸}'", '"#{name} name.upc‸"', ':"#{name.upc‸}"',
+                             'puts(:"#{name.upc‸', '"#{ :"#{name.upc‸}" }"']:
                     assert not query('name := "Ada"\n\t' + body)["items"], body
+                # Symbols and identifier labels are data, including when the
+                # cursor is in the middle of a grouped or interpolated key.
+                for body in ['tag := :‸', 'tag := :Str‸', 'puts(:pu‸)', '{na‸me: name}', '{((nam‸)): name}',
+                             '{(nam‸ # key\n\t): 1}', 'unfinished :=\n\ttag := :Str‸',
+                             'other.\n\tdata := {nam‸: 1}', 'unfinished :=\n\tdata := {nam‸: 1}',
+                             'puts("📚 #{ {nam‸: 1}', '"#{ {nam‸: name}.size() }"']:
+                    assert not query('name := "Ada"\n\t' + body)["items"], body
+                for body in ['{name: nam‸}', '{(nam‸) => 1}', '{(nam‸ # read\n\t) => 1}', 'false ? "" : nam‸']:
+                    result = query('name := "Ada"\n\t' + body)
+                    assert "name" in {item["label"] for item in result["items"]}, (body, result)
+                # An unrelated invalid statement should not hide the values
+                # in scope. Keep the diagnostic and avoid stale shadowed names.
+                for body in ['unknown()\n\tdata := {name: nam‸}', 'unknown(name)\n\tputs("📕 #{nam‸}")',
+                             'bad := unknown()\n\tputs(nam‸)', 'unknown(:end)\n\tputs(nam‸)']:
+                    result = query('name := "Ada"\n\t' + body, expect_diagnostic=True)
+                    assert result["isIncomplete"] and "name" in {i["label"] for i in result["items"]}, (body, result)
+                for slot in ['{name: ‸}', 'puts(na‸)']:
+                    result = query('["Ada"].each do |narrow|\n\t unknown()\n\t ' + slot + '\n\tend')
+                    assert "narrow" in {i["label"] for i in result["items"]}, (slot, result)
+                for slot in ['puts(nam‸)', 'puts(‸)', '{name: nam‸}']:
+                    result = query('name := "Ada"\n\tname := unknown()\n\t' + slot)
+                    assert "name" not in {i["label"] for i in result["items"]}, (slot, result)
+                for body in ['tag := :name.upc‸', 'tag := :end . upc‸', 'true ? :name.upc‸ : ""']:
+                    choices = query('name := 2\n\t' + body)["items"]
+                    assert [item["textEdit"]["newText"] for item in choices] == ["upcase()"], (body, choices)
+                for body in ['{key: "#{name.upc‸}"}', 'puts(false ? "" : "#{name.upc‸}")']:
+                    result = query('name := "Ada"\n\t' + body)
+                    assert "upcase" in {item["label"] for item in result["items"]}, (body, result)
                 for body in ['%q{put‸}', '%w[one\nput‸\n]', '<<~SQL\nput‸\nSQL',
                              '`put‸`', '/put‸/', '/a[b/]put‸/', 'puts %q{put‸}',
                              'puts <<~SQL\nput‸\nSQL', 'yes && /put‸/', 'x + %q{put‸}']:
@@ -1829,7 +1865,9 @@ end
             def change(version, draft, errors=True):
                 client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
                                                        "contentChanges": [{"text": draft}]})
-                assert bool(client.diagnostics(main.as_uri(), version)) == errors
+                # A change can clear stale diagnostics before analysis of
+                # the same version publishes its errors.
+                assert bool(client.diagnostics(main.as_uri(), version, nonempty=errors)) == errors
                 return hints(start, document_point(draft, len(draft)))
 
             def at(draft, marker, label):
@@ -1841,7 +1879,9 @@ end
             draft = ('def main()\n names := ["Ada"]\n if names.size() > 0\n  names := missing()\n'
                      '  text := "📚 #{names.map { |item| item.upcase() }[0]}"\n  puts(text)\n end\nend\n')
             outer = at(draft, "names", "Array<String>")
-            assert change(3, draft) == [outer]
+            # The string has a known type, but the failed inner binding
+            # must not give the iterator the outer array's element type.
+            assert change(3, draft) == [outer, at(draft, "text", "String")]
             draft = draft.replace("names := missing", "other := missing")
             assert change(4, draft) == [outer, at(draft, "text", "String"), at(draft, "|item", "String")]
             draft = ('def take(value: Any): Any\n return value\nend\ndef main()\n untyped := take("A")\n'
@@ -2066,7 +2106,7 @@ end
                 source = saved.replace(old, draft)
                 client.send("textDocument/didChange", {
                     "textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": source}]})
-                assert client.diagnostics(uri, version)
+                assert client.diagnostics(uri, version, nonempty=True)
                 chain = receiver + ".author.na"
                 check(chain, receiver, main, "Post")
                 check(chain, "author", helper, "User")
@@ -2080,8 +2120,11 @@ end
             source = saved.replace("puts(item.author.name)", "puts(item.author.na, missing())")
             client.send("textDocument/didChange", {
                 "textDocument": {"uri": uri, "version": 6}, "contentChanges": [{"text": source}]})
-            assert client.diagnostics(uri, 6)
-            check("item.author.na", "author")
+            assert client.diagnostics(uri, 6, nonempty=True)
+            check("item.author.na", "item", main, "Post")
+            check("item.author.na", "author", helper, "User")
+            check("item.author.na", "na")
+            check("missing()", "missing")
             source = saved
             client.send("textDocument/didChange", {
                 "textDocument": {"uri": uri, "version": 7}, "contentChanges": [{"text": source}]})
@@ -2096,12 +2139,12 @@ end
                 client.send("textDocument/didChange", {
                     "textDocument": {"uri": helper.as_uri(), "version": 2},
                     "contentChanges": [{"text": changed}]})
-                assert client.diagnostics(helper.as_uri(), 2)
+                assert client.diagnostics(helper.as_uri(), 2, nonempty=True)
                 check("entry.author", "author", helper, "User", changed)
                 client.send("textDocument/didChange", {
                     "textDocument": {"uri": helper.as_uri(), "version": 3},
                     "contentChanges": [{"text": "record User\n"}]})
-                assert client.diagnostics(helper.as_uri(), 3)
+                assert client.diagnostics(helper.as_uri(), 3, nonempty=True)
                 check("entry.author", "author")
             client.request("shutdown", None, 100)
             client.send("exit", None)
@@ -2413,10 +2456,16 @@ def unfinished_navigation(executable, configured):
                 src = block.replace("item.text", "item." + member).replace("\n", "\r\n")
                 errors = edit(src, member != "text")
                 block_info()
-                assert request("references", "item :=", context={"includeDeclaration": True}) == [
-                    location(main, src, "item :=", "item"), location(main, src, "item}", "item")]
-                if member not in ("text", "text.upc"):
-                    name = {"": ".", "te": "te", "text.upc()": "upc"}[member]
+                outer = [location(main, src, "item :=", "item"), location(main, src, "item}", "item")]
+                for marker in ["item :=", "item}"]:
+                    assert request("references", marker, context={"includeDeclaration": True}) == outer, (src, marker)
+                    assert request("definition", marker) == outer[0], (src, marker)
+                    hover = request("hover", marker)
+                    assert hover and "item: String" in hover["contents"]["value"], (src, marker, hover)
+                    assert hover["range"] == location(main, src, marker, "item")["range"]
+                    assert request("typeDefinition", marker) is None
+                if member != "text":
+                    name = {"": ".", "te": "te", "text.upc": "upc", "text.upc()": "upc"}[member]
                     pos = src.index(name, src.index("item.") + len("item"))
                     assert errors[0]["range"] == {"start": document_point(src, pos),
                                                   "end": document_point(src, pos + len(name))}, errors
@@ -2441,6 +2490,80 @@ def unfinished_navigation(executable, configured):
                     assert all(h["position"] != p for h in hints), (statement, hints)
                     assert request("definition", "labels.join") is None
                     assert request("hover", "labels.join") is None
+
+            # A truncated call may leave a record that cannot be printed.
+            # Query the declaration as well as the use, even if a field label
+            # has the same name or the closing parenthesis is still missing.
+            def check_notice(name, markers):
+                sites = [location(main, src, marker, name) for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == sites[0], (src, marker)
+                    assert request("typeDefinition", marker) == location(helper, original, "Greeting", "Greeting")
+                    for include in (True, False):
+                        got = request("references", marker, context={"includeDeclaration": include})
+                        assert got == (sites if include else sites[1:]), (src, marker, got)
+                    highlights = request("documentHighlight", marker)
+                    assert [h["range"] for h in highlights] == [s["range"] for s in sites], (src, marker)
+                    hover = request("hover", marker)
+                    assert hover and name + ": Notice" in hover["contents"]["value"], (src, marker, hover)
+
+            # A Symbol and a Hash key can be spelled like the type.
+            # The second Hash uses a computed key, which is a real read.
+            src = (block[:block.index("item :=")] +
+                   '_keys := {Notice: :Notice, (text): :text, (row): :row}\n'
+                   '\t_tag := :"#{Notice}"\n\t_labels := {row.text => row.text}\n'
+                   '\tputs("📚 #{ :Notice }")\nend\n')
+            edit(src, False)
+            for marker, delta in [("Notice:", 1), (":Notice", 2), ("text):", 1), (":text", 2),
+                                  ("row):", 1), (":row", 2), (":Notice }", 2), (':"#{Notice}"', 4)]:
+                for operation in ("definition", "typeDefinition", "hover", "prepareRename"):
+                    assert request(operation, marker, delta) is None, (marker, operation)
+                assert not request("references", marker, delta, context={"includeDeclaration": True}), marker
+            check_notice("row", ["row :=", "row.text =>", "row.text}"])
+
+            # Even a single dot before the closing brace must not move a
+            # later interpolation or let its name bind to the parameter.
+            for member in ["", "t", "te", "text.upc"]:
+                src = block.replace("item := \"outer\"", 'item := Notice.new(text: "outside")')
+                src = src.replace(" { |item| item.text }", "{|item|item." + member + "}")
+                src = src.replace("} #{item}", "}#{item.text}")
+                edit(src)
+                check_notice("item", ["item :=", 'item.text}"'])
+                check_notice("item", ["item|", "item." + member + "}"])
+                assert request("definition", 'item.text}"', 6) == location(helper, original, "text:", "text")
+                rejected_rename(client, at("item :="), "other", "Fix the project before renaming:")
+
+            for field in ["upc", "text"]:
+                src = ('import { Greeting as Notice } from helper\n\ndef main()\n'
+                       '\ttext := Notice.new(text: "Ada")\n'
+                       '\tputs("📚 #{text.text.' + field + '} / #{text.text}")\nend\n').replace("\n", "\r\n")
+                errors = edit(src)
+                pos = src.index("text.text.") + len("text.text.")
+                assert errors[0]["range"] == {"start": document_point(src, pos),
+                                              "end": document_point(src, pos + len(field))}, errors
+                check_notice("text", ["text :=", "text.text.", 'text.text}"'])
+                assert request("definition", "text.text.", 6) == location(helper, original, "text:", "text")
+                assert request("definition", "text.text.", 10) is None
+                rejected_rename(client, at("text :="), "other", "Fix the project before renaming:")
+
+            for call in ["puts(text.te)", "puts(text.te", "puts(text.", "puts(text.te # )",
+                         "puts(text.te\n\tputs(text.text)", "puts(text.te\n\tother := 2\n\tputs(other)"]:
+                src = ('import { Greeting as Notice } from helper\n\ndef main()\n'
+                       '\ttext := Notice.new(text: "Ada")\n\t' + call + '\nend\n').replace("\n", "\r\n")
+                edit(src)
+                markers = ["text :=", "text."]
+                if "puts(text.text)" in call:
+                    markers.append("text.text")
+                check_notice("text", markers)
+                assert request("definition", "text.", 5) is None
+                rejected_rename(client, at("text :="), "other", "Fix the project before renaming:")
+
+            for tail in ["", "\n\t\tputs(item.text)"]:
+                src = (block[:block.index("item :=")] + "[row].each do |item|\n\t\tputs(item.te" +
+                       tail + "\n\tend\nend\n").replace("\n", "\r\n")
+                edit(src)
+                check_notice("item", ["item|", "item."] + (["item.text"] if tail else []))
+                check_notice("row", ["row :=", "row]"])
 
             # Keep adjacent interpolations, including another use of the
             # parameter. Reject the whole draft when a sibling still fails.
@@ -2862,6 +2985,14 @@ def shadowing(executable):
             def lines(change):
                 return [item["range"]["start"]["line"] for item in change["edits"]]
 
+            # "type" is a legal binding. The declaration keywords remain reserved.
+            typed, = edit(2, 2, "type")["documentChanges"]
+            assert lines(typed) == [2, 6] and all(e["newText"] == "type" for e in typed["edits"])
+            for reserved in ("alias", "newtype"):
+                client.send("textDocument/rename", {"textDocument": document, "position": {"line": 2, "character": 2},
+                                                     "newName": reserved}, 2)
+                assert client.receive(lambda m: m.get("id") == 2)["error"]["code"] == -32602
+
             for selected, column, expected in [(2, 2, [2, 6]), (4, 8, [3, 4])]:
                 change, = edit(selected, column, "changed")["documentChanges"]
                 assert change["textDocument"] == dict(document, version=3)
@@ -2972,6 +3103,14 @@ def main()
  rows := [r]
  puts(Other.new(text: "other").text)
  puts("🍋 #{name} #{r.text}")
+ puts("name")
+ puts('name')
+ puts("message")
+ puts("📚" + " " + name)
+ puts("📚 #{ "name" } #{ "#{name}" }")
+ _quoted := :"#{greet()}"
+ _labels := {name: name, (greet): :greet, "text" => :name}
+ _values := {"name" => name, name => "message"}
  puts(make().text)
  puts(rows[0].text)
  yes := [1].size() == 1
@@ -3012,6 +3151,17 @@ end
             assert len(references(greet)) == 7
             documents[test.as_uri()] = "# unsaved\n" + test.read_text()
             open_file(test, documents[test.as_uri()])
+            # Matching text in a string, Symbol or Hash label is data.
+            # Only the value expressions and the inner interpolation refer
+            # to the variable. Check the old and new spellings before edits.
+            for marker, name in [('puts("name")', 'name'), ("puts('name')", 'name'),
+                                 ('puts("message")', 'message'), ('#{ "name"', 'name'),
+                                 (':"#{greet()}"', 'greet'), ('{name:', 'name'),
+                                 ('(greet):', 'greet'), (':greet', 'greet'),
+                                 ('"text" => :name', 'name'), ('{"name" =>', 'name')]:
+                site = params(marker, name)
+                assert not references(site), marker
+                assert client.request("textDocument/prepareRename", site, 33) is None, marker
             # Instance markers belong to the syntax. The method number()
             # and the initializer parameter number have separate identities.
             field = params("@number:", "number")
@@ -3025,7 +3175,7 @@ end
                 assert len(client.request("textDocument/documentHighlight", at, 6)) == 5
             for needle, name, replacement, count in [
                 ("name := greet", "greet", "welcome", 7),
-                ("🍋 #{name", "name", "message", 2),
+                ("🍋 #{name", "name", "message", 7),
                 ("#{r.text", "text", "label", 5),
                 ("? LIMIT", "LIMIT", "BOUND", 2),
                 ("extra: 2", "extra", "more", 3),
@@ -3076,7 +3226,7 @@ end
             result = subprocess.run([executable, command], cwd=root, capture_output=True, text=True, timeout=90)
             assert result.returncode == 0, (command, result.stderr, result.stdout)
             if command == "run":
-                assert result.stdout == "other\n🍋 hello ok\nok\nok\n3\n3\n🍐 4 6\n22\n", result.stdout
+                assert result.stdout == "other\n🍋 hello ok\nname\nname\nmessage\n📚 hello\n📚 name hello\nok\nok\n3\n3\n🍐 4 6\n22\n", result.stdout
         print("Checked rename across expressions and test modules passed")
 
 

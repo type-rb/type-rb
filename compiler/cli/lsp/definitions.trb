@@ -129,7 +129,7 @@ end
 
 # Rename treats a local import alias as its own binding. Definition and
 # implementation follow that binding through the checked module edge.
-def navigation_target(index: ReferenceIndex, mut state: CompilerState, path: String, line: Integer, column: Integer): String
+def navigation_target(index: ReferenceIndex, mut state: CompilerState, path: String, line: Integer, column: Integer): String?
 	target := reference_target(index, path, line, column)
 	mut i := 0
 	while i < index.documents.size()
@@ -138,6 +138,9 @@ def navigation_target(index: ReferenceIndex, mut state: CompilerState, path: Str
 			token := identifier_at(doc, lsp_offset(doc.source, line, column))
 			if token < 0
 				return ""
+			end
+			if doc.kinds[token] == token_kind_string()
+				return nil
 			end
 			object_key := navigation_object(state, doc, token)
 			if object_key != "" && index.definitions.key?(object_key)
@@ -387,6 +390,9 @@ def checked_navigation(mut workspace: LspWorkspace, path: String, line: Integer,
 		index.definitions[module_key(item.source_id, item.name)] = checked_key(state, item.source_id, item.origin + 1)
 	end
 	target := navigation_target(index, state, path, line, column)
+	if target == nil
+		return empty
+	end
 	if target == "" || !index.definitions.key?(target)
 		# Fall back to compiler locations only when no authored binding
 		# matched. An implicit method may shadow a file-level function.

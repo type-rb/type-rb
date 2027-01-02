@@ -38,10 +38,12 @@ external library; libc remains the clock and recovery provider.
 
 `Array.concurrent_map` accepts the portable named positive `limit` (default 8),
 evaluates it once even for empty input, and preserves input order in its result.
-The blocking, single-mutator implementation admits one element at a time. A
+The Native executable admits one element at a time on its single mutator. A
 nested call stays within the same serial admission bound, and every admitted
 child finishes or unwinds before the call exits. It promises no CPU parallelism
 or overlapping I/O. Managed deadlines stop subsequent admission.
+For bounded asynchronous work in generated TypeScript, see
+[the browser runtime](native-cli.md#browser-requests-in-typescript).
 
 The checker preserves the portable safety rules even with serial execution:
 outer bindings cannot be assigned, captures must be concurrency-safe, borrowed

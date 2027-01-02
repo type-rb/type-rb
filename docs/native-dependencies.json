@@ -287,7 +287,7 @@
       "status": "current",
       "scope": "Validation and source application runtime",
       "role": "Reference conformance and recovery, source application execution, and documentation and tooling checks.",
-      "configuration": "TypeRB 0.5.0-alpha.7 at type-rb/type-rb-go 223048f4f1ce758e414b21a058ce8ca97ee83b65, built with Go 1.27.5. The application workload controls use the same Go toolchain. Reference source output is checked with Ruby 4.1.0, TypeScript 7.0.2, Node.js 26.14.0 and Bun 1.5.0. Node.js also runs the tooling and synthetic browser Fetch checks. For Native-generated source applications and tests, the CLI starts the selected Ruby, Node.js or Bun executable from PATH. These are external processes on the execution host. Source generation and browser builds do not launch an interpreter. The Native executable has no dynamic link to these tools. Ruby queue producers load the sqlite3 gem. TypeScript queue producers require Bun and its built-in SQLite module. Neither is required for generating the source.",
+      "configuration": "TypeRB 0.5.0-alpha.7 at type-rb/type-rb-go fcb959e839e2a98654c9991044ba127e1e29739c, built with Go 1.27.5. The application workload controls use the same Go toolchain. Reference source output is checked with Ruby 4.1.0, TypeScript 7.0.2, Node.js 26.14.0 and Bun 1.5.0. Node.js also runs the tooling and synthetic browser Fetch checks. For Native-generated source applications and tests, the CLI starts the selected Ruby, Node.js or Bun executable from PATH. These are external processes on the execution host. Source generation and browser builds do not launch an interpreter. The Native executable has no dynamic link to these tools. Ruby queue producers load the sqlite3 gem. TypeScript queue producers require Bun and its built-in SQLite module. Neither is required for generating the source.",
       "evidence": [
         ".go-version",
         ".ruby-version",
@@ -744,6 +744,28 @@
         "language.jsx"
       ],
       "referenceBehavior": "Compare project import requirements, event types and React rendering with the pinned TypeScript platform provider.",
+      "decision": "selected"
+    },
+    {
+      "id": "typescript-import-dependencies",
+      "name": "TypeScript dependencies selected by imports",
+      "status": "current",
+      "scope": "Generated TypeScript applications",
+      "role": "Declare the packages requested by the process, ORM, SQL Jobs and bearer authentication providers.",
+      "configuration": "Managed projects request koffi 3.3.7 for process support, @types/bun at latest for ORM or SQL Jobs, and tr46 6.0.0, punycode 2.3.1 and @types/tr46 5.0.1 for bearer authentication. The application owns installation and version resolution. The Native compiler bundles none of these packages.",
+      "evidence": [
+        "TYPE_RB_REVISION",
+        "compiler/cli/npm_sync.trb",
+        "tools/native-npm-package-test.py",
+        "docs/native-cli.md"
+      ],
+      "next": "Recheck package selection and versions on reference updates. Qualify generated runtime behavior separately.",
+      "requiredBy": [
+        "package.orm",
+        "package.jobs",
+        "package.web.auth.bearer"
+      ],
+      "referenceBehavior": "Compare generated package.json bytes with the pinned compiler for managed Node, Bun and browser projects.",
       "decision": "selected"
     },
     {

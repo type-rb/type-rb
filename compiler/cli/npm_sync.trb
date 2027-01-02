@@ -1,0 +1,100 @@
+import { compiler_file_exists, compiler_read_source, load_project_packages } from compiler
+import { find_declaration_in_module } from frontend/resolution/declaration_lookup
+import { lex } from frontend/syntax/lexer
+import { parse_module } from frontend/syntax/parser
+import { token_is } from frontend/syntax/syntax_tokens
+import { declaration_global } from frontend/types/declaration_kinds
+import { npm_project_imports } from npm_index
+import { cli_absolute, cli_error } from main
+import { cli_npm_manifest, cli_npm_sync, cli_react_dependencies } from npm_packages
+import { ProjectConfig } from project/config
+import { PackageNativeDependency } from project/package_manifest
+import { ProjectPackages } from project/packages
+import { compiler_new } from state/state
+import { path_directory, path_join, path_normalize } from support/path
+
+def npm_jobs_configuration(root: String, config: ProjectConfig): String
+	if config.jobs_configuration == ""
+		return "trb/jobs/sql requires jobs.configuration in trbconfig.jsonc"
+	end
+	path := path_join(root, config.jobs_configuration + ".trb")
+	if !compiler_file_exists(path)
+		return "cannot read jobs configuration " + path
+	end
+	source := compiler_read_source(path)
+	mut state := compiler_new(source.size() * 3 + 16)
+	if !lex(state, source) || !parse_module(state, 0, 0)
+		return "cannot parse jobs configuration " + path
+	end
+	index := find_declaration_in_module(state, 0, "JOBS_ADAPTER", declaration_global())
+	if index < 0
+		return "jobs.configuration must define JOBS_ADAPTER: JobAdapter := SQLAdapter.new(...)"
+	end
+	row := state.global_bindings.globals[index]
+	start := row.start
+	if !row.constant || row.mutable || row.annotation != "JobAdapter" || !token_is(state, start, "SQLAdapter") || !token_is(state, start + 1, ".") || !token_is(state, start + 2, "new") || !token_is(state, start + 3, "(")
+		return "JOBS_ADAPTER must be initialized with SQLAdapter.new(...)"
+	end
+	return ""
+end
+
+# These requirements belong to generated TypeScript projects. Keep package
+# selection identical before installation and after the frontend resolves imports.
+def npm_import_dependencies(paths: Hash<String, Boolean>, mut required: Array<PackageNativeDependency>)
+	if paths.key?("trb/platform/typescript/react")
+		cli_react_dependencies(required)
+	end
+	if paths.key?("trb/std/process") || paths.key?("trb/internal/process")
+		required.push(PackageNativeDependency.new(mode: "typescript", name: "koffi", version: "3.3.7"))
+	end
+	if paths.key?("trb/orm") || paths.key?("trb/jobs/sql")
+		required.push(PackageNativeDependency.new(mode: "typescript", name: "@types/bun", version: "latest"))
+	end
+	if paths.key?("trb/web/auth/bearer")
+		required.push(PackageNativeDependency.new(mode: "typescript", name: "tr46", version: "6.0.0"))
+		required.push(PackageNativeDependency.new(mode: "typescript", name: "punycode", version: "2.3.1"))
+		required.push(PackageNativeDependency.new(mode: "typescript", name: "@types/tr46", version: "5.0.1"))
+	end
+end
+
+def npm_project_dependencies(root: String, config: ProjectConfig, packages: ProjectPackages, mut required: Array<PackageNativeDependency>): String
+	source := path_normalize(cli_absolute(config.source_dir, root))
+	mut paths: Hash<String, Boolean> := {}
+	failure := npm_project_imports(root, config, packages, false, paths)
+	if failure != ""
+		return failure
+	end
+	if paths.key?("trb/jobs/sql")
+		error := npm_jobs_configuration(source, config)
+		if error != ""
+			return error
+		end
+	end
+	npm_import_dependencies(paths, required)
+	return ""
+end
+
+def cli_sync_project(config: ProjectConfig, path: String): Integer
+	if config.package_management == "external"
+		return cli_error("package management is external; trb will not modify the project manifest")
+	end
+	if config.mode != "typescript"
+		return cli_error("sync currently requires a managed TypeScript project")
+	end
+	root := path_directory(path)
+	packages := load_project_packages(config, path)
+	if packages.error[0] != ""
+		return cli_error(packages.error[0])
+	end
+	mut required := packages.native_dependencies.dup()
+	error := npm_project_dependencies(root, config, packages, required)
+	if error != ""
+		return cli_error(error)
+	end
+	failure := cli_npm_sync(root, cli_npm_manifest(config, required))
+	if failure != ""
+		return cli_error(failure)
+	end
+	puts(path_join(root, "package.json"))
+	return 0
+end

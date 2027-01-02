@@ -40,6 +40,12 @@ record TypeNameOrigin
 	origin: Integer
 end
 
+# Symbol names (including quoted names) and identifier keys in Hashes.
+record LiteralNameOrigin
+	source_id: Integer
+	origin: Integer
+end
+
 # Parsed branch regions retained for checking and the checked REPL projection.
 # Native execution uses only the resulting typed MIR blocks and edges.
 record ControlBranch
@@ -148,6 +154,7 @@ record CompilerSourceTokens
 	token_namespaces: StringStorage
 	internal_type_annotations: Array<InternalTypeAnnotation>
 	type_names: Array<TypeNameOrigin>
+	literal_names: Array<LiteralNameOrigin>
 end
 
 def compiler_source_tokens_new(capacity: Integer): CompilerSourceTokens
@@ -162,6 +169,7 @@ def compiler_source_tokens_new(capacity: Integer): CompilerSourceTokens
 		token_namespaces: string_storage(capacity),
 		internal_type_annotations: [],
 		type_names: [],
+		literal_names: [],
 	)
 end
 

@@ -2,9 +2,9 @@
 
 The TypeRB repository doubles as a Neovim plugin for projects and standalone
 files. It registers `.trb` files and indents declarations, blocks and branches
-as you type. Neovim's built-in LSP client connects to `trb lsp`. The selected
-compiler provides diagnostics, completion, highlighting, navigation and
-formatting.
+as you type. Neovim opens `trbconfig.jsonc` and `trbpackage.jsonc` as JSONC
+and `trb.lock` as JSON. Its built-in LSP client connects to `trb lsp` for
+diagnostics, completion, highlighting, navigation and formatting.
 
 ## Requirements
 
@@ -115,10 +115,29 @@ To open the project type of a variable or field, put the cursor on its
 name and run `:lua vim.lsp.buf.type_definition()`. For example, on `entry`
 in `entry := Entry.new(title: "sample")` this opens the `Entry` declaration.
 
+When completing in the middle of `name.upcxx()`, put the cursor just before
+`xx` and accept `upcase` with `<C-y>`. The built-in menu replaces the whole
+name and keeps the existing parentheses. Use `<C-e>` to cancel instead.
+
 To show inferred types in the current buffer, run
 `:lua vim.lsp.inlay_hint.enable(true, { bufnr = 0 })`.
 For `name := "Ada"`, the editor shows `: String` after `name` without
 changing your source. Pass `false` to hide the hints again.
+
+Neovim 0.12 turns hints off when the last provider detaches. To enable
+them each time TypeRB attaches, including after `:lsp restart`, add this
+to `init.lua`.
+
+```lua
+vim.api.nvim_create_autocmd("LspAttach", {
+	callback = function(event)
+		local client = vim.lsp.get_client_by_id(event.data.client_id)
+		if client and (client.name == "typerb" or client.name == "typerb-standalone") then
+			vim.lsp.inlay_hint.enable(true, { bufnr = event.buf })
+		end
+	end,
+})
+```
 
 Format the current buffer manually with:
 
@@ -153,7 +172,8 @@ plugin is owned by another manager.
 
 From the repository root, run the plugin tests and exercise a built server
 in standalone and project buffers. The second command checks unsaved
-completion edits, inferred types, Tab in a project REPL and formatting on save.
+completion edits and local imports, inferred types, shared diagnostics, Tab
+in a project REPL and formatting on save.
 
 ```sh
 nvim --headless -u NONE -i NONE -n -l editors/neovim/test/plugin_test.lua
@@ -166,10 +186,20 @@ The initial plugin intentionally does not include a Vim syntax file, a
 Tree-sitter parser, snippets, run or test commands, or debugging. The selected
 language server supplies the supported semantic features and formatting.
 
-Each config-free file is treated as an independent entry. Its own open-buffer
-edits receive diagnostics, completion, hover, navigation and formatting.
-The language server can read explicit
-local imports from disk, but the plugin does not route unsaved edits from a
-separately opened imported buffer back to every entry that imports it. It also
-does not arbitrate overlapping diagnostics when multiple standalone entries
-import the same helper.
+Each config-free file keeps one standalone client for completion, navigation
+and formatting. With a current server, an entry also sees unsaved changes to
+the local files it imports under its directory. You can open a new helper
+before its first save. Closing it with `:bwipeout!` discards the edits and
+restores the caller's view of the file on disk. `:saveas` selects a client
+for the new path, including when moving into or out of a project.
+Use `:lsp restart` to restart the current entry. Other files in the same
+directory keep their own clients.
+
+Standalone imports start at the entry's directory. If `main.trb` imports
+`lib/prices.trb`, a path in `prices.trb` such as `./tax.trb` resolves next
+to `main.trb`. Opening `prices.trb` as its own entry starts at `lib/`. Use
+a project configuration to give all files the same root.
+
+When several entries import the same helper, Neovim shows one set of
+diagnostics. Opening the helper gives its own client priority. Files in
+projects with a `trbconfig.jsonc` use their separate project client.
