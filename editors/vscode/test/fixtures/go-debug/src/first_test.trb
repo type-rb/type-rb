@@ -4,4 +4,8 @@ describe("Numbers") do
 	test("same name") do
 		expect(1).to_equal(1)
 	end
+
+	test("桁 + [1].*") do
+		["📚本"].each { |label| expect(label).to_equal("📚本") }
+	end
 end
