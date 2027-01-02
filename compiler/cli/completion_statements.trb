@@ -1,0 +1,236 @@
+import { compiler_source_slice, lex_source_offsets } from frontend/syntax/lexer
+import { parse_module } from frontend/syntax/parser
+import { binary_operator_id, syntax_expression_precedence } from frontend/syntax/syntax_forms
+import { token_is } from frontend/syntax/syntax_tokens
+import { binary_add_assign } from frontend/types/operators
+import { repl_keyword } from repl/syntax
+import { CompilerState, compiler_new } from state/state
+import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
+import { load_integer, load_string } from support/storage
+
+record CompletionGap
+	start: Integer
+	finish: Integer
+	omitted: Array<String>
+	closers: Array<Integer>
+end
+
+# An argument label on the next line can still belong to the open call.
+# Require the initializer operator even for an annotated declaration.
+def completion_initializer(tokens: CompilerState, first: Integer, limit: Integer): Integer
+	name := token_is(tokens, first, "mut") ? first + 1 : first
+	if name + 1 >= limit || load_integer(tokens.source_tokens.token_kinds, name) != token_kind_identifier()
+		return -1
+	end
+	if token_is(tokens, name + 1, ":=")
+		return name + 1
+	end
+	if token_is(tokens, name + 1, ":")
+		mut i := name + 2
+		while i < limit
+			if token_is(tokens, i, ":=")
+				return i
+			end
+			if token_is(tokens, i, "{") || token_is(tokens, i, "do")
+				break
+			end
+			i += 1
+		end
+	end
+	return -1
+end
+
+def completion_statement_start(tokens: CompilerState, first: Integer, limit: Integer, initializer: Integer): Boolean
+	if initializer >= 0
+		return true
+	end
+	if token_is(tokens, first, "return")
+		return first + 1 >= limit || !token_is(tokens, first + 1, ":") || load_integer(tokens.source_tokens.token_columns, first + 1) > load_integer(tokens.source_tokens.token_columns, first) + "return".size()
+	end
+	if first + 1 >= limit || load_integer(tokens.source_tokens.token_kinds, first) != token_kind_identifier() || load_integer(tokens.source_tokens.token_kinds, first + 1) != token_kind_symbol()
+		return false
+	end
+	operator := load_string(tokens.source_tokens.token_texts, first + 1)
+	return operator == "=" || binary_operator_id(operator) >= binary_add_assign()
+end
+
+# Carry balanced arguments across lines. Stop at control flow, an
+# unrelated closing delimiter or an assignment to an existing binding.
+def completion_unfinished(tokens: CompilerState, first: Integer, limit: Integer, initializer: Integer, mut stack: Array<String>): Boolean
+	last := limit - 1
+	mut i := first
+	while i < limit
+		kind := load_integer(tokens.source_tokens.token_kinds, i)
+		word := load_string(tokens.source_tokens.token_texts, i)
+		if kind == token_kind_identifier()
+			symbol := i > first + 1 && token_is(tokens, i - 1, ":") && (token_is(tokens, i - 2, "(") || token_is(tokens, i - 2, "[") || token_is(tokens, i - 2, ",") || token_is(tokens, i - 2, ":="))
+			if !symbol && word != "self" && repl_keyword(word) && !(i == first && initializer >= 0 && word == "mut")
+				return false
+			end
+		elsif kind == token_kind_symbol()
+			if word == "(" || word == "["
+				stack.push(word == "(" ? ")" : "]")
+			elsif word == ")" || word == "]"
+				if stack.empty?() || stack.pop() != word
+					return false
+				end
+			elsif word == "{" || word == "}" || word == "=" || word == ":=" && i != initializer || binary_operator_id(word) >= binary_add_assign()
+				return false
+			end
+		end
+		i += 1
+	end
+	if !stack.empty?() || last == initializer || token_is(tokens, last, ".") || token_is(tokens, last, "&.")
+		return true
+	end
+	if load_integer(tokens.source_tokens.token_kinds, last) != token_kind_symbol()
+		return false
+	end
+	# A closing angle bracket can finish a type application.
+	operator := load_string(tokens.source_tokens.token_texts, last)
+	return operator != ">" && syntax_expression_precedence(operator) > 0
+end
+
+# An editor can insert the closing parenthesis before the user starts
+# the next line. Only mask delimiters paired with an opening in the gap.
+# The new statement keeps all its own calls, indexes and literal text.
+def completion_gap_closers(tokens: CompilerState, offsets: Array<Integer>, start: Integer, finish: Integer): Array<Integer>
+	mut closers: Array<Integer> := []
+	mut stack: Array<Integer> := []
+	mut i := start
+	while i < offsets.size() && (i < finish || !stack.empty?())
+		if load_integer(tokens.source_tokens.token_kinds, i) == token_kind_symbol()
+			word := load_string(tokens.source_tokens.token_texts, i)
+			if word == "(" || word == "[" || word == "{"
+				stack.push(i)
+			elsif word == ")" || word == "]" || word == "}"
+				if stack.empty?()
+					break
+				end
+				opening := stack.pop()
+				if !token_is(tokens, opening, word == ")" ? "(" : (word == "]" ? "[" : "{"))
+					break
+				end
+				if opening < finish && i >= finish
+					closers.push(offsets[i])
+				end
+			end
+		elsif i >= finish && token_is(tokens, i, "end")
+			# Neither a Symbol nor a literal label closes the enclosing scope.
+			if !token_is(tokens, i - 1, ":") && !token_is(tokens, i + 1, ":")
+				break
+			end
+		end
+		i += 1
+	end
+	return closers
+end
+
+# A statement cannot be an argument to the preceding unfinished call.
+# Let the checker see it in its enclosing scope, keeping multiline calls
+# intact whenever the next line could still be part of the expression.
+def completion_gap(source: String, prefix: String): CompletionGap?
+	if !prefix.include?("\n") && !prefix.include?(";") || !prefix.include?("=") && !prefix.include?("return")
+		return nil
+	end
+	mut tokens := compiler_new(source.size() + 8)
+	mut offsets: Array<Integer> := []
+	lex_source_offsets(tokens, source, token_kind_end_of_input(), offsets, true)
+	mut pending := -1
+	mut stack: Array<String> := []
+	mut omitted: Array<String> := []
+	mut start := -1
+	mut finish := -1
+	mut names: Array<String> := []
+	mut first := 0
+	while first < offsets.size() && offsets[first] < prefix.size()
+		if load_integer(tokens.source_tokens.token_kinds, first) == token_kind_newline()
+			first += 1
+			next
+		end
+		mut limit := first + 1
+		while limit < offsets.size() && offsets[limit] < prefix.size() && load_integer(tokens.source_tokens.token_kinds, limit) != token_kind_newline()
+			limit += 1
+		end
+		initializer := completion_initializer(tokens, first, limit)
+		if pending >= 0 && completion_statement_start(tokens, first, limit, initializer)
+			start = pending
+			finish = first
+			names = omitted.dup()
+			stack = []
+		end
+		if completion_unfinished(tokens, first, limit, initializer, stack)
+			if pending < 0
+				pending = first
+			end
+			if initializer >= 0
+				name := token_is(tokens, first, "mut") ? first + 1 : first
+				omitted.push(load_string(tokens.source_tokens.token_texts, name))
+			end
+		else
+			pending = -1
+			stack = []
+			omitted = []
+		end
+		first = limit + 1
+	end
+	if start < 0
+		return nil
+	end
+	closers := completion_gap_closers(tokens, offsets, start, finish)
+	return CompletionGap.new(start: offsets[start], finish: offsets[finish], omitted: names, closers: closers)
+end
+
+# The parser records transforms, iteration statements and other calls with
+# trailing blocks separately. Match the exact token that declares the name.
+def completion_parameter_at(tokens: CompilerState, offsets: Array<Integer>, at: Integer, cursor: Integer): Boolean
+	mut origin := 0
+	while origin < offsets.size() && offsets[origin] < at
+		origin += 1
+	end
+	if origin >= offsets.size() || offsets[origin] != at
+		return false
+	end
+	tokens.parsed.transforms.each do |transform|
+		block := transform.iteration
+		if block.body_finish < offsets.size() && offsets[block.body_finish] >= cursor && (origin == block.element_origin || origin == block.second_origin || origin == transform.accumulator_origin)
+			return true
+		end
+	end
+	tokens.parsed.iterations.each do |block|
+		if block.body_finish < offsets.size() && offsets[block.body_finish] >= cursor && (origin == block.element_origin || origin == block.second_origin)
+			return true
+		end
+	end
+	tokens.callables.call_blocks.each do |block|
+		if block.body_finish < offsets.size() && offsets[block.body_finish] >= cursor
+			block.parameters.each do |parameter|
+				if parameter.origin == origin
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+def completion_active_parameter(source: String, start: Integer, offset: Integer, at: Integer): Boolean
+	header := "def main()\n"
+	value := header + compiler_source_slice(source, start, offset)
+	if !value.include?("|")
+		return false
+	end
+	# Close just the active block. Its first matching name must be the
+	# declared parameter and its body must still include the caret.
+	["\n}\nend", "\nend\nend"].each do |closing|
+		probe := value + (value.end_with?(".") ? "completion" : "") + closing
+		mut tokens := compiler_new(probe.size() + 8)
+		mut offsets: Array<Integer> := []
+		if lex_source_offsets(tokens, probe, token_kind_end_of_input(), offsets, true)
+			if parse_module(tokens, 0, tokens.module_graph.entry_module[0]) && completion_parameter_at(tokens, offsets, header.size() + at - start, value.size())
+				return true
+			end
+		end
+	end
+	return false
+end
