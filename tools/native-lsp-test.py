@@ -1336,6 +1336,9 @@ def member_session(executable, configured):
                         'name := "Ada"\n\tage: Integer := true\n\tname.upc‸',
                         'name := "Ada"\n\tunknown()\n\tname.upc‸',
                         'name := "Ada"\n\tunknown(name)\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown({else: 1})\n\tname.upc‸',
+                        'name := "Ada"\n\tunknown({(class): 1})\n\tname.upc‸',
+                        'if true\n\t name := "Ada"\n\t unknown(:end)\n\t name.upc‸\n\tend',
                         'name := "Ada"\n\tputs(name.missing())\n\tname.upc‸',
                         'name := "Ada"\n\tother := name.missing()\n\tname.upc‸',
                         'name := "Ada"\n\t7%q\n\tname.upc‸',
@@ -1410,6 +1413,10 @@ def member_session(executable, configured):
                     "class Box<Element>\n def wrap<Key>(value: ‸)\n end\nend\n"))
                 parameters = {item["label"] for item in scoped["items"] if item["kind"] == 25}
                 assert parameters == {"Key", "Element"}, scoped
+                scoped = query(None, declarations=(
+                    "def identity<Element>(arg: Element)\n _tag := {end: 1}\n"
+                    " item: Elem‸ := arg\n puts(item)\nend\n"))
+                assert [item["label"] for item in scoped["items"]] == ["Element"], scoped
                 edit = query('value: Byt‸es? := nil')["items"][0]["textEdit"]
                 assert edit["newText"] == "Bytes" and edit["range"]["end"]["character"] == 13, edit
                 entry = query('puts("🍋" + "Ada".upc‸)')["items"][0]
@@ -1420,6 +1427,31 @@ def member_session(executable, configured):
                              "'#{name.upc‸}'", '"#{name} name.upc‸"', ':"#{name.upc‸}"',
                              'puts(:"#{name.upc‸', '"#{ :"#{name.upc‸}" }"']:
                     assert not query('name := "Ada"\n\t' + body)["items"], body
+                # Symbols and identifier labels are data, including when the
+                # cursor is in the middle of a grouped or interpolated key.
+                for body in ['tag := :‸', 'tag := :Str‸', 'puts(:pu‸)', '{na‸me: name}', '{((nam‸)): name}',
+                             '{(nam‸ # key\n\t): 1}', 'unfinished :=\n\ttag := :Str‸',
+                             'other.\n\tdata := {nam‸: 1}', 'unfinished :=\n\tdata := {nam‸: 1}',
+                             'puts("📚 #{ {nam‸: 1}', '"#{ {nam‸: name}.size() }"']:
+                    assert not query('name := "Ada"\n\t' + body)["items"], body
+                for body in ['{name: nam‸}', '{(nam‸) => 1}', '{(nam‸ # read\n\t) => 1}', 'false ? "" : nam‸']:
+                    result = query('name := "Ada"\n\t' + body)
+                    assert "name" in {item["label"] for item in result["items"]}, (body, result)
+                # An unrelated invalid statement should not hide the values
+                # in scope. Keep the diagnostic and avoid stale shadowed names.
+                for body in ['unknown()\n\tdata := {name: nam‸}', 'unknown(name)\n\tputs("📕 #{nam‸}")',
+                             'bad := unknown()\n\tputs(nam‸)', 'unknown(:end)\n\tputs(nam‸)']:
+                    result = query('name := "Ada"\n\t' + body, expect_diagnostic=True)
+                    assert result["isIncomplete"] and "name" in {i["label"] for i in result["items"]}, (body, result)
+                for slot in ['{name: ‸}', 'puts(na‸)']:
+                    result = query('["Ada"].each do |narrow|\n\t unknown()\n\t ' + slot + '\n\tend')
+                    assert "narrow" in {i["label"] for i in result["items"]}, (slot, result)
+                for slot in ['puts(nam‸)', 'puts(‸)', '{name: nam‸}']:
+                    result = query('name := "Ada"\n\tname := unknown()\n\t' + slot)
+                    assert "name" not in {i["label"] for i in result["items"]}, (slot, result)
+                for body in ['tag := :name.upc‸', 'tag := :end . upc‸', 'true ? :name.upc‸ : ""']:
+                    choices = query('name := 2\n\t' + body)["items"]
+                    assert [item["textEdit"]["newText"] for item in choices] == ["upcase()"], (body, choices)
                 for body in ['{key: "#{name.upc‸}"}', 'puts(false ? "" : "#{name.upc‸}")']:
                     result = query('name := "Ada"\n\t' + body)
                     assert "upcase" in {item["label"] for item in result["items"]}, (body, result)
@@ -2945,6 +2977,14 @@ def shadowing(executable):
 
             def lines(change):
                 return [item["range"]["start"]["line"] for item in change["edits"]]
+
+            # "type" is a legal binding. The declaration keywords remain reserved.
+            typed, = edit(2, 2, "type")["documentChanges"]
+            assert lines(typed) == [2, 6] and all(e["newText"] == "type" for e in typed["edits"])
+            for reserved in ("alias", "newtype"):
+                client.send("textDocument/rename", {"textDocument": document, "position": {"line": 2, "character": 2},
+                                                     "newName": reserved}, 2)
+                assert client.receive(lambda m: m.get("id") == 2)["error"]["code"] == -32602
 
             for selected, column, expected in [(2, 2, [2, 6]), (4, 8, [3, 4])]:
                 change, = edit(selected, column, "changed")["documentChanges"]

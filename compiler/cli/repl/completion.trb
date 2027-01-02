@@ -73,7 +73,7 @@ def repl_checked_candidates(retained: ReplSession, raw: String, member_access: B
 				stack.pop()
 			end
 		elsif kind == token_kind_identifier()
-			completion_block(stack, tokens, i, true)
+			completion_block(stack, tokens, offsets, input, i, true)
 		end
 		i += 1
 	end
@@ -91,7 +91,7 @@ def repl_checked_candidates(retained: ReplSession, raw: String, member_access: B
 	while !stack.empty?()
 		input += stack.pop()
 	end
-	type_position := member_access && completion_type_position(tokens, target)
+	type_position := member_access && completion_type_position(tokens, offsets, input, target)
 	if type_position
 		# An unfinished annotation may contain no expression to query.
 		# Resolve its qualifier against the retained session declarations.

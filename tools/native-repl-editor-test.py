@@ -331,6 +331,13 @@ def member_scenarios(binary):
             terminal.send('tag := :"#{salut\t')
             terminal.wait(lambda: 'no completions' in terminal.display, 'quoted Symbol')
             terminal.send('\x03')
+            for literal, tail in [('tag := :Str', ''), ('[:salut', ']'), ('{salut', ': 1}'),
+                                  ('{((salut', ')): 1}')]:
+                terminal.send(literal + tail + '\x1b[D' * len(tail) + '\t')
+                terminal.wait(lambda: 'no completions' in terminal.display, 'literal name ' + literal)
+                terminal.send('\x03')
+            terminal.evaluate('{name: salut\t}', '"Hi "')
+            terminal.evaluate('tag := :salutation.upc\t', '"SALUTATION" : String')
             terminal.evaluate('false ? "" : "#{names[0].upc\t}"', '"ADA" : String')
             terminal.evaluate('{key: "#{names[0].upc\t}"}', '"ADA"')
             terminal.send('data: Byt?\x1b[D\t')
