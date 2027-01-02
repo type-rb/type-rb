@@ -524,8 +524,10 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
     shutil.copytree(fixture, root)
     config_file = root / "trbconfig.jsonc"
     config = json.loads(config_file.read_text())
-    if mode == "go":
-        config.update(mode="go", go={"module": "example.com/associations"})
+    if mode != "trb":
+        config["mode"] = mode
+        config[mode] = {"go": {"module": "example.com/associations"}, "typescript": {"runtime": "bun"}, "ruby": {}}[mode]
+        config["outDir"] = "dist"
         config_file.write_text(json.dumps(config))
     database = root / "data.sqlite"
     environment = dict(os.environ, DATABASE_URL=str(database))
@@ -534,7 +536,7 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
         user = root / "src/models/user.trb"
         source = user.read_text()
         for old, new, expected in [
-                ("has_many(Post)", "has_many(Missing)", "unknown model"),
+                ("has_many(Post)", "has_many(Missing)", "name Missing is not declared or imported"),
                 ("has_many(Post)", "has_many(Post, foreign_key: :other_id)", "missing schema foreign key"),
                 ("published: true", "unknown: true", "unknown scope column"),
                 ("published: true", 'published: "true"', "Boolean literal"),
@@ -544,13 +546,18 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
             line = next(i for i, text in enumerate(source.splitlines(), 1) if old in text)
             result = subprocess.run(check, cwd=root, env=environment, text=True, capture_output=True, timeout=60)
             assert result.returncode != 0 and f"{user}:{line}:" in result.stderr and expected in result.stderr, result.stderr
-        user.write_text(source + "\ndef ordinary_count(): Integer\n    return Post.new().id\nend\n")
-        run(check, root, environment, "error[")
+        aliased = source.replace("import publishing/post", "import publishing/post as Article").replace("has_many(Post", "has_many(Article")
+        user.write_text(aliased)
+        run(check, root, environment)
+        user.write_text(aliased + "\ndef ordinary_count(): Integer\n    return Post.new().id\nend\n")
+        run(check, root, environment, "Post")
         user.write_text(source)
-        post = root / "src/models/post.trb"
+        post = root / "src/publishing/post.trb"
         original = post.read_text()
         for old, new, expected in [
-                ("belongs_to(User)", "belongs_to(Unknown)", "unknown model"),
+                ("belongs_to(Owner)", "belongs_to(Unknown)", "name Unknown is not declared or imported"),
+                ("belongs_to(Owner)", "belongs_to(User)", "name User is not declared or imported"),
+                ("belongs_to(Owner)", 'belongs_to("User")', "expects a model type as its first argument"),
                 (":reviewer_id", ":missing_id", "missing schema foreign key"),
                 ("name: :editor", "name: :user", "duplicate association member"),
                 ("name: :editor", "name: :published", "duplicate association member")]:
@@ -558,12 +565,20 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
             line = next(i for i, text in enumerate(original.splitlines(), 1) if old in text)
             result = subprocess.run(check, cwd=root, env=environment, text=True, capture_output=True, timeout=60)
             assert result.returncode != 0 and f"{post}:{line}:" in result.stderr and expected in result.stderr, result.stderr
-        post.write_text("import models/user\n" + original)
+        direct = original.replace("models/user as Owner", "models/user").replace("(Owner", "(User")
+        post.write_text(direct)
         run(check, root, environment)
+        # User is already loaded by the entry module. That does not bind it in Post.
+        post.write_text(direct.replace("import models/user\n", ""))
+        run(check, root, environment, "name User is not declared or imported")
         profile = root / "src/models/profile.trb"
         profile.write_text("class Profile\nend\n")
         post.write_text("import models/profile\n" + original)
         run(check, root, environment, "unused import Profile")
+        post.write_text(direct.replace("import models/user", "import { Profile as User } from models/profile"))
+        for declaration in ["class Profile", "record Profile"]:
+            profile.write_text(declaration + "\nend\n")
+            run(check, root, environment, "requires a model, got User")
         profile.unlink()
         post.write_text(original)
         lock = root / "schema.json"
@@ -572,17 +587,22 @@ def check_model_associations(cli, root, mode, *, diagnostics=True):
         lock.write_text(json.dumps(schema))
         run(check, root, environment, "incompatible key columns")
         shutil.copyfile(fixture / "schema.json", lock)
-        other = root / "src/other/post.trb"
-        other.parent.mkdir()
+        duplicate = root / "src/publishing/user.trb"
+        duplicate.write_text("import { Model } from trb/orm\nclass User < Model\nend\n")
         main = root / "src/main.trb"
         entry = main.read_text()
-        post.rename(other)
-        main.write_text(entry.replace("import models/post", "import other/post"))
-        run(check, root, environment, "same model directory")
-        other.rename(post)
+        second = "import publishing/user as AnotherUser\n"
+        for text in (second + entry, entry.replace("import models/user\n", "import models/user\n" + second)):
+            main.write_text(text)
+            run(check, root, environment, "model User is declared more than once")
+        duplicate.unlink()
         main.write_text(entry)
-    binary = root / "read-posts"
-    run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
+    if mode in ("ruby", "typescript"):
+        run([cli, "build"], root, environment)
+        binary = root / "dist/trb/entry/application" / ("main.rb" if mode == "ruby" else "main.ts")
+    else:
+        binary = root / "read-posts"
+        run([cli, "build", "--compile", "--outfile", str(binary)], root, environment)
     assert not database.exists(), "compilation must use the schema lock offline"
     with sqlite3.connect(database) as db:
         db.executescript("""
@@ -889,7 +909,8 @@ def check_model_preloads(cli, root, mode, *, diagnostics=True):
             (repeated, "Post.where(id: [1, nil])", "expected Integer, found Array<"),
             (repeated, 'Post.where("id", "=", [1, 2])', "expected Integer, found Array<Integer>")],
         "src/models/user.trb": [
-            (written, "has_one(Missing)", "unknown model Missing"),
+            ("import models/profile\n", "", "name Profile is not declared or imported"),
+            (written, "has_one(Missing)", "name Missing is not declared or imported"),
             (written, "has_one(Profile)", "duplicate association member profile"),
             (written, "has_one(Post, foreign_key: :title)", "missing schema foreign key"),
             (written, "has_one(Profile, through: :posts)", "unsupported or repeated option through")]}
@@ -1903,6 +1924,7 @@ def main():
             with tempfile.TemporaryDirectory(prefix="trbn-script-models-") as directory:
                 check_script_models(cli, Path(directory), runtime)
                 mode = "typescript" if runtime == "bun" else runtime
+                check_model_associations(cli, Path(directory) / "associations", mode, diagnostics=False)
                 check_model_enums(cli, Path(directory) / "enums", mode, diagnostics=False)
                 check_model_preloads(cli, Path(directory) / "preloads", mode, diagnostics=False)
                 check_model_keys(cli, Path(directory) / "keys", mode)

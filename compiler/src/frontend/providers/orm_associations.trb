@@ -3,7 +3,7 @@ import { orm_sql_parameter, orm_time_column } from frontend/providers/orm_writes
 import { find_object_in_module } from frontend/types/object_types
 import { orm_add_method, orm_bind, orm_bind_enums, orm_inexact_key, orm_stored_field, orm_unused_field } from frontend/providers/orm_lookup
 import { find_visible_declaration, find_visible_function } from frontend/resolution/declaration_lookup
-import { declaration_object } from frontend/types/declaration_kinds
+import { declaration_function, declaration_object } from frontend/types/declaration_kinds
 import { character_in } from frontend/syntax/lexer
 import { advance, expect, expect_identifier, skip_newlines, token_is } from frontend/syntax/syntax_tokens
 import { ObjectDirective, ObjectField } from frontend/types/object_model
@@ -14,7 +14,6 @@ import { web_route_has } from project/web_route_paths
 import { CompilerState, add_module, diagnostic_at, find_module, has_diagnostic } from state/state
 import { token_kind_identifier, token_kind_number, token_kind_string } from state/token_kinds
 import { float_literal_in_range, integer_literal_in_range, integer_string, number_is_float } from support/literals
-import { path_directory } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
 import { unicode_identifier_part, unicode_identifier_start } from support/unicode_identifiers
 
@@ -349,24 +348,32 @@ def orm_association_plan(mut state: CompilerState, models: Array<OrmAssociationM
 	end
 	skip_newlines(state, cursor)
 	target_token := cursor[0]
+	if load_integer(state.source_tokens.token_kinds, target_token) != token_kind_identifier() || token_is(state, target_token + 1, ":")
+		orm_association_error(state, target_token, row.name + "." + kind + " expects a model type as its first argument")
+		return
+	end
 	target_name := expect_identifier(state, cursor)
+	target := find_visible_declaration(state, row.source_id, target_name, declaration_object())
+	if target < 0
+		# Distinguish an unresolved name from a binding to a non-class declaration.
+		mut family := declaration_function()
+		while family < declaration_object() && find_visible_declaration(state, row.source_id, target_name, family) < 0
+			family += 1
+		end
+		if family == declaration_object()
+			diagnostic_at(state, "TRBN4003", target_token, "name " + target_name + " is not declared or imported")
+			return
+		end
+	end
 	mut slot := 0
-	while slot < models.size() && state.nominal.objects[models[slot].object_id].name != target_name
+	while slot < models.size() && models[slot].object_id != target
 		slot += 1
 	end
 	if slot == models.size()
-		orm_association_error(state, target_token, "unknown model " + target_name)
+		orm_association_error(state, target_token, row.name + "." + kind + " requires a model, got " + target_name)
 		return
 	end
-	target := models[slot].object_id
-	# Models in one directory need no import, but naming the target uses one.
-	find_visible_declaration(state, row.source_id, target_name, declaration_object())
 	related := state.nominal.objects[target]
-	files := state.module_graph.module_files
-	if path_directory(load_string(files, related.source_id)) != path_directory(load_string(files, row.source_id))
-		orm_association_error(state, target_token, row.name + " and " + related.name + " must belong to the same model directory")
-		return
-	end
 	skip_newlines(state, cursor)
 	options := orm_association_options(state, cursor)
 	if has_diagnostic(state) || !expect(state, cursor, ")")

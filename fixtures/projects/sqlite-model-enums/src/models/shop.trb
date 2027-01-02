@@ -1,3 +1,4 @@
+import models/order
 import { Model, has_many } from trb/orm
 import { OrderStatus } from domain/status
 

@@ -1,3 +1,5 @@
+import models/profile
+import models/post
 import { Model, has_many, has_one } from trb/orm
 
 class User < Model

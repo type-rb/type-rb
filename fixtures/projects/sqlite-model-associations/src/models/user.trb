@@ -1,3 +1,4 @@
+import publishing/post
 import { Model, has_many } from trb/orm
 
 class User < Model

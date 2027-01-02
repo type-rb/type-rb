@@ -1,5 +1,5 @@
 import models/user
-import models/post
+import publishing/post
 import { Database, DbResult } from trb/orm
 
 def list_posts(id: Integer): DbResult<Integer>

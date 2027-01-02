@@ -867,12 +867,13 @@ receivers, failure order and examples.
   named list nor an alias and rejects ordinary modules with no capability.
   An authored declaration import also enables the target's applicable
   capabilities. Activation is source-module-local and is not re-exported.
-- A package provider may define a declaration-only reference position for a
-  declarative API. The initial case is the first model argument of
-  `trb/orm`'s `belongs_to`, `has_many`, and `has_one`: model declarations in
-  the same source directory resolve there without an import. The name is not
-  made visible to ordinary expressions or type annotations, and a subdirectory
-  begins a different ORM model group.
+- The model argument of `trb/orm`'s `belongs_to`, `has_many`, and `has_one`
+  follows ordinary declaration lookup. Import a target declared in another
+  file. Models can import one another across directories in the same
+  compilation unit. Model class names must be unique across the application,
+  including when imported under distinct aliases. Association names and
+  foreign keys derive from the declared models. Use `name:` and `foreign_key:`
+  to override these defaults.
 - Every imported declaration must be used. A bare root is used through its
   bound declaration, and every declaration in a named list is checked
   independently. If only a capability is needed, `activate` is the canonical
@@ -1178,7 +1179,7 @@ receivers, failure order and examples.
   activation rules still apply. Discovered roots may import the entry's declarations without invoking
   its `main`.
 - Layout-dependent exceptions are `sourceDir` membership and file selection,
-  file-based web routes and middleware, ORM model-group discovery, job discovery,
+  file-based web routes and middleware, ORM model registration, job discovery,
   and canonical-path ordering of selected tests and discovered integration roots.
   These explicit features retain their existing configuration and grouping rules.
 - Generated target paths and identifiers are compiler-owned implementation
