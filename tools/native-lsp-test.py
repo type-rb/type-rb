@@ -2691,6 +2691,11 @@ def unfinished_navigation(executable, configured):
                 ('[1].each do |n|\n\t\tname := "📚 #{name.upc}"\n\t\tputs(name); puts(n)\n\tend',
                  "name.upc"),
                 ("if true; name: Integer := name.upc.size(); puts(name.positive?()); end", "name.upc"),
+                ("if true; name: String? := name.upc; puts(name != nil); end", "name.upc"),
+                ("if true; name: Array<Array<String>> := [[name.upc]]; puts(name.size()); end", "name.upc"),
+                ("if true\n\t\tname: Integer := (\n\t\t\t# read the outer name\n"
+                 "\t\t\tname.upc.size()\n\t\t)\n\t\tputs(name)\n\tend", "name.upc"),
+                ("[1].each { |n| puts(n); name := [\n\t\tname.upc\n\t]; puts(name.size()) }", "name.upc"),
             ]:
                 src = ('def main()\n\tname := "Ada"\n\tputs("📚"); ' + statement +
                        '\n\tputs(name.downcase())\nend\n').replace("\n", "\r\n")
@@ -2705,17 +2710,18 @@ def unfinished_navigation(executable, configured):
                     assert "name: String" in request("hover", marker)["contents"]["value"]
                 items = request("completion", access, len(access))["items"]
                 assert "upcase" in {item["label"] for item in items}, statement
-                inner = "name.positive?" if "positive?" in src else "name)"
+                inner = next((key for key in ["name.positive?", "name.size()", "name != nil"]
+                              if key in statement), "name)")
                 assert request("definition", inner) != expected[0]
                 rejected_rename(client, at(access), "source", "Fix the project before renaming:")
 
             # A duplicate binding does not give the outer one any more
             # references after the initializer. The edit stays invalid.
-            for value in ["name.", "name.upc", "name.upcase().size()"]:
+            for value in ["name.", "name.upc", "name.upcase().size()", "(\n\t\tname.upc\n\t)"]:
                 src = ('def main()\n\tname := "Ada"\n\tname: Integer := ' + value +
                        '\n\tputs(name)\nend\n')
                 edit(src)
-                markers = ['name := "Ada"', value]
+                markers = ['name := "Ada"', "name.upc" if "\n" in value else value]
                 expected = [location(main, src, marker, "name") for marker in markers]
                 for marker in markers:
                     assert request("definition", marker) == expected[0], (src, marker)
@@ -2723,7 +2729,18 @@ def unfinished_navigation(executable, configured):
                 for marker in ["name: Integer", "name)"]:
                     assert request("definition", marker) is None, (src, marker)
                     assert not request("references", marker, context={"includeDeclaration": True})
-                rejected_rename(client, at(value), "source", "Fix the project before renaming:")
+                rejected_rename(client, at(markers[1]), "source", "Fix the project before renaming:")
+
+            # A bare newline after := does not group the following line.
+            # Neither name may acquire uses from the other scope.
+            src = ('def main()\n\tname := "Ada"\n\tif true\n\t\tname :=\n\t\tname.upc\n'
+                   '\t\tputs(name)\n\tend\n\tputs(name.downcase())\nend\n')
+            edit(src)
+            for marker in ["name.upc", "name)"]:
+                assert request("definition", marker) is None
+                assert not request("references", marker, context={"includeDeclaration": True})
+                assert not request("documentHighlight", marker)
+            rejected_rename(client, at("name.upc"), "source", "Fix the project before renaming:")
 
             # A second open buffer can move a target during recovery.
             shifted = "# unsaved\n\n" + original

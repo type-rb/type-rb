@@ -1,6 +1,6 @@
 import { compiler_source_slice } from frontend/syntax/lexer
 import { lsp_problem_dot } from lsp/block_recovery
-import { call_padding } from lsp/call_recovery
+import { call_next, call_padding, call_previous } from lsp/call_recovery
 import { LspDocument, document_token, index_document, word } from lsp/document
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState } from state/state
@@ -9,8 +9,10 @@ import { token_kind_identifier, token_kind_newline } from state/token_kinds
 
 record InitializerRead
 	text: String
+	inferred: String
 	name: String
 	start: Integer
+	row: Integer
 	after: Integer
 	limit: Integer
 	receiver: Integer
@@ -46,9 +48,15 @@ end
 # in name := name.upc still reads the outer name. The inferred type of the
 # new local in the draft must never be offered to callers.
 def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer, at: Integer, duplicate: Boolean): InitializerRead?
+	# An annotation may include a qualified or nested generic type.
+	# Locate the binding even when the type occupies several tokens.
 	mut binding := op - 1
-	if word(doc, op - 2) == ":" && doc.kinds[binding] == token_kind_identifier()
-		binding -= 2
+	mut colon := binding
+	while colon > 0 && (doc.kinds[colon] == token_kind_identifier() ||["<", ">", ">>", ",", "::", "?"].include?(doc.words[colon]))
+		colon -= 1
+	end
+	if colon < binding && word(doc, colon) == ":"
+		binding = colon - 1
 	end
 	if binding < 0 || doc.kinds[binding] != token_kind_identifier()
 		return nil
@@ -58,8 +66,8 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 		return nil
 	end
 	mut receiver := op + 1
-	while word(doc, receiver) == "("
-		receiver += 1
+	while word(doc, receiver) == "(" || word(doc, receiver) == "["
+		receiver = call_next(doc, receiver + 1)
 	end
 	if receiver >= doc.words.size() || doc.kinds[receiver] != token_kind_identifier()
 		return nil
@@ -86,11 +94,16 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 	end
 	source := doc.source
 	mut text := source
+	mut inferred := ""
 	if !duplicate
-		start := doc.ends[binding]
-		finish := doc.starts[op]
-		text = compiler_source_slice(source, 0, start) + call_padding(source, start, finish) + compiler_source_slice(source, finish, doc.starts[dot])
-		text += call_padding(source, doc.starts[dot], doc.ends[last]) + compiler_source_slice(source, doc.ends[last], source.size())
+		text = compiler_source_slice(source, 0, doc.starts[dot]) + call_padding(source, doc.starts[dot], doc.ends[last]) + compiler_source_slice(source, doc.ends[last], source.size())
+		if binding + 1 < op
+			# A later use may rely on the annotation. Try the authored
+			# type first, then let the checker infer a temporary type.
+			start := doc.ends[binding]
+			finish := doc.starts[op]
+			inferred = compiler_source_slice(source, 0, start) + call_padding(source, start, finish) + compiler_source_slice(text, finish, text.size())
+		end
 	end
 	mut end_of_read := receiver
 	while end_of_read + 1 < doc.words.size() && doc.kinds[end_of_read + 1] != token_kind_newline() && word(doc, end_of_read + 1) != "}"
@@ -99,7 +112,7 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 	if duplicate && selected > end_of_read
 		return nil
 	end
-	return InitializerRead.new(text: text, name: doc.words[binding] == doc.words[receiver] ? doc.words[binding] : "", start: doc.starts[first], after: doc.ends[op], limit: doc.ends[end_of_read], receiver: doc.starts[receiver], selected: doc.starts[selected])
+	return InitializerRead.new(text: text, inferred: inferred, name: doc.words[binding] == doc.words[receiver] ? doc.words[binding] : "", start: doc.starts[first], row: doc.rows[doc.starts[first]], after: doc.ends[op], limit: doc.ends[end_of_read], receiver: doc.starts[receiver], selected: doc.starts[selected])
 end
 
 def lsp_initializer_read(source: String, row: Integer, code: String, message: String, column: Integer, at: Integer): InitializerRead?
@@ -133,7 +146,7 @@ def lsp_initializer_read(source: String, row: Integer, code: String, message: St
 	if word(doc, last + 1) == "(" && word(doc, last + 2) == ")"
 		last += 2
 	end
-	if last + 1 < doc.words.size() && doc.kinds[last + 1] != token_kind_newline() && ![")", "}", ".", "&."].include?(word(doc, last + 1))
+	if last + 1 < doc.words.size() && doc.kinds[last + 1] != token_kind_newline() && ![")", "]", "}", ".", "&."].include?(word(doc, last + 1))
 		# Adjacent interpolations have no intervening token in this index.
 		gap := compiler_source_slice(source, doc.ends[last], doc.starts[last + 1])
 		if !gap.include?("}") || !gap.include?("\#{")
@@ -141,11 +154,21 @@ def lsp_initializer_read(source: String, row: Integer, code: String, message: St
 		end
 	end
 	mut op := dot - 2
-	while op > 0 && doc.kinds[op] != token_kind_newline()
+	while op > 0
 		if doc.words[op] == ":="
 			return initializer_read(doc, op, dot, last, at, false)
+		elsif doc.kinds[op] == token_kind_newline()
+			# Cross a physical newline only inside explicit grouping.
+			# Never attach the access to an earlier statement.
+			left := call_previous(doc, op)
+			right := call_next(doc, op)
+			if left == op || !["(", "["].include?(word(doc, left)) && ![")", "]"].include?(word(doc, right))
+				return nil
+			end
+			op = left
+		else
+			op -= 1
 		end
-		op -= 1
 	end
 	return nil
 end

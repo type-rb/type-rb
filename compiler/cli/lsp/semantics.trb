@@ -904,14 +904,19 @@ def lsp_read_scope(mut draft: LspWorkspace, state: CompilerState, path: String, 
 		draft.text[path] = read.text
 		mut duplicate := code == "TRBN4003"
 		later := read.selected > read.receiver
-		if !duplicate && (read.name != "" || later)
+		if !duplicate && (read.name != "" || later || read.inferred != "")
 			# The unfinished access can mask a duplicate declaration.
-			query := reference_query()
-			checked := lsp_analyze(draft, [query], false, path)
+			mut query := reference_query()
+			mut checked := lsp_analyze(draft, [query], false, path)
+			if has_diagnostic(checked) && read.inferred != ""
+				draft.text[path] = read.inferred
+				query = reference_query()
+				checked = lsp_analyze(draft, [query], false, path)
+			end
 			if has_diagnostic(checked)
 				module_id := load_integer(checked.diagnostics.modules, 0)
 				matches := module_id >= 0 && module_id < checked.module_graph.module_count[0] && load_string(checked.module_graph.module_files, module_id) == path
-				duplicate = matches && load_integer(checked.diagnostics.lines, 0) == row + 1 && load_string(checked.diagnostics.codes, 0) == "TRBN4003" && load_string(checked.diagnostics.messages, 0) == "duplicate local declaration " + read.name
+				duplicate = matches && load_integer(checked.diagnostics.lines, 0) == read.row + 1 && load_string(checked.diagnostics.codes, 0) == "TRBN4003" && load_string(checked.diagnostics.messages, 0) == "duplicate local declaration " + read.name
 				if !duplicate || read.selected >= read.limit
 					return nil
 				end
