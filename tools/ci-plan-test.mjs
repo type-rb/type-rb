@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { dailyDarwin } from './ci-daily-cli.mjs';
 import { profile, coreKey, localPaths } from './preflight.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -33,6 +34,104 @@ test('the dependency register identifies the site generator checked out by Pages
   assert(sites[0].configuration.includes(pin[1]), 'stale site generator revision in configuration');
   assert(sites[0].evidence.includes('https://github.com/type-rb/type-rb-go/tree/' + pin[1] + '/tools/site'),
     'stale site generator evidence URL');
+});
+
+test('daily and push Darwin CLI require the same complete checks', () => {
+  const plan = event => cliPlan({ platform: 'darwin-arm64', lane: 'darwin', focused: 'false', event, scope: 'complete' });
+  assert.deepEqual(plan('schedule'), plan('push'));
+  const workflow = name => readFileSync(new URL('../.github/workflows/' + name + '.yml', import.meta.url), 'utf8');
+  const main = workflow('push-validation');
+  const cli = workflow('native-cli');
+  assert.match(main, /id: darwin\n +if: github.event_name == 'schedule'\n +continue-on-error: true\n[^]*?run: node tools\/ci-daily-cli.mjs/);
+  assert(main.includes("verified_darwin_sha: ${{ steps.darwin.outcome == 'success' && steps.darwin.outputs.verified_sha || '' }}"));
+  assert(main.includes('verified_darwin_sha: ${{ needs.plan.outputs.verified_darwin_sha }}'));
+  assert(!workflow('pull-request').includes('verified_darwin_sha'));
+  assert.match(cli, /\n  build:\n    if: github.event_name != 'schedule' \|\| github.ref != 'refs\/heads\/main' \|\| inputs.verified_darwin_sha != github.sha\n    runs-on: macos-15/);
+  assert.equal(cli.match(/inputs\.verified_darwin_sha/g).length, 1);
+});
+
+const dailySha = 'a'.repeat(40);
+const dailyRepo = { full_name: 'example/native' };
+const dailyEnv = { GITHUB_EVENT_NAME: 'schedule', GITHUB_REF: 'refs/heads/main',
+  GITHUB_REPOSITORY: dailyRepo.full_name, GITHUB_SHA: dailySha };
+const dailyNow = Date.parse('2027-01-01T12:30:00Z');
+const dailyPass = { status: 'completed', conclusion: 'success' };
+
+function dailyFixture() {
+  const run = { ...dailyPass, id: 12, path: '.github/workflows/push-validation.yml',
+    head_branch: 'main', head_sha: dailySha, event: 'push', repository: dailyRepo, head_repository: dailyRepo,
+    updated_at: '2027-01-01T12:00:00Z' };
+  const step = { ...dailyPass, name: 'Require the selected CLI coverage' };
+  const job = { ...dailyPass, id: 123, run_id: run.id, head_sha: dailySha, head_branch: 'main',
+    name: 'cli / build', labels: ['macos-15'], runner_id: 4, steps: [step],
+    completed_at: '2027-01-01T11:30:00Z' };
+  const runs = { total_count: 1, workflow_runs: [run] };
+  const jobs = { total_count: 1, jobs: [job] };
+  return { run, job, step, runs, jobs, api: path => path.endsWith('jobs?per_page=100') ? jobs : runs };
+}
+
+test('daily Darwin evidence comes from the exact successful main push', () => {
+  const f = dailyFixture();
+  const paths = [];
+  assert.deepEqual(dailyDarwin(dailyEnv, path => { paths.push(path); return f.api(path); }, dailyNow),
+    { run: 12, job: 123 });
+  assert.deepEqual(paths, [
+    'repos/example/native/actions/workflows/push-validation.yml/runs?branch=main&event=push&head_sha=' + dailySha,
+    'repos/example/native/actions/runs/12/jobs?per_page=100',
+  ]);
+  for (const event of ['push', 'pull_request', 'workflow_dispatch']) {
+    assert.equal(dailyDarwin({ ...dailyEnv, GITHUB_EVENT_NAME: event }, f.api, dailyNow), undefined);
+  }
+  assert.equal(dailyDarwin({ ...dailyEnv, GITHUB_REF: 'refs/heads/other' }, f.api, dailyNow), undefined);
+});
+
+test('only confirmed daily evidence publishes the exact SHA and source job', t => {
+  const root = mkdtempSync(join(tmpdir(), 'daily-cli-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const output = join(root, 'output');
+  const summary = join(root, 'summary');
+  const f = dailyFixture();
+  f.run.updated_at = f.job.completed_at = new Date().toISOString();
+  writeFileSync(join(root, 'gh'), `#!/bin/sh
+case "$2" in
+  */jobs*) echo '${JSON.stringify(f.jobs)}' ;;
+  *) echo '${JSON.stringify(f.runs)}' ;;
+esac
+`, { mode: 0o755 });
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL('./ci-daily-cli.mjs', import.meta.url))],
+    { env: { ...dailyEnv, PATH: root, GITHUB_SERVER_URL: 'https://example.org',
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary }, stdio: 'pipe' });
+  run();
+  assert.equal(readFileSync(output, 'utf8'), 'verified_sha=' + dailySha + '\n');
+  assert(readFileSync(summary, 'utf8').includes('https://example.org/example/native/actions/runs/12/job/123'));
+  writeFileSync(output, '');
+  writeFileSync(join(root, 'gh'), '#!/bin/sh\nexit 1\n');
+  run();
+  assert.equal(readFileSync(output, 'utf8'), '');
+});
+
+test('missing, stale or ambiguous evidence requires a fresh Darwin job', () => {
+  for (const [field, replacements] of Object.entries({
+    run: { status: 'in_progress', conclusion: 'failure', event: 'schedule', head_branch: 'other',
+      head_sha: 'b'.repeat(40), path: 'another.yml', repository: {}, head_repository: {},
+      updated_at: '2027-01-01T12:31:00Z' },
+    job: { name: 'cli / linux', run_id: 33, head_sha: 'b'.repeat(40), runner_id: 0,
+      labels: ['macos-15-intel'], conclusion: 'skipped', steps: [],
+      completed_at: '2026-12-31T12:30:00Z' },
+    step: { name: 'Build only', conclusion: 'failure', status: 'in_progress' },
+    jobs: { total_count: 2, jobs: [] }, runs: { total_count: 2, workflow_runs: [] },
+  })) {
+    for (const [key, value] of Object.entries(replacements)) {
+      const f = dailyFixture();
+      f[field][key] = value;
+      assert.equal(dailyDarwin(dailyEnv, f.api, dailyNow), undefined, field + '.' + key);
+    }
+  }
+  const ambiguous = dailyFixture();
+  ambiguous.jobs.jobs.push(ambiguous.job);
+  ambiguous.jobs.total_count++;
+  assert.equal(dailyDarwin(dailyEnv, ambiguous.api, dailyNow), undefined);
+  assert.equal(dailyDarwin(dailyEnv, () => { throw Error('offline'); }, dailyNow), undefined);
 });
 
 test('main recovery selects only changed compiler modules and fails closed on unknown inputs', () => {

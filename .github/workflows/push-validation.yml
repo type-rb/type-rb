@@ -33,6 +33,7 @@ jobs:
       memory: ${{ steps.plan.outputs.memory }}
       tooling: ${{ steps.plan.outputs.tooling }}
       cli: ${{ steps.plan.outputs.cli }}
+      verified_darwin_sha: ${{ steps.darwin.outcome == 'success' && steps.darwin.outputs.verified_sha || '' }}
       recovery_modules: ${{ steps.plan.outputs.recovery_modules }}
     steps:
       - uses: actions/checkout@v5
@@ -40,6 +41,13 @@ jobs:
           fetch-depth: 0
       - name: Test shared routing and acceptance
         run: node --test tools/ci-plan-test.mjs tools/ci-run-suites-test.mjs tools/recovery-workspace-test.mjs tools/ci-runner-acquisition-test.mjs
+      - name: Check for recent Darwin CLI evidence on this exact main commit
+        id: darwin
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ci-daily-cli.mjs
       - name: Select the last fully validated main commit
         id: base
         env:
@@ -87,6 +95,7 @@ jobs:
     uses: ./.github/workflows/native-cli.yml
     with:
       grouped_macos: true
+      verified_darwin_sha: ${{ needs.plan.outputs.verified_darwin_sha }}
 
   macos:
     needs: plan

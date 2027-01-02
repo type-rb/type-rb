@@ -90,6 +90,19 @@ day selects every module and all complete lanes, so unchanged modules retain a
 daily mutation check. PRs that require complete recovery also select every
 module. The selected module names are recorded in the main plan output.
 
+### Daily Darwin CLI validation
+
+The daily run can reuse the complete Darwin CLI check for the exact same
+main commit. Both the main push workflow and its `cli / build` job must have
+succeeded within the preceding 24 hours. The planner checks the repository,
+revision, macOS runner and final CLI coverage step and links the job in its
+summary. Missing, ambiguous or stale results and lookup errors cause a fresh
+build. A documentation-only push with no Darwin job cannot supply evidence.
+
+Only the scheduled Darwin CLI build can be skipped. Linux, full recovery,
+the daily cold dependency build and cache comparison still run. PRs, pushes
+and manual runs do not reuse this result. Releases still use push artifacts.
+
 ## Linux prerequisites
 
 Main and PR CLI, target and memory jobs verify their required host tools before
