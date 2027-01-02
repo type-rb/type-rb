@@ -294,6 +294,14 @@ def member_scenarios(binary):
             terminal.evaluate('names.map { |word| wo\t.upc\t }', '["ADA", "GRACE"] : Array<String>')
             terminal.evaluate('"hello #{names[0].upc\t}"', '"hello ADA" : String')
             terminal.evaluate('names.map { |item| "#{item.upc\t}" }', '["ADA", "GRACE"] : Array<String>')
+            # Accept a completion on the next statement, then discard
+            # the incomplete input without updating the session.
+            terminal.send('puts(\rresult := names[0].upc\t')
+            terminal.wait(lambda: 'result := names[0].upcase()' in terminal.display, 'declaration after open call')
+            terminal.send('\x03')
+            terminal.send('value := [\rresult := :name.upc\t')
+            terminal.wait(lambda: 'result := :name.upcase()' in terminal.display, 'Symbol after open array')
+            terminal.send('\x03')
             terminal.evaluate('name.pos\t', 'true : Boolean')
             terminal.evaluate('names[0].downc\t', '"ada" : String')
             terminal.evaluate('" Ada Lovelace ".strip().upc\t', '"ADA LOVELACE" : String')

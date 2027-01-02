@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Four-host archive ABI, static provider and isolated configuration probe."""
+"""Three-host archive ABI, static provider and isolated configuration probe."""
 import argparse
 import json
 import os

@@ -466,7 +466,7 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 		# Check the expression alone while keeping the cursor in the original line.
 		source = compiler_source_slice(source, 0, command) + "      " + compiler_source_slice(source, command + 6, source.size())
 	end
-	context := completion_context(source, editor.cursor[0])
+	context := completion_context(source, editor.cursor[0], false, true)
 	if context.blocked
 		return matches
 	end
@@ -545,7 +545,7 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 	mut index := 0
 	while index < suggestions.labels.size()
 		qualified := suggestions.labels[index].include?("::")
-		available := suggestions.imports[index] == "" || allow_imports && prefix != ""
+		available := (suggestions.imports[index] == "" || allow_imports && prefix != "") && (type_position || !context.omitted.include?(suggestions.labels[index]))
 		if available && (!qualified || type_position && prefix != "") && string_starts_with(suggestions.labels[index], prefix) && (!type_position || suggestions.kinds[index] == repl_style_type())
 			matches.push(index)
 		end

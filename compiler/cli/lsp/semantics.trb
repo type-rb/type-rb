@@ -6,7 +6,7 @@ import { CompletionLabel, completion_argument_context, completion_call_open, com
 import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
-import { completion_blank, completion_block, completion_call_follows, completion_case_branch, completion_constructor_target, completion_context, completion_literal_at, completion_parameter_list, completion_pattern_list, completion_qualifier, completion_visible_local } from completion_context
+import { completion_blank, completion_block, completion_call_follows, completion_case_branch, completion_constructor_target, completion_context, completion_literal_at, completion_parameter_list, completion_pattern_list, completion_qualifier, completion_symbol_at, completion_visible_local } from completion_context
 import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
@@ -183,6 +183,7 @@ record LspCompletionScope
 	missing: Array<CompletionImport>
 	required: Array<CompletionImport>
 	source: String
+	omitted: Array<String>
 end
 
 # A field may itself hold a function. A following parenthesis prefers
@@ -278,6 +279,13 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 			end
 		end
 	end
+	if !member && !type_position && !scope.omitted.empty?()
+		scope.omitted.each do |name|
+			if items.key?(name)
+				items.delete(name)
+			end
+		end
+	end
 	return lsp_completion_list(items, incomplete)
 end
 
@@ -368,10 +376,15 @@ def lsp_member_signature(item: CompletionMember, mut argument: Integer, keyword:
 	return lsp_signature(item.detail, item.parameters, argument)
 end
 
+# A Symbol or a string can have the same spelling as a function.
+def lsp_call_name(cursor: LspCursor, source: String, index: Integer): Boolean
+	return index >= 0 && load_integer(cursor.tokens.source_tokens.token_kinds, index) == token_kind_identifier() && !completion_symbol_at(source, cursor.offsets[index])
+end
+
 # The call can end at the opening parenthesis while the user is typing.
 # Read explicit type arguments from the tokens preceding it and specialize
 # the visible declaration without instantiating or running a function.
-def lsp_generic_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, opening: Integer, argument: Integer, keyword: String): String
+def lsp_generic_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, source: String, opening: Integer, argument: Integer, keyword: String): String
 	mut i := opening - 1
 	mut depth := 0
 	while i > 0
@@ -381,7 +394,7 @@ def lsp_generic_help(mut state: CompilerState, owner: Integer, cursor: LspCursor
 		elsif token == "<"
 			depth -= 1
 			if depth == 0
-				if lsp_member_access(cursor, i - 2)
+				if lsp_member_access(cursor, i - 2) || !lsp_call_name(cursor, source, i - 1)
 					return "null"
 				end
 				name := lsp_spelling(cursor, i - 1)
@@ -411,7 +424,7 @@ def lsp_generic_help(mut state: CompilerState, owner: Integer, cursor: LspCursor
 	return "null"
 end
 
-def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, offset: Integer, i: Integer, receiver: CheckedReceiver, types: Hash<String, String>): String
+def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, source: String, offset: Integer, i: Integer, receiver: CheckedReceiver, types: Hash<String, String>): String
 	if i <= 0
 		return "null"
 	end
@@ -419,8 +432,11 @@ def lsp_call_help(mut state: CompilerState, owner: Integer, cursor: LspCursor, o
 	mut argument := call.argument
 	keyword := call.keyword
 	name := lsp_spelling(cursor, i - 1)
-	if name == ">" || name == ">>"
-		return lsp_generic_help(state, owner, cursor, i, argument, keyword)
+	if lsp_syntax_token(cursor, i - 1, ">") || lsp_syntax_token(cursor, i - 1, ">>")
+		return lsp_generic_help(state, owner, cursor, source, i, argument, keyword)
+	end
+	if !lsp_call_name(cursor, source, i - 1)
+		return "null"
 	end
 	if name == "puts" && !lsp_member_access(cursor, i - 2)
 		return lsp_signature("puts(value: String | Integer | Boolean)", ["value: String | Integer | Boolean"], argument)
@@ -1128,7 +1144,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	source := header + original
 	offset := position + header.size()
 	signature := method == "textDocument/signatureHelp"
-	context := completion_context(source, offset, signature)
+	context := completion_context(source, offset, signature, completion)
 	if context.blocked
 		return empty
 	end
@@ -1257,7 +1273,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 		slot += 1
 	end
 	if signature
-		return lsp_call_help(state, owner, cursor, offset, open, receiver, types)
+		return lsp_call_help(state, owner, cursor, context.source, offset, open, receiver, types)
 	end
 	range := lsp_range(original, cursor.start - header.size(), cursor.finish - header.size())
 	if completion
@@ -1269,7 +1285,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 			labels.each do |label|
 				lsp_candidate(items, label.name, 5, label.detail, label.insertion, range, prefix)
 			end
-			return lsp_completion_list(items, incomplete)
+			return lsp_completion_list(items, incomplete || context.recovered)
 		end
 		declarations := completion_declarations(state, owner)
 		mut missing: Array<CompletionImport> := []
@@ -1305,8 +1321,8 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 			end
 		end
 		edits := member && !required.empty?() ? lsp_receiver_import(state, owner, required, receiver, types, completion_import_owner(cursor.tokens, dot)) : required
-		scope := LspCompletionScope.new(declarations: declarations, missing: missing, required: edits, source: original)
-		return lsp_candidates(state, owner, types, member, receiver, target != dot, prefix, range, incomplete, called, cursor, labels, scope)
+		scope := LspCompletionScope.new(declarations: declarations, missing: missing, required: edits, source: original, omitted: context.omitted)
+		return lsp_candidates(state, owner, types, member, receiver, target != dot, prefix, range, incomplete || context.recovered, called, cursor, labels, scope)
 	end
 	if cursor.word < 0
 		return "null"

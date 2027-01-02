@@ -43,6 +43,13 @@ the variable. In `{name => 1}` the key is an expression and can also
 complete. For a Symbol, try `tag := :name.upc` and press Tab in the REPL.
 The completed expression returns `"NAME"`.
 
+If you leave `puts(` open and start `result := name.upc` on the next
+line, both the editor and the REPL can still suggest `upcase()`.
+The completion edits only `upc`. In the editor, the hint for
+`result := name.replace_all("a",` shows the second parameter. Fix the
+unfinished call before running the code, or press Ctrl+C to discard the
+input in the REPL.
+
 VS Code can also suggest words found in the file, including in literal
 text. To disable those suggestions for TypeRB in one workspace, add this
 to its `settings.json` or merge the setting into an existing `[trb]` block.

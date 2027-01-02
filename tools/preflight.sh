@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run the local checks selected for the current working tree. The PR
-# workflow never reads or trusts local results.
+# workflow never reads or trusts local results. Keep at most two independent
+# preflight steps active at a time.
 #
 # usage: tools/preflight.sh /path/to/pinned/trb [--full]
 #
@@ -28,10 +29,11 @@ cd "$root"
 
 log=$(mktemp "${TMPDIR:-/tmp}/native-preflight.XXXXXX")
 peer_pid=
+peer_failure=$log.peer.failed
 stamp=
 cleanup() {
 	if [ -n "$peer_pid" ]; then wait "$peer_pid" || :; fi
-	rm -f "$log" "$log.json" "$log.peer" "$log.peer.json"
+	rm -f "$log" "$log.json" "$log.peer" "$log.peer.json" "$peer_failure"
 	if [ -n "$stamp" ]; then rm -f "$stamp"; fi
 }
 trap cleanup 0
@@ -41,6 +43,9 @@ trap 'exit 143' TERM
 
 # Each step's output is shown only when it fails; tests may print expected errors.
 step() {
+	# A failed CLI check can finish between foreground probes. Its exit
+	# status is still collected by wait, even if the marker cannot be written.
+	if [ -f "$peer_failure" ]; then return 1; fi
 	name=$1
 	shift
 	started=$(date +%s)
@@ -121,7 +126,10 @@ key=
 if [ "$plan" = code ]; then
 	(
 		log=$log.peer
-		step "CLI and core closure" sh tools/check-native-cli.sh "$reference"
+		if ! step "CLI and core closure" sh tools/check-native-cli.sh "$reference"; then
+			: > "$peer_failure"
+			exit 1
+		fi
 	) &
 else
 	key=$(node "$planner" key "$reference")
@@ -139,6 +147,11 @@ else
 	step "compiler types" "$reference" check --config compiler/trbconfig.jsonc &&
 		step "bootstrap snapshot v4 closure" sh tools/check-bootstrap-snapshot.sh "$reference" || failed=1
 fi
+# On broad runs the CLI check usually outlasts the type and snapshot checks.
+# Reuse the foreground slot for independent probes before joining the CLI.
+if [ "$plan" = code ] && [ "$failed" = 0 ]; then
+	local_contracts
+fi
 wait "$peer_pid" || failed=1
 peer_pid=
 if [ "$failed" != 0 ]; then exit 1; fi
@@ -154,7 +167,6 @@ if [ -n "$key" ]; then
 	stamp=
 fi
 if [ "$plan" = code ]; then
-	local_contracts
 	step "browser client reference contracts" python3 tools/native-web-client-test.py "$reference" --reference --browser-check --browser-runtime "$(command -v node)"
 	step "Web request logging reference" python3 tools/native-web-logger-test.py "$reference" --reference "$reference" --reference-only
 	step "HTTP server reference contracts" python3 tools/native-web-network-test.py "$reference" --reference

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Four-host installed static gzip archive ABI and isolated execution probe."""
+"""Three-host installed static gzip archive ABI and isolated execution probe."""
 import argparse
 import gzip
 import json

@@ -19,7 +19,7 @@ toolchain. See the [Native command guide](native-cli.md) for the available
 commands and modes in this alpha.
 
 The Go compiler provides the Go, Ruby, and TypeScript workflows used in the
-rest of this guide. Install it on Arm64 or x86-64 macOS or Linux, then use
+rest of this guide. Install it on Apple Silicon or on Arm64 or x86-64 Linux, then use
 `trbg` wherever the examples invoke the Go compiler:
 
 ```sh

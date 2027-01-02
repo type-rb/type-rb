@@ -7,7 +7,7 @@
       "status": "current",
       "scope": "Application runtime",
       "role": "Allocation, scoped file I/O, ambient directory operations, process entry and capture, clocks, entropy and dynamic loading. Native-managed values, resource ownership and GC remain TypeRB implementations.",
-      "configuration": "Darwin: libSystem. Linux: libc, libm and target-specific system linkage. File/Dir use target-qualified LP64 constants and layouts; fstat/stat/lstat/readdir resolve the header-selected symbols, including Darwin amd64 INODE64. No separate filesystem library or runtime library-directory override. Supplied by the target system; no universal library version is claimed. Time services also use getenv, bounded stdio ranges and platform errno access resolved from the process C runtime. Managed deadline scopes use clock_gettime(CLOCK_MONOTONIC) with header-qualified LP64 timespec layout and the existing libc _setjmp/_longjmp boundary; no timer library is added. Process uses explicit POSIX spawn actions, pipes, polling and waitpid; captured text is decoded by the managed Bytes API. The Native CLI uses flock on the output directory, link for temporary backups and rename when publishing Ruby and TypeScript module files on Darwin and Linux. Generated Go uses the Go standard library for wall-clock time and bounded cryptographic entropy. Native request logging uses the system clocks, gmtime_r, strftime and writev on the supported LP64 platforms. Generated Go uses the standard library for timestamps, logging and command arguments. Its HTTP transport uses net/http and os/signal from the Go toolchain without linking the Native network archives. Go Jobs uses the Go standard library to start the handler as a separate process group, observe signals and wait for the child. Standard Float sin, cos and pow use the same system math libraries with binary64 arguments and results. No new archive is linked. Finite last-bit differences across targets are allowed.",
+      "configuration": "Darwin: libSystem. Linux: libc, libm and target-specific system linkage. File/Dir use target-qualified LP64 constants and layouts; fstat/stat/lstat/readdir resolve the header-selected symbols. No separate filesystem library or runtime library-directory override. Supplied by the target system; no universal library version is claimed. Time services also use getenv, bounded stdio ranges and platform errno access resolved from the process C runtime. Managed deadline scopes use clock_gettime(CLOCK_MONOTONIC) with header-qualified LP64 timespec layout and the existing libc _setjmp/_longjmp boundary; no timer library is added. Process uses explicit POSIX spawn actions, pipes, polling and waitpid; captured text is decoded by the managed Bytes API. The Native CLI uses flock on the output directory, link for temporary backups and rename when publishing Ruby and TypeScript module files on Darwin and Linux. Generated Go uses the Go standard library for wall-clock time and bounded cryptographic entropy. Native request logging uses the system clocks, gmtime_r, strftime and writev on the supported LP64 platforms. Generated Go uses the standard library for timestamps, logging and command arguments. Its HTTP transport uses net/http and os/signal from the Go toolchain without linking the Native network archives. Go Jobs uses the Go standard library to start the handler as a separate process group, observe signals and wait for the child. Standard Float sin, cos and pow use the same system math libraries with binary64 arguments and results. No new archive is linked. Finite last-bit differences across targets are allowed.",
       "evidence": [
         "docs/architecture.md",
         "compiler/src/backend/qbe/runtime/entropy.trb",
@@ -38,7 +38,7 @@
         "compiler/src/mir/model/math_contract.trb",
         "tools/native-language-cases.json"
       ],
-      "next": "Record actual executable imports and deployment baseline for each release target. Keep four-host filesystem ABI qualification separate from the current Darwin/Linux arm64 ordinary CLI semantics; complete release-host qualification is still required.",
+      "next": "Record actual executable imports and deployment baseline for each release target. Keep three-host filesystem ABI qualification separate from the current Darwin/Linux arm64 ordinary CLI semantics; complete release-host qualification is still required.",
       "requiredBy": [
         "native.qualification",
         "0086 M3",
@@ -70,7 +70,7 @@
         "compiler/cli/go_system.trb",
         "tools/fixtures/go-sqlite/transaction_test.go"
       ],
-      "next": "Record data source/version in distributable images and qualify embedded tzdata under the artifact initiative. Initial service scenarios and four-host adapter ABI evidence do not establish complete timezone or release parity.",
+      "next": "Record data source/version in distributable images and qualify embedded tzdata under the artifact initiative. Initial service scenarios and three-host adapter ABI evidence do not establish complete timezone or release parity.",
       "requiredBy": [
         "package.std.time",
         "0086 M3a"
@@ -123,7 +123,7 @@
         "tools/native-network-distribution-test.py",
         ".github/workflows/native-cli.yml"
       ],
-      "next": "Publish qualified immutable four-host artifacts and assign advisory/update ownership and rebuild deadlines before supported release distribution. Archive qualification does not establish the missing darwin-amd64 compiler profile.",
+      "next": "Publish qualified immutable three-host artifacts and assign advisory/update ownership and rebuild deadlines before supported release distribution.",
       "pin": "libuv",
       "requiredBy": [
         "package.web",
@@ -338,7 +338,7 @@
         "tools/native-oidc-hostname-test.py",
         "results/2026-09-07-string-escape-reference-compatibility/oidc-transport/observations/README.md"
       ],
-      "next": "Complete immutable four-host distribution under #1257. Hosted application and archive qualification are distinct from release publication; retain the independent HTTP/2, hostname, trust and cleanup controls.",
+      "next": "Complete immutable three-host distribution under #1257. Hosted application and archive qualification are distinct from release publication; retain the independent HTTP/2, hostname, trust and cleanup controls.",
       "requiredBy": [
         "package.web.auth.bearer",
         "package.auth.oidc",
@@ -372,7 +372,7 @@
         "tools/oidc_artifact_smoke.py",
         "results/2026-09-07-string-escape-reference-compatibility/oidc-transport/observations/README.md"
       ],
-      "next": "Keep four-host archive and three-host application controls green; publish immutable artifacts under #1257. This dependency does not add server HTTP/2.",
+      "next": "Keep archive and application controls green; publish immutable artifacts under #1257. This dependency does not add server HTTP/2.",
       "referenceBehavior": "The pinned Go OIDC HTTP client negotiates HTTP/2 over TLS; total deadline, response size, redirect and gzip behavior stay unchanged."
     },
     {
@@ -424,7 +424,7 @@
         "tools/native-oidc-distribution-test.py",
         "results/2026-09-07-string-escape-reference-compatibility/oidc-transport/observations/README.md"
       ],
-      "next": "Record actual imports on all four archive hosts and qualify minimum runtime/OS compatibility with immutable release artifacts under #1257.",
+      "next": "Record actual imports on all three archive hosts and qualify minimum runtime/OS compatibility with immutable release artifacts under #1257.",
       "referenceBehavior": "Implementation-only support for the chosen Unicode conversion provider; no authored C++ API."
     },
     {
@@ -449,7 +449,7 @@
         "tools/mysql/build.py",
         "docs/mysql-connector-evaluation.md"
       ],
-      "next": "Qualify immutable four-host release artifacts and update ownership under #1257. Implement the single shared TLS stack for dynamic DB clients separately; never combine this static profile with a second dynamically loaded OpenSSL.",
+      "next": "Qualify immutable three-host release artifacts and update ownership under #1257. Implement the single shared TLS stack for dynamic DB clients separately; never combine this static profile with a second dynamically loaded OpenSSL.",
       "requiredBy": [
         "package.web.auth.bearer",
         "package.std.digest",
@@ -466,7 +466,7 @@
       "status": "current",
       "scope": "Application runtime",
       "role": "Storage engine for SQLite Jobs enqueue, claim, lease, acknowledgement and queue administration and for schema-derived ORM filtering, ordering, pagination, counts, aggregates, primary-key lookups, inserts, updates, deletes and scoped transactions.",
-      "configuration": "SQLite 3.53.2 public-domain amalgamation, selectively linked as libsqlite3.a with embedded identity. Archives are built for Darwin and Linux on arm64 and amd64. Worker execution is exercised on the two ordinary arm64 CLI hosts. Generated Go modules that use SQLite queries, scoped transactions or Jobs commands and submission also use SQLite 3.53.2 through modernc.org/sqlite/lib v1.53.0 and modernc.org/libc v1.73.4. Go links these modules into the application with CGO_ENABLED=0. The compiler emits their versions and Go checksums with the generated source. Generated Ruby ORM applications and queue producers load the external sqlite3 2.9.5 gem at runtime. Generated Bun ORM applications and queue producers use bun:sqlite from Bun 1.5.0. On Darwin arm64 the sqlite3 extension built from source for Ruby 4.1.0 reported SQLite 3.53.2 and Bun reported SQLite 3.54.0. The engine version follows the host package. The Native distribution bundles neither source host nor gem.",
+      "configuration": "SQLite 3.53.2 public-domain amalgamation, selectively linked as libsqlite3.a with embedded identity. Archives are built for Darwin arm64 and Linux arm64/amd64. Worker execution is exercised on the two ordinary arm64 CLI hosts. Generated Go modules that use SQLite queries, scoped transactions or Jobs commands and submission also use SQLite 3.53.2 through modernc.org/sqlite/lib v1.53.0 and modernc.org/libc v1.73.4. Go links these modules into the application with CGO_ENABLED=0. The compiler emits their versions and Go checksums with the generated source. Generated Ruby ORM applications and queue producers load the external sqlite3 2.9.5 gem at runtime. Generated Bun ORM applications and queue producers use bun:sqlite from Bun 1.5.0. On Darwin arm64 the sqlite3 extension built from source for Ruby 4.1.0 reported SQLite 3.53.2 and Bun reported SQLite 3.54.0. The engine version follows the host package. The Native distribution bundles neither source host nor gem.",
       "evidence": [
         "docs/decisions/0086-production-web-application-path.md",
         "https://www.sqlite.org/cintro.html",
@@ -579,7 +579,7 @@
         ".github/workflows/native-cli.yml",
         "docs/native-dependency-policy.md"
       ],
-      "next": "Qualify immutable four-host release artifacts and update ownership under #1257. Retain the measured small-body CPU/size costs against zlib; revisit with application evidence or a streaming contract.",
+      "next": "Qualify immutable three-host release artifacts and update ownership under #1257. Retain the measured small-body CPU/size costs against zlib; revisit with application evidence or a streaming contract.",
       "requiredBy": [
         "package.web.middleware.compression",
         "0086 M4"
@@ -716,7 +716,7 @@
         ".github/workflows/native-cli.yml",
         "https://github.com/type-rb/type-rb-native/issues/1305#issuecomment-6567672783"
       ],
-      "next": "Retain four-target arithmetic receipts with each change and qualify ordinary behavior independently. The Native runtime maintainer reviews upstream conversion fixes and maintains the source/license pin. Include the BSD notice with compiler and application distribution and future seed refreshes; raw arithmetic does not establish release-host compiler completeness.",
+      "next": "Retain three-target arithmetic receipts with each change and qualify ordinary behavior independently. The Native runtime maintainer reviews upstream conversion fixes and maintains the source/license pin. Include the BSD notice with compiler and application distribution and future seed refreshes; raw arithmetic does not establish release-host compiler completeness.",
       "requiredBy": [
         "native.qualification",
         "0068 Float String conversion",

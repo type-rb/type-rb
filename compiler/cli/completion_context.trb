@@ -1,9 +1,10 @@
+import { completion_active_parameter, completion_gap } from completion_statements
 import { compiler_source_slice, interpolation_end, interpolation_quote_end, lex, lex_source_offsets, skip_comment } from frontend/syntax/lexer
 import { parse_module_with_tests } from frontend/syntax/parser
 import { token_is } from frontend/syntax/syntax_tokens
 import { enum_uppercase } from frontend/types/enum_types
 import { repl_style_comment, repl_style_incomplete, repl_style_string } from repl/display_kinds
-import { repl_syntax } from repl/syntax
+import { ReplSyntax, repl_syntax } from repl/syntax
 import { CompilerState, compiler_new } from state/state
 import { token_kind_end_of_input, token_kind_identifier, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { load_integer, load_string } from support/storage
@@ -11,6 +12,8 @@ import { load_integer, load_string } from support/storage
 record CompletionContext
 	source: String
 	blocked: Boolean
+	recovered: Boolean
+	omitted: Array<String>
 end
 
 def completion_case_branch(closing: String = "end"): String
@@ -393,10 +396,40 @@ def completion_literal_at(source: String, start: Integer, mut finish: Integer): 
 	return completion_literal_prefix(compiler_source_slice(source, 0, finish + 1), true)
 end
 
+# A literal never reads an omitted declaration. A parameter in a still
+# open block introduces its own name. Otherwise a reference could silently
+# bind to an outer namesake, including inside an unfinished interpolation.
+def completion_safe_gap(source: String, spans: ReplSyntax, start: Integer, offset: Integer, names: Array<String>, mut omitted: Array<String>): Boolean
+	names.each do |name|
+		mut visible := false
+		mut i := 0
+		while i < spans.words.size()
+			if spans.starts[i] >= start && spans.words[i] == name && !completion_literal_at(source, spans.starts[i], spans.ends[i])
+				# The parameter can enclose an interpolated string. Its
+				# unfinished contents cannot close the surrounding block.
+				mut finish := offset
+				if !spans.pending.empty?() && spans.pending[0].quote > spans.starts[i]
+					finish = spans.pending[0].quote
+				end
+				if !completion_active_parameter(source, start, finish, spans.starts[i])
+					return false
+				end
+				visible = true
+				break
+			end
+			i += 1
+		end
+		if !visible
+			omitted.push(name)
+		end
+	end
+	return true
+end
+
 # Expose the expression under the cursor to the ordinary checker, including
 # when the user has not typed the closing quote yet. Keep all scalar offsets
 # stable so edits and hover ranges still refer to the original buffer.
-def completion_context(source: String, offset: Integer, signature: Boolean = false): CompletionContext
+def completion_context(source: String, offset: Integer, signature: Boolean = false, completing: Boolean = false): CompletionContext
 	prefix := compiler_source_slice(source, 0, offset)
 	spans := repl_syntax(prefix)
 	last := spans.kinds.size() - 1
@@ -406,13 +439,33 @@ def completion_context(source: String, offset: Integer, signature: Boolean = fal
 		# A string literal is an argument. Show its enclosing signature
 		# while keeping completion and hover out of literal text.
 		if kind == repl_style_comment() || !signature && (kind == repl_style_string() || kind == repl_style_incomplete() && !opening)
-			return CompletionContext.new(source: source, blocked: true)
+			return CompletionContext.new(source: source, blocked: true, recovered: false, omitted: [])
 		end
 	end
 	mut projected := source
+	mut recovered := false
+	mut omitted: Array<String> := []
+	if completing || signature
+		gap := completion_gap(source, prefix)
+		if gap != nil
+			mut draft := compiler_source_slice(source, 0, gap.start) + completion_blank(source, gap.start, gap.finish)
+			mut tail := gap.finish
+			gap.closers.each do |closer|
+				draft += compiler_source_slice(source, tail, closer) + " "
+				tail = closer + 1
+			end
+			draft += compiler_source_slice(source, tail, source.size())
+			if completion_safe_gap(draft, spans, gap.finish, offset, gap.omitted, omitted)
+				projected = draft
+				recovered = true
+			else
+				omitted = []
+			end
+		end
+	end
 	spans.pending.each do |span|
 		if completion_symbol_at(projected, span.quote)
-			return CompletionContext.new(source: source, blocked: true)
+			return CompletionContext.new(source: source, blocked: true, recovered: false, omitted: [])
 		end
 		start := span.expression
 		preamble := compiler_source_slice(projected, 0, span.quote) + completion_blank(source, span.quote, start - 1) + "("
@@ -427,5 +480,5 @@ def completion_context(source: String, offset: Integer, signature: Boolean = fal
 			projected = preamble + compiler_source_slice(projected, start, projected.size())
 		end
 	end
-	return CompletionContext.new(source: projected, blocked: false)
+	return CompletionContext.new(source: projected, blocked: false, recovered: recovered, omitted: omitted)
 end
