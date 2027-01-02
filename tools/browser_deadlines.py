@@ -44,11 +44,18 @@ def batch(outer: Integer, inner: Integer): String
  response := Timeout.call(context, Nested.new(inner), TimeoutOptions.new(milliseconds: outer))
  return response.status.to_s() + ":" + response.body.to_s()
 end
+
+def batches(ids: Array<Integer>, capacity: Integer): Array<String>
+ return ids.concurrent_map(limit: capacity) do |id|
+  result := batch(10 * id, 1000)
+  result + read("/receipt/" + id.to_s())
+ end
+end
 """
 
 
 HOST = """
-import { batch } from "./dist/main.ts";
+import { batch, batches } from "./dist/main.ts";
 import { runWithSignal as run } from "./dist/trb/runtime/cancellation.ts";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
@@ -89,6 +96,40 @@ for (const [outer, inner, expected] of [[10, 40, gateway], [10, 10, gateway], [4
   assert.equal(await pending, expected);
   assert.equal(signals.length, 2);
   assert.ok(signals.every(s => s.aborted));
+  assert.equal(timers.size, 0);
+}
+
+// Stagger deadlines so peers are still using the pool when a handler
+// times out. Its caller needs a permit again before fetching a receipt.
+for (const capacity of [1, 2, 3]) {
+  const ids = Array.from({length: capacity * 3}, (_, i) => i + 1);
+  const receipts = [];
+  let active = 0, peak = 0, finished = false;
+  globalThis.fetch = async (url, {signal}) => {
+    const path = new URL(url).pathname;
+    peak = Math.max(peak, ++active);
+    try {
+      if (path.startsWith("/receipt/")) {
+        await new Promise(resolve => receipts.push(resolve));
+        return new Response(path);
+      }
+      return await new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {once:true}));
+    } finally {
+      --active;
+    }
+  };
+  const result = batches(ids, capacity).finally(() => { finished = true; });
+  const budget = ids.reduce((steps, id) => steps + id + 2, 0);
+  for (let step = 0; !finished && step < budget; ++step) {
+    await tick();
+    for (const resume of receipts.splice(0)) resume();
+    advance(10);
+  }
+  assert.ok(peak <= capacity, `peak ${peak} exceeds capacity ${capacity}`);
+  assert.ok(finished, `stalled at capacity ${capacity}`);
+  assert.deepEqual(await result, ids.map(id => gateway + "/receipt/" + id));
+  assert.equal(active, 0);
   assert.equal(timers.size, 0);
 }
 
