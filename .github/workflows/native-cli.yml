@@ -16,6 +16,10 @@ on:
         description: Exercise the Darwin host contracts on a portable change
         type: boolean
         default: false
+      verified_darwin_sha:
+        description: Exact main revision with a recent successful push and Darwin CLI job
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -139,6 +143,7 @@ jobs:
           retention-days: 14
 
   build:
+    if: github.event_name != 'schedule' || github.ref != 'refs/heads/main' || inputs.verified_darwin_sha != github.sha
     runs-on: macos-15
     timeout-minutes: 90
     env:
