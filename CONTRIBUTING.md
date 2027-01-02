@@ -148,7 +148,11 @@ CLI and core closure, browser, HTTP, project test and scenario checks.
 Project fixture changes keep the scenarios local too. CLI-only edits that
 skip the macOS tooling job keep Linux setup tests local. Workflow, bootstrap,
 independent recovery, registry-only and unclassified code changes retain
-the broader preflight. Source edits that update the synchronized recovery
+the broader preflight. On that path the reference probes start after the type
+and snapshot checks and can overlap the CLI closure check. Both must pass
+before browser, HTTP and project checks start.
+
+Source edits that update the synchronized recovery
 tables still check both tables and the recovery types locally.
 
 A local success fingerprint under `.trb/` lets preflight reuse compiler type
