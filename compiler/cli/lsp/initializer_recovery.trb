@@ -1,12 +1,12 @@
 import { compiler_source_slice, interpolation_end } from frontend/syntax/lexer
 import { lsp_problem_dot } from lsp/block_recovery
-import { call_next, call_padding, call_previous } from lsp/call_recovery
-import { LspDocument, document_token, index_document, word } from lsp/document
+import { call_next, call_padding, call_previous, call_statement } from lsp/call_recovery
+import { LspDocument, document_token, index_document, line_end, word } from lsp/document
 import { lsp_offset } from lsp/positions
 import { repl_syntax } from repl/syntax
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState } from state/state
-import { load_integer, load_string } from support/storage
+import { load_integer, load_string, sparse_integer_at } from support/storage
 import { token_kind_identifier, token_kind_newline } from state/token_kinds
 
 record InitializerRead
@@ -50,6 +50,77 @@ def same_initializer_binding(read: InitializerRead, state: CompilerState, query:
 		end
 	end
 	return binding >= 0 && binding == other
+end
+
+# A block can use its last expression as a result. Only discard the
+# output wrapper in a statement context, including the body of each.
+def initializer_statement(doc: LspDocument, op: Integer): Boolean
+	mut depth := 0
+	mut i := op - 1
+	while i >= 0
+		token := doc.words[i]
+		if token == "}"
+			depth += 1
+		elsif token == "{" && depth > 0
+			depth -= 1
+		elsif token == "{" || token == "do" && doc.closing[i] > op
+			if word(doc, i - 1) != "each"
+				return false
+			end
+		end
+		i -= 1
+	end
+	return true
+end
+
+# Removing a partial field can leave a record where a String was expected.
+# If that temporary type breaks the very next puts, keep its local read
+# as a statement. Never remove an argument, another statement or a use
+# inside a literal. The entire draft must still pass the checker.
+def initializer_output(read: InitializerRead, state: CompilerState, path: String): String
+	owner := load_integer(state.diagnostics.modules, 0)
+	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path || load_string(state.diagnostics.codes, 0) != "TRBN4004"
+		return ""
+	end
+	source := read.text
+	doc := index_document(path, source, owner)
+	op := document_token(doc, read.after - 1)
+	if op < 1 || doc.words[op] != ":=" || doc.kinds[op - 1] != token_kind_identifier()
+		return ""
+	end
+	first := call_next(doc, line_end(doc, op) + 2)
+	local := first + 2
+	if word(doc, first) != "puts" || word(doc, first + 1) != "(" || word(doc, local) != doc.words[op - 1] || !call_statement(doc, first)
+		return ""
+	end
+	row := load_integer(state.diagnostics.lines, 0) - 1
+	if doc.rows[doc.starts[first]] != row || doc.parent[first] != doc.parent[op] || !initializer_statement(doc, op)
+		return ""
+	end
+	message := load_string(state.diagnostics.messages, 0)
+	mut close := local + 1
+	if word(doc, close) == ")"
+		if !message.start_with?("puts does not yet support ")
+			return ""
+		end
+	else
+		column := sparse_integer_at(state.diagnostics.columns, 0)
+		if lsp_problem_dot(doc, row, "TRBN4004", message, true, column) != close
+			return ""
+		end
+		close += 2
+		if word(doc, close) == "(" && word(doc, close + 1) == ")"
+			close += 2
+		end
+	end
+	if word(doc, close) != ")" || close + 1 < doc.words.size() && doc.kinds[close + 1] != token_kind_newline() && doc.words[close + 1] != "}"
+		return ""
+	end
+	start := doc.starts[first]
+	at := doc.starts[local]
+	after := doc.ends[local]
+	finish := doc.ends[close]
+	return compiler_source_slice(source, 0, start) + call_padding(source, start, at) + compiler_source_slice(source, at, after) + call_padding(source, after, finish) + compiler_source_slice(source, finish, source.size())
 end
 
 # A record in "Value: #{row.te}" cannot itself be concatenated with a
@@ -106,6 +177,10 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 	mut receiver := op + 1
 	while word(doc, receiver) == "(" || word(doc, receiver) == "["
 		receiver = call_next(doc, receiver + 1)
+	end
+	# Only a literal in expression position can start with a key here.
+	if word(doc, receiver) == "{" && word(doc, receiver + 2) == ":" && doc.kinds[receiver + 1] == token_kind_identifier()
+		receiver = call_next(doc, receiver + 3)
 	end
 	if receiver >= doc.words.size() || doc.kinds[receiver] != token_kind_identifier()
 		return nil

@@ -2776,6 +2776,49 @@ def unfinished_navigation(executable, configured):
                     assert not request("references", marker, context={"includeDeclaration": True})
                 rejected_rename(client, at(markers[1]), "other", "Fix the project before renaming:")
 
+            # A partial field is still a read of the old record, even
+            # when its eventual String value is used on the next line.
+            for name, expr, use, read in [
+                ("row", "row.", "row", "row.;"),
+                ("row", "(row.te)", "row.upcase()", "row.te)"),
+                ("row", "[row.te][0]", "row.upcase()", "row.te]"),
+                ("𠀋row", '{by: row.te}["by"]', "row.upcase()", "row.te}"),
+                ("row", "Greeting.new(text: row.text).te", "row.upcase()", "row.text).te"),
+            ]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; puts("📚"); row := ' + expr + '; puts(' + use + '); end\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n')
+                src = src.replace("row", name).replace("\n", "\r\n")
+                markers = [name + ' := Greeting', read.replace("row", name), name + ".text)\r\n", name + "))"]
+                edit(src)
+                expected = [location(main, src, marker, name) for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (src, marker)
+                    assert request("typeDefinition", marker) == location(helper, shifted, "Greeting", "Greeting")
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                inner = use.replace("row", name) + ");"
+                assert request("definition", inner) is None
+                assert request("typeDefinition", inner) is None
+                assert not request("references", inner, context={"includeDeclaration": True})
+                rejected_rename(client, at(markers[1]), "other", "Fix the project before renaming:")
+
+            for output in ["puts(other)", "puts(row.upcase(other))", "puts(row.upcase()); missing()",
+                           'puts("#{row.upcase()} #{bad()}")', "puts(row, bad())"]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; row := row.te; ' + output + '; end\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n')
+                edit(src)
+                assert not request("references", "row.te;", context={"includeDeclaration": True}), output
+                rejected_rename(client, at("row.te;"), "other", "Fix the project before renaming:")
+
+            for body in ["{ |n| puts(n); row := row.te; puts(row) }",
+                         "do |n|\n\t\tputs(n); row := row.te; puts(row)\n\tend"]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tcopy := [1].map ' + body + '\n\tputs(copy.size())\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n')
+                edit(src)
+                assert not request("references", "row.te;", context={"includeDeclaration": True}), body
+
             # Only the final member is unfinished. The field and function
             # in the initializer still have definitions in the open helper.
             for expr, read, target, declared, name in [

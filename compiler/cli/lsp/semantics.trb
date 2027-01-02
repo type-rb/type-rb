@@ -13,7 +13,7 @@ import { find_visible_function, find_visible_generic_function, find_visible_reco
 import { type_display, type_display_for } from frontend/resolution/type_resolution
 import { lsp_block_draft } from lsp/block_recovery
 import { call_padding, lsp_grouped_read, lsp_open_call } from lsp/call_recovery
-import { lsp_initializer_read, same_initializer_binding } from lsp/initializer_recovery
+import { initializer_output, lsp_initializer_read, same_initializer_binding } from lsp/initializer_recovery
 import { LspCursor, index_document, literal_name_at, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token, quoted_end } from lsp/document
 import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
@@ -916,14 +916,17 @@ def lsp_read_scope(mut draft: LspWorkspace, state: CompilerState, path: String, 
 		draft.text[path] = read.text
 		mut duplicate := code == "TRBN4003"
 		later := read.selected > read.receiver
-		if !duplicate && (read.name != "" || later || read.inferred != "")
+		if !duplicate
 			# The unfinished access can mask a duplicate declaration.
 			mut query := reference_query()
 			mut checked := lsp_analyze(draft, [query], false, path)
-			if has_diagnostic(checked) && read.inferred != ""
-				draft.text[path] = read.inferred
-				query = reference_query()
-				checked = lsp_analyze(draft, [query], false, path)
+			if has_diagnostic(checked)
+				other := read.inferred != "" ? read.inferred : initializer_output(read, checked, path)
+				if other != ""
+					draft.text[path] = other
+					query = reference_query()
+					checked = lsp_analyze(draft, [query], false, path)
+				end
 			end
 			if has_diagnostic(checked)
 				module_id := load_integer(checked.diagnostics.modules, 0)
