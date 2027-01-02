@@ -4230,7 +4230,7 @@
         "Opened directory capabilities and cooperative lock scopes remain separate coverage work",
         "Serial concurrent_map File bodies, helper calls and borrowed-write rejection have focused controls; broader package-resource combinations remain unqualified.",
         "Pinned reference REPL implicit-import replay remains visible in the directory case under #1127; directory multi-error ordering review is #1287",
-        "Complete four-host release qualification and source-backend execution remain outstanding"
+        "Complete three-host release qualification and source-backend execution remain outstanding"
       ],
       "note": "Loader-owned File.open checks immutable synchronous borrows and a structured Result boundary; bounded byte/text reads and writes, UTF-8/BOM handling, ambient directory enumeration/creation and retained REPL values share canonical path/error identities. The focused filesystem acceptance separately covers exclusive creation, symlinks/nonregular handles, limits, nested scopes, resource escape, forced collection and injected cleanup failures. Header ABI qualification is separate from ordinary target execution. These probes do not establish anchored containment, locks or full release parity."
     },

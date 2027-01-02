@@ -41,7 +41,6 @@ jobs:
                   and all([
                     "checksums.txt", "build-info.json",
                     ("trbg_" + $version + "_darwin_arm64.tar.gz"),
-                    ("trbg_" + $version + "_darwin_amd64.tar.gz"),
                     ("trbg_" + $version + "_linux_arm64.tar.gz"),
                     ("trbg_" + $version + "_linux_amd64.tar.gz")
                   ][]; . as $name | $assets | index($name) != null)

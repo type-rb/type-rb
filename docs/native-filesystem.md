@@ -77,12 +77,12 @@ it adds no separate filesystem library. See the [dependency register](https://ty
 ## Validation boundary
 
 `tools/native-filesystem-abi-test.py` checks constants, layouts and the actual
-header-selected `fstat`, `stat`, `lstat` and `readdir` symbols on the four
-Darwin/Linux release host combinations. Header qualification is separate from
+header-selected `fstat`, `stat`, `lstat` and `readdir` symbols on all three
+release hosts. Header qualification is separate from
 executing `tools/native-filesystem-test.py`, which exercises compiled programs
 and retained REPL sessions. The ordinary CLI CI matrix runs those semantic checks
-on Darwin arm64 and Linux arm64; this does not establish an ordinary Darwin amd64
-bootstrap or complete four-host release qualification.
+on Darwin arm64 and Linux arm64. Complete release qualification also requires
+Linux amd64.
 
 `tools/native-filesystem-check-test.py` checks escaping-resource and unverified
 call rejection. It requires scoped-resource diagnostics for direct and transitive

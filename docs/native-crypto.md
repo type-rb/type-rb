@@ -58,8 +58,8 @@ runtime library environment variable after compilation.
 The archive includes the Apache-2.0 license, exact source pins and build receipt.
 Each consuming executable embeds one `TRBN-CRYPTO-V1` inventory; inspect it with
 `tools/crypto_artifacts.py inspect`. CI builds and tests development artifacts on
-Darwin/Linux arm64/amd64. Archive qualification is separate from the current
-ordinary compiler host matrix, which still lacks darwin-amd64. Immutable release
+Darwin arm64 and Linux arm64/amd64. Archive qualification is separate from
+ordinary compiler validation. Immutable release
 publication and advisory/update ownership remain in
 [#1257](https://github.com/type-rb/type-rb-native/issues/1257).
 
@@ -126,6 +126,6 @@ application was 3,301,784 bytes and imported only platform libSystem.
 These are a bounded local cost diagnostic, including tool launch, linker and OS
 first-execution effects. The variable startup samples do not establish a stable
 provider overhead or a cross-platform performance claim. No repeat cohort or
-profile tuning was used to select the result. Four-host development CI qualifies
+profile tuning was used to select the result. Development CI qualifies
 ABI and correctness; release artifact and TLS composition qualification remain
 separate obligations.

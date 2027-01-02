@@ -1,13 +1,17 @@
 # Shared v0.5.0 release contract
 
 This is the versioned inventory required by the accepted
-[implementation transition](../../docs/native-transition.md). The reviewed
-source baseline is `type-rb/type-rb` at
-`7e2c38fa523edf5d8717e8400f3cc2f057f5facd`. It inventories existing Go
-contracts; the proposed 1.0 capability roadmap is not the denominator.
+[implementation transition](../../docs/native-transition.md). The shared manifest retains the original
+[TypeRB source baseline](https://github.com/type-rb/type-rb/tree/3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271)
+in `sourceRevision`. The current inventory and generated view match
+[the Go companion at df15b589](https://github.com/type-rb/type-rb-go/tree/df15b589c710ac605f402b7d8a87fe9185db9661/contracts/v0.5).
+The Pages workflow pins that commit, runs discovery against its Go sources and
+compares the manifest, catalog and feature view byte for byte. The catalog
+digest binds that inventory independently of the historical baseline and the
+compiler selected by `TYPE_RB_REVISION`.
 The generated [feature view](../../docs/v0.5-feature-contract.md) explains the
-91 release rows. The machine-readable catalog retains all 690 discovered
-owners and their 4,158 declarations, fields, flags and owning test names.
+91 release rows. The machine-readable catalog retains all 707 discovered
+owners and their 4,288 declarations, fields, flags and owning test names.
 Those counts describe inventory structure, **not supported features or percent
 completion**. A test name is not a scenario, and a package signature is not
 proof of its semantics.
@@ -103,7 +107,7 @@ approved release scope, not full parity. `unqualified`, `blocked`,
 - Cell: `row`, `implementation`, `output`, `host`, `status`, optional `reason` and
   `deferrals` (exact manifest IDs),
   and `observations`. The manifest expands every required row/output across
-  both implementations and retained Darwin/Linux amd64/arm64 hosts. `service`
+  both implementations and the Darwin arm64 and Linux amd64/arm64 hosts. `service`
   denotes CLI/protocol/distribution behavior independent of program output.
   Native-only qualification has no Go implementation cell. Go never acquires
   a Native output obligation.

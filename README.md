@@ -6,7 +6,9 @@ The v0.5 alpha series introduces Native as the default implementation.
 | Command | Homebrew | Alpha platforms |
 | --- | --- | --- |
 | `trb` (Native) | `brew install type-rb/tap/trb` | Arm64 macOS and Linux |
-| `trbg` (Go) | `brew install type-rb/tap/trbg` | Arm64 and x86-64 macOS and Linux |
+| `trbg` (Go) | `brew install type-rb/tap/trbg` | Apple Silicon on macOS, Arm64 and x86-64 on Linux |
+
+The [Go v0.5.0-alpha.7 release](https://github.com/type-rb/type-rb-go/releases/tag/v0.5.0-alpha.7) retains the last Intel Mac archive.
 
 Use `brew upgrade type-rb/tap/trb` to update an existing Homebrew installation
 on a supported Native host. The Go implementation provides Go, Ruby, and

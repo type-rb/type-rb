@@ -139,8 +139,8 @@ Each OIDC artifact retains curl, zlib, nghttp2, ICU and OpenSSL notices. The cry
 also retains its OpenSSL notice. Darwin links Security, CoreFoundation and
 SystemConfiguration frameworks and platform libc++. Linux links platform
 libstdc++ and thread/dynamic-loader support. The artifact
-CI matrix covers Darwin/Linux arm64/amd64; it is separate from ordinary compiler
-host support and does not fill the darwin-amd64 compiler gap. Immutable release
+CI matrix covers Darwin arm64 and Linux arm64/amd64. Ordinary compiler
+validation runs separately. Immutable release
 publication and advisory/update ownership remain in [#1257](https://github.com/type-rb/type-rb-native/issues/1257).
 
 ## Lifetime and validation
