@@ -144,6 +144,15 @@ spans multiple lines. For example, if `unknown(name)` fails after
 `name.upc` on the next line. A conflicting declaration or assignment can
 prevent that suggestion.
 
+Inside a block, the right side of `name := name.upc` still reads the
+outer `name`. You can follow that use back to the outer declaration.
+In `row := row.text.upc`, you can also follow `text` to its field in
+another file when the rest of the expression checks.
+To continue the expression on the next line, start with `name := (` and
+close the group with `)`. A bare newline after `:=` ends the statement.
+If the new name is a duplicate in the same scope, later uses are
+ambiguous and are left out of the reference list.
+
 The diagnostic stays visible. Fix the error before you use **Rename Symbol**.
 The editor checks renames against the complete project, including unsaved
 changes and test files.

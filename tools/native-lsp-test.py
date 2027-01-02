@@ -2773,6 +2773,67 @@ def unfinished_navigation(executable, configured):
                 edit(src)
                 assert not request("references", "row.", context={"includeDeclaration": True})
 
+            # The right-hand side reads the outer local. An annotation
+            # and a later use of the inner name must not change that.
+            for statement, access in [
+                ("if true; name := name.upc; puts(name); end", "name.upc"),
+                ("if true; name := (name.strip()).upc; puts(name); end", "name.strip()).upc"),
+                ("if true\n\t\tname: Integer := name.\n\t\tputs(name)\n\tend", "name."),
+                ("[1].each { |n| puts(n); name := (name.upc); puts(name) }", "name.upc"),
+                ('[1].each do |n|\n\t\tname := "📚 #{name.upc}"\n\t\tputs(name); puts(n)\n\tend',
+                 "name.upc"),
+                ("if true; name: Integer := name.upc.size(); puts(name.positive?()); end", "name.upc"),
+                ("if true; name: String? := name.upc; puts(name != nil); end", "name.upc"),
+                ("if true; name: Array<Array<String>> := [[name.upc]]; puts(name.size()); end", "name.upc"),
+                ("if true\n\t\tname: Integer := (\n\t\t\t# read the outer name\n"
+                 "\t\t\tname.upc.size()\n\t\t)\n\t\tputs(name)\n\tend", "name.upc"),
+                ("[1].each { |n| puts(n); name := [\n\t\tname.upc\n\t]; puts(name.size()) }", "name.upc"),
+            ]:
+                src = ('def main()\n\tname := "Ada"\n\tputs("📚"); ' + statement +
+                       '\n\tputs(name.downcase())\nend\n').replace("\n", "\r\n")
+                edit(src)
+                markers = ['name := "Ada"', access, "name.downcase"]
+                expected = [location(main, src, marker, "name") for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (statement, marker)
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                    highlights = request("documentHighlight", marker)
+                    assert [h["range"] for h in highlights] == [e["range"] for e in expected]
+                    assert "name: String" in request("hover", marker)["contents"]["value"]
+                items = request("completion", access, len(access))["items"]
+                assert "upcase" in {item["label"] for item in items}, statement
+                inner = next((key for key in ["name.positive?", "name.size()", "name != nil"]
+                              if key in statement), "name)")
+                assert request("definition", inner) != expected[0]
+                rejected_rename(client, at(access), "source", "Fix the project before renaming:")
+
+            # A duplicate binding does not give the outer one any more
+            # references after the initializer. The edit stays invalid.
+            for value in ["name.", "name.upc", "name.upcase().size()", "(\n\t\tname.upc\n\t)"]:
+                src = ('def main()\n\tname := "Ada"\n\tname: Integer := ' + value +
+                       '\n\tputs(name)\nend\n')
+                edit(src)
+                markers = ['name := "Ada"', "name.upc" if "\n" in value else value]
+                expected = [location(main, src, marker, "name") for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (src, marker)
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                for marker in ["name: Integer", "name)"]:
+                    assert request("definition", marker) is None, (src, marker)
+                    assert not request("references", marker, context={"includeDeclaration": True})
+                rejected_rename(client, at(markers[1]), "source", "Fix the project before renaming:")
+
+            # A bare newline after := does not group the following line.
+            # Neither name may acquire uses from the other scope.
+            src = ('def main()\n\tname := "Ada"\n\tif true\n\t\tname :=\n\t\tname.upc\n'
+                   '\t\tputs(name)\n\tend\n\tputs(name.downcase())\nend\n')
+            edit(src)
+            for marker in ["name.upc", "name)"]:
+                assert request("definition", marker) is None
+                assert not request("references", marker, context={"includeDeclaration": True})
+                assert not request("documentHighlight", marker)
+            rejected_rename(client, at("name.upc"), "source", "Fix the project before renaming:")
+
             # A second open buffer can move a target during recovery.
             shifted = "# unsaved\n\n" + original
             client.send("textDocument/didOpen", {"textDocument": dict(
@@ -2780,6 +2841,95 @@ def unfinished_navigation(executable, configured):
             src = VALID.replace("\nend\n", "\n\trow.\nend\n")
             edit(src)
             assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
+
+            # A record cannot be interpolated by value. Even so, the
+            # receiver belongs to the outer binding until the string ends.
+            for name, access in [("row", "."), ("row", ".te"), ("𠀋row", ".te")]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; row := "📚 #{row' + access + '}!"; puts(row.size()); end\n'
+                       '\tputs(row.text)\n\tputs(greeting_text(row))\nend\n')
+                src = src.replace("row", name).replace("\n", "\r\n")
+                edit(src)
+                markers = [name + suffix for suffix in [" := Greeting", access + "}", ".text)", "))"]]
+                expected = [location(main, src, marker, name) for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (src, marker)
+                    assert request("typeDefinition", marker) == location(helper, shifted, "Greeting", "Greeting")
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                for marker in [name + ' := "', name + ".size"]:
+                    assert request("definition", marker) is None, (src, marker)
+                    assert not request("references", marker, context={"includeDeclaration": True})
+                rejected_rename(client, at(markers[1]), "other", "Fix the project before renaming:")
+
+            # A partial field is still a read of the old record, even
+            # when its eventual String value is used on the next line.
+            for name, expr, use, read in [
+                ("row", "row.", "row", "row.;"),
+                ("row", "(row.te)", "row.upcase()", "row.te)"),
+                ("row", "[row.te][0]", "row.upcase()", "row.te]"),
+                ("𠀋row", '{by: row.te}["by"]', "row.upcase()", "row.te}"),
+                ("row", "Greeting.new(text: row.text).te", "row.upcase()", "row.text).te"),
+            ]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; puts("📚"); row := ' + expr + '; puts(' + use + '); end\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n')
+                src = src.replace("row", name).replace("\n", "\r\n")
+                markers = [name + ' := Greeting', read.replace("row", name), name + ".text)\r\n", name + "))"]
+                edit(src)
+                expected = [location(main, src, marker, name) for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (src, marker)
+                    assert request("typeDefinition", marker) == location(helper, shifted, "Greeting", "Greeting")
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                inner = use.replace("row", name) + ");"
+                assert request("definition", inner) is None
+                assert request("typeDefinition", inner) is None
+                assert not request("references", inner, context={"includeDeclaration": True})
+                rejected_rename(client, at(markers[1]), "other", "Fix the project before renaming:")
+
+            for output in ["puts(other)", "puts(row.upcase(other))", "puts(row.upcase()); missing()",
+                           'puts("#{row.upcase()} #{bad()}")', "puts(row, bad())"]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; row := row.te; ' + output + '; end\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n')
+                edit(src)
+                assert not request("references", "row.te;", context={"includeDeclaration": True}), output
+                rejected_rename(client, at("row.te;"), "other", "Fix the project before renaming:")
+
+            for body in ["{ |n| puts(n); row := row.te; puts(row) }",
+                         "do |n|\n\t\tputs(n); row := row.te; puts(row)\n\tend"]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tcopy := [1].map ' + body + '\n\tputs(copy.size())\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n')
+                edit(src)
+                assert not request("references", "row.te;", context={"includeDeclaration": True}), body
+
+            # Only the final member is unfinished. The field and function
+            # in the initializer still have definitions in the open helper.
+            for expr, read, target, declared, name in [
+                ("row.text.upc", "row.text.upc", "text.upc", "text:", "text"),
+                ("(row.text).", "row.text).", "text).", "text:", "text"),
+                ("greeting_text(row).upc", "row).upc", "greeting_text(row)", "greeting_text(", "greeting_text"),
+                ('"📚 #{greeting_text(row).}"', "row).}", "greeting_text(row)", "greeting_text(", "greeting_text"),
+            ]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; puts("📚"); row := ' + expr + '; puts(row.size()); end\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n').replace("\n", "\r\n")
+                edit(src)
+                markers = ["row := Greeting", read, "row.text)\r\n", "row))"]
+                expected = [location(main, src, marker, "row") for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (expr, marker)
+                    assert request("typeDefinition", marker) == location(helper, shifted, "Greeting", "Greeting")
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                member = location(helper, shifted, declared, name)
+                assert request("definition", target) == member, expr
+                assert member in request("references", target, context={"includeDeclaration": True})
+                assert request("definition", "row.text)\r\n", 5) == location(helper, shifted, "text:", "text")
+                assert request("definition", "row.size") != expected[0]
+                assert request("typeDefinition", "row.size") is None
+                rejected_rename(client, at(target), "other", "Fix the project before renaming:")
+
             # An editor uses the file list to decide which open buffers to
             # share. Keep complete imports visible even if the body stops
             # parsing. Removing or replacing the import must still take effect.
