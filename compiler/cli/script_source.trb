@@ -1,3 +1,5 @@
+import { MirMapRegions, mir_concurrent_guard, mir_map_regions } from mir/analysis/concurrent_maps
+import { script_task_runtime } from script_tasks
 import { mir_global_index } from mir/lowering/globals
 import { script_public_name } from script_exports
 import { mir_op_union_test } from mir/model/instructions
@@ -811,8 +813,21 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	if ruby
 		lines[0] = "def " + name
 	end
+	mut regions := MirMapRegions.new(headers: {}, ends: {}, owners: {})
+	mut bindings: Hash<Integer, Array<String>> := {}
+	mut declaration_lines: Hash<Integer, Integer> := {}
+	if scoped
+		regions = mir_map_regions(m, f)
+		regions.headers.keys().each do |header|
+			bindings[header] = []
+		end
+		if !bindings.empty?() && !functions.owner.empty?()
+			mut unit := functions.owner[0]
+			unit.values["$map"] = true
+		end
+	end
 	mut forwarded := MirFlowAliases.new(dense: [], sparse: {})
-	if !ruby && f.block_count > 1
+	if !ruby && f.block_count > 1 && bindings.empty?()
 		forwarded = mir_forwarded_parameters(m, f, values)
 	end
 	mut floats: Hash<Integer, Boolean> := {}
@@ -838,7 +853,13 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			if ruby
 				lines.push(source_operand(v.id) + " = nil")
 			else
-				lines.push("let " + source_operand(v.id) + "!: " + target_type + ";")
+				declaration := "let " + source_operand(v.id) + "!: " + target_type + ";"
+				if regions.owners.key?(v.id)
+					mut worker := bindings[regions.owners[v.id]]
+					worker.push(declaration)
+				else
+					lines.push(declaration)
+				end
 			end
 		end
 	end
@@ -871,11 +892,20 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 				end
 			end
 			# Keep the parsed number across the status branch, keyed by its MIR result.
-			if op.kind == mir_op_scalar_conversion() && op.payload == mir_convert_string_float_status()
+			if scoped && mir_concurrent_guard(m, position) && regions.headers.key?(index + 1)
+				line = "if (!" + source_operand(op.first) + ") throw new RangeError('concurrent_map limit must be greater than zero')"
+			elsif regions.ends.key?(index) && position + 1 == block.instruction_start + block.instruction_count
+				line = source_operand(op.first) + "[$index] = " + source_operand(op.second)
+			elsif op.kind == mir_op_scalar_conversion() && op.payload == mir_convert_string_float_status()
 				script_string_helper(functions.string_helpers, script_float_parser(ruby))
 				parsed := "parsed" + integer_string(op.result)
 				pair := source_operand(op.result) + ", " + parsed
-				lines[0] += ruby ? "\n" + parsed + " = nil" : "\nlet " + parsed + "!: number;"
+				if regions.owners.key?(op.result)
+					mut worker := bindings[regions.owners[op.result]]
+					worker.push("let " + parsed + "!: number;")
+				else
+					lines[0] += ruby ? "\n" + parsed + " = nil" : "\nlet " + parsed + "!: number;"
+				end
 				line = (ruby ? pair : "[" + pair + "]") + " = float_parts(" + source_operand(op.first) + ")"
 			elsif op.kind == mir_op_scalar_conversion() && op.payload == mir_convert_parsed_float()
 				line = source_operand(op.result) + " = parsed" + integer_string(op.first)
@@ -919,11 +949,35 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			end
 			position += 1
 		end
+		if regions.headers.key?(index)
+			plan := regions.headers[index]
+			cursor := source_operand(plan.cursor)
+			lines.push("await $map($s, " + source_operand(plan.length) + ", " + source_operand(plan.limit) + ", async ($s, $index) => {")
+			lines.push("let " + cursor + " = $index;")
+			declaration_lines[index] = lines.size()
+			lines.push("")
+			lines.push("let block: number;")
+			lines.push(script_edge(m, f, block.first_target, block.first_argument_start, block.first_argument_count, false, forwarded) + ";")
+			lines.push("while (true) { switch (block) {")
+			index += 1
+			next
+		elsif regions.ends.key?(index)
+			header := m.blocks[regions.ends[index]]
+			lines.push("return; } } });")
+			lines.push("$check($s);")
+			lines.push(script_edge(m, f, header.second_target, header.second_argument_start, header.second_argument_count, false, forwarded) + ";")
+			lines.push("break;")
+			index += 2
+			next
+		end
 		lines.push(script_transfer(m, f, block, ruby, forwarded))
 		if !ruby && (block.terminator == mir_terminator_jump() || block.terminator == mir_terminator_branch())
 			lines.push("break;")
 		end
 		index += 1
+	end
+	declaration_lines.keys().each do |header|
+		lines[declaration_lines[header]] = bindings[header].join("\n")
 	end
 	# Abandon only handles opened in this invocation, including during unwinding.
 	if transaction && ruby
@@ -987,10 +1041,24 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 	end
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
-	effects := script_awaited(state, grouped, tree.defaults)
+	mut mapping := false
+	if !ruby
+		mut i := 0
+		while i < m.instructions.size()
+			if mir_concurrent_guard(m, i)
+				mapping = true
+				break
+			end
+			i += 1
+		end
+	end
+	effects := script_awaited(state, grouped, tree.defaults, mapping)
 	cancellation := !ruby && effects.keys().size() > 0
 	if cancellation
-		lines.push(script_cancellation())
+		lines.push(script_cancellation(mapping))
+		if mapping
+			lines.push(script_task_runtime())
+		end
 	end
 	mut codecs := PackageCodecs.new(bridges: {}, queue: [], indices: {}, seen: {}, packages: packages, layouts: layouts, awaited: effects)
 	if !ruby

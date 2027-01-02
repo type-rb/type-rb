@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from browser_cancellation import cancellation
+from browser_mapping import mapping
 
 SOURCE = '''import { HttpClient, RequestBody, RequestError, RequestErrorKind } from trb/platform/typescript/browser
 import { Header, Headers, HttpMethod } from trb/http
@@ -211,6 +212,7 @@ assert.equal(calls, 2);
 """)
         run(root, "bun", "upload.mjs")
         cancellation(args.binary.resolve())
+        mapping(args.binary.resolve())
         bodies(root, args.binary.resolve())
         exercise(root, args.binary.resolve(), SOURCE)
         indirect = SOURCE.replace("case load(client)", """read := fn(): Result<String, RequestError>

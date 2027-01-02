@@ -656,6 +656,18 @@ original function synchronously forwards the signal. After the replacement's
 own `await` that propagation is not guaranteed. The same applies to handwritten
 async wrappers. Public function signatures do not include a scope parameter.
 
+In TypeScript output, `Array#concurrent_map` suspends its caller. It limits
+active elements to eight by default and returns values in input order.
+A nested map shares the outer group's capacity. Its parent releases its
+slot while waiting and reacquires it before continuing. A smaller nested
+limit bounds that map's own workers. Browser requests may overlap.
+
+Cancellation or an escaping exception stops admission and signals active
+workers. The map waits for started work to settle. A host function that
+ignores cancellation can therefore delay completion. A returned `Result`
+is an ordinary element, including an `Err`. Generated mapping code uses
+`AbortSignal.any` to isolate calls that share a parent signal.
+
 ### MySQL models in generated Go
 
 The [reports project](../tools/fixtures/mysql-reports/trbconfig.jsonc) uses
