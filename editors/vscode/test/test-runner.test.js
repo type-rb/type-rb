@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { runTests, testSelection } = require("../test-runner");
+const { discoveredTestLenses, runTests, testSelection } = require("../test-runner");
 
 const file = "/sample/a test.trb";
 const names = ["小計 / 0 杯", "A / size? [1]"];
@@ -60,7 +60,12 @@ test("supports complete project and file runs without broadening a case selectio
 	for (const mode of ["trb", "typescript", "ruby", "go"]) {
 		const project = { ...go, mode };
 		for (const path of ["", file]) {
-			const result = await runTests(project, path, [], {}, undefined, async (spec) => spec.args);
+			const result = await runTests(project, path, [], {}, undefined, async (spec) => {
+				assert.equal(spec.env.TRB_TEST_FILE, "");
+				assert.equal(spec.env.TRB_TEST_NAMES, "");
+				assert.equal(spec.env.TRB_TEST_REPORTER, "json");
+				return spec.args;
+			});
 			assert.deepEqual(result, ["test", "--config", go.configPath, "--reporter", "json", ...(path ? [path] : [])]);
 		}
 		if (mode !== "go") {
@@ -70,7 +75,38 @@ test("supports complete project and file runs without broadening a case selectio
 	}
 	await assert.rejects(runTests({ ...go, client: undefined }, file, names, {}, undefined, assert.fail), /entire test file/);
 	await assert.rejects(runTests(go, "", names, {}, undefined, assert.fail), /entire test file/);
-	await assert.rejects(runTests({ ...go, runnable: false }, file, [], {}, undefined, assert.fail), /browser/);
+	await assert.rejects(runTests({ ...go, runnable: false }, file, [], {}, undefined, assert.fail), /does not support running tests/);
+});
+
+test("offers only the selections supported by the project and language server", () => {
+	const project = { ...go, client: { initializeResult: { serverInfo: { name: "TypeRB" } } } };
+	assert.equal(testSelection(project), "pattern");
+	assert.equal(testSelection({ ...go, client: undefined }), "file");
+	assert.equal(testSelection({ ...go, standalone: true }), "none");
+	assert.equal(testSelection({ ...go, mode: "typescript", runnable: false }), "none");
+	assert.equal(testSelection({ ...go, mode: "trb", runnable: false }), "file");
+	assert.equal(testSelection({ ...project, mode: "trb", runnable: false }), "none");
+});
+
+test("uses discovered ranges when a server supplies no test lenses", () => {
+	const uri = "file:///sample/test.trb";
+	const suite = { kind: "suite", range: { start: 1 } };
+	const item = { kind: "test", range: { start: 2 }, fullName: names[0] };
+	const items = [suite, item];
+	const lenses = discoveredTestLenses(go, uri, items);
+	assert.deepEqual(lenses.map((lens) => lens.command.command), ["typerb.runTest", "typerb.debugTest"]);
+	for (const lens of lenses) {
+		assert.equal(lens.range, item.range);
+		assert.deepEqual(lens.command.arguments, [uri, names[0]]);
+	}
+	const ruby = { ...go, mode: "ruby" };
+	const [file] = discoveredTestLenses(ruby, uri, items);
+	assert.equal(file.range, suite.range);
+	assert.equal(file.command.command, "typerb.runTestFile");
+	assert.deepEqual(file.command.arguments, [uri]);
+	assert.deepEqual(discoveredTestLenses(ruby, uri, [suite]), []);
+	assert.deepEqual(discoveredTestLenses({ ...go, standalone: true }, uri, items), []);
+	assert.deepEqual(discoveredTestLenses({ ...go, mode: "typescript", runnable: false }, uri, items), []);
 });
 
 test("keeps the Go compiler's exact name pattern and file together", async () => {

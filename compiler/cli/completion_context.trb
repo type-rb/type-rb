@@ -1,4 +1,4 @@
-import { compiler_source_slice, interpolation_end, interpolation_quote_end, lex, lex_source_offsets } from frontend/syntax/lexer
+import { compiler_source_slice, interpolation_end, interpolation_quote_end, lex, lex_source_offsets, skip_comment } from frontend/syntax/lexer
 import { parse_module_with_tests } from frontend/syntax/parser
 import { token_is } from frontend/syntax/syntax_tokens
 import { enum_uppercase } from frontend/types/enum_types
@@ -51,22 +51,35 @@ def completion_opens_block(tokens: CompilerState, origin: Integer, word: String)
 	return true
 end
 
+# The forward scan that balances blocks and the backward scan for type
+# parameters must agree about which words really affect lexical scope.
+def completion_block_word(tokens: CompilerState, offsets: Array<Integer>, source: String, index: Integer): String
+	if index > 0 && (token_is(tokens, index - 1, ".") || token_is(tokens, index - 1, "&.") || token_is(tokens, index - 1, "::"))
+		return ""
+	end
+	word := load_string(tokens.source_tokens.token_texts, index)
+	if word != "end" && word != "else" && !completion_opens_block(tokens, index, word)
+		return ""
+	end
+	start := offsets[index]
+	return completion_literal_at(source, start, start + word.size()) ? "" : word
+end
+
 # Complete a case in the query buffer only. The checker validates all
 # alternatives before visiting a branch, even when its binding is known.
 # Return true if an existing end needs a fallback before it.
-def completion_block(mut stack: Array<String>, tokens: CompilerState, index: Integer, before_cursor: Boolean): Boolean
-	if index > 0 && (token_is(tokens, index - 1, ":") || token_is(tokens, index - 1, ".") || token_is(tokens, index - 1, "::"))
-		return false
-	end
-	word := load_string(tokens.source_tokens.token_texts, index)
+def completion_block(mut stack: Array<String>, tokens: CompilerState, offsets: Array<Integer>, source: String, index: Integer, before_cursor: Boolean): Boolean
+	word := completion_block_word(tokens, offsets, source, index)
 	last := stack.size() - 1
-	if word == "end" && last >= 0 && stack[last].start_with?("\n")
-		return stack.pop() == completion_case_branch()
-	elsif word == "else" && last >= 0 && stack[last] == completion_case_branch()
-		stack[last] = "\nend"
+	if word == "end"
+		return last >= 0 && stack[last].start_with?("\n") && stack.pop() == completion_case_branch()
+	elsif word == "else"
+		if last >= 0 && stack[last] == completion_case_branch()
+			stack[last] = "\nend"
+		end
 	elsif word == "case" && before_cursor
 		stack.push(completion_case_branch())
-	elsif completion_opens_block(tokens, index, word)
+	elsif word != ""
 		stack.push("\nend")
 	end
 	return false
@@ -171,9 +184,14 @@ end
 
 # A colon after a call label or hash key starts a value. A colon on a
 # parameter, variable or result starts a type. Ignore closed subexpressions.
-def completion_type_position(tokens: CompilerState, mut previous: Integer): Boolean
+def completion_type_position(tokens: CompilerState, offsets: Array<Integer>, source: String, mut previous: Integer): Boolean
 	if previous > 0 && (token_is(tokens, previous, "::") || token_is(tokens, previous, ".") || token_is(tokens, previous, "&."))
 		previous = completion_qualifier_start(tokens, previous) - 1
+		# A Symbol is a String receiver even when the name also denotes
+		# a variable, type or keyword.
+		if previous >= 0 && token_is(tokens, previous, ":") && completion_symbol_at(source, offsets[previous + 1])
+			return false
+		end
 	end
 	if previous < 0
 		return false
@@ -245,16 +263,16 @@ end
 
 # An incomplete annotation can prevent resolution of the declaration
 # itself. Read only type parameters on still-open declaration headers.
-def completion_type_parameters(tokens: CompilerState, previous: Integer): Array<String>
+def completion_type_parameters(tokens: CompilerState, offsets: Array<Integer>, source: String, previous: Integer): Array<String>
 	mut names: Array<String> := []
 	mut depth := 0
 	mut i := previous
 	while i >= 0
-		if load_integer(tokens.source_tokens.token_kinds, i) == token_kind_identifier() && !(i > 0 && token_is(tokens, i - 1, ":"))
-			word := load_string(tokens.source_tokens.token_texts, i)
+		if load_integer(tokens.source_tokens.token_kinds, i) == token_kind_identifier()
+			word := completion_block_word(tokens, offsets, source, i)
 			if word == "end"
 				depth += 1
-			elsif completion_opens_block(tokens, i, word)
+			elsif word != "" && word != "else"
 				if depth > 0
 					depth -= 1
 				elsif word == "def" || word == "class" || word == "record" || word == "enum" || word == "interface"
@@ -286,10 +304,10 @@ def completion_type_prefix(source: String, start: Integer, mut parameters: Array
 	mut offsets: Array<Integer> := []
 	lex_source_offsets(tokens, compiler_source_slice(source, 0, start), token_kind_end_of_input(), offsets, true)
 	previous := offsets.size() - 1
-	if !completion_type_position(tokens, previous)
+	if !completion_type_position(tokens, offsets, source, previous)
 		return false
 	end
-	completion_type_parameters(tokens, previous).each { |name| parameters.push(name) }
+	completion_type_parameters(tokens, offsets, source, previous).each { |name| parameters.push(name) }
 	return true
 end
 
@@ -302,16 +320,21 @@ def completion_blank(source: String, mut start: Integer, finish: Integer): Strin
 	return text
 end
 
-# A colon can introduce a Symbol, a labelled value or the false branch
-# of a conditional. Parse just through the opening quote, substituting an
-# empty string so the parser can decide even while the user is typing.
-def completion_symbol_name(source: String): Boolean
+# Parse just far enough to decide whether a name is literal data. A Hash
+# label can be wrapped in parentheses and is marked at its trailing colon.
+def completion_literal_name(source: String, label: Boolean): Boolean
 	mut state := compiler_new(source.size() + 8)
 	if !lex(state, source)
 		return false
 	end
 	parse_module_with_tests(state, 0, state.module_graph.entry_module[0], true)
-	last := state.source_tokens.token_count[0] - 2
+	mut last := state.source_tokens.token_count[0] - 2
+	if label
+		last -= 1
+		while last >= 0 && (token_is(state, last, ")") || load_integer(state.source_tokens.token_kinds, last) == token_kind_newline())
+			last -= 1
+		end
+	end
 	state.source_tokens.literal_names.each do |item|
 		if item.origin == last
 			return true
@@ -320,17 +343,54 @@ def completion_symbol_name(source: String): Boolean
 	return false
 end
 
-def completion_symbol_quote(source: String, quote: Integer): Boolean
-	mut i := quote
+def completion_literal_prefix(prefix: String, label: Boolean): Boolean
+	# REPL expressions have no enclosing declaration.
+	return completion_literal_name(prefix, label) || completion_literal_name("def main()\n" + prefix, label)
+end
+
+def completion_before_space(source: String, mut i: Integer): Integer
 	while i > 0 && (source[i - 1] == " " || source[i - 1] == "\t" || source[i - 1] == "\r")
 		i -= 1
 	end
+	return i
+end
+
+# A colon can also start a type, a labelled value or a conditional branch.
+# Substitute an empty string for the unfinished Symbol spelling.
+def completion_symbol_at(source: String, start: Integer): Boolean
+	i := completion_before_space(source, start)
 	if i == 0 || source[i - 1] != ":"
 		return false
 	end
-	prefix := compiler_source_slice(source, 0, quote) + "\"\""
-	# REPL expressions have no enclosing declaration.
-	return completion_symbol_name(prefix) || completion_symbol_name("def main()\n" + prefix)
+	# A binding initializer is unambiguous even if an earlier syntax
+	# error prevents the parser from reaching this statement.
+	before := completion_before_space(source, i - 1)
+	if before >= 2 && source[before - 2] == ":" && source[before - 1] == "="
+		return true
+	end
+	return completion_literal_prefix(compiler_source_slice(source, 0, start) + "\"\"", false)
+end
+
+def completion_literal_at(source: String, start: Integer, mut finish: Integer): Boolean
+	if completion_symbol_at(source, start)
+		return true
+	end
+	if start == finish
+		return false
+	end
+	while finish < source.size()
+		if source[finish] == "#"
+			finish = skip_comment(source, source.size(), finish)
+		elsif[" ", "\t", "\r", "\n", ")"].include?(source[finish])
+			finish += 1
+		else
+			break
+		end
+	end
+	if finish >= source.size() || source[finish] != ":" || finish + 1 < source.size() && (source[finish + 1] == ":" || source[finish + 1] == "=")
+		return false
+	end
+	return completion_literal_prefix(compiler_source_slice(source, 0, finish + 1), true)
 end
 
 # Expose the expression under the cursor to the ordinary checker, including
@@ -351,7 +411,7 @@ def completion_context(source: String, offset: Integer, signature: Boolean = fal
 	end
 	mut projected := source
 	spans.pending.each do |span|
-		if completion_symbol_quote(projected, span.quote)
+		if completion_symbol_at(projected, span.quote)
 			return CompletionContext.new(source: source, blocked: true)
 		end
 		start := span.expression

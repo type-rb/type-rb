@@ -1,3 +1,4 @@
+import { completion_type_parameters, completion_type_position } from completion_context
 import { LspToken, lsp_token, lsp_width } from lsp/positions
 import { character_in, compiler_source_slice, interpolation_end, interpolation_quote_end, lex_source_offsets } from frontend/syntax/lexer
 import { CompilerState, compiler_new } from state/state
@@ -12,6 +13,8 @@ record LspCursor
 	tokens: CompilerState
 	word: Integer
 	previous: Integer
+	type_position: Boolean
+	type_parameters: Array<String>
 	start: Integer
 	finish: Integer
 end
@@ -41,7 +44,12 @@ def lsp_cursor(source: String, offset: Integer, completion: Boolean): LspCursor
 		end
 		i += 1
 	end
-	return LspCursor.new(offsets: offsets, tokens: tokens, word: word, previous: previous, start: start, finish: finish)
+	typed := completion && completion_type_position(tokens, offsets, source, previous)
+	mut parameters: Array<String> := []
+	if typed
+		parameters = completion_type_parameters(tokens, offsets, source, previous)
+	end
+	return LspCursor.new(offsets: offsets, tokens: tokens, word: word, previous: previous, type_position: typed, type_parameters: parameters, start: start, finish: finish)
 end
 
 def lsp_spelling(cursor: LspCursor, index: Integer): String

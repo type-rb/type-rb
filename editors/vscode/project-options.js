@@ -86,6 +86,19 @@ function modeRunnable(mode, typeScriptRuntime) {
 	return mode !== "typescript" || typeScriptRuntime !== "browser";
 }
 
+function isNativeCompiler(project) {
+	return project.client?.initializeResult?.serverInfo?.name === "TypeRB Native";
+}
+
+function projectRunnable(project) {
+	// The default compiler supports native projects before initialization.
+	// A configured Go companion can only run its own target modes.
+	if (project.mode === "trb" && project.client?.initializeResult?.serverInfo?.name) {
+		return isNativeCompiler(project);
+	}
+	return project.runnable;
+}
+
 function containsPath(root, filename) {
 	const relative = path.relative(path.resolve(root), path.resolve(filename));
 	return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
@@ -115,4 +128,4 @@ function excludeGeneratedProjects(projects) {
 	));
 }
 
-module.exports = { containsPath, excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths, stripJSONCComments };
+module.exports = { containsPath, excludeGeneratedProjects, isNativeCompiler, literalGlobPattern, modeRunnable, projectForPath, projectPaths, projectRunnable, stripJSONCComments };

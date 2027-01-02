@@ -6,7 +6,7 @@ import { CompletionLabel, completion_argument_context, completion_call_open, com
 import { CompletionMember, completion_insertion } from completion_items
 import { completion_self_members, completion_template } from completion_nominal
 import { generic_arguments } from frontend/types/generic_arguments
-import { completion_blank, completion_block, completion_call_follows, completion_case_branch, completion_constructor_target, completion_context, completion_parameter_list, completion_pattern_list, completion_qualifier, completion_type_parameters, completion_type_position, completion_visible_local } from completion_context
+import { completion_blank, completion_block, completion_call_follows, completion_case_branch, completion_constructor_target, completion_context, completion_literal_at, completion_parameter_list, completion_pattern_list, completion_qualifier, completion_visible_local } from completion_context
 import { compiler_source_slice } from frontend/syntax/lexer
 import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
@@ -203,7 +203,7 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 	edits := lsp_import_edits(scope.source)
 	additional := scope.required.empty?() ? "" : lsp_import_edit(scope.source, edits, scope.required[0])
 	catalog := state.declarations
-	type_position := completion_type_position(cursor.tokens, cursor.previous)
+	type_position := cursor.type_position
 	if member
 		# An expression may construct a record through either separator.
 		# An annotation always spells a qualified type with a double colon.
@@ -224,7 +224,7 @@ def lsp_candidates(mut state: CompilerState, owner: Integer, bindings: Hash<Stri
 		end
 	else
 		if type_position
-			completion_type_parameters(cursor.tokens, cursor.previous).each do |name|
+			cursor.type_parameters.each do |name|
 				lsp_candidate(items, name, 25, "type parameter", name, range, prefix)
 			end
 		else
@@ -505,7 +505,7 @@ end
 # imports. Limit recovery to a trailing annotation. A real initializer or
 # another parameter on this line must stay visible to the checker.
 def lsp_open_annotation(cursor: LspCursor, end_of_line: Integer): Integer
-	if !completion_type_position(cursor.tokens, cursor.previous)
+	if !cursor.type_position
 		return -1
 	end
 	mut i := cursor.word >= 0 ? cursor.word + 1 : cursor.previous + 1
@@ -539,7 +539,7 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
 		symbol := lsp_spelling(cursor, i)
 		if kind == token_kind_identifier()
-			if completion_block(blocks, cursor.tokens, i, cursor.offsets[i] < offset) && cursor.offsets[i] >= offset
+			if completion_block(blocks, cursor.tokens, cursor.offsets, source, i, cursor.offsets[i] < offset) && cursor.offsets[i] >= offset
 				cases.push(cursor.offsets[i])
 			end
 		elsif kind == token_kind_symbol()
@@ -626,7 +626,7 @@ end
 
 # The checker stops at its first diagnostic. A completion can retry on a
 # projection of the same buffer. Keep the published diagnostics and offsets.
-def lsp_isolated_member(state: CompilerState, path: String, source: String, cursor: LspCursor, line: Integer, offset: Integer): String
+def lsp_isolated_completion(state: CompilerState, path: String, source: String, cursor: LspCursor, line: Integer, offset: Integer, member: Boolean): String
 	if !has_diagnostic(state)
 		return ""
 	end
@@ -646,10 +646,10 @@ def lsp_isolated_member(state: CompilerState, path: String, source: String, curs
 	if target < 0
 		return ""
 	end
-	return lsp_without_statement(source, cursor, offset, target)
+	return lsp_without_statement(source, cursor, offset, target, !member)
 end
 
-def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, target: Integer, hints: Boolean = false): String
+def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, target: Integer, completing_name: Boolean, hints: Boolean = false): String
 	# Only omit a complete statement. A call can span several lines, but
 	# its last delimiter must close before the line being edited.
 	mut first := 0
@@ -723,7 +723,8 @@ def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, ta
 				end
 			end
 		elsif kind == token_kind_identifier()
-			if repl_keyword(word)
+			# A keyword used as data in a call cannot open or close a block.
+			if repl_keyword(word) && !completion_literal_at(source, cursor.offsets[i], cursor.offsets[i] + word.size())
 				return ""
 			end
 			if !declaration
@@ -736,6 +737,16 @@ def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, ta
 			if word == ":="
 				if declaration || names.empty?()
 					return ""
+				end
+				# A partial name or an empty value slot can still select a
+				# binding on this line. Never offer an outer namesake instead.
+				if completing_name
+					prefix := compiler_source_slice(source, cursor.start, offset)
+					names.keys().each do |name|
+						if string_starts_with(name, prefix)
+							return ""
+						end
+					end
 				end
 				declaration = true
 			elsif word == ";" || word.end_with?("=")
@@ -1133,6 +1144,9 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 			return lsp_import_candidates(workspace, path, source, site)
 		end
 	end
+	if completion && completion_literal_at(context.source, cursor.start, cursor.finish)
+		return empty
+	end
 	open := signature ? completion_call_open(cursor.tokens, cursor.offsets, offset, false) : -1
 	dot := signature ? open - 2 : cursor.previous
 	member := lsp_member_access(cursor, dot)
@@ -1149,7 +1163,7 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	end
 	# A blank expression has no token to check. Introduce one in the query
 	# overlay only, retaining the original cursor for the zero-width edit.
-	blank := completion && target < 0 && !completion_type_position(cursor.tokens, cursor.previous)
+	blank := completion && target < 0 && !cursor.type_position
 	buffer := blank ? compiler_source_slice(context.source, 0, offset) + "nil " + compiler_source_slice(context.source, offset, context.source.size()) : context.source
 	probe := blank ? lsp_cursor(buffer, offset, true) : cursor
 	if blank
@@ -1201,23 +1215,28 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 			constructor_text := lsp_repair_expression(context.source, cursor, offset, completion, member, true)
 			state = lsp_query_state(workspace, path, original, constructor_text, queries, completion)
 		end
-		if completion && member && receivers.empty?()
+		missing_value := !cursor.type_position && count[0] == 0 && parameters.empty?()
+		if completion && receivers.empty?() && (member || missing_value)
 			# Bound the additional checks even in a document with many errors.
 			target_line := line + (header == "" ? 0 : 1)
-			mut isolated := lsp_isolated_member(state, path, buffer, probe, target_line, offset)
+			mut isolated := lsp_isolated_completion(state, path, buffer, probe, target_line, offset, member)
 			mut attempts := 0
 			while isolated != ""
 				draft_cursor := lsp_cursor(isolated, offset, true)
-				repaired := lsp_repair_expression(isolated, draft_cursor, offset, true, true)
+				# The earlier parse error may have hidden the label itself.
+				if !member && completion_literal_at(isolated, draft_cursor.start, draft_cursor.finish)
+					return empty
+				end
+				repaired := lsp_repair_expression(isolated, draft_cursor, offset, true, member)
 				if repaired == repaired_text
 					break
 				end
 				state = lsp_query_state(workspace, path, original, repaired, queries, completion)
 				attempts += 1
-				if attempts == 2 || !receivers.empty?()
+				if attempts == 2 || !receivers.empty?() || !member && (count[0] > 0 || !parameters.empty?())
 					break
 				end
-				isolated = lsp_isolated_member(state, path, isolated, draft_cursor, target_line, offset)
+				isolated = lsp_isolated_completion(state, path, isolated, draft_cursor, target_line, offset, member)
 			end
 		end
 	end

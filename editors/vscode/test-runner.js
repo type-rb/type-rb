@@ -1,13 +1,34 @@
 "use strict";
 
+const { isNativeCompiler, projectRunnable } = require("./project-options");
+
 // The Native CLI accepts file paths. Its compiled Go test program also
 // accepts an explicit set of cases, just like the debugger.
 function testSelection(project) {
-	if (!project.runnable) return "none";
-	const server = project.client?.initializeResult?.serverInfo?.name;
-	if (server === "TypeRB") return "pattern";
-	if (server === "TypeRB Native" && project.mode === "go") return "compiled";
+	if (project.standalone || !projectRunnable(project)) return "none";
+	if (project.client?.initializeResult?.serverInfo?.name === "TypeRB") return "pattern";
+	if (isNativeCompiler(project) && project.mode === "go") return "compiled";
 	return "file";
+}
+
+// Some servers publish full Test Explorer ranges without test CodeLens.
+function discoveredTestLenses(project, uri, items) {
+	const selection = testSelection(project);
+	const cases = items.filter((item) => item.kind === "test");
+	if (selection === "none" || !cases.length) return [];
+	if (selection === "file") {
+		return [{ range: items[0].range, command: {
+			title: "▶ Run Test File", command: "typerb.runTestFile", arguments: [uri],
+		} }];
+	}
+	return cases.flatMap(({ range, fullName }) => {
+		const args = [uri, fullName];
+		const lenses = [{ range, command: { title: "▶ Run Test", command: "typerb.runTest", arguments: args } }];
+		if (project.mode === "go") {
+			lenses.push({ range, command: { title: "Debug Test", command: "typerb.debugTest", arguments: args } });
+		}
+		return lenses;
+	});
 }
 
 function testEnvironment(file, names, reporter) {
@@ -24,7 +45,7 @@ function exactTestNamePattern(names) {
 
 async function runTests(project, file, names, token, artifacts, execute) {
 	const selection = testSelection(project);
-	if (selection === "none") throw new Error("TypeRB browser projects require a browser test host.");
+	if (selection === "none") throw new Error("This TypeRB project does not support running tests.");
 	if (names.length && (!file || selection === "file")) {
 		throw new Error("Run the entire test file or project with this compiler and mode.");
 	}
@@ -52,7 +73,7 @@ async function runTests(project, file, names, token, artifacts, execute) {
 	args.push("--reporter", "json");
 	if (names.length) args.push("--test-name-pattern", exactTestNamePattern(names));
 	if (file) args.push(file);
-	return execute({ command, cwd, args, env: process.env }, false);
+	return execute({ command, cwd, args, env: { ...process.env, ...testEnvironment("", [], "json") } }, false);
 }
 
-module.exports = { runTests, testEnvironment, testSelection };
+module.exports = { discoveredTestLenses, runTests, testEnvironment, testSelection };
