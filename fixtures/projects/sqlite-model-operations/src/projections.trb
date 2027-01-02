@@ -21,10 +21,10 @@ end
 def print_projection_errors()
 	tags := Tag.order(code: :asc)
 	puts(projection_error<Array<String>>(tags.pluck(:code)))
-	puts(projection_error<String?> (tags.pick(:code)))
+	puts(projection_error<String?>(tags.pick(:code)))
 	puts(projection_error<Array<String>>(tags.ids()))
 	puts(projection_error<Boolean>(tags.exists?()))
-	puts(projection_error<Tag?> (tags.find_by(code: "missing")))
+	puts(projection_error<Tag?>(tags.find_by(code: "missing")))
 end
 
 def rolled_back_projection(): DbResult<Integer>
@@ -104,9 +104,9 @@ def projected_values(): DbResult<Integer>
 	expired := try expired_transaction()
 	retired := Tag.using(expired)
 	puts(projection_error<Array<String>>(retired.pluck(:code)))
-	puts(projection_error<String?> (retired.pick(:code)))
+	puts(projection_error<String?>(retired.pick(:code)))
 	puts(projection_error<Array<String>>(retired.ids()))
 	puts(projection_error<Boolean>(retired.exists?()))
-	puts(projection_error<Tag?> (retired.find_by(code: "a")))
+	puts(projection_error<Tag?>(retired.find_by(code: "a")))
 	return DbResult<Integer>::Ok(notes.size())
 end

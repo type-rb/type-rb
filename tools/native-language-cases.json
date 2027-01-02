@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "referenceAstSha256": "a92e84d0a20c2e344ddbf7b6fcfbfb2c367514b6844e62a8782605602f8bb50f",
+  "referenceAstSha256": "0d2655ca16fe7242056968ced6de0c19fca22cf55442d6c8741fd9a10c3ce93b",
   "features": [
     {
       "id": "process",
@@ -801,7 +801,10 @@
         "branch-untyped-nil-reversed",
         "branch-plain-empty-0",
         "branch-plain-empty-1",
-        "branch-untyped-empty-reversed"
+        "branch-untyped-empty-reversed",
+        "branch-expected-any-numbers",
+        "branch-any-array-mutators",
+        "branch-any-reassignment"
       ],
       "pending": [
         "Nullable/union common result types and broader expression nesting boundaries"
@@ -2487,7 +2490,8 @@
         "nullable-any-presence",
         "nullable-any-union",
         "generic-nullable-any",
-        "output-nullable-union"
+        "output-nullable-union",
+        "puts-string-literals"
       ],
       "pending": [
         "Remaining receiver and inference combinations",
@@ -3490,13 +3494,13 @@
         "json-values-escaped-control-diagnostics",
         "json-values-depth-limit",
         "json-values-unicode-diagnostics",
-        "json-values-byte-syntax"
+        "json-values-byte-syntax",
+        "json-conversion-order"
       ],
       "pending": [
-        "Generic record schemas remain incomplete",
-        "Deterministic precedence for multiple invalid object members requires the decision in #1138"
+        "Generic record schemas remain incomplete"
       ],
-      "note": "Pinned JSON/JSONC declarations expose recursive values, strict and comment-aware parsing, deterministic serialization, typed accessors and field lookup through owned TypeRB adapters. Ordinary file/project and retained REPL paths preserve source ownership, nominal identities and managed values. Error precedence for multiple invalid object members differs in the pinned reference; #1138 records that ambiguity."
+      "note": "Pinned JSON/JSONC declarations expose recursive values, strict and comment-aware parsing, deterministic serialization, typed accessors and field lookup through owned TypeRB adapters. Ordinary file/project and retained REPL paths preserve source ownership, nominal identities and managed values. After syntax validation, conversion visits the last value of each distinct key in UTF-16 order and array elements in index order, depth first."
     },
     {
       "id": "web-bindings",
@@ -9443,18 +9447,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:8: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:2:14: error[TRB3000]: type String? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:8: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:2:14: error[TRB3000]: type String? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:8: error[TRB3000]: type String? has no member size\n(trb):2:6: error[TRB3000]: function size is not declared or imported\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):2:14: error[TRB3000]: type String? has no member size\n(trb):2:6: error[TRB3000]: function size is not declared or imported\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       },
       "native": {
@@ -11076,7 +11080,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:18: error[TRB3000]: record field default cannot reference current or later field second\n(trb):1:6: error: Entry is not available in the REPL environment\n"
+          "stderr": "(trb):2:18: error[TRB3000]: record field default cannot reference current or later field second\n(trb):1:6: error[TRB3000]: name Entry is not declared or imported\n"
         }
       },
       "native": {
@@ -12641,12 +12645,12 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:5:9: error[TRB3000]: cannot assign Integer to String?\n<case>/main.trb:6:6: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:5:9: error[TRB3000]: cannot assign Integer to String?\n<case>/main.trb:6:12: error[TRB3000]: type String? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:5:9: error[TRB3000]: cannot assign Integer to String?\n<case>/main.trb:6:6: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:5:9: error[TRB3000]: cannot assign Integer to String?\n<case>/main.trb:6:12: error[TRB3000]: type String? has no member size\n"
         },
         "execute": null,
         "repl": {
@@ -13209,7 +13213,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:13: error[TRB3000]: type Node is not declared or imported\n(trb):3:7: error[TRB3000]: type Tree is not declared or imported\n(trb):1:17: error[TRB3000]: type Tree is not declared or imported\n(trb):2:6: error[TRB3000]: case value must be an enum, got Tree\n(trb):3:6: error[TRB3000]: when value must be a member of Tree\n(trb):4:8: error[TRB3000]: node is not declared\n(trb):4:27: error[TRB3000]: node is not declared\n(trb):5:6: error[TRB3000]: when value must be a member of Tree\n(trb):1:1: error[TRB3000]: label() must return String on every path\n(trb):2:6: error[TRB3000]: function label is not declared or imported\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):2:13: error[TRB3000]: type Node is not declared or imported\n(trb):3:7: error[TRB3000]: type Tree is not declared or imported\n(trb):1:17: error[TRB3000]: type Tree is not declared or imported\n(trb):2:6: error[TRB3000]: case value must be an enum, got Tree\n(trb):3:6: error[TRB3000]: name Tree is not declared or imported\n(trb):3:6: error[TRB3000]: when value must be a member of Tree\n(trb):4:8: error[TRB3000]: node is not declared\n(trb):4:27: error[TRB3000]: node is not declared\n(trb):5:6: error[TRB3000]: name Tree is not declared or imported\n(trb):5:6: error[TRB3000]: when value must be a member of Tree\n(trb):1:1: error[TRB3000]: label() must return String on every path\n(trb):2:12: error[TRB3000]: name Tree is not declared or imported\n(trb):2:23: error[TRB3000]: name Node is not declared or imported\n(trb):2:53: error[TRB3000]: name Tree is not declared or imported\n(trb):2:6: error[TRB3000]: function label is not declared or imported\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       },
       "native": {
@@ -17068,7 +17072,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:12: error[TRB3000]: record field default has type Integer, expected T\n(trb):1:6: error[TRB3000]: Box is not a generic declaration\n"
+          "stderr": "(trb):2:12: error[TRB3000]: record field default has type Integer, expected T\n(trb):1:6: error[TRB3000]: name Box is not declared or imported\n"
         }
       },
       "native": {
@@ -17111,7 +17115,7 @@
         "repl": {
           "code": 0,
           "stdout": "7 : Integer\n",
-          "stderr": "(trb):2:12: error[TRB3000]: source is not declared\n(trb):2:6: error[TRB3000]: Box is not a generic declaration\n"
+          "stderr": "(trb):2:12: error[TRB3000]: source is not declared\n(trb):2:6: error[TRB3000]: name Box is not declared or imported\n"
         }
       },
       "native": {
@@ -18046,7 +18050,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:17: error[TRB3000]: type Node is not declared or imported\n(trb):3:17: error[TRB3000]: type Tree is not declared or imported\n(trb):1:10: error[TRB3000]: Tree is not a generic declaration\n(trb):1:6: error[TRB3000]: value is not declared\n"
+          "stderr": "(trb):1:17: error[TRB3000]: type Node is not declared or imported\n(trb):3:17: error[TRB3000]: type Tree is not declared or imported\n(trb):1:10: error[TRB3000]: name Tree is not declared or imported\n(trb):1:6: error[TRB3000]: value is not declared\n"
         }
       }
     },
@@ -33670,18 +33674,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:6: error[TRB3000]: type Array<Integer> has no member join\n"
+          "stderr": "<case>/main.trb:2:13: error[TRB3000]: type Array<Integer> has no member join\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:6: error[TRB3000]: type Array<Integer> has no member join\n"
+          "stderr": "<case>/main.trb:2:13: error[TRB3000]: type Array<Integer> has no member join\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:6: error[TRB3000]: type Array<Integer> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):2:13: error[TRB3000]: type Array<Integer> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       }
     },
@@ -33713,18 +33717,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:6: error[TRB3000]: type Array<String?> has no member join\n"
+          "stderr": "<case>/main.trb:3:13: error[TRB3000]: type Array<String?> has no member join\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:6: error[TRB3000]: type Array<String?> has no member join\n"
+          "stderr": "<case>/main.trb:3:13: error[TRB3000]: type Array<String?> has no member join\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):3:6: error[TRB3000]: type Array<String?> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):3:13: error[TRB3000]: type Array<String?> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       }
     },
@@ -33756,18 +33760,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:6: error[TRB3000]: type Array<Boolean> has no member join\n"
+          "stderr": "<case>/main.trb:2:20: error[TRB3000]: type Array<Boolean> has no member join\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:6: error[TRB3000]: type Array<Boolean> has no member join\n"
+          "stderr": "<case>/main.trb:2:20: error[TRB3000]: type Array<Boolean> has no member join\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:6: error[TRB3000]: type Array<Boolean> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):2:20: error[TRB3000]: type Array<Boolean> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       }
     },
@@ -33799,18 +33803,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:6: error[TRB3000]: type Array<Array<String>> has no member join\n"
+          "stderr": "<case>/main.trb:2:14: error[TRB3000]: type Array<Array<String>> has no member join\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:6: error[TRB3000]: type Array<Array<String>> has no member join\n"
+          "stderr": "<case>/main.trb:2:14: error[TRB3000]: type Array<Array<String>> has no member join\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:6: error[TRB3000]: type Array<Array<String>> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):2:14: error[TRB3000]: type Array<Array<String>> has no member join\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       }
     },
@@ -36465,18 +36469,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:6: error[TRB3000]: type String? has no member strip\n"
+          "stderr": "<case>/main.trb:3:12: error[TRB3000]: type String? has no member strip\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:6: error[TRB3000]: type String? has no member strip\n"
+          "stderr": "<case>/main.trb:3:12: error[TRB3000]: type String? has no member strip\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):3:6: error[TRB3000]: type String? has no member strip\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):3:12: error[TRB3000]: type String? has no member strip\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       },
       "native": {
@@ -37327,7 +37331,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):3:10: error[TRB1000]: unterminated string literal\n(trb):4:1: error[TRB1000]: expected \"end\"\n(trb):1:1: error[TRB3000]: events is not declared\n(trb):1:1: error[TRB3000]: events is not declared\ntrb: repl: unknown command :yes; use :help\n(trb):1:1: error[TRB3000]: else is not declared\ntrb: repl: unknown command :no; use :help\n(trb):1:5: error[TRB1000]: unterminated string literal\n(trb):1:6: error[TRB3000]: value is not declared\n(trb):1:6: error[TRB3000]: events is not declared\n(trb):1:1: error[TRB3000]: end is not declared\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):3:10: error[TRB3000]: invalid String escape or literal\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       },
       "native": {
@@ -38990,7 +38994,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:19: error[TRB3000]: cannot assign String to Integer\n(trb):1:6: error: COUNT is not available in the REPL environment\n"
+          "stderr": "(trb):1:19: error[TRB3000]: cannot assign String to Integer\n(trb):1:6: error[TRB3000]: name COUNT is not declared or imported\n"
         }
       },
       "native": {
@@ -39621,7 +39625,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:1: error[TRB3000]: generic methods are supported on classes and as top-level functions\n(trb):1:6: error[TRB3000]: private member _value cannot be accessed externally\n(trb):1:6: error[TRB3000]: _value is not a generic declaration\n(trb):1:6: error[TRB3000]: generic   is not callable\n"
+          "stderr": "(trb):2:1: error[TRB3000]: generic methods are supported on classes and as top-level functions\n(trb):1:6: error[TRB3000]: name Outer is not declared or imported\n(trb):1:6: error[TRB3000]: generic   is not callable\n"
         }
       },
       "native": {
@@ -39718,7 +39722,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:12: error[TRB3000]: cannot infer the type of NOTHING from nil alone; add an explicit nullable type annotation\n(trb):1:6: error[TRB3000]: operator == does not support NOTHING and Nil\n"
+          "stderr": "(trb):1:12: error[TRB3000]: cannot infer the type of NOTHING from nil alone; add an explicit nullable type annotation\n(trb):1:6: error[TRB3000]: name NOTHING is not declared or imported\n"
         }
       },
       "native": {
@@ -41575,18 +41579,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:6: error[TRB3000]: union type Integer | String has no common data member size\n"
+          "stderr": "<case>/main.trb:4:12: error[TRB3000]: union type Integer | String has no common data member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:6: error[TRB3000]: union type Integer | String has no common data member size\n"
+          "stderr": "<case>/main.trb:4:12: error[TRB3000]: union type Integer | String has no common data member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "\"text\" : Integer | String\n",
-          "stderr": "(trb):2:6: error[TRB3000]: union type Integer | String has no common data member size\n"
+          "stderr": "(trb):2:12: error[TRB3000]: union type Integer | String has no common data member size\n"
         }
       },
       "native": {
@@ -45442,7 +45446,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):5:1: error[TRB3000]: self is immutable; declare it with mut to use assignment\n(trb):1:1: error: Status is not available in the REPL environment\n"
+          "stderr": "(trb):5:1: error[TRB3000]: self is immutable; declare it with mut to use assignment\n(trb):1:1: error[TRB3000]: name Status is not declared or imported\n"
         }
       },
       "native": {
@@ -45775,18 +45779,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:6:6: error[TRB3000]: enum Status has no member raw_value\n"
+          "stderr": "<case>/main.trb:6:20: error[TRB3000]: enum Status has no member raw_value\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:6:6: error[TRB3000]: enum Status has no member raw_value\n"
+          "stderr": "<case>/main.trb:6:20: error[TRB3000]: enum Status has no member raw_value\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:6: error[TRB3000]: enum Status has no member raw_value\n"
+          "stderr": "(trb):4:20: error[TRB3000]: enum Status has no member raw_value\n"
         }
       },
       "native": {
@@ -45818,18 +45822,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:6:1: error[TRB3000]: enum Status has no member from_raw\n"
+          "stderr": "<case>/main.trb:6:8: error[TRB3000]: enum Status has no member from_raw\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:6:1: error[TRB3000]: enum Status has no member from_raw\n"
+          "stderr": "<case>/main.trb:6:8: error[TRB3000]: enum Status has no member from_raw\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:1: error[TRB3000]: enum Status has no member from_raw\n"
+          "stderr": "(trb):4:8: error[TRB3000]: enum Status has no member from_raw\n"
         }
       },
       "native": {
@@ -45861,18 +45865,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:1: error[TRB3000]: class Status has no instance member from_raw; from_raw is a class member\n"
+          "stderr": "<case>/main.trb:10:15: error[TRB3000]: class Status has no instance member from_raw; from_raw is a class member\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:1: error[TRB3000]: class Status has no instance member from_raw; from_raw is a class member\n"
+          "stderr": "<case>/main.trb:10:15: error[TRB3000]: class Status has no instance member from_raw; from_raw is a class member\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):8:1: error[TRB3000]: class Status has no instance member from_raw; from_raw is a class member\n"
+          "stderr": "(trb):8:15: error[TRB3000]: class Status has no instance member from_raw; from_raw is a class member\n"
         }
       },
       "native": {
@@ -45904,18 +45908,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: class Status has no class member raw_value; raw_value is an instance member\n"
+          "stderr": "<case>/main.trb:10:13: error[TRB3000]: class Status has no class member raw_value; raw_value is an instance member\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: class Status has no class member raw_value; raw_value is an instance member\n"
+          "stderr": "<case>/main.trb:10:13: error[TRB3000]: class Status has no class member raw_value; raw_value is an instance member\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):8:6: error[TRB3000]: class Status has no class member raw_value; raw_value is an instance member\n"
+          "stderr": "(trb):8:13: error[TRB3000]: class Status has no class member raw_value; raw_value is an instance member\n"
         }
       },
       "native": {
@@ -47197,7 +47201,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):5:8: error[TRB3000]: operator + does not support T and T\n(trb):1:6: error[TRB3000]: Box is not a generic declaration\n"
+          "stderr": "(trb):5:8: error[TRB3000]: operator + does not support T and T\n(trb):1:6: error[TRB3000]: name Box is not declared or imported\n"
         }
       },
       "native": {
@@ -47809,7 +47813,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
           "stderr": ""
         }
       },
@@ -47831,7 +47835,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\n|a|a|a\u0000|z|é|日本|😀\n😀|日本|é|z|a\u0000|a|a|\n日本\n",
           "stderr": ""
         }
       }
@@ -48641,18 +48645,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:6: error[TRB3000]: type Array<Integer>? has no member sort\n"
+          "stderr": "<case>/main.trb:4:13: error[TRB3000]: type Array<Integer>? has no member sort\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:6: error[TRB3000]: type Array<Integer>? has no member sort\n"
+          "stderr": "<case>/main.trb:4:13: error[TRB3000]: type Array<Integer>? has no member sort\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "nil : Array<Integer>?\n",
-          "stderr": "(trb):2:6: error[TRB3000]: type Array<Integer>? has no member sort\n"
+          "stderr": "(trb):2:13: error[TRB3000]: type Array<Integer>? has no member sort\n"
         }
       },
       "native": {
@@ -48945,7 +48949,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
           "stderr": ""
         }
       },
@@ -48967,7 +48971,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "[\"日本\", \"z\", \"a\", \"a\\x00\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
+          "stdout": "[\"日本\", \"z\", \"a\", \"a\\u0000\", \"\", \"😀\", \"é\", \"a\"] : Array<String>\ntrue\ntrue\n",
           "stderr": ""
         }
       }
@@ -51877,18 +51881,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:24: error[TRB3000]: type Array<Integer>? has no member push\n"
+          "stderr": "<case>/main.trb:2:31: error[TRB3000]: type Array<Integer>? has no member push\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:2:24: error[TRB3000]: type Array<Integer>? has no member push\n"
+          "stderr": "<case>/main.trb:2:31: error[TRB3000]: type Array<Integer>? has no member push\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:24: error[TRB3000]: type Array<Integer>? has no member push\n(trb):1:1: error[TRB3000]: function visit is not declared or imported\n"
+          "stderr": "(trb):2:31: error[TRB3000]: type Array<Integer>? has no member push\n(trb):1:1: error[TRB3000]: function visit is not declared or imported\n"
         }
       },
       "native": {
@@ -53813,18 +53817,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:1: error[TRB3000]: Hash iteration supports only each in v0.1\n<case>/main.trb:3:41: error[TRB3000]: type Integer has no member size\n"
+          "stderr": "<case>/main.trb:3:1: error[TRB3000]: Hash iteration supports only each in v0.1\n<case>/main.trb:3:47: error[TRB3000]: type Integer has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:1: error[TRB3000]: Hash iteration supports only each in v0.1\n<case>/main.trb:3:41: error[TRB3000]: type Integer has no member size\n"
+          "stderr": "<case>/main.trb:3:1: error[TRB3000]: Hash iteration supports only each in v0.1\n<case>/main.trb:3:47: error[TRB3000]: type Integer has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB3000]: Hash iteration supports only each in v0.1\n(trb):1:41: error[TRB3000]: type Integer has no member size\n"
+          "stderr": "(trb):1:1: error[TRB3000]: Hash iteration supports only each in v0.1\n(trb):1:47: error[TRB3000]: type Integer has no member size\n"
         }
       },
       "native": {
@@ -55193,7 +55197,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:1: error[TRB3000]: alias is a reserved keyword and cannot be used as a record field\n(trb):1:6: error[TRB3000]: alias is a reserved keyword and cannot be used as a named argument\n(trb):1:6: error[TRB3000]: alias is a reserved keyword and cannot be used as a member name\n"
+          "stderr": "(trb):2:1: error[TRB3000]: alias is a reserved keyword and cannot be used as a record field\n(trb):1:6: error[TRB3000]: alias is a reserved keyword and cannot be used as a named argument\n(trb):1:6: error[TRB3000]: alias is a reserved keyword and cannot be used as a member name\n(trb):1:6: error[TRB3000]: name Item is not declared or imported\n"
         }
       },
       "native": {
@@ -55365,7 +55369,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:1: error[TRB3000]: newtype is a reserved keyword and cannot be used as a record field\n(trb):1:6: error[TRB3000]: newtype is a reserved keyword and cannot be used as a named argument\n(trb):1:6: error[TRB3000]: newtype is a reserved keyword and cannot be used as a member name\n"
+          "stderr": "(trb):2:1: error[TRB3000]: newtype is a reserved keyword and cannot be used as a record field\n(trb):1:6: error[TRB3000]: newtype is a reserved keyword and cannot be used as a named argument\n(trb):1:6: error[TRB3000]: newtype is a reserved keyword and cannot be used as a member name\n(trb):1:6: error[TRB3000]: name Item is not declared or imported\n"
         }
       },
       "native": {
@@ -55537,7 +55541,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:1: error[TRB3000]: __trb_saved uses the compiler-reserved __trb prefix and cannot be used as a record field\n(trb):1:6: error[TRB3000]: __trb_saved uses the compiler-reserved __trb prefix and cannot be used as a named argument\n(trb):1:6: error[TRB3000]: __trb_saved uses the compiler-reserved __trb prefix and cannot be used as a member name\n(trb):1:6: error[TRB3000]: private member __trb_saved cannot be accessed externally\n"
+          "stderr": "(trb):2:1: error[TRB3000]: __trb_saved uses the compiler-reserved __trb prefix and cannot be used as a record field\n(trb):1:6: error[TRB3000]: __trb_saved uses the compiler-reserved __trb prefix and cannot be used as a named argument\n(trb):1:6: error[TRB3000]: __trb_saved uses the compiler-reserved __trb prefix and cannot be used as a member name\n(trb):1:6: error[TRB3000]: name Item is not declared or imported\n"
         }
       },
       "native": {
@@ -57354,7 +57358,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):5:1: error[TRB3000]: duplicate newtype method read\n(trb):1:6: error: Id is not available in the REPL environment\n(trb):1:6: error: Id is not available in the REPL environment\n"
+          "stderr": "(trb):5:1: error[TRB3000]: duplicate newtype method read\n(trb):1:6: error[TRB3000]: name Id is not declared or imported\n(trb):1:6: error[TRB3000]: name Id is not declared or imported\n"
         }
       },
       "native": {
@@ -60703,7 +60707,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日本語\\x00\" : \"日本語\\x00\"\n日本語\u0000\n",
+          "stdout": "\"日本語\\u0000\" : \"日本語\\x00\"\n日本語\u0000\n",
           "stderr": ""
         }
       },
@@ -60725,7 +60729,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日本語\\x00\" : \"\\xe6\\x97\\xa5\\xe6\\x9c\\xac\\xe8\\xaa\\x9e\\x00\"\n日本語\u0000\n",
+          "stdout": "\"日本語\\u0000\" : \"\\xe6\\x97\\xa5\\xe6\\x9c\\xac\\xe8\\xaa\\x9e\\x00\"\n日本語\u0000\n",
           "stderr": ""
         }
       }
@@ -62219,18 +62223,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:13:6: error[TRB3000]: union type Created | Missing has no common data member body\n"
+          "stderr": "<case>/main.trb:13:12: error[TRB3000]: union type Created | Missing has no common data member body\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:13:6: error[TRB3000]: union type Created | Missing has no common data member body\n"
+          "stderr": "<case>/main.trb:13:12: error[TRB3000]: union type Created | Missing has no common data member body\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "Created(kind: \"created\", body: \"held\") : Created | Missing\n",
-          "stderr": "(trb):11:6: error[TRB3000]: union type Created | Missing has no common data member body\n"
+          "stderr": "(trb):11:12: error[TRB3000]: union type Created | Missing has no common data member body\n"
         }
       },
       "native": {
@@ -62305,18 +62309,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:20:6: error[TRB3000]: union type Created | Queued has no common data member body\n"
+          "stderr": "<case>/main.trb:20:12: error[TRB3000]: union type Created | Queued has no common data member body\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:20:6: error[TRB3000]: union type Created | Queued has no common data member body\n"
+          "stderr": "<case>/main.trb:20:12: error[TRB3000]: union type Created | Queued has no common data member body\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "Created(kind: \"created\", body: \"held\") : Created | Missing | Queued\n",
-          "stderr": "(trb):18:6: error[TRB3000]: union type Created | Queued has no common data member body\n"
+          "stderr": "(trb):18:12: error[TRB3000]: union type Created | Queued has no common data member body\n"
         }
       },
       "native": {
@@ -62998,18 +63002,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:6: error[TRB3000]: type Array<\"a\"> has no member join\n"
+          "stderr": "<case>/main.trb:4:13: error[TRB3000]: type Array<\"a\"> has no member join\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:6: error[TRB3000]: type Array<\"a\"> has no member join\n"
+          "stderr": "<case>/main.trb:4:13: error[TRB3000]: type Array<\"a\"> has no member join\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "[\"a\", \"a\"] : Array<\"a\">\n",
-          "stderr": "(trb):2:6: error[TRB3000]: type Array<\"a\"> has no member join\n"
+          "stderr": "(trb):2:13: error[TRB3000]: type Array<\"a\"> has no member join\n"
         }
       },
       "native": {
@@ -64239,7 +64243,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日\\x00本\" : \"\" | \"日\\x00本\"\n\"\" : \"\" | \"日\\x00本\"\n{\"日\\x00本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"日\\x00本\", String> [mut]\nheld\nempty\n",
+          "stdout": "\"日\\u0000本\" : \"\" | \"日\\x00本\"\n\"\" : \"\" | \"日\\x00本\"\n{\"日\\u0000本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"日\\x00本\", String> [mut]\nheld\nempty\n",
           "stderr": ""
         }
       },
@@ -64261,7 +64265,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"日\\x00本\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n\"\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n{\"日\\x00本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\", String> [mut]\nheld\nempty\n",
+          "stdout": "\"日\\u0000本\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n\"\" : \"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\"\n{\"日\\u0000本\": \"held\", \"\": \"empty\"} : Hash<\"\" | \"\\xe6\\x97\\xa5\\x00\\xe6\\x9c\\xac\", String> [mut]\nheld\nempty\n",
           "stderr": ""
         }
       }
@@ -65385,7 +65389,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB3000]: constant VALUE cannot be declared with mut\n(trb):1:6: error: VALUE is not available in the REPL environment\n"
+          "stderr": "(trb):1:1: error[TRB3000]: constant VALUE cannot be declared with mut\n(trb):1:6: error[TRB3000]: name VALUE is not declared or imported\n"
         }
       },
       "native": {
@@ -67020,7 +67024,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):9:6: error[TRB3000]: operator + does not support Integer? and Integer\n(trb):1:1: error: State is not available in the REPL environment\n"
+          "stderr": "(trb):9:6: error[TRB3000]: operator + does not support Integer? and Integer\n(trb):1:1: error[TRB3000]: name State is not declared or imported\n"
         }
       },
       "native": {
@@ -67063,7 +67067,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):10:6: error[TRB3000]: operator + does not support Integer? and Integer\n(trb):1:1: error: State is not available in the REPL environment\n"
+          "stderr": "(trb):10:6: error[TRB3000]: operator + does not support Integer? and Integer\n(trb):1:1: error[TRB3000]: name State is not declared or imported\n"
         }
       },
       "native": {
@@ -67106,7 +67110,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):3:8: error[TRB3000]: value is not declared\n(trb):1:6: error: State is not available in the REPL environment\n"
+          "stderr": "(trb):3:8: error[TRB3000]: value is not declared\n(trb):1:6: error[TRB3000]: name State is not declared or imported\n"
         }
       },
       "native": {
@@ -67149,7 +67153,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:1: error[TRB3000]: value is immutable; declare it with mut to use assignment\n(trb):1:1: error: State is not available in the REPL environment\n"
+          "stderr": "(trb):4:1: error[TRB3000]: value is immutable; declare it with mut to use assignment\n(trb):1:1: error[TRB3000]: name State is not declared or imported\n"
         }
       },
       "native": {
@@ -67235,7 +67239,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:1: error[TRB3000]: values is immutable; declare it with mut to use push()\n(trb):1:1: error: State is not available in the REPL environment\n"
+          "stderr": "(trb):4:1: error[TRB3000]: values is immutable; declare it with mut to use push()\n(trb):1:1: error[TRB3000]: name State is not declared or imported\n"
         }
       },
       "native": {
@@ -67265,20 +67269,20 @@
       "files": {},
       "reference": {
         "check": {
-          "code": 0,
-          "stdout": "checked 1 file(s) for mode go\n",
-          "stderr": ""
+          "code": 1,
+          "stdout": "",
+          "stderr": "<case>/main.trb:6:12: error[TRB3000]: module State has no member value\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:13:48: undefined: State\ntrb: go build: exit status 1\n"
+          "stderr": "<case>/main.trb:6:12: error[TRB3000]: module State has no member value\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:6: error: State is not available in the REPL environment\n"
+          "stderr": "(trb):4:12: error[TRB3000]: module State has no member value\n"
         }
       },
       "native": {
@@ -67525,7 +67529,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"a日本😀\\x00z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
+          "stdout": "\"a日本😀\\u0000z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
           "stderr": ""
         }
       },
@@ -67547,7 +67551,7 @@
         },
         "repl": {
           "code": 0,
-          "stdout": "\"a日本😀\\x00z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
+          "stdout": "\"a日本😀\\u0000z\" : String\n1\na\n1\n\u0000\n1\nz\n6\n6\nString index is out of bounds\n",
           "stderr": ""
         }
       }
@@ -68756,18 +68760,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:1: error[TRB3000]: type Integer has no member try_fetch\n"
+          "stderr": "<case>/main.trb:3:3: error[TRB3000]: type Integer has no member try_fetch\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:1: error[TRB3000]: type Integer has no member try_fetch\n"
+          "stderr": "<case>/main.trb:3:3: error[TRB3000]: type Integer has no member try_fetch\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB3000]: type Integer has no member try_fetch\n"
+          "stderr": "(trb):1:3: error[TRB3000]: type Integer has no member try_fetch\n"
         }
       }
     },
@@ -69830,18 +69834,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:1: error[TRB3000]: type Integer has no member try_to_i\n"
+          "stderr": "<case>/main.trb:3:3: error[TRB3000]: type Integer has no member try_to_i\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:1: error[TRB3000]: type Integer has no member try_to_i\n"
+          "stderr": "<case>/main.trb:3:3: error[TRB3000]: type Integer has no member try_to_i\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB3000]: type Integer has no member try_to_i\n"
+          "stderr": "(trb):1:3: error[TRB3000]: type Integer has no member try_to_i\n"
         }
       }
     },
@@ -75221,18 +75225,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: class Box has no instance member value; value is a class member\n"
+          "stderr": "<case>/main.trb:7:16: error[TRB3000]: class Box has no instance member value; value is a class member\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: class Box has no instance member value; value is a class member\n"
+          "stderr": "<case>/main.trb:7:16: error[TRB3000]: class Box has no instance member value; value is a class member\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: class Box has no instance member value; value is a class member\n(trb):6:1: error[TRB3000]: function object_probe is not declared or imported\n"
+          "stderr": "(trb):7:16: error[TRB3000]: class Box has no instance member value; value is a class member\n(trb):6:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -75275,7 +75279,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:10: error[TRB3000]: cannot assign String to Integer\n(trb):2:1: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):4:10: error[TRB3000]: cannot assign String to Integer\n(trb):2:1: error[TRB3000]: name Box is not declared or imported\n(trb):1:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -75350,18 +75354,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: class Box has no class member value; value is an instance member\n"
+          "stderr": "<case>/main.trb:7:10: error[TRB3000]: class Box has no class member value; value is an instance member\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: class Box has no class member value; value is an instance member\n"
+          "stderr": "<case>/main.trb:7:10: error[TRB3000]: class Box has no class member value; value is an instance member\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: class Box has no class member value; value is an instance member\n(trb):6:1: error[TRB3000]: function object_probe is not declared or imported\n"
+          "stderr": "(trb):7:10: error[TRB3000]: class Box has no class member value; value is an instance member\n(trb):6:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -75447,7 +75451,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:1: error[TRB3000]: class Label does not implement Named.name\n(trb):5:1: error: Label is not available in the REPL environment\n"
+          "stderr": "(trb):4:1: error[TRB3000]: class Label does not implement Named.name\n(trb):5:1: error[TRB3000]: name Label is not declared or imported\n(trb):4:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -75490,7 +75494,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:1: error[TRB3000]: method Label.name does not match interface Named\n(trb):5:1: error: Label is not available in the REPL environment\n"
+          "stderr": "(trb):4:1: error[TRB3000]: method Label.name does not match interface Named\n(trb):5:1: error[TRB3000]: name Label is not declared or imported\n(trb):4:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -75662,7 +75666,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):4:1: error[TRB3000]: @value is immutable; declare it with mut to use assignment\n(trb):2:1: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):4:1: error[TRB3000]: @value is immutable; declare it with mut to use assignment\n(trb):2:1: error[TRB3000]: name Box is not declared or imported\n(trb):1:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -75705,7 +75709,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:1: error[TRB3000]: field @value must be initialized before initialize() completes\n(trb):2:1: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):2:1: error[TRB3000]: field @value must be initialized before initialize() completes\n(trb):2:1: error[TRB3000]: name Box is not declared or imported\n(trb):1:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -75986,18 +75990,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:12:6: error[TRB3000]: record Entry has no member hidden\n"
+          "stderr": "<case>/main.trb:12:34: error[TRB3000]: record Entry has no member hidden\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:12:6: error[TRB3000]: record Entry has no member hidden\n"
+          "stderr": "<case>/main.trb:12:34: error[TRB3000]: record Entry has no member hidden\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):12:6: error[TRB3000]: record Entry has no member hidden\n(trb):11:1: error[TRB3000]: function nominal_probe is not declared or imported\n"
+          "stderr": "(trb):12:34: error[TRB3000]: record Entry has no member hidden\n(trb):11:1: error[TRB3000]: function nominal_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -77569,18 +77573,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
+          "stderr": "<case>/main.trb:16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
+          "stderr": "<case>/main.trb:16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -77612,18 +77616,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
+          "stderr": "<case>/main.trb:16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
+          "stderr": "<case>/main.trb:16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -77655,18 +77659,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:9:8: error[TRB3000]: union type ObjectValue | RecordValue has no common data member value\n"
+          "stderr": "<case>/main.trb:9:14: error[TRB3000]: union type ObjectValue | RecordValue has no common data member value\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:9:8: error[TRB3000]: union type ObjectValue | RecordValue has no common data member value\n"
+          "stderr": "<case>/main.trb:9:14: error[TRB3000]: union type ObjectValue | RecordValue has no common data member value\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):9:8: error[TRB3000]: union type ObjectValue | RecordValue has no common data member value\n(trb):8:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):9:14: error[TRB3000]: union type ObjectValue | RecordValue has no common data member value\n(trb):8:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -77698,18 +77702,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:14:8: error[TRB3000]: union type Loaded | Missing has no common data member value\n"
+          "stderr": "<case>/main.trb:14:14: error[TRB3000]: union type Loaded | Missing has no common data member value\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:14:8: error[TRB3000]: union type Loaded | Missing has no common data member value\n"
+          "stderr": "<case>/main.trb:14:14: error[TRB3000]: union type Loaded | Missing has no common data member value\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):14:8: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):14:14: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -77741,18 +77745,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:13:8: error[TRB3000]: union type First | Second has no common data member read\n"
+          "stderr": "<case>/main.trb:13:14: error[TRB3000]: union type First | Second has no common data member read\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:13:8: error[TRB3000]: union type First | Second has no common data member read\n"
+          "stderr": "<case>/main.trb:13:14: error[TRB3000]: union type First | Second has no common data member read\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):13:8: error[TRB3000]: union type First | Second has no common data member read\n(trb):12:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):13:14: error[TRB3000]: union type First | Second has no common data member read\n(trb):12:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -77913,18 +77917,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n<case>/main.trb:14:8: error[TRB3000]: case expression requires an else branch\n"
+          "stderr": "<case>/main.trb:16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n<case>/main.trb:14:8: error[TRB3000]: case expression requires an else branch\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n<case>/main.trb:14:8: error[TRB3000]: case expression requires an else branch\n"
+          "stderr": "<case>/main.trb:16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n<case>/main.trb:18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n<case>/main.trb:14:8: error[TRB3000]: case expression requires an else branch\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):16:1: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):18:1: error[TRB3000]: union type Loaded | Missing has no common data member code\n(trb):14:8: error[TRB3000]: case expression requires an else branch\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):16:7: error[TRB3000]: union type Loaded | Missing has no common data member value\n(trb):18:7: error[TRB3000]: union type Loaded | Missing has no common data member code\n(trb):14:8: error[TRB3000]: case expression requires an else branch\n(trb):13:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -78163,7 +78167,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:22: error[TRB3000]: cannot initialize 1 with Integer\n(trb):1:6: error[TRB3000]: Text is not a generic declaration\n"
+          "stderr": "(trb):2:22: error[TRB3000]: cannot initialize 1 with Integer\n(trb):1:6: error[TRB3000]: name Text is not declared or imported\n"
         }
       },
       "native": {
@@ -83759,18 +83763,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:10: error[TRB3000]: type Bytes has no member new\n"
+          "stderr": "<case>/main.trb:3:16: error[TRB3000]: type Bytes has no member new\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:10: error[TRB3000]: type Bytes has no member new\n"
+          "stderr": "<case>/main.trb:3:16: error[TRB3000]: type Bytes has no member new\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:10: error[TRB3000]: type Bytes has no member new\n(trb):1:6: error[TRB3000]: value is not declared\n"
+          "stderr": "(trb):1:16: error[TRB3000]: type Bytes has no member new\n(trb):1:6: error[TRB3000]: value is not declared\n"
         }
       },
       "native": {
@@ -83888,18 +83892,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:1: error[TRB3000]: type Bytes has no member push\n"
+          "stderr": "<case>/main.trb:4:7: error[TRB3000]: type Bytes has no member push\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:4:1: error[TRB3000]: type Bytes has no member push\n"
+          "stderr": "<case>/main.trb:4:7: error[TRB3000]: type Bytes has no member push\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "Bytes[65] : Bytes\n",
-          "stderr": "(trb):2:1: error[TRB3000]: type Bytes has no member push\n"
+          "stderr": "(trb):2:7: error[TRB3000]: type Bytes has no member push\n"
         }
       },
       "native": {
@@ -85871,7 +85875,7 @@
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:14:19: cannot use values (variable of type map[string]string) as *map[string]string value in argument to Size\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:16:4: invalid operation: cannot indirect (values)[\"key\"] (map index expression of type string)\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:23:6: invalid operation: cannot indirect (values) (variable of type map[string]string)\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:26:19: cannot use values (variable of type map[string]string) as *map[string]string value in argument to Size\ntrb: go build: exit status 1\n"
+          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:14:19: cannot use values (variable of type map[string]string) as *map[string]string value in argument to Size\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:16:4: invalid operation: cannot indirect (values)[\"key\"] (map index expression of type string)\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:23:6: invalid operation: cannot indirect (values) (variable of type map[string]string)\ntrb: go build: exit status 1\n"
         },
         "execute": null,
         "repl": {
@@ -86016,7 +86020,7 @@
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:38:4: invalid operation: cannot indirect (named)[\"key\"] (map index expression of type string)\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:47:6: invalid operation: cannot indirect (table) (variable of type map[string]string)\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:50:19: cannot use named (variable of type map[string]string) as *map[string]string value in argument to Size\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:51:19: cannot use table (variable of type map[string]string) as *map[string]string value in argument to Size\ntrb: go build: exit status 1\n"
+          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:38:4: invalid operation: cannot indirect (named)[\"key\"] (map index expression of type string)\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:47:6: invalid operation: cannot indirect (table) (variable of type map[string]string)\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:50:19: cannot use named (variable of type map[string]string) as *map[string]string value in argument to Size\ntrb: go build: exit status 1\n"
         },
         "execute": null,
         "repl": {
@@ -86063,7 +86067,7 @@
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:39:10: cannot use HashValue() (value of type *map[string]string) as map[string]string value in assignment\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:40:19: cannot use table (variable of type map[string]string) as *map[string]string value in argument to Size\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:42:19: cannot use table (variable of type map[string]string) as *map[string]string value in argument to Size\ntrb: go build: exit status 1\n"
+          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:39:10: cannot use HashValue() (value of type *map[string]string) as map[string]string value in assignment\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:40:19: cannot use table (variable of type map[string]string) as *map[string]string value in argument to Size\ntrb: go build: exit status 1\n"
         },
         "execute": null,
         "repl": {
@@ -86251,7 +86255,7 @@
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:29:32: cannot use table (variable of type map[string]string) as *map[string]string value in assignment\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:40:19: cannot use table (variable of type map[string]string) as *map[string]string value in argument to Size\ntrb: go build: exit status 1\n"
+          "stderr": "# trb.local/standalone/trb/application\n../../application/module_0d6e4079e36703ebd37c00722f5891d2.go:29:32: cannot use table (variable of type map[string]string) as *map[string]string value in assignment\ntrb: go build: exit status 1\n"
         },
         "execute": null,
         "repl": {
@@ -86703,18 +86707,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: type Array<String>? has no member size\n"
+          "stderr": "<case>/main.trb:10:13: error[TRB3000]: type Array<String>? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: type Array<String>? has no member size\n"
+          "stderr": "<case>/main.trb:10:13: error[TRB3000]: type Array<String>? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "[] : Array<Any> [mut]\n0\n",
-          "stderr": "(trb):8:6: error[TRB3000]: type Array<String>? has no member size\n"
+          "stderr": "(trb):8:13: error[TRB3000]: type Array<String>? has no member size\n"
         }
       },
       "native": {
@@ -86746,18 +86750,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:11:1: error[TRB3000]: type Array<String>? has no member push\n"
+          "stderr": "<case>/main.trb:11:8: error[TRB3000]: type Array<String>? has no member push\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:11:1: error[TRB3000]: type Array<String>? has no member push\n"
+          "stderr": "<case>/main.trb:11:8: error[TRB3000]: type Array<String>? has no member push\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "[] : Array<Any> [mut]\n0\n",
-          "stderr": "(trb):9:1: error[TRB3000]: type Array<String>? has no member push\n"
+          "stderr": "(trb):9:8: error[TRB3000]: type Array<String>? has no member push\n"
         }
       },
       "native": {
@@ -86789,18 +86793,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:11:1: error[TRB3000]: type Array<String>? has no member push\n"
+          "stderr": "<case>/main.trb:11:8: error[TRB3000]: type Array<String>? has no member push\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:11:1: error[TRB3000]: type Array<String>? has no member push\n"
+          "stderr": "<case>/main.trb:11:8: error[TRB3000]: type Array<String>? has no member push\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "[] : Array<Any> [mut]\n",
-          "stderr": "(trb):9:1: error[TRB3000]: type Array<String>? has no member push\n"
+          "stderr": "(trb):9:8: error[TRB3000]: type Array<String>? has no member push\n"
         }
       },
       "native": {
@@ -86832,18 +86836,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: type Hash<String, String>? has no member size\n"
+          "stderr": "<case>/main.trb:10:13: error[TRB3000]: type Hash<String, String>? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: type Hash<String, String>? has no member size\n"
+          "stderr": "<case>/main.trb:10:13: error[TRB3000]: type Hash<String, String>? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "{} : Hash [mut]\n0\n",
-          "stderr": "(trb):8:6: error[TRB3000]: type Hash<String, String>? has no member size\n"
+          "stderr": "(trb):8:13: error[TRB3000]: type Hash<String, String>? has no member size\n"
         }
       },
       "native": {
@@ -93124,18 +93128,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:12:8: error[TRB3000]: union type Found<String> | Missing has no common data member value\n"
+          "stderr": "<case>/main.trb:12:14: error[TRB3000]: union type Found<String> | Missing has no common data member value\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:12:8: error[TRB3000]: union type Found<String> | Missing has no common data member value\n"
+          "stderr": "<case>/main.trb:12:14: error[TRB3000]: union type Found<String> | Missing has no common data member value\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):12:8: error[TRB3000]: union type Found<String> | Missing has no common data member value\n(trb):11:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):12:14: error[TRB3000]: union type Found<String> | Missing has no common data member value\n(trb):11:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -94559,18 +94563,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: record Holder has no member Value\n<case>/main.trb:10:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:11:1: error[TRB3000]: item is not declared\n<case>/main.trb:12:6: error[TRB3000]: record Holder has no member Other\n<case>/main.trb:12:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:9:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value, Other\n"
+          "stderr": "<case>/main.trb:10:22: error[TRB3000]: record Holder has no member Value\n<case>/main.trb:10:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:11:1: error[TRB3000]: item is not declared\n<case>/main.trb:12:22: error[TRB3000]: record Holder has no member Other\n<case>/main.trb:12:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:9:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value, Other\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:10:6: error[TRB3000]: record Holder has no member Value\n<case>/main.trb:10:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:11:1: error[TRB3000]: item is not declared\n<case>/main.trb:12:6: error[TRB3000]: record Holder has no member Other\n<case>/main.trb:12:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:9:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value, Other\n"
+          "stderr": "<case>/main.trb:10:22: error[TRB3000]: record Holder has no member Value\n<case>/main.trb:10:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:11:1: error[TRB3000]: item is not declared\n<case>/main.trb:12:22: error[TRB3000]: record Holder has no member Other\n<case>/main.trb:12:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:9:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value, Other\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):10:6: error[TRB3000]: record Holder has no member Value\n(trb):10:6: error[TRB3000]: when value must be a member of Box<String>\n(trb):11:1: error[TRB3000]: item is not declared\n(trb):12:6: error[TRB3000]: record Holder has no member Other\n(trb):12:6: error[TRB3000]: when value must be a member of Box<String>\n(trb):9:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value, Other\n(trb):8:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):10:22: error[TRB3000]: record Holder has no member Value\n(trb):10:6: error[TRB3000]: when value must be a member of Box<String>\n(trb):11:1: error[TRB3000]: item is not declared\n(trb):12:22: error[TRB3000]: record Holder has no member Other\n(trb):12:6: error[TRB3000]: when value must be a member of Box<String>\n(trb):9:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value, Other\n(trb):8:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -94645,18 +94649,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: enum Box has no member Missing\n<case>/main.trb:7:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:8:1: error[TRB3000]: item is not declared\n<case>/main.trb:6:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value\n"
+          "stderr": "<case>/main.trb:7:19: error[TRB3000]: enum Box has no member Missing\n<case>/main.trb:7:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:8:1: error[TRB3000]: item is not declared\n<case>/main.trb:6:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: enum Box has no member Missing\n<case>/main.trb:7:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:8:1: error[TRB3000]: item is not declared\n<case>/main.trb:6:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value\n"
+          "stderr": "<case>/main.trb:7:19: error[TRB3000]: enum Box has no member Missing\n<case>/main.trb:7:6: error[TRB3000]: when value must be a member of Box<String>\n<case>/main.trb:8:1: error[TRB3000]: item is not declared\n<case>/main.trb:6:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: enum Box has no member Missing\n(trb):7:6: error[TRB3000]: when value must be a member of Box<String>\n(trb):8:1: error[TRB3000]: item is not declared\n(trb):6:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value\n(trb):5:6: error[TRB3000]: function read is not declared or imported\n"
+          "stderr": "(trb):7:19: error[TRB3000]: enum Box has no member Missing\n(trb):7:6: error[TRB3000]: when value must be a member of Box<String>\n(trb):8:1: error[TRB3000]: item is not declared\n(trb):6:8: error[TRB3000]: case for Box<String> is not exhaustive; missing Value\n(trb):5:6: error[TRB3000]: function read is not declared or imported\n"
         }
       },
       "native": {
@@ -96522,18 +96526,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:52:10: error[TRB3000]: private member _decode_error cannot be accessed externally\n"
+          "stderr": "<case>/main.trb:52:10: error[TRB3000]: private member _decode_error cannot be accessed externally\n<case>/main.trb:52:15: error[TRB3000]: module JSON has no member _decode_error\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:52:10: error[TRB3000]: private member _decode_error cannot be accessed externally\n"
+          "stderr": "<case>/main.trb:52:10: error[TRB3000]: private member _decode_error cannot be accessed externally\n<case>/main.trb:52:15: error[TRB3000]: module JSON has no member _decode_error\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):50:10: error[TRB3000]: private member _decode_error cannot be accessed externally\n(trb):50:6: error[TRB3000]: value is not declared\n"
+          "stderr": "(trb):50:10: error[TRB3000]: private member _decode_error cannot be accessed externally\n(trb):50:15: error[TRB3000]: module JSON has no member _decode_error\n(trb):50:6: error[TRB3000]: value is not declared\n"
         }
       },
       "native": {
@@ -97969,7 +97973,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:26: error[TRB3000]: second is not declared\n(trb):1:6: error: Reader is not available in the REPL environment\n"
+          "stderr": "(trb):2:26: error[TRB3000]: second is not declared\n(trb):1:6: error[TRB3000]: name Reader is not declared or imported\n"
         }
       },
       "native": {
@@ -98734,7 +98738,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:6: error[TRB3000]: enum payload fields must be required positional or named-only values\n(trb):1:10: error: Packet is not available in the REPL environment\n(trb):1:6: error[TRB3000]: value is not declared\n"
+          "stderr": "(trb):2:6: error[TRB3000]: enum payload fields must be required positional or named-only values\n(trb):1:10: error[TRB3000]: name Packet is not declared or imported\n(trb):1:6: error[TRB3000]: value is not declared\n"
         }
       },
       "native": {
@@ -99800,18 +99804,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:5:1: error[TRB3000]: private member _bytes cannot be accessed externally\n<case>/main.trb:5:1: error[TRB3000]: type Body has no member _bytes\n"
+          "stderr": "<case>/main.trb:5:1: error[TRB3000]: private member _bytes cannot be accessed externally\n<case>/main.trb:5:6: error[TRB3000]: type Body has no member _bytes\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:5:1: error[TRB3000]: private member _bytes cannot be accessed externally\n<case>/main.trb:5:1: error[TRB3000]: type Body has no member _bytes\n"
+          "stderr": "<case>/main.trb:5:1: error[TRB3000]: private member _bytes cannot be accessed externally\n<case>/main.trb:5:6: error[TRB3000]: type Body has no member _bytes\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "#<Body _bytes: Bytes[]> : Body [mut]\n",
-          "stderr": "(trb):3:1: error[TRB3000]: private member _bytes cannot be accessed externally\n(trb):3:1: error[TRB3000]: type Body has no member _bytes\n"
+          "stderr": "(trb):3:1: error[TRB3000]: private member _bytes cannot be accessed externally\n(trb):3:6: error[TRB3000]: type Body has no member _bytes\n"
         }
       },
       "native": {
@@ -103819,7 +103823,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):6:8: error[TRB3000]: identity is not a generic declaration\n(trb):6:8: error[TRB3000]: generic   is not callable\n(trb):2:6: error[TRB3000]: forward is not a generic declaration\n(trb):2:6: error[TRB3000]: generic   is not callable\n(trb):1:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
+          "stderr": "(trb):6:8: error[TRB3000]: identity is not a generic declaration\n(trb):6:8: error[TRB3000]: generic   is not callable\n(trb):2:6: error[TRB3000]: name Label is not declared or imported\n(trb):2:6: error[TRB3000]: generic   is not callable\n(trb):1:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
         }
       },
       "native": {
@@ -104575,18 +104579,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype Label has no class member identity\n"
+          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype Label has no class member identity\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype Label has no class member identity\n"
+          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype Label has no class member identity\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: newtype Label has no class member identity\n(trb):6:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
+          "stderr": "(trb):7:6: error[TRB3000]: newtype Label has no class member identity\n(trb):7:6: error[TRB3000]: generic   is not callable\n(trb):6:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
         }
       },
       "native": {
@@ -104618,18 +104622,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype member requires an explicit call to value()\n<case>/main.trb:8:6: error[TRB3000]: value is not a generic declaration\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
+          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype member requires an explicit call to value()\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype member requires an explicit call to value()\n<case>/main.trb:8:6: error[TRB3000]: value is not a generic declaration\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
+          "stderr": "<case>/main.trb:8:6: error[TRB3000]: newtype member requires an explicit call to value()\n<case>/main.trb:8:6: error[TRB3000]: generic   is not callable\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: newtype member requires an explicit call to value()\n(trb):7:6: error[TRB3000]: value is not a generic declaration\n(trb):7:6: error[TRB3000]: generic   is not callable\n(trb):6:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
+          "stderr": "(trb):7:6: error[TRB3000]: newtype member requires an explicit call to value()\n(trb):7:6: error[TRB3000]: generic   is not callable\n(trb):6:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
         }
       },
       "native": {
@@ -104801,7 +104805,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):3:1: error[TRB3000]: self is immutable; declare it with mut to use assignment\n(trb):2:6: error[TRB3000]: change is not a generic declaration\n(trb):2:6: error[TRB3000]: generic   is not callable\n(trb):1:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
+          "stderr": "(trb):3:1: error[TRB3000]: self is immutable; declare it with mut to use assignment\n(trb):2:6: error[TRB3000]: name Label is not declared or imported\n(trb):2:6: error[TRB3000]: generic   is not callable\n(trb):1:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
         }
       },
       "native": {
@@ -104973,7 +104977,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):2:1: error[TRB3000]: generic methods are supported on classes and as top-level functions\n(trb):2:6: error[TRB3000]: identity is not a generic declaration\n(trb):2:6: error[TRB3000]: generic   is not callable\n(trb):1:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
+          "stderr": "(trb):2:1: error[TRB3000]: generic methods are supported on classes and as top-level functions\n(trb):2:6: error[TRB3000]: name Helpers is not declared or imported\n(trb):2:6: error[TRB3000]: generic   is not callable\n(trb):1:1: error[TRB3000]: function probe_newtype is not declared or imported\n"
         }
       },
       "native": {
@@ -105925,7 +105929,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB2000]: package trb/internal/runtime is internal to the TypeRB standard library\n(trb):1:6: error[TRB3000]: fail is not a generic declaration\n(trb):1:6: error[TRB3000]: generic   is not callable\n"
+          "stderr": "(trb):1:1: error[TRB2000]: package trb/internal/runtime is internal to the TypeRB standard library\n(trb):1:6: error[TRB3000]: name Runtime is not declared or imported\n(trb):1:6: error[TRB3000]: generic   is not callable\n"
         }
       },
       "native": {
@@ -108844,18 +108848,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:8: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:3:10: error[TRB3000]: type String? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:8: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:3:10: error[TRB3000]: type String? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):3:8: error[TRB3000]: type String? has no member size\n(trb):1:6: error[TRB3000]: function size is not declared or imported\n(trb):1:6: error[TRB3000]: function size is not declared or imported\n(trb):1:6: error[TRB3000]: function size is not declared or imported\n"
+          "stderr": "(trb):3:10: error[TRB3000]: type String? has no member size\n(trb):1:6: error[TRB3000]: function size is not declared or imported\n(trb):1:6: error[TRB3000]: function size is not declared or imported\n(trb):1:6: error[TRB3000]: function size is not declared or imported\n"
         }
       },
       "native": {
@@ -108887,18 +108891,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:8: error[TRB3000]: type Array<Integer>? has no member size\n"
+          "stderr": "<case>/main.trb:3:10: error[TRB3000]: type Array<Integer>? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:3:8: error[TRB3000]: type Array<Integer>? has no member size\n"
+          "stderr": "<case>/main.trb:3:10: error[TRB3000]: type Array<Integer>? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):3:8: error[TRB3000]: type Array<Integer>? has no member size\n"
+          "stderr": "(trb):3:10: error[TRB3000]: type Array<Integer>? has no member size\n"
         }
       },
       "native": {
@@ -108930,18 +108934,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:8: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:8:16: error[TRB3000]: type String? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:8: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:8:16: error[TRB3000]: type String? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "\"kept\" : String? [mut]\n",
-          "stderr": "(trb):8:8: error[TRB3000]: type String? has no member size\n"
+          "stderr": "(trb):8:16: error[TRB3000]: type String? has no member size\n"
         }
       },
       "native": {
@@ -118138,7 +118142,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB2000]: unknown TypeRB package trb/internal/time_host\n(trb):1:6: error: Host is not available in the REPL environment\n"
+          "stderr": "(trb):1:1: error[TRB2000]: unknown TypeRB package trb/internal/time_host\n(trb):1:6: error[TRB3000]: name Host is not declared or imported\n"
         }
       },
       "native": {
@@ -119897,18 +119901,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:6:6: error[TRB3000]: class Context has no instance member with\n"
+          "stderr": "<case>/main.trb:6:14: error[TRB3000]: class Context has no instance member with\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:6:6: error[TRB3000]: class Context has no instance member with\n"
+          "stderr": "<case>/main.trb:6:14: error[TRB3000]: class Context has no instance member with\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "#<Context > : Context\n",
-          "stderr": "(trb):4:6: error[TRB3000]: class Context has no instance member with\n"
+          "stderr": "(trb):4:14: error[TRB3000]: class Context has no instance member with\n"
         }
       },
       "native": {
@@ -120292,7 +120296,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):19:1: error[TRB2000]: unknown TypeRB package trb/internal/context_storage\n(trb):19:6: error[TRB3000]: pack is not a generic declaration\n(trb):19:6: error[TRB3000]: generic   is not callable\n"
+          "stderr": "(trb):19:1: error[TRB2000]: unknown TypeRB package trb/internal/context_storage\n(trb):19:6: error[TRB3000]: name ContextStorage is not declared or imported\n(trb):19:6: error[TRB3000]: generic   is not callable\n"
         }
       },
       "native": {
@@ -125960,7 +125964,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB2000]: unknown TypeRB package trb/internal/entropy\n(trb):2:6: error: Entropy is not available in the REPL environment\n"
+          "stderr": "(trb):1:1: error[TRB2000]: unknown TypeRB package trb/internal/entropy\n(trb):2:6: error[TRB3000]: name Entropy is not declared or imported\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       },
       "native": {
@@ -126003,7 +126007,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):1:1: error[TRB2000]: unknown TypeRB package trb/internal/encoding_bytes\n(trb):2:6: error: EncodingBytes is not available in the REPL environment\n"
+          "stderr": "(trb):1:1: error[TRB2000]: unknown TypeRB package trb/internal/encoding_bytes\n(trb):2:6: error[TRB3000]: name EncodingBytes is not declared or imported\n(trb):1:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139474,7 +139478,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139517,7 +139521,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use pop()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use pop()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139560,7 +139564,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use shift()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use shift()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139603,7 +139607,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use unshift()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use unshift()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139646,7 +139650,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139689,7 +139693,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @items is immutable; declare it with mut to use assignment\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139732,7 +139736,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @rows is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @rows is immutable; declare it with mut to use push()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139775,7 +139779,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @rows is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @rows is immutable; declare it with mut to use assignment\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139818,7 +139822,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @totals is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @totals is immutable; declare it with mut to use assignment\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139861,7 +139865,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @totals is immutable; declare it with mut to use delete()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @totals is immutable; declare it with mut to use delete()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139904,7 +139908,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139947,7 +139951,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use assignment\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -139990,7 +139994,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):24:1: error[TRB3000]: @item is immutable; declare it with mut to use push()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -140033,7 +140037,7 @@
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):25:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n(trb):12:12: error: Box is not available in the REPL environment\n"
+          "stderr": "(trb):25:1: error[TRB3000]: @items is immutable; declare it with mut to use push()\n(trb):12:12: error[TRB3000]: name Box is not declared or imported\n(trb):11:1: error[TRB3000]: function object_probe is not declared or imported\n"
         }
       },
       "native": {
@@ -141692,18 +141696,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:8: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n"
+          "stderr": "<case>/main.trb:8:14: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:8:8: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n"
+          "stderr": "<case>/main.trb:8:14: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):8:8: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n(trb):1:6: error: Holder is not available in the REPL environment\n"
+          "stderr": "(trb):8:14: error[TRB3000]: type String? has no member size. Read the mutable field into a local binding and check that binding for nil\n(trb):1:6: error[TRB3000]: name Holder is not declared or imported\n"
         }
       },
       "native": {
@@ -142908,18 +142912,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type Nil has no member size\n"
+          "stderr": "<case>/main.trb:7:13: error[TRB3000]: type Nil has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type Nil has no member size\n"
+          "stderr": "<case>/main.trb:7:13: error[TRB3000]: type Nil has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: type Nil has no member size\n(trb):1:1: error: Label is not available in the REPL environment\n"
+          "stderr": "(trb):7:13: error[TRB3000]: type Nil has no member size\n(trb):1:1: error[TRB3000]: name Label is not declared or imported\n"
         }
       },
       "native": {
@@ -142951,18 +142955,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:9:6: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:9:13: error[TRB3000]: type String? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:9:6: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:9:13: error[TRB3000]: type String? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):9:6: error[TRB3000]: type String? has no member size\n(trb):1:1: error: Label is not available in the REPL environment\n"
+          "stderr": "(trb):9:13: error[TRB3000]: type String? has no member size\n(trb):1:1: error[TRB3000]: name Label is not declared or imported\n"
         }
       },
       "native": {
@@ -143480,18 +143484,18 @@
         "check": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:7:17: error[TRB3000]: type String? has no member size\n"
         },
         "build": {
           "code": 1,
           "stdout": "",
-          "stderr": "<case>/main.trb:7:6: error[TRB3000]: type String? has no member size\n"
+          "stderr": "<case>/main.trb:7:17: error[TRB3000]: type String? has no member size\n"
         },
         "execute": null,
         "repl": {
           "code": 0,
           "stdout": "",
-          "stderr": "(trb):7:6: error[TRB3000]: type String? has no member size\n(trb):4:1: error[TRB3000]: function probe is not declared or imported\n"
+          "stderr": "(trb):7:17: error[TRB3000]: type String? has no member size\n(trb):4:1: error[TRB3000]: function probe is not declared or imported\n"
         }
       },
       "native": {
@@ -144619,6 +144623,261 @@
           "code": 0,
           "stdout": "",
           "stderr": "(trb):2: error[TRBN4004]: newtype member requires an explicit call\n"
+        }
+      }
+    },
+    {
+      "id": "branch-expected-any-numbers",
+      "title": "Preserve branch values in explicit Any contexts",
+      "declarations": "def show(value: Any)\n\tputs(value)\nend\ndef choose(yes: Boolean): Any\n\treturn yes ? 1 : 0.5\nend\ndef probe()\n\tyes := [1].size() == 1\n\tx: Any := yes ? 1 : 0.5\n\ty: Any := if yes\n\t\t1\n\telse\n\t\t0.5\n\tend\n\tz: Any := case 1\n\twhen 1\n\t\t1\n\telse\n\t\t0.5\n\tend\n\ta: Array<Any> := [yes ? 1 : 0.5, yes ? 0.5 : 1]\n\th: Hash<String, Any> := {\"a\" => yes ? 1 : 0.5}\n\tputs(x)\n\tputs(y)\n\tputs(z)\n\tputs(a)\n\tputs(h[\"a\"])\n\tshow(yes ? 1 : 0.5)\n\tputs(choose(yes))\n\tputs(choose(false))\n\tf: Float := yes ? 1 : 0.5\n\tg := yes ? 1 : 0.5\n\tputs(f)\n\tputs(g)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "1\n1\n1\n[1, 0.5]\n1\n1\n1\n0.5\n1.0\n1.0\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "puts-string-literals",
+      "title": "Print nested Strings as readable double-quoted literals",
+      "declarations": "def probe()\n\ttext := \"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\"\n\tmark := \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"\n\tputs([text, mark])\n\tnested: Array<Any> := [[mark]]\n\tputs(nested)\n\tputs(mark)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[\"\\n\\t\\r\\u0000\\u0001\\u0008\\u001b\\u007f\\u0085\\u009f\\u00a0\\u200b\\ufeff\\u2028\\u2029\", \"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]\n[[\"\\\"\\\\\\#{x} 日本語😀 #$ #@\"]]\n\"\\#{x} 日本語😀 #$ #@\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "json-conversion-order",
+      "title": "Convert unique JSON members in depth-first UTF-16 key order",
+      "declarations": "import trb/std/json\nimport trb/std/jsonc\ndef path(source: String)\n\t_value := JSON.parse(source) catch |error|\n\t\tputs(error.path)\n\t\treturn\n\tend\n\tputs(\"ok\")\nend\ndef typed(source: String)\n\t_value := JSON.decode<Hash<String, Integer>>(source) catch |error|\n\t\tputs(error.path)\n\t\treturn\n\tend\nend\ndef probe()\n\ttyped(\"{\\\"2\\\":1e400,\\\"10\\\":9007199254740992}\")\n\tpath(\"{\\\"z\\\":1e400,\\\"a\\\":[0,{\\\"2\\\":1e400,\\\"10\\\":9007199254740992},1e400]}\")\n\tpath(\"{\\\"～\\\":1e400,\\\"😀\\\":1e400}\")\n\tpath(\"{\\\"0\\\":1e400,\\\"/~\\\":1e400}\")\n\tpath(\"{\\\"a\\\":1e400,\\\"a\\\":1}\")\n\tpath(\"{\\\"a\\\":1e400,\\\"a\\\":1,\\\"b\\\":1e400}\")\n\t_item := JSONC.parse(\"{/* comment */\\\"z\\\":1e400,\\\"a\\\":1e400}\") catch |error|\n\t\tputs(error.path)\n\t\treturn\n\tend\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "/10\n/a/1/10\n/😀\n/~1~0\nok\n/b\n/a\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-any-array-mutators",
+      "title": "Pass each selected branch to Array<Any> mutators",
+      "declarations": "def probe()\n\tn := [1].size()\n\tyes := n == 1\n\tmut a: Array<Any> := []\n\ta.push(yes ? n : 0.5)\n\ta.unshift(yes ? 2 : 0.5)\n\ta.push(yes ? 0.5 : n)\n\tputs(a)\n\tmut f: Array<Float> := []\n\tf.push(yes ? n : 0.5)\n\tputs(f)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "[2, 1, 0.5]\n[1.0]\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "branch-any-reassignment",
+      "title": "Keep mutable Any bindings open to different value types",
+      "declarations": "def probe()\n\tn := [1].size()\n\tmut w: Any := 0\n\tputs(w)\n\tw = \"s\"\n\tputs(w)\n\tw = n == 1 ? n : 0.5\n\tputs(w)\n\tmut label: Any := \"word\"\n\tputs(label)\n\tlabel = true\n\tputs(label)\n\tmut values: Any := [3]\n\tputs(values)\n\tvalues = 1.5\n\tputs(values)\nend\n",
+      "body": "probe()",
+      "files": {},
+      "reference": {
+        "check": {
+          "code": 0,
+          "stdout": "checked 1 file(s) for mode go\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "executable -> <case>/reference-program\n",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
+          "stderr": ""
+        }
+      },
+      "native": {
+        "check": {
+          "code": 0,
+          "stdout": "ok\n",
+          "stderr": ""
+        },
+        "build": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "execute": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
+          "stderr": ""
+        },
+        "repl": {
+          "code": 0,
+          "stdout": "0\ns\n1\nword\ntrue\n[3]\n1.5\n",
+          "stderr": ""
         }
       }
     }

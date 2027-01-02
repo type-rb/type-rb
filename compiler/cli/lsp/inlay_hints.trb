@@ -61,7 +61,7 @@ def binding_hints(workspace: LspWorkspace, state: CompilerState, path: String): 
 	end
 	mut projected := block == nil ? "" : block.text
 	if code == "TRBN4003"
-		projected = lsp_without_statement(source, lsp_cursor(source, source.size(), false), source.size(), finish)
+		projected = lsp_without_statement(source, lsp_cursor(source, source.size(), false), source.size(), finish, false, true)
 	end
 	if projected == ""
 		if finish == 0

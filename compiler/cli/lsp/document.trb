@@ -4,7 +4,6 @@ import { character_in, compiler_source_slice, interpolation_end, interpolation_q
 import { CompilerState, compiler_new } from state/state
 import { token_kind_attribute, token_kind_end_of_input, token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_string, token_kind_symbol } from state/token_kinds
 import { unicode_identifier_upper } from support/unicode_identifiers
-import { compiler_string_bytes } from support/compiler_bytes
 import { load_integer, load_string } from support/storage
 import { integer_string } from support/literals
 
@@ -160,13 +159,11 @@ def interpolation_tokens(mut doc: LspDocument, source: String, base: Integer, st
 			if close < 0
 				return
 			end
-			# Start with the lexer's column for the quote. Only the text
-			# inside it advances by byte, including supplementary characters.
 			mut first := i + 2
 			while first > start && source[first - 1] != "\n"
 				first -= 1
 			end
-			prefix := (first == start ? column - 1 : 0) + compiler_string_bytes(compiler_source_slice(source, first, i + 2)).size()
+			prefix := (first == start ? column - 1 : 0) + (i + 2 - first)
 			document_tokens(doc, compiler_source_slice(source, i + 2, close), base + i + 2, prefix, true)
 			i = close
 		end
@@ -305,7 +302,7 @@ def diagnostic_token(source: String, line: Integer, column: Integer): LspToken
 end
 
 # A read-only repair can change the width of one expression. Keep the
-# compiler's byte coordinates for symbol lookup, but return ranges for
+# compiler's scalar coordinates for symbol lookup, but return ranges for
 # the unchanged suffix in the client's original UTF-16 coordinates.
 def restore_columns(mut doc: LspDocument, original: String)
 	if original == "" || original == doc.source

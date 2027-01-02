@@ -1,3 +1,4 @@
+import { mir_concurrent_guard } from mir/analysis/concurrent_maps
 import { mir_op_callable_new, mir_op_direct_call, mir_op_indirect_call } from mir/model/instructions
 import { MirModule, MirSignature, MirValue } from mir/model/module
 import { mir_test_value_id } from mir/model/test_contract
@@ -10,7 +11,15 @@ import { sparse_integer_at } from support/storage
 
 # A dynamic scope exists only during synchronous entry. Each async frame
 # keeps its own signal across suspension, including through public imports.
-def script_cancellation(): String
+def script_cancellation(mapping: Boolean): String
+	mut enter_scope := "  try {"
+	mut finish := "  } finally { $check(signal); }"
+	if mapping
+		# An external signal can cancel several independent calls at once.
+		# Give each call its own join set even if they share that signal.
+		enter_scope = "  signal = AbortSignal.any([signal]);\n  try {"
+		finish = "  } finally { if (signal.aborted) await Promise.all($joins.get(signal) ?? []); $check(signal); }"
+	end
 	return [
 		"type $Signal = AbortSignal | undefined;",
 		"let $active: $Signal;",
@@ -44,10 +53,10 @@ def script_cancellation(): String
 		"  return result.finally(() => { if (abort) s.removeEventListener('abort', abort); });",
 		"}",
 		"async function $runWithSignal<A extends unknown[], T>(signal: AbortSignal, fn: (...args: A) => T, ...args: A): Promise<Awaited<T>> {",
-		"  try {",
+		enter_scope,
 		"    const work = $call(signal, () => fn(...args));",
 		"    return await $wait(signal, Promise.resolve(work));",
-		"  } finally { $check(signal); }",
+		finish,
 		"}",
 	].join("\n")
 end
@@ -66,9 +75,9 @@ def script_call_edge(mut callers: Hash<Integer, Array<Integer>>, callee: Integer
 	parents.push(caller)
 end
 
-# A request makes its caller asynchronous. Constructing a closure which
+# A request or concurrent transform makes its caller asynchronous. Constructing a closure which
 # performs a request does not make the enclosing function asynchronous.
-def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>, defaults: Hash<Integer, Array<Integer>>): Hash<Integer, Boolean>
+def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>, defaults: Hash<Integer, Array<Integer>>, mapping: Boolean): Hash<Integer, Boolean>
 	m := state.scalar_mir
 	mut pending: Array<Integer> := []
 	mut found: Hash<Integer, Boolean> := {}
@@ -78,7 +87,7 @@ def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>, default
 			found[sig.id] = true
 		end
 	end
-	if pending.empty?()
+	if pending.empty?() && !mapping
 		return found
 	end
 	mut callers: Hash<Integer, Array<Integer>> := {}
@@ -107,7 +116,10 @@ def script_awaited(state: CompilerState, groups: Array<Array<MirValue>>, default
 			mut i := block.instruction_start
 			while i < block.instruction_start + block.instruction_count
 				op := m.instructions[i]
-				if op.kind == mir_op_direct_call()
+				if mapping && mir_concurrent_guard(m, i) && !found.key?(f.id)
+					found[f.id] = true
+					pending.push(f.id)
+				elsif op.kind == mir_op_direct_call()
 					script_call_edge(callers, m.calls[op.payload].callee, f.id)
 				elsif op.kind == mir_op_callable_new()
 					script_call_edge(callers, op.payload, -types[op.result])
@@ -241,9 +253,9 @@ def script_browser_parse(m: MirModule, sig: MirSignature, input: Integer, float_
 		"  }",
 		"  if (typeof x !== 'object') throw new Error('unsupported JSON value');",
 		"  const fields = new Map<string, Value>();",
-		"  for (const [k,v] of Object.entries(x)) {",
+		"  for (const k of Object.keys(x).sort()) {",
 		"    steps.push('.' + k);",
-		"    fields.set(k, convert(v, path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
+		"    fields.set(k, convert((x as Record<string, unknown>)[k], path + '/' + k.replaceAll('~','~0').replaceAll('/','~1')));",
 		"    steps.pop();",
 		"  }",
 		"  return {kind:" + tags["Object"] + ", value:fields};",

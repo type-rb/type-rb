@@ -21,18 +21,7 @@ def browser_client_status_order(endpoint: ProjectWebEndpoint): Array<Integer>
 	return package_sorted_indices(keys)
 end
 
-# The pinned formatter tokenizes adjacent closers as pairs. A final single
-# angle gets a space before the call unless it follows a type identifier.
 def browser_client_decode_call(type_name: String): String
-	mut index := type_name.size() - 1
-	mut angles := 0
-	while index >= 0 && type_name[index] == ">"
-		angles += 1
-		index -= 1
-	end
-	if angles % 2 == 0 && (angles > 0 || (index >= 0 && type_name[index] == "?"))
-		return "raw.json<" + type_name + "> ()"
-	end
 	return "raw.json<" + type_name + ">()"
 end
 
