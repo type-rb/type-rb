@@ -1,0 +1,229 @@
+import { compiler_source_slice } from frontend/syntax/lexer
+import { lsp_problem_dot } from lsp/block_recovery
+import { LspDocument, index_document, word } from lsp/document
+import { lsp_width } from lsp/positions
+import { repl_keyword } from repl/syntax
+import { token_kind_identifier, token_kind_interpolation, token_kind_newline } from state/token_kinds
+
+record OpenCall
+	text: String
+	first: Integer
+	last: Integer
+end
+
+def call_statement(doc: LspDocument, first: Integer): Boolean
+	if first == 0 || doc.kinds[first - 1] == token_kind_newline()
+		previous := word(doc, call_previous(doc, first - 1))
+		return !["(", "[", ",", ":=", "="].include?(previous)
+	end
+	# A single block parameter can precede the first statement inline.
+	return word(doc, first - 1) == "|" && word(doc, first - 3) == "|" && (word(doc, first - 4) == "{" || word(doc, first - 4) == "do")
+end
+
+def call_previous(doc: LspDocument, mut i: Integer): Integer
+	while i >= 0 && doc.words[i] == "\n"
+		i -= 1
+	end
+	return i
+end
+
+def call_next(doc: LspDocument, mut i: Integer): Integer
+	while i < doc.words.size() && doc.words[i] == "\n"
+		i += 1
+	end
+	return i
+end
+
+# Close only the outstanding parentheses of a standalone call. A closing
+# delimiter on the next line still belongs to its argument. Another
+# statement, a crossed delimiter or an unclosed array cannot be consumed.
+def close_call(doc: LspDocument, first: Integer, row: Integer, missing_member: Boolean): OpenCall?
+	mut stack: Array<String> := []
+	mut access := false
+	mut i := first + 1
+	mut last := first
+	while i < doc.words.size()
+		w := doc.words[i]
+		if w == "\n"
+			next_at := call_next(doc, i + 1)
+			if word(doc, last) != "(" && word(doc, last) != "," && word(doc, next_at) != ")"
+				break
+			end
+			i = next_at
+			next
+		end
+		if w == ";" || w == "end" || w == "}" && stack[stack.size() - 1] != "}"
+			break
+		elsif w == "("
+			stack.push(")")
+		elsif w == "["
+			stack.push("]")
+		elsif w == "{"
+			stack.push("}")
+		elsif w == ")" || w == "]" || w == "}"
+			if stack.pop() != w || stack.empty?()
+				return nil
+			end
+		elsif w == "." || w == "&." || doc.kinds[i] == token_kind_interpolation()
+			access = true
+		end
+		last = i
+		i += 1
+	end
+	start_row := doc.rows[doc.starts[first]]
+	end_row := doc.rows[doc.starts[last]]
+	# For a missing ')' the parser can point to the next statement
+	# even when blank lines or comments separate it from the call.
+	following := call_next(doc, i)
+	limit := following < doc.starts.size() ? doc.starts[following] : doc.source.size()
+	last_row := missing_member ? end_row : doc.rows[limit]
+	if !access || row > last_row || row < start_row
+		return nil
+	end
+	mut closing := ""
+	while !stack.empty?()
+		if stack.pop() != ")"
+			return nil
+		end
+		closing += ")"
+	end
+	source := doc.source
+	at := doc.ends[last]
+	mut tail := at
+	# Do not move a following statement, even by one UTF-16 column.
+	if i < doc.words.size() && doc.words[i] != "\n"
+		while tail < doc.starts[i] && tail - at < closing.size() && (source[tail] == " " || source[tail] == "\t")
+			tail += 1
+		end
+		if tail - at < closing.size()
+			# In puts((row.te); next(), omit the unmatched output wrapper.
+			# Never omit the arguments of a nested call.
+			if !call_known(doc, doc.words[first])
+				return nil
+			end
+			mut open := first
+			while open < first + closing.size()
+				open += 1
+				if word(doc, open) != "("
+					return nil
+				end
+			end
+			start := doc.starts[first]
+			after := doc.ends[open]
+			text := compiler_source_slice(source, 0, start) + call_padding(source, start, after) + compiler_source_slice(source, after, source.size())
+			return OpenCall.new(text: text, first: start_row, last: end_row)
+		end
+	end
+	text := compiler_source_slice(source, 0, at) + closing + compiler_source_slice(source, tail, source.size())
+	return OpenCall.new(text: text, first: start_row, last: end_row)
+end
+
+def lsp_open_call(source: String, row: Integer, message: String): OpenCall?
+	missing_member := message == "expected an identifier"
+	if !missing_member && !message.start_with?("expected ), found ")
+		return nil
+	end
+	doc := index_document("", source, -1)
+	mut i := 0
+	while i + 1 < doc.words.size() && doc.rows[doc.starts[i]] <= row
+		if doc.kinds[i] == token_kind_identifier() && doc.words[i + 1] == "(" && call_statement(doc, i) && !repl_keyword(doc.words[i])
+			open := close_call(doc, i, row, missing_member)
+			if open != nil
+				return open
+			end
+		end
+		i += 1
+	end
+	return nil
+end
+
+def call_padding(source: String, mut start: Integer, finish: Integer): String
+	mut result := ""
+	while start < finish
+		result += source[start] == "\n" ? "\n" : (lsp_width(source[start]) == 2 ? "  " : " ")
+		start += 1
+	end
+	return result
+end
+
+# A missing identifier is a parse error. Do not hide an unresolved
+# function or a wrong argument count. Only unwrap a local function
+# with a single plain positional parameter.
+def call_known(doc: LspDocument, name: String): Boolean
+	if name == "puts"
+		return true
+	end
+	mut i := 0
+	while i + 6 < doc.words.size()
+		if doc.parent[i] == -1 && doc.words[i] == "def" && doc.words[i + 1] == name && doc.words[i + 2] == "("
+			return doc.kinds[i + 3] == token_kind_identifier() && doc.words[i + 4] == ":" && doc.kinds[i + 5] == token_kind_identifier() && doc.words[i + 6] == ")"
+		end
+		i += 1
+	end
+	return false
+end
+
+# A failed member can sit inside a stack of single-argument calls.
+# Retain the receiver as an expression statement. Do not assign its type
+# to a local or return it in place of the result of the original call.
+def lsp_grouped_read(source: String, row: Integer, code: String, message: String, column: Integer): String
+	if code != "TRBN4004" && (code != "TRBN4002" || message != "expected an identifier")
+		return ""
+	end
+	doc := index_document("", source, -1, true)
+	dot := lsp_problem_dot(doc, row, code, message, true, column)
+	if dot < 1
+		return ""
+	end
+	mut receiver := dot - 1
+	while receiver > 1 && (doc.words[receiver - 1] == "." || doc.words[receiver - 1] == "&.") && doc.kinds[receiver - 2] == token_kind_identifier()
+		receiver -= 2
+	end
+	if doc.kinds[receiver] != token_kind_identifier()
+		return ""
+	end
+	mut first := receiver
+	mut last := code == "TRBN4004" ? dot + 1 : dot
+	if word(doc, last + 1) == "(" && word(doc, last + 2) == ")"
+		last += 2
+	end
+	mut left := call_previous(doc, first - 1)
+	mut right := call_next(doc, last + 1)
+	while left >= 0 && right < doc.words.size()
+		if word(doc, left) == "(" && word(doc, right) == ")"
+			first = left
+			last = right
+			if left > 0 && doc.kinds[left - 1] == token_kind_identifier() && !repl_keyword(doc.words[left - 1])
+				first -= 1
+				if !call_known(doc, doc.words[first])
+					return ""
+				end
+			end
+		elsif doc.words[left] == "[" && doc.words[right] == "]" && word(doc, right + 1) == "[" && word(doc, right + 2) == "0" && word(doc, right + 3) == "]"
+			first = left
+			last = right + 3
+		else
+			break
+		end
+		left = call_previous(doc, first - 1)
+		right = call_next(doc, last + 1)
+	end
+	if !call_statement(doc, first) || first == receiver && ![";", "}"].include?(word(doc, last + 1))
+		return ""
+	end
+	# A map's result may be used by later declarations.
+	parent := doc.parent[first]
+	if word(doc, parent) == "do" && word(doc, parent - 1) != "each" || word(doc, left) == "|" && word(doc, left - 4) != "each"
+		return ""
+	end
+	if last + 1 < doc.words.size() && doc.kinds[last + 1] != token_kind_newline() && doc.words[last + 1] != "}"
+		return ""
+	end
+	left_edge := doc.starts[first]
+	start := doc.starts[receiver]
+	cut := doc.starts[dot]
+	finish := doc.ends[last]
+	mut draft := compiler_source_slice(source, 0, left_edge) + call_padding(source, left_edge, start)
+	draft += compiler_source_slice(source, start, cut) + call_padding(source, cut, finish)
+	return draft + compiler_source_slice(source, finish, source.size())
+end

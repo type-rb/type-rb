@@ -2650,6 +2650,56 @@ def unfinished_navigation(executable, configured):
                 check_notice("item", ["item|", "item."] + (["item.text"] if tail else []))
                 check_notice("row", ["row :=", "row]"])
 
+            # Grouping, line breaks or a comment can mask the member
+            # error. Only the private copy should gain a closing delimiter.
+            header = block[:block.index("item :=")].replace(
+                "def main()",
+                "def upper(s: String): String\n\treturn s.upcase()\nend\n"
+                "def join(a: String, b: String): String\n\treturn a + b\nend\ndef main()")
+
+            def with_call(call):
+                return (header + "[row].each do |item|\n\t\t" + call + "\n\tend\nend\n").replace("\n", "\r\n")
+
+            for call in ['puts((item.te)', 'puts(((item.))', 'puts([item.][0]',
+                         'puts((item.te)\n\t\t# before the terminator\n',
+                         'puts( # )\n\t\t\t(item.te # )\n\t\t)',
+                         'puts(\n\t\t\titem.te\n\t\t)', 'puts(upper((item.te))',
+                         'puts("📚 #{item.te}"', 'puts("📚 #{"駅 #{item.te}"}"']:
+                src = with_call(call)
+                errors = edit(src)
+                assert errors and errors[0]["code"] in ("TRBN4002", "TRBN4004"), (call, errors)
+                check_notice("item", ["item|", "item."])
+                check_notice("row", ["row :=", "row]"])
+                rejected_rename(client, at("item|"), "entry", "Fix the project before renaming:")
+
+            # Keep both statements at their original positions.
+            for body, markers, expected in [
+                ("[row].each { |item| puts(item.te‸ }", ["item.te"], "text"),
+                ("[row].each { |item| puts((item.‸); puts(item.text) }", ["item.)", "item.text"], "text"),
+                ("[row].each { |item| puts(item.text); puts((item.te‸) }", ["item.text", "item.te)"], "text"),
+                ("[row].each do |item|\n\t\tputs((item.text.upc‸); puts(item.text)\n\tend",
+                 ["item.text.upc", "item.text)"], "upcase"),
+            ]:
+                marked = (header + body + "\nend\n").replace("\n", "\r\n")
+                src = marked.replace("‸", "")
+                edit(src)
+                point = document_point(src, marked.index("‸"))
+                items = client.request("textDocument/completion", {"textDocument": doc, "position": point}, 108)
+                assert expected in {item["label"] for item in items["items"]}, (body, items)
+                check_notice("item", ["item|", *markers])
+                if "item.text)" in body:
+                    assert request("definition", "item.text)", 6) == location(helper, original, "text:", "text")
+
+            # Closing a call cannot erase an unrelated error or a second broken statement.
+            for call in ["puts((item.te]", "puts((item.te)\n\t\tmissing()",
+                         "puts((item.te)\n\t\tputs((item.te)", "puts((item.te(missing()))",
+                         "puts((item.te)\n\t\t# next line\n\t\tmissing()",
+                         "missing((item.)", "puts(missing(item.)", "puts(join(item.)"]:
+                src = with_call(call)
+                edit(src)
+                assert request("definition", "item.") is None, src
+                assert not request("references", "item|", context={"includeDeclaration": True}), src
+
             # Keep adjacent interpolations, including another use of the
             # parameter. Reject the whole draft when a sibling still fails.
             for body in ['[row].each { |item| puts("📚 #{item.} / #{item.text}") }',

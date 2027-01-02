@@ -132,8 +132,11 @@ end
 While you type a member such as `row.te`, you can still inspect `row`
 with **Hover**, **Go to Definition** or **Find All References**. The server
 can check a copy of the current buffer with one unfinished expression
-omitted. It keeps earlier members of a chain when it can resolve them.
-References in the omitted part are unavailable until you finish typing.
+omitted. For example, in `puts((post.author.na)` you can jump to the
+definition of `author` before you finish `name` or close the outer call.
+The server can also follow the receiver across line breaks and inside
+string interpolation. References in the omitted part are unavailable
+until you finish typing.
 
 Completion can also work past an earlier error, including a call that
 spans multiple lines. For example, if `unknown(name)` fails after
