@@ -6,8 +6,8 @@ source baseline is `type-rb/type-rb` at
 `7e2c38fa523edf5d8717e8400f3cc2f057f5facd`. It inventories existing Go
 contracts; the proposed 1.0 capability roadmap is not the denominator.
 The generated [feature view](../../docs/v0.5-feature-contract.md) explains the
-91 release rows. The machine-readable catalog retains all 690 discovered
-owners and their 4,158 declarations, fields, flags and owning test names.
+91 release rows. The machine-readable catalog retains all 706 discovered
+owners and their 4,282 declarations, fields, flags and owning test names.
 Those counts describe inventory structure, **not supported features or percent
 completion**. A test name is not a scenario, and a package signature is not
 proof of its semantics.
@@ -103,7 +103,7 @@ approved release scope, not full parity. `unqualified`, `blocked`,
 - Cell: `row`, `implementation`, `output`, `host`, `status`, optional `reason` and
   `deferrals` (exact manifest IDs),
   and `observations`. The manifest expands every required row/output across
-  both implementations and retained Darwin/Linux amd64/arm64 hosts. `service`
+  both implementations and the Darwin arm64 and Linux amd64/arm64 hosts. `service`
   denotes CLI/protocol/distribution behavior independent of program output.
   Native-only qualification has no Go implementation cell. Go never acquires
   a Native output obligation.
