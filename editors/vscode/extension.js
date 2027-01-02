@@ -11,6 +11,7 @@ const { DebugArtifactSessions, DebugArtifactStore, reserveDebugArtifact } = requ
 const { resolveReplOptions, resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("./server-options");
 const { transitionStandaloneClient } = require("./standalone-client-state");
 const { decodeTestEvent } = require("./test-events");
+const { runTests, testEnvironment, testSelection } = require("./test-runner");
 
 let projectManager;
 let runCodeLensProvider;
@@ -28,8 +29,9 @@ async function activate(context) {
 		vscode.commands.registerCommand("typerb.startRepl", startRepl),
 		vscode.commands.registerCommand("typerb.runProject", runProject),
 		vscode.commands.registerCommand("typerb.debugFile", debugFile),
-		vscode.commands.registerCommand("typerb.runTest", (uri, fullName) => typeRBTests?.runByName(uri, fullName)),
-		vscode.commands.registerCommand("typerb.debugTest", (uri, fullName) => typeRBTests?.debugByName(uri, fullName)),
+		vscode.commands.registerCommand("typerb.runTestFile", (uri) => typeRBTests?.select(uri, "file", undefined, false)),
+		vscode.commands.registerCommand("typerb.runTest", (uri, fullName) => typeRBTests?.select(uri, "test", fullName, false)),
+		vscode.commands.registerCommand("typerb.debugTest", (uri, fullName) => typeRBTests?.select(uri, "test", fullName, true)),
 		vscode.commands.registerCommand("typerb.stopProject", stopProject),
 		vscode.debug.onDidStartDebugSession((session) => {
 			const key = debugSessionKey(session);
@@ -686,8 +688,7 @@ class RunCodeLensProvider {
 		} catch {
 			return [];
 		}
-		const session = debugSessionFor(projectSessionKey(project));
-		const running = session !== undefined && typeof session.configuration.testFilter !== "string";
+		const running = debugSessionFor(projectSessionKey(project), "application") !== undefined;
 		return items.flatMap((item) => {
 			const range = new vscode.Range(
 				item.range.start.line,
@@ -724,13 +725,15 @@ class TypeRBTestController {
 		this.manager = manager;
 		this.controller = vscode.tests.createTestController("typerb", "TypeRB");
 		this.metadata = new Map();
+		this.runTag = new vscode.TestTag("typerb-run");
 		this.debugTag = new vscode.TestTag("typerb-go-debug");
 		this.controller.refreshHandler = () => this.refresh();
 		this.controller.createRunProfile(
 			"Run",
 			vscode.TestRunProfileKind.Run,
 			(request, token) => this.run(request, token),
-			true
+			true,
+			this.runTag
 		);
 		this.controller.createRunProfile(
 			"Debug",
@@ -775,10 +778,13 @@ class TypeRBTestController {
 			root = this.controller.createTestItem(rootID, project.label, project.configUri);
 			this.controller.items.add(root);
 		}
-		root.tags = project.mode === "go" ? [this.debugTag] : [];
+		const selection = testSelection(project);
+		const tags = selection === "none" ? [] : [this.runTag];
+		if (project.mode === "go") tags.push(this.debugTag);
+		root.tags = tags;
 		this.clearMetadata(project);
 		root.children.replace([]);
-		this.metadata.set(root.id, { project, kind: "project", fullName: "" });
+		this.metadata.set(root.id, { project, item: root, kind: "project", fullName: "" });
 		const byID = new Map();
 		const byFile = new Map();
 		for (const raw of discovered) {
@@ -788,47 +794,44 @@ class TypeRBTestController {
 				file = this.controller.createTestItem(`file:${project.configPath}:${raw.uri}`, path.relative(project.sourceRoot, uri.fsPath), uri);
 				file.tags = root.tags;
 				byFile.set(raw.uri, file);
-				this.metadata.set(file.id, { project, kind: "file", fullName: "" });
+				this.metadata.set(file.id, { project, item: file, kind: "file", fullName: "" });
 				root.children.add(file);
 			}
 			const id = `${project.configPath}:${raw.id}`;
 			const item = this.controller.createTestItem(id, raw.name, uri);
-			item.tags = project.mode === "go" ? [this.debugTag] : [];
+			item.tags = selection === "file" ? [] : tags;
 			item.range = new vscode.Range(raw.range.start.line, raw.range.start.character, raw.range.end.line, raw.range.end.character);
 			byID.set(raw.id, item);
-			this.metadata.set(item.id, { project, kind: raw.kind, fullName: raw.fullName });
+			this.metadata.set(item.id, { project, item, kind: raw.kind, fullName: raw.fullName });
 			(byID.get(raw.parentId) ?? file).children.add(item);
 		}
 	}
 
-	async runByName(uriValue, fullName) {
-		return this.runOrDebugByName(uriValue, fullName, false);
-	}
-
-	async debugByName(uriValue, fullName) {
-		return this.runOrDebugByName(uriValue, fullName, true);
-	}
-
-	async runOrDebugByName(uriValue, fullName, debug) {
-		const uri = typeof uriValue === "string" ? vscode.Uri.parse(uriValue) : uriValue;
-		const project = this.manager.projectForURI(uri);
-		if (project === undefined) {
+	async select(uriValue, kind, fullName, debug) {
+		const uri = uriValue?.fsPath ? uriValue : runURI(uriValue);
+		const project = uri && this.manager.projectForURI(uri);
+		if (!project || project.standalone) {
+			void vscode.window.showErrorMessage("Open a TypeRB project test file first.");
 			return;
 		}
+		const editor = vscode.window.activeTextEditor;
+		const cursor = editor?.document.uri.fsPath === uri.fsPath ? editor.selection.active : undefined;
 		await this.refreshProject(project);
 		let selected;
-		for (const [id, metadata] of this.metadata) {
-			if (metadata.project === project && metadata.kind === "test" && metadata.fullName === fullName) {
-				const candidate = this.findItem(id);
-				if (candidate?.uri.fsPath !== uri.fsPath) {
-					continue;
-				}
-				selected = candidate;
-				break;
+		for (const metadata of this.metadata.values()) {
+			if (metadata.project !== project || metadata.kind !== kind) continue;
+			const item = metadata.item;
+			if (item.uri.fsPath !== uri.fsPath) continue;
+			if (kind === "test") {
+				if (fullName === undefined && (!cursor || !item.range?.contains(cursor))) continue;
+				if (fullName !== undefined && metadata.fullName !== fullName) continue;
 			}
+			selected = item;
+			break;
 		}
 		if (selected === undefined) {
-			void vscode.window.showErrorMessage(`TypeRB could not find test ${fullName}.`);
+			void vscode.window.showErrorMessage(fullName ? `TypeRB could not find test ${fullName}.` :
+				kind === "file" ? "Open a TypeRB test file." : "Place the cursor inside a TypeRB test.");
 			return;
 		}
 		const cancellation = new vscode.CancellationTokenSource();
@@ -837,7 +840,7 @@ class TypeRBTestController {
 			if (debug) {
 				await this.debug(request, cancellation.token);
 			} else {
-				await this.run(request, cancellation.token);
+				return await this.run(request, cancellation.token);
 			}
 		} finally {
 			cancellation.dispose();
@@ -861,29 +864,15 @@ class TypeRBTestController {
 			void vscode.window.showErrorMessage("Save TypeRB project files before debugging tests.");
 			return;
 		}
-		const running = debugSessionFor(invocation.project.configPath);
+		const running = debugSessionFor(invocation.project.configPath, "test");
 		if (running !== undefined) {
 			await vscode.debug.stopDebugging(running);
 		}
-		const names = invocation.tests.map((item) => this.metadata.get(item.id).fullName);
-		const configuration = debugConfigurationForTest(invocation.project, invocation.filter, invocation.file, names);
+		const configuration = debugConfigurationForTest(invocation.project, invocation.filter, invocation.file, invocation.names);
 		const started = await vscode.debug.startDebugging(invocation.project.workspaceFolder, configuration);
 		if (!started) {
 			void vscode.window.showErrorMessage(`Cannot debug TypeRB tests in ${invocation.project.label}.`);
 		}
-	}
-
-	findItem(id) {
-		let found;
-		const visit = (collection) => collection.forEach((item) => {
-			if (item.id === id) {
-				found = item;
-			} else if (found === undefined) {
-				visit(item.children);
-			}
-		});
-		visit(this.controller.items);
-		return found;
 	}
 
 	leafTests(item, result = []) {
@@ -905,7 +894,9 @@ class TypeRBTestController {
 		}
 		const selected = [];
 		if (request.include === undefined) {
-			this.controller.items.forEach((item) => selected.push(item));
+			this.controller.items.forEach((item) => {
+				if (item.tags.length) selected.push(item);
+			});
 		} else {
 			selected.push(...request.include);
 		}
@@ -935,19 +926,30 @@ class TypeRBTestController {
 				}
 			}
 		}
-		return result;
+		// Saving can refresh Test Explorer and replace the discovered item IDs.
+		return result.map((invocation) => ({
+			...invocation, names: invocation.tests.map((item) => this.metadata.get(item.id).fullName),
+		}));
 	}
 
 	async run(request, token) {
 		const testRun = this.controller.createTestRun(request);
+		const cancellation = new vscode.CancellationTokenSource();
+		const stop = () => cancellation.cancel();
+		const subscriptions = [token, testRun.token].map((source) => source.onCancellationRequested(stop));
 		try {
-			for (const invocation of this.invocations(request)) {
-				if (token.isCancellationRequested) {
-					break;
-				}
-				await this.runInvocation(testRun, invocation, token);
+			if (token.isCancellationRequested || testRun.token.isCancellationRequested) return false;
+			const invocations = this.invocations(request);
+			let passed = invocations.length > 0;
+			for (const invocation of invocations) {
+				if (cancellation.token.isCancellationRequested) return false;
+				const result = await this.runInvocation(testRun, invocation, cancellation.token);
+				if (!result) passed = false;
 			}
+			return passed;
 		} finally {
+			for (const subscription of subscriptions) subscription.dispose();
+			cancellation.dispose();
 			testRun.end();
 		}
 	}
@@ -959,29 +961,15 @@ class TypeRBTestController {
 			}
 			return;
 		}
-		const args = ["test", "--config", invocation.project.configPath, "--reporter", "json"];
-		if (invocation.filter !== "") {
-			const names = invocation.tests.map((item) => this.metadata.get(item.id).fullName);
-			args.push("--test-name-pattern", exactTestNamePattern(names));
-		}
-		if (invocation.file !== "") {
-			args.push(invocation.file);
-		}
-		const runner = new TypeRBProcess({
-			command: invocation.project.testCommand || "trb",
-			args,
-			cwd: invocation.project.root,
-			env: process.env,
-		});
-		const cancellation = token.onCancellationRequested(() => void runner.stop());
-		const byIdentity = new Map(invocation.tests.map((item) => [
-			testIdentity(this.metadata.get(item.id).fullName, item.uri.fsPath),
-			item,
+		const byIdentity = new Map(invocation.tests.map((item, i) => [
+			testIdentity(invocation.names[i], item.uri.fsPath), item,
 		]));
-		const byName = new Map(invocation.tests.map((item) => [this.metadata.get(item.id).fullName, item]));
+		const byName = new Map(invocation.tests.map((item, i) => [invocation.names[i], item]));
+		const pending = new Set(invocation.tests);
 		let buffer = "";
 		let diagnostic = "";
 		let failures = 0;
+		let total;
 		const consume = (text) => {
 			buffer += text;
 			const lines = buffer.split(/\r?\n/);
@@ -992,10 +980,15 @@ class TypeRBTestController {
 					if (line !== "") testRun.appendOutput(line + "\r\n");
 					continue;
 				}
+				if (event.type === "test_summary") {
+					total = event.total;
+					continue;
+				}
 				const item = typeof event.test_file === "string"
 					? byIdentity.get(testIdentity(event.name, event.test_file))
 					: byName.get(event.name);
-				if (item === undefined) continue;
+				if (!pending.has(item)) continue;
+				if (event.type === "test_passed" || event.type === "test_failed") pending.delete(item);
 				if (event.type === "test_started") testRun.started(item);
 				if (event.type === "test_passed") testRun.passed(item);
 				if (event.type === "test_failed") {
@@ -1008,25 +1001,43 @@ class TypeRBTestController {
 				}
 			}
 		};
-		const status = await new Promise((resolve) => {
-			runner.on("output", (category, text) => {
-				if (category === "stdout") {
-					consume(text);
-				} else {
-					if (diagnostic === "") diagnostic = text.trim().split(/\r?\n/, 1)[0].slice(0, 500);
-					testRun.appendOutput(text.replace(/\r?\n/g, "\r\n"));
-				}
-			});
-			runner.once("error", (error) => resolve({ code: -1, error }));
-			runner.once("exit", (code) => resolve({ code: code ?? -1 }));
-			runner.start();
-		});
-		cancellation.dispose();
+		const execute = (specification, build) => {
+			const runner = new TypeRBProcess(specification);
+			let cancellation;
+			return new Promise((resolve) => {
+				cancellation = token.onCancellationRequested(() => {
+					void runner.stop().catch((error) => resolve({ code: -1, error }));
+				});
+				runner.on("output", (category, text) => {
+					if (category === "stdout" && !build) {
+						consume(text);
+					} else if (category === "stderr") {
+						if (diagnostic === "") diagnostic = text.trim().split(/\r?\n/, 1)[0].slice(0, 500);
+						testRun.appendOutput(text.replace(/\r?\n/g, "\r\n"));
+					}
+				});
+				runner.once("error", (error) => resolve({ code: -1, error }));
+				runner.once("exit", (code) => resolve({ code: code ?? -1 }));
+				runner.start();
+			}).finally(() => cancellation?.dispose());
+		};
+		const names = invocation.filter === "" ? [] : invocation.names;
+		const status = await runTests(invocation.project, invocation.file, names, token, debugArtifacts, execute)
+			.catch((error) => ({ code: -1, error }));
+		if (token.isCancellationRequested || !status) return false;
 		if (buffer !== "") consume("\n");
-		if (status.code !== 0 && failures === 0 && !token.isCancellationRequested) {
+		if (total !== undefined && total !== invocation.tests.length) {
+			const message = new vscode.TestMessage(`Expected ${invocation.tests.length} tests but the runner reported ${total}. Refresh Test Explorer and try again.`);
+			for (const item of invocation.tests) testRun.errored(item, message);
+			return false;
+		}
+		if (status.code !== 0 && failures === 0) {
 			const message = new vscode.TestMessage(status.error?.message || diagnostic || `trb test exited with status ${status.code}`);
 			for (const item of invocation.tests) testRun.errored(item, message);
+		} else {
+			for (const item of pending) testRun.errored(item, new vscode.TestMessage("No test result received. Refresh Test Explorer and try again."));
 		}
+		return status.code === 0 && failures === 0 && pending.size === 0;
 	}
 
 	dispose() {
@@ -1088,14 +1099,14 @@ async function runProject(uriValue) {
 		void vscode.window.showErrorMessage("Save TypeRB files before running main().");
 		return;
 	}
-	const running = debugSessionFor(projectSessionKey(project));
+	const running = debugSessionFor(projectSessionKey(project), "application");
 	if (running !== undefined) {
-		if (typeof running.configuration.testFilter !== "string") {
+		if (vscode.debug.activeDebugSession?.id === running.id) {
 			await vscode.commands.executeCommand(clearDebugConsoleCommand);
-			await running.customRequest("restart");
-			return;
 		}
-		await vscode.debug.stopDebugging(running);
+		// Delve reads rebuild from the launch arguments of each restart request.
+		await running.customRequest("restart", { arguments: running.configuration });
+		return;
 	}
 	const configuration = debugConfigurationForProject(project, [], true);
 	const started = await vscode.debug.startDebugging(project.workspaceFolder, configuration);
@@ -1123,7 +1134,7 @@ async function debugFile(uriValue) {
 		void vscode.window.showErrorMessage("Save the standalone TypeRB file before debugging it.");
 		return;
 	}
-	const running = debugSessionFor(projectSessionKey(project));
+	const running = debugSessionFor(projectSessionKey(project), "application");
 	if (running !== undefined) {
 		await vscode.debug.stopDebugging(running);
 	}
@@ -1344,12 +1355,14 @@ function debugSessionKey(session) {
 	return typeof value === "string" && value !== "" ? path.resolve(value) : undefined;
 }
 
-function debugSessionFor(projectKey) {
-	return Array.from(debugSessions.values()).findLast((session) => debugSessionKey(session) === projectKey);
-}
-
-function exactTestNamePattern(names) {
-	return `^(${[...new Set(names)].map((name) => name.replace(/[\\.^$|?*+()[\]{}]/g, "\\$&")).join("|")})$`;
+function debugSessionFor(projectKey, kind) {
+	const matches = (session) => {
+		if (debugSessionKey(session) !== projectKey) return false;
+		const sessionKind = typeof session.configuration.testFilter === "string" ? "test" : "application";
+		return kind === undefined || kind === sessionKind;
+	};
+	const active = debugSessions.get(vscode.debug.activeDebugSession?.id);
+	return active && matches(active) ? active : Array.from(debugSessions.values()).findLast(matches);
 }
 
 function debugConfigurationForTest(project, filter, file, names) {
@@ -1357,11 +1370,7 @@ function debugConfigurationForTest(project, filter, file, names) {
 		...debugConfigurationForProject(project),
 		name: filter === "" ? `TypeRB Tests: ${project.label}` : `TypeRB Test: ${filter}`,
 		testFilter: filter,
-		env: {
-			TRB_TEST_NAMES: names.length === 0 ? "" : JSON.stringify(names),
-			TRB_TEST_FILE: file,
-			TRB_TEST_REPORTER: "human",
-		},
+		env: testEnvironment(file, names, "human"),
 	};
 }
 

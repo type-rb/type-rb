@@ -111,6 +111,7 @@ build may leave a lock that must be inspected before removing it.
 ## Commands and project configuration
 
 ```sh
+./trbn sync [--config PATH]
 ./trbn install
 ./trbn install --frozen --offline
 ./trbn check examples/main.trb
@@ -396,13 +397,17 @@ TypeRB line. At a statement breakpoint Delve can inspect authored parameters
 and visible locals by name. For example, after a branch updates a mutable
 local, its value at the join reflects the branch taken. A name declared
 inside that branch leaves scope at the join, and a shadowed outer name
-becomes visible again. These names must be ASCII Go identifiers available
-in the generated function.
+becomes visible again. Watches accept available Go identifiers, including
+Unicode letters and decimal digits after the first character. For example,
+`小計 := 単価 * 個数` exposes all three names at the next statement.
+For reserved or conflicting names, use the generated names shown by Delve.
 
 The official VS Code extension offers Run on the top-level `main()`
 declaration and Debug on a standalone Go entry. Compiled Go tests use
-the same authored locations and local-variable information. Restart reruns
-the current session executable. Starting a new session rebuilds edited source.
+the same authored locations and local-variable information. An application
+can stay paused while you debug a test in the same project. **Restart** above
+`main()` reruns the application's executable and leaves a paused test alone.
+Starting a new session rebuilds edited source.
 
 ```sh
 trb build --config trbconfig.jsonc --compile --debug --outfile bin/debug
@@ -621,7 +626,35 @@ return bytes or text in a `Result` with a `FileReadError` on failure.
 
 The emitter propagates asynchronous calls to the enclosing functions. Use
 a callback for requests in React. Requests during rendering and global
-initialization are unsupported. Ambient cancellation remains unsupported.
+initialization are unsupported.
+
+Projects with asynchronous browser operations expose
+`trb/runtime/cancellation.ts` in the generated tree. Pass an AbortSignal,
+a generated function and its ordinary arguments to `runWithSignal`.
+
+```text
+import { runWithSignal } from "./dist/trb/runtime/cancellation.ts"
+import { load } from "./dist/catalog.ts"
+
+const controller = new AbortController()
+const pending = runWithSignal(controller.signal, load, "books")
+controller.abort(new Error("page closed"))
+```
+
+The returned promise rejects with `signal.reason` on cancellation. An
+already aborted signal prevents entry. Cancellation stops the request and
+body read and bypasses TypeRB Result recovery. A request's own timeout
+still produces a transport error. File reads can stop waiting but cannot
+interrupt the underlying browser operation.
+
+Generated functions retain their signal across suspension. Outgoing npm
+callbacks retain the signal they captured at registration even after the
+registering call finishes. After cancellation, synchronous callbacks can
+still return values and register callbacks. Asynchronous work started in
+that scope rejects with the original reason. A replacement that calls the
+original function synchronously forwards the signal. After the replacement's
+own `await` that propagation is not guaranteed. The same applies to handwritten
+async wrappers. Public function signatures do not include a scope parameter.
 
 ### MySQL models in generated Go
 
@@ -1208,7 +1241,15 @@ uses a content-addressed `.trb/packages` cache. Git must be installed and on
 SSH/HTTPS credentials. Password-bearing URLs, URL queries/fragments and
 unsupported version ranges are rejected before acquisition.
 
-For managed TypeScript projects, `trb install` merges the
+In a managed TypeScript project, run `trb sync` to refresh `package.json`
+without invoking npm or Bun. The command prints the manifest path. It finds
+the configuration from the current directory or accepts `--config PATH`.
+It reads project and package imports, including tests, and skips the output
+directory. If declared TypeRB packages need a new lock, run `trb install`
+first. Sync leaves lockfiles and installed packages alone. It rejects
+externally managed projects. Use `trbg sync` for Go and Ruby manifests.
+
+Both `trb sync` and `trb install` merge the
 `nativeDependencies.typescript` requirements of direct and transitive TypeRB
 packages with the project's npm dependencies. Matching versions can be shared.
 A conflicting requirement reports the package name and both versions. Existing
@@ -1534,9 +1575,12 @@ in each class. A local import alias still leads to the original contract.
 
 For a configured project, `typerb/discoverTests` lists suites and cases
 with their parent identities, file URIs and declaration ranges. Project
-and file runs use the ordinary `test --reporter json` command. Native
-supports file and directory selection. Test-name selection is
-[deferred for v0.5](https://github.com/type-rb/type-rb-native/issues/643).
+and file runs use the ordinary `test --reporter json` command.
+In Go mode, `textDocument/codeLens` offers **Run Test** and **Debug Test**
+above each case. VS Code passes the file and exact case names to the
+compiled test program. Other process modes offer **Run Test File** above
+the first suite. Browser projects have no test actions. CLI name patterns
+remain [deferred for v0.5](https://github.com/type-rb/type-rb/issues/1112).
 
 With **Editor: Format On Type** enabled for TypeRB, Enter and a leading
 `)`, `]` or `}` ask the server for the current line’s indentation. The reply

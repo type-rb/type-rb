@@ -8,7 +8,7 @@ import { script_host_exports } from script_host
 import { TypeScriptIndex } from project/typescript_imports
 import { string_starts_with } from support/path
 import { PackageCodecs, package_flush, package_bridges, package_codec, package_bridge_type, package_function, package_function_name, package_runtime } from script_npm
-import { script_awaited, script_browser_fetch, script_browser_host, script_browser_parse, script_browser_file, script_browser_stringify } from script_browser
+import { script_awaited, script_cancellation, script_browser_fetch, script_browser_host, script_browser_parse, script_browser_file, script_browser_stringify } from script_browser
 import { script_component, script_component_wrapper, script_jsx, script_react_body } from script_react
 import { mir_scalar_contract_multiply } from mir/model/scalar_operators
 import { mir_convert_string_float_status, mir_convert_parsed_float, mir_guard_concurrent_limit } from mir/model/operation_modes
@@ -318,7 +318,15 @@ def script_bridge(mut functions: ScriptFunctions, slot: Integer, id: Integer, va
 	return name + "(" + value + ")"
 end
 
-def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>, omitted: Hash<Integer, Boolean>, strings: Hash<Integer, String>, types: Hash<Integer, Integer>): String
+def script_scoped_call(expression: String, scoped: Boolean, awaited: Boolean): String
+	if !scoped
+		return expression
+	end
+	call := "$call($s, () => " + expression + ")"
+	return awaited ? "await " + call : call
+end
+
+def script_instruction(scoped: Boolean, m: MirModule, op: MirInstruction, ruby: Boolean, mut functions: ScriptFunctions, floats: Hash<Integer, Boolean>, async_values: Hash<Integer, Boolean>, omitted: Hash<Integer, Boolean>, strings: Hash<Integer, String>, types: Hash<Integer, Integer>): String
 	kind := op.kind
 	if functions.owner.size() > 0
 		mut unit := functions.owner[0]
@@ -433,11 +441,10 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 			expression = "function" + integer_string(call.callee) + "(" + args.join(", ") + ")"
 			if functions.native_constructors.key?(call.callee)
 				args[0] = "undefined"
-				return source_operand(m.arguments[call.argument_start]) + " = function" + integer_string(call.callee) + "(" + args.join(", ") + ")"
+				expression = "function" + integer_string(call.callee) + "(" + args.join(", ") + ")"
+				return source_operand(m.arguments[call.argument_start]) + " = " + script_scoped_call(expression, scoped, false)
 			end
-			if functions.awaited.key?(call.callee)
-				expression = "await " + expression
-			end
+			expression = script_scoped_call(expression, scoped, functions.awaited.key?(call.callee))
 		elsif m.signatures[call.callee].kind == mir_signature_interface()
 			method := "method" + integer_string(call.callee)
 			arguments := source_operands(m, call.argument_start + 1, call.argument_count - 1)
@@ -446,9 +453,7 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 				expression = args[0] + ".fetch(:" + method + ").call"
 			end
 			expression += "(" + arguments.join(", ") + ")"
-			if functions.awaited.key?(call.callee)
-				expression = "await " + expression
-			end
+			expression = script_scoped_call(expression, scoped, functions.awaited.key?(call.callee))
 		elsif m.signatures[call.callee].kind == mir_signature_standard()
 			if m.signatures[call.callee].adapter == mir_adapter_argv()
 				expression = "((globalThis as typeof globalThis & {process?: {argv: string[]}}).process?.argv ?? []).slice(2)"
@@ -537,7 +542,7 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 				field := m.fields[row.field_start + i]
 				mut value := arg
 				if functions.codecs.bridges.key?(row.field_start + i)
-					value = script_bridge(functions, row.field_start + i, field.type_id, arg, true)
+					value = script_scoped_call(script_bridge(functions, row.field_start + i, field.type_id, arg, true), scoped, false)
 				end
 				properties.push("[" + package_json_quote(field.name) + "]: " + value)
 			end
@@ -565,13 +570,11 @@ def script_instruction(m: MirModule, op: MirInstruction, ruby: Boolean, mut func
 		end
 	elsif kind == mir_op_indirect_call()
 		expression = a
-		if async_values.key?(op.first)
-			expression = "await " + a
-		end
 		if ruby
 			expression += ".call"
 		end
 		expression += "(" + source_operands(m, op.payload, op.second).join(", ") + ")"
+		expression = script_scoped_call(expression, scoped, async_values.key?(op.first))
 	elsif kind == mir_op_array_push()
 		return a + ".push(" + b + ")"
 	elsif kind == mir_op_array_size() || kind == mir_op_bytes_size()
@@ -743,6 +746,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 	mut parameters: Array<String> := []
 	mut inputs: Array<Integer> := []
 	mut initializers: Array<String> := []
+	scoped := !ruby && functions.awaited.key?(f.id)
 	mut deferred := false
 	mut index := 0
 	sig.parameter_types.each do |name|
@@ -770,14 +774,14 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 				mut call := "function" + integer_string(helper) + "(" + args.join(", ") + ")"
 				if functions.awaited.key?(helper)
 					deferred = true
-					call = "await " + call
 				end
 				# After the first suspending default, evaluate all later
 				# defaults in the body too, preserving left-to-right order.
 				if deferred
 					value := source_operand(id)
 					parameter += " | undefined = undefined"
-					initializers.push("if (" + value + " === undefined) " + value + " = " + call + ";")
+					call = script_scoped_call(call, scoped, functions.awaited.key?(helper))
+					initializers.push("if (" + value + " === undefined) { " + value + " = " + call + "; $check($s); }")
 				else
 					parameter += " = " + call
 				end
@@ -798,7 +802,16 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 			source_output_error(state, sig.source_id, sig.line, "a React component cannot perform a request during render")
 			return ""
 		end
-		lines[0] = "async function " + name + ": Promise<" + result + "> {"
+		lines[0] = "async function " + name + ": Promise<" + result + "> {\nconst $s = $scope();"
+		if !functions.owner.empty?()
+			mut unit := functions.owner[0]
+			unit.values["$scope"] = true
+			unit.values["$call"] = true
+			unit.values["$check"] = true
+			if script_browser_host(state, sig)
+				unit.values["$wait"] = true
+			end
+		end
 	end
 	initializers.each { |statement| lines.push(statement) }
 	if !ruby && script_browser_host(state, sig) && (sig.name == "_browser_fetch" || sig.name == "_browser_parse" || sig.name == "_browser_text" || sig.name == "_browser_read" || sig.name == "_browser_read_text" || sig.name == "_browser_stringify")
@@ -916,7 +929,7 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 				end
 			end
 			if line == ""
-				line = script_instruction(m, op, ruby, functions, floats, async_values, omitted, strings, types)
+				line = script_instruction(scoped, m, op, ruby, functions, floats, async_values, omitted, strings, types)
 			end
 			if line == "" && op.kind == mir_op_union_test()
 				source_output_error(state, op.source_id, op.line, "TypeScript cannot distinguish these union alternatives at runtime")
@@ -934,6 +947,9 @@ def script_function(mut state: CompilerState, f: MirFunction, values: Array<MirV
 				lines.push(line)
 			else
 				lines.push(line + ";")
+				if scoped && ((op.kind == mir_op_direct_call() && functions.awaited.key?(m.calls[op.payload].callee)) || (op.kind == mir_op_indirect_call() && async_values.key?(op.first)))
+					lines.push("$check($s);")
+				end
 			end
 			position += 1
 		end
@@ -1006,6 +1022,10 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 	mut imports: Array<String> := []
 	grouped := mir_function_value_groups(m)
 	effects := script_awaited(state, grouped, tree.defaults)
+	cancellation := !ruby && effects.keys().size() > 0
+	if cancellation
+		lines.push(script_cancellation())
+	end
 	mut codecs := PackageCodecs.new(bridges: {}, queue: [], indices: {}, seen: {}, packages: packages, layouts: layouts, awaited: effects)
 	if !ruby
 		package_bridges(state, codecs)
@@ -1070,7 +1090,7 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 			end
 			if !codecs.seen.key?(0)
 				codecs.seen[0] = true
-				lines.push(package_runtime())
+				lines.push(package_runtime(cancellation))
 			end
 			definition := package_function(state, sig, specifier, imports, codecs)
 			if definition == ""
@@ -1122,7 +1142,7 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 	end
 	if !codecs.queue.empty?()
 		if !codecs.seen.key?(0)
-			lines.push(package_runtime())
+			lines.push(package_runtime(cancellation))
 		end
 		if !package_flush(state, codecs, lines)
 			diagnostic(state, "TRBN4004", 1, "unsupported callback in TypeScript record")
@@ -1293,7 +1313,7 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 	end
 	if split
 		tree.units[0].lines.push(lines.join("\n"))
-		script_tree_finish(m, tree, m.react_source[0] >= 0, application)
+		script_tree_finish(m, tree, m.react_source[0] >= 0, application, cancellation)
 		return ""
 	end
 	if library

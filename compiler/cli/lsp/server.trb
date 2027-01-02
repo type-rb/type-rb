@@ -7,7 +7,7 @@ import { cli_absolute, cli_error, cli_find_config } from main
 import { native_cli_cwd } from host
 import { lsp_offset, lsp_range, lsp_uri_path } from lsp/positions
 import { lsp_diagnostic_file, lsp_diagnostics, lsp_import_actions } from lsp/diagnostics
-import { lsp_discover_tests } from lsp/tests
+import { lsp_discover_tests, lsp_test_lenses } from lsp/tests
 import { lsp_error, lsp_field, lsp_id, lsp_integer, lsp_read, lsp_result, lsp_send, lsp_text } from lsp/protocol
 import { navigate, navigation_capabilities, navigation_method, requested } from lsp/navigation
 import { checked_navigation } from lsp/definitions
@@ -271,7 +271,8 @@ def lsp_notification(mut workspace: LspWorkspace, mut published: Hash<String, St
 	return lsp_recheck(workspace, published, hints, path)
 end
 
-def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
+def lsp_serve(mut workspace: LspWorkspace, mode: String, runtime: String): Integer
+	runnable := mode != "typescript" || runtime != "browser"
 	position_methods := ["textDocument/definition", "textDocument/typeDefinition", "textDocument/implementation", "textDocument/completion", "textDocument/hover", "textDocument/signatureHelp", "textDocument/onTypeFormatting"]
 	mut published: Hash<String, String> := {}
 	mut hints := HintSession.new(documents: {}, request: [], pending: [false])
@@ -341,7 +342,13 @@ def lsp_serve(mut workspace: LspWorkspace, runnable: Boolean): Integer
 			elsif method == "textDocument/codeAction"
 				ok = lsp_result(id, lsp_import_actions(workspace, path, params, versioned))
 			elsif method == "textDocument/codeLens"
-				ok = lsp_result(id, runnable ? lsp_run_lens(workspace, path, uri) : "[]")
+				if !runnable
+					ok = lsp_result(id, "[]")
+				elsif test_source_path(path)
+					ok = lsp_result(id, lsp_test_lenses(workspace, path, uri, mode == "go"))
+				else
+					ok = lsp_result(id, lsp_run_lens(workspace, path, uri))
+				end
 			else
 				ok = lsp_result(id, lsp_format(workspace, path))
 			end
@@ -425,5 +432,5 @@ def cli_lsp_command(arguments: Array<String>): Integer
 		return cli_error("lsp expects a project or standalone .trb file with a supported mode")
 	end
 	mut workspace := LspWorkspace.new(imports: [], typescript_cache: [], config: config, entry: entry, root: root, output: output, text: {}, uris: {}, versions: {}, files: [])
-	return lsp_serve(workspace, mode != "typescript" || runtime != "browser")
+	return lsp_serve(workspace, mode, runtime)
 end

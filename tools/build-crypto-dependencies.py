@@ -12,6 +12,7 @@ import tempfile
 import time
 import urllib.request
 
+from ci_archive_cache import candidate
 from network_artifacts import embed_identity, target_name, verify
 
 OPTIONS = ['no-shared', 'no-module', 'no-dso', 'no-engine', 'no-legacy',
@@ -68,7 +69,15 @@ def main():
 
         run('perl', 'Configure', TARGETS[target], *OPTIONS, '--prefix=/trbn/openssl',
             '--openssldir=/trbn/openssl/no-configuration')
-        run('make', '-j2', 'build_libs')
+        # OpenSSL records the full compiler invocation in cversion.o. Normalize
+        # the temporary prefix in that metadata only, never in the compile.
+        run('make', 'crypto/buildinf.h', 'CFLAGS=' + flags.replace(str(root), 'BUILDROOT'))
+        cached = candidate('crypto')
+        if cached:
+            run('make', '-j2', 'build_generated')
+            shutil.copyfile(cached / 'libcrypto.a', source / 'libcrypto.a')
+        else:
+            run('make', '-j2', 'build_libs')
         # ABI and configuration probe only; no repository runtime implementation in C.
         probe = root / 'abi.c'
         probe.write_text('#include <stddef.h>\n#include <openssl/crypto.h>\n#include <openssl/evp.h>\n'

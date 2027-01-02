@@ -5,5 +5,8 @@
 /bin/
 /build/
 /dist/
+/editors/vscode/.vscode-test/
+/editors/vscode/dist/
+/editors/vscode/node_modules/
 /tmp/
 __pycache__/

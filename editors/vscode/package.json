@@ -107,6 +107,12 @@
 				"icon": "$(debug-alt)"
 			},
 			{
+				"command": "typerb.runTestFile",
+				"title": "Run Test File",
+				"category": "TypeRB",
+				"icon": "$(testing-run-icon)"
+			},
+			{
 				"command": "typerb.runTest",
 				"title": "Run Test",
 				"category": "TypeRB",

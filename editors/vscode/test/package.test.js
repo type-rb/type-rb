@@ -38,7 +38,7 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 	assert.equal(manifest.contributes.grammars[0].scopeName, "source.trb");
 	assert.deepEqual(
 		manifest.contributes.commands.map((command) => command.command),
-		["typerb.startRepl", "typerb.restartLanguageServers", "typerb.runProject", "typerb.debugFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
+		["typerb.startRepl", "typerb.restartLanguageServers", "typerb.runProject", "typerb.debugFile", "typerb.runTestFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
 	);
 	assert.equal(manifest.contributes.configuration.properties["typerb.repl.path"].default, "");
 	assert.equal(manifest.contributes.debuggers[0].type, "typerb");

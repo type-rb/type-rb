@@ -5,10 +5,10 @@ import { generic_arguments, generic_base } from frontend/types/generic_arguments
 import { namespace_parent } from frontend/types/namespace_model
 import { compiler_source_slice } from frontend/syntax/lexer
 import { lsp_diagnostic_file } from lsp/diagnostics
-import { LspDocument, name_range, quoted_end, upper_name, word } from lsp/document
+import { LspDocument, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token, name_range, quoted_end, upper_name, word } from lsp/document
 import { lsp_offset, lsp_range, lsp_token } from lsp/positions
 import { ReferenceIndex, checked_index, checked_key, identifier_at, member_key, module_key, reference_query, reference_target, token_key } from lsp/references
-import { lsp_cursor, lsp_member_access, lsp_navigation_text, lsp_recover_read, lsp_spelling, lsp_syntax_token } from lsp/semantics
+import { lsp_recover_read } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_definition, lsp_document_uri, lsp_draft, lsp_load, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CompilerState, has_diagnostic } from state/state
@@ -343,10 +343,7 @@ end
 def recover_navigation(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, allow_sibling: Boolean): Boolean
 	sibling := lsp_diagnostic_file(state)
 	if sibling == path
-		if draft.text.key?(path) && line == load_integer(state.diagnostics.lines, 0) - 1
-			draft.text[path] = lsp_navigation_text(draft.text[path], line, column)
-		end
-		return lsp_recover_read(draft, state, path, line, column)
+		return lsp_recover_read(draft, state, path, line, column, true)
 	end
 	if !allow_sibling || !lsp_owns(draft, sibling)
 		return false
