@@ -2,7 +2,7 @@ import { CompletionImport } from completion_imports
 import { completion_import_choices, completion_import_site } from completion_import_syntax
 import { compiler_new } from state/state
 import { token_kind_end_of_input } from state/token_kinds
-import { completion_call_follows, completion_context, completion_type_prefix } from completion_context
+import { completion_call_follows, completion_context, completion_literal_at, completion_type_prefix } from completion_context
 import { enum_uppercase } from frontend/types/enum_types
 import { ReplCandidates, repl_candidate, repl_checked_candidates } from repl/completion
 import { ReplSession, repl_input_imports } from repl/submission
@@ -491,6 +491,10 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 			return matches
 		end
 	end
+	finish := repl_editor_completion_end(editor.text[0], editor.cursor[0])
+	if completion_literal_at(context.source, start, finish)
+		return matches
+	end
 	editing.suggestions[0] = candidates
 	# Only trim the lookup input. The edit still starts at the word.
 	mut access := word
@@ -516,7 +520,6 @@ def repl_editor_matches(editor: ReplEditor, mut editing: ReplEditing, candidates
 	end
 	mut parameters: Array<String> := []
 	type_position := start > 0 && completion_type_prefix(context.source, start, parameters)
-	finish := repl_editor_completion_end(editor.text[0], editor.cursor[0])
 	if type_position && finish + 1 < source.size() && source[finish] == ":" && source[finish + 1] == ":"
 		# The nested type is already present. Offer its module just once
 		# even when several of its types share the same prefix.

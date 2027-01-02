@@ -64,6 +64,9 @@ def checked_scope_at(mut state: CompilerState, locals: CheckedLocals, origin: In
 	# A project-wide request collects only the binding actually used at each
 	# token. Hover and completion still request all bindings at one position.
 	if query.path == "" && query.line == 0
+		if load_integer(state.source_tokens.token_kinds, origin) != token_kind_identifier()
+			return
+		end
 		slot := local_find(locals, load_string(state.source_tokens.token_texts, origin))
 		if slot >= 0
 			query.identifiers.push(CheckedIdentifier.new(source_id: state.module_graph.active_module[0], origin: origin, declaration: local_declaration_origin(locals, slot), local: true))

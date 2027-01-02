@@ -5,7 +5,7 @@ import { generic_base } from frontend/types/generic_arguments
 import { find_newtype_type } from frontend/types/newtype_types
 import { nullable_element } from frontend/types/nullable_types
 import { find_object_type } from frontend/types/object_types
-import { LspDocument, index_document, name_range, upper_name, word } from lsp/document
+import { LspDocument, checked_document, index_document, name_range, upper_name, word } from lsp/document
 import { navigation_scope, recover_navigation } from lsp/definitions
 import { declaration_global, declaration_object } from frontend/types/declaration_kinds
 import { outline } from lsp/outline
@@ -216,7 +216,7 @@ def type_definition(mut workspace: LspWorkspace, path: String, line: Integer, co
 	source := lsp_source(workspace, path)
 	probe := index_document(path, source, -1, true)
 	offset := lsp_offset(source, line, column)
-	token := identifier_at(probe, offset)
+	mut token := identifier_at(probe, offset)
 	if token < 0 || offset > probe.ends[token] || (probe.kinds[token] != token_kind_identifier() && probe.kinds[token] != token_kind_attribute()) || word(probe, token) == "_"
 		return "null"
 	end
@@ -238,7 +238,13 @@ def type_definition(mut workspace: LspWorkspace, path: String, line: Integer, co
 	if owner >= state.module_graph.module_count[0]
 		return "null"
 	end
-	doc := index_document(path, source, owner, true)
+	# Reindex after parsing. A quoted Symbol can contain apparent
+	# interpolations which are data and have no individual tokens.
+	doc := checked_document(path, source, owner, state)
+	token = identifier_at(doc, offset)
+	if token < 0 || (doc.kinds[token] != token_kind_identifier() && doc.kinds[token] != token_kind_attribute())
+		return "null"
+	end
 	state.global_bindings.declaration_owner[0] = navigation_scope(doc, token)
 	site := selected_site(state, query, doc, token)
 	if site == nil || site.owner < 0 || site.owner >= state.module_graph.module_count[0]

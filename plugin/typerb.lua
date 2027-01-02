@@ -53,6 +53,71 @@ vim.api.nvim_create_user_command("TypeRBRepl", function()
 end, { desc = "Start a TypeRB REPL in the current project" })
 
 local group = vim.api.nvim_create_augroup("TypeRBNvim", { clear = true })
+-- Nvim's built-in completion inserts text up to the cursor. Remember the
+-- original line so we can honor a TypeRB textEdit that also replaces a suffix.
+local pending_completion
+vim.api.nvim_create_autocmd("LspRequest", {
+	group = group,
+	pattern = "*.trb",
+	callback = function(args)
+		local request = args.data.request
+		if request.type ~= "pending" or request.method ~= "textDocument/completion"
+			or args.buf ~= vim.api.nvim_get_current_buf() or vim.fn.mode() ~= "i" then
+			return
+		end
+		local client = vim.lsp.get_client_by_id(args.data.client_id)
+		if client and is_typerb(client) then
+			local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+			local line = vim.api.nvim_get_current_line()
+			pending_completion = col < #line and { buf = args.buf, id = client.id, row = row, col = col, line = line } or nil
+		end
+	end,
+})
+
+vim.api.nvim_create_autocmd("InsertLeave", {
+	group = group,
+	pattern = "*.trb",
+	callback = function()
+		pending_completion = nil
+	end,
+})
+
+vim.api.nvim_create_autocmd("CompleteDone", {
+	group = group,
+	pattern = "*.trb",
+	callback = function(args)
+		local before = pending_completion
+		if not before or before.buf ~= args.buf or vim.v.event.reason ~= "accept" then
+			return
+		end
+		pending_completion = nil
+		local lsp = vim.tbl_get(vim.v.completed_item, "user_data", "nvim", "lsp")
+		if type(lsp) ~= "table" or lsp.client_id ~= before.id then
+			return
+		end
+		local client = vim.lsp.get_client_by_id(before.id)
+		local edit = vim.tbl_get(lsp, "completion_item", "textEdit")
+		local range = edit and edit.range
+		local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+		if not client or not range or row ~= before.row or range.start.line ~= row - 1
+			or range["end"].line ~= row - 1 or edit.newText ~= vim.v.completed_item.word
+			or range["end"].character > vim.str_utfindex(before.line, client.offset_encoding) then
+			return
+		end
+		local first = vim.str_byteindex(before.line, client.offset_encoding, range.start.character, false)
+		local last = vim.str_byteindex(before.line, client.offset_encoding, range["end"].character, false)
+		if first > before.col or last <= before.col or first + #edit.newText ~= col then
+			return
+		end
+		-- A different completion provider or a newer edit may already have
+		-- changed the line. Only remove the exact tail left by this insertion.
+		local inserted = before.line:sub(1, first) .. edit.newText .. before.line:sub(before.col + 1)
+		if vim.api.nvim_get_current_line() == inserted then
+			vim.api.nvim_buf_set_text(args.buf, row - 1, col, row - 1, col + last - before.col, {})
+		end
+	end,
+})
+
 vim.api.nvim_create_autocmd("BufWritePre", {
 	group = group,
 	pattern = "*.trb",

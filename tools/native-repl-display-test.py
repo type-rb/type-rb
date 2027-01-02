@@ -19,8 +19,9 @@ with tempfile.TemporaryDirectory(prefix='native-repl-display-') as temporary:
         return result.stdout
 
     quoted = evaluate(r'["a\x00b", "\a\b\f\n\r\t\v", "\x1b", "\x7f", "😀"]' + '\n')
-    assert quoted == (r'["a\x00b", "\a\b\f\n\r\t\v", "\x1b", "\x7f", "😀"]'
+    assert quoted == (r'["a\u0000b", "\u0007\u0008\u000c\n\r\t\u000b", "\u001b", "\u007f", "😀"]'
                       ' : Array<String>\n'), repr(quoted)
+    assert evaluate(quoted.removesuffix(' : Array<String>\n') + '\n') == quoted
 
     malformed = evaluate(r'["\xff", "\xc2", "\xff\xfe"]' + '\n')
     assert malformed == '["\\xff", "\\xc2", "\\xff\\xfe"] : Array<String>\n', repr(malformed)

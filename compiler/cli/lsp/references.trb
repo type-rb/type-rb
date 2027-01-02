@@ -1,6 +1,6 @@
 import { find_import_binding } from frontend/resolution/declaration_lookup
 import { compiler_source_slice } from frontend/syntax/lexer
-import { LspDocument, document_token, index_document, lsp_keyword, name_range, name_start, restore_columns, word } from lsp/document
+import { LspDocument, checked_document, document_token, index_document, lsp_keyword, name_range, name_start, restore_columns, word } from lsp/document
 import { outline } from lsp/outline
 import { lsp_offset } from lsp/positions
 import { lsp_recover_read } from lsp/semantics
@@ -191,7 +191,7 @@ def checked_index(workspace: LspWorkspace, mut state: CompilerState, query: Chec
 		owner += 1
 	end
 	owners.keys().sort().each do |path|
-		doc := index_document(path, lsp_source(workspace, path), owners[path], true)
+		doc := checked_document(path, lsp_source(workspace, path), owners[path], state)
 		index.documents.push(doc)
 		declare_symbols(index, doc)
 	end
@@ -263,7 +263,7 @@ def reference_target(index: ReferenceIndex, path: String, line: Integer, column:
 end
 
 def valid_identifier(name: String): Boolean
-	if name == "" || lsp_keyword(name) ||["and", "begin", "defer", "for", "not", "or", "type", "unless", "until"].include?(name)
+	if name == "" || lsp_keyword(name) ||["and", "begin", "defer", "for", "not", "or", "unless", "until"].include?(name)
 		return false
 	end
 	doc := index_document("", name, -1)

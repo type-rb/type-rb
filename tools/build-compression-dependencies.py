@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import time
 
+from ci_archive_cache import candidate
 from network_artifacts import embed_identity, target_name, verify
 from source_download import download_source
 
@@ -71,7 +72,11 @@ def main():
         run('cmake', '-S', source, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
             '-DCMAKE_C_COMPILER=' + cc,
             '-DCMAKE_C_FLAGS=-fPIC -ffile-prefix-map=' + str(root) + '=.', *OPTIONS)
-        run('cmake', '--build', build, '--parallel', '2')
+        cached = candidate('compression')
+        if cached:
+            shutil.copyfile(cached / 'libdeflate.a', build / 'libdeflate.a')
+        else:
+            run('cmake', '--build', build, '--parallel', '2')
         publication = root / 'publication'
         publication.mkdir()
         shutil.copy2(build / 'libdeflate.a', publication / 'libdeflate.a')

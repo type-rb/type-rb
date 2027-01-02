@@ -91,9 +91,6 @@ def format_space(tokens: Array<FormatToken>, index: Integer): Boolean
 		if p == "->"
 			return true
 		end
-		if (p == ">" || p == ">>") && format_upper(before)
-			return false
-		end
 		return format_one_of(p, ["if", "while", "unless", "until", "return", ","]) || format_operator(p)
 	end
 	if c == "{"
@@ -119,6 +116,8 @@ def format_matching(tokens: Array<FormatToken>, open: Integer): Integer
 			depth -= 1
 		elsif word == ">>"
 			depth -= 2
+		elsif word == "&&" || word == "||"
+			return -1
 		end
 		if depth == 0
 			return index
@@ -226,6 +225,7 @@ end
 def format_line(tokens: Array<FormatToken>, prefix: String, indentation: String, flat: Boolean): String
 	mut output := ""
 	mut generic_depth := 0
+	mut closed_generic := false
 	mut inheritance := false
 	mut parameters := false
 	ternary := format_ternary(tokens)
@@ -275,7 +275,7 @@ def format_line(tokens: Array<FormatToken>, prefix: String, indentation: String,
 			if import_line && (p == "/" || c == "/")
 				space = false
 			end
-			if (parameters && p == "|") || closing_pipe || generic_open || closers > 0 || (generic_depth > 0 && p == "<")
+			if (parameters && p == "|") || closing_pipe || generic_open || closers > 0 || (generic_depth > 0 && p == "<") || (closed_generic && c == "(")
 				space = false
 			end
 			if !space && !import_line && format_boundary(previous, current)
@@ -293,6 +293,7 @@ def format_line(tokens: Array<FormatToken>, prefix: String, indentation: String,
 				generic_depth += 1
 			end
 			generic_depth -= closers
+			closed_generic = closers > 0
 		end
 		if current.kind == 6
 			mut parts: Array<JsxPart> := []

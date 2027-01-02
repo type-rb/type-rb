@@ -1,10 +1,25 @@
-import { character_in, digit_at, identifier_part_at, identifier_start_at, lex, lexer_character_classes, number_part_at } from frontend/syntax/lexer
+import { character_in, digit_at, identifier_part_at, identifier_start_at, lex, lex_source_offsets, lexer_character_classes, number_part_at } from frontend/syntax/lexer
 import { CompilerState, compiler_new, has_diagnostic } from state/state
 import { compiler_string_bytes } from support/compiler_bytes
+import { token_kind_end_of_input } from state/token_kinds
 import { load_integer, load_string } from support/storage
 import { describe, expect, test } from trb/std/test
 
 describe("Native TypeRB frontend") do
+	test("keeps captured offsets aligned after folding consecutive String literals") do
+		source := "\"a\" + \"b\" + \"c\" + name"
+		mut state := compiler_new(source.size() + 8)
+		mut offsets: Array<Integer> := []
+		expect(lex_source_offsets(state, source, token_kind_end_of_input(), offsets, true)).to_be_true()
+		expect(offsets).to_equal([0, 16, 18])
+		expect(load_string(state.source_tokens.token_texts, 0)).to_equal("abc")
+		expect(load_string(state.source_tokens.token_texts, 2)).to_equal("name")
+		mut pair := compiler_new(32)
+		mut trailing: Array<Integer> := []
+		expect(lex_source_offsets(pair, "\"a\" + \"b\"", token_kind_end_of_input(), trailing, true)).to_be_true()
+		expect(trailing).to_equal([0])
+	end
+
 	test("preserves ASCII identifier and digit classification after hot-path ordering") do
 		identifier_start := "fretnmoidupglsavchbyxkwqzjABCDEFGHIJKLMNOPQRSTUVWXYZ_"
 		identifier_continue := "0123456789" + identifier_start

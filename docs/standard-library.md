@@ -29,6 +29,10 @@ IO.puts("Hello, TypeRB!")
 Both `puts` and `IO.puts` print an absent value as `nil`, including inside
 arrays (for example, `[1, nil]`). JSON encoding uses `null`.
 
+Inside arrays, Strings print as double-quoted TypeRB literals. For example,
+a literal `#{name}` prints as `"\#{name}"`. Printing a String directly
+keeps its text unchanged.
+
 ## Scalars and strings
 
 Portable built-in types expose import-free receiver methods. They do not also
@@ -1007,6 +1011,9 @@ target objects.
 `JSON.parse` accepts strict JSON. `JSONC.parse` additionally accepts line and
 block comments. Both reject trailing commas. Parse, stringify, encode, decode,
 and accessors return typed errors with JSON Pointer paths where applicable.
+Syntax errors take precedence. For duplicate keys only the last value counts.
+Conversion visits children depth first in array index order and UTF-16 object
+key order, then escapes path segments for the first error.
 
 `JSON.decode<Float>` accepts both `100000000000000000000` and `1e20`.
 Inexact numbers round to the nearest binary64 value, with ties to even.

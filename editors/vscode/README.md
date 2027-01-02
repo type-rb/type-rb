@@ -121,7 +121,11 @@ Stopping a session removes its executable. Use **Run Without Debugging**
 for native, Ruby and server-side TypeScript programs.
 
 Use Test Explorer to run a project or a file. Failures link to the original
-assertion in the `.trb` source.
+assertion in the `.trb` source, including after Japanese text or emoji.
+When two files contain the same test name, clicking **Run Test** runs the
+case in that file. Renaming or deleting a file or folder updates the test tree.
+If your server exposes Test Explorer entries without actions above them,
+the extension uses those entries to offer the same supported commands.
 
 - In Go projects, use **▶ Run Test** or **Debug Test** above a case. The same
   commands in the Command Palette use the case under the cursor. To run a

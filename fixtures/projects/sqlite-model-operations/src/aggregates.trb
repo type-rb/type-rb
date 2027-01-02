@@ -61,9 +61,9 @@ end
 
 def print_aggregate_errors()
 	puts(projection_error<Integer>(Observation.sum(:score)))
-	puts(projection_error<Float?> (Observation.average(:score)))
-	puts(projection_error<String?> (Observation.minimum(:label)))
-	puts(projection_error<Integer?> (Observation.maximum(:id)))
+	puts(projection_error<Float?>(Observation.average(:score)))
+	puts(projection_error<String?>(Observation.minimum(:label)))
+	puts(projection_error<Integer?>(Observation.maximum(:id)))
 end
 
 def print_aggregate_data_errors()

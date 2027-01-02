@@ -5,9 +5,9 @@ import { lsp_width } from lsp/positions
 import { repl_syntax } from repl/syntax
 import { token_kind_identifier, token_kind_newline, token_kind_number } from state/token_kinds
 
-# Some member diagnostics only have a line. Use a token range only when
-# exactly one access matches, including inside an interpolated expression.
-def lsp_problem_dot(doc: LspDocument, row: Integer, code: String, message: String, tail: Boolean = false): Integer
+# Match an authored member by its lexer column, including inside a string.
+# For a line-only diagnostic require exactly one matching access.
+def lsp_problem_dot(doc: LspDocument, row: Integer, code: String, message: String, tail: Boolean = false, column: Integer = 0): Integer
 	missing := code == "TRBN4002" && message == "expected an identifier"
 	if !missing && code != "TRBN4004"
 		return -1
@@ -22,7 +22,7 @@ def lsp_problem_dot(doc: LspDocument, row: Integer, code: String, message: Strin
 				named = compiler_source_slice(doc.source, doc.ends[i], doc.starts[i + 1]).strip() == ""
 			end
 			mut matches := missing && !named
-			if !missing && named
+			if !missing && named && (column == 0 || doc.lexical_columns[i + 1] == column)
 				name := doc.words[i + 1]
 				following := indexed_word(doc, i + 2)
 				call := following == "(" || following == "{" || following == "do"
@@ -157,13 +157,13 @@ end
 
 # Accept one chain on the parameter. Never erase arguments, assignments,
 # a second statement or part of another block.
-def lsp_block_draft(source: String, row: Integer, code: String, message: String): BlockDraft?
+def lsp_block_draft(source: String, row: Integer, code: String, message: String, column: Integer): BlockDraft?
 	if (code != "TRBN4002" && code != "TRBN4004") || (!source.include?("|") && !source.include?("\#{"))
 		return nil
 	end
 	doc := index_document("", source, -1, true)
 	# The recheck will reject an invalid earlier link in the chain.
-	dot := lsp_problem_dot(doc, row, code, message, true)
+	dot := lsp_problem_dot(doc, row, code, message, true, column)
 	if dot < 0
 		return nil
 	end
@@ -205,26 +205,45 @@ def lsp_block_draft(source: String, row: Integer, code: String, message: String)
 		if outer_end < finish
 			return nil
 		end
-		if span.expression <= start && compiler_source_slice(source, span.expression, start).strip() == ""
-			# Split the literal at just this interpolation. This preserves
-			# other expressions and every UTF-16 column in the string.
+		direct := span.expression <= start && compiler_source_slice(source, span.expression, start).strip() == ""
+		mut block: BlockDraft? := nil
+		if direct
 			if compiler_source_slice(source, finish, outer_end).strip() != "" || doc.rows[outer_end] != row
 				return nil
 			end
-			quote := interpolation_quote_end(source, source.size(), outer_end + 1, "\"", [false])
-			if quote < 0
-				return nil
+		else
+			# A map result can be a record. Split the enclosing literal
+			# too, but only move punctuation and constant indices across
+			# the gap. A later binding must not depend on the draft type.
+			block = lsp_block_body(doc, receiver, dot, start, finish, "", outer_end)
+			if block == nil || block.parameter >= 0 || span.expression > start || doc.rows[outer_end] != row
+				return block
 			end
-			mut literal := compiler_source_slice(source, span.quote, span.expression - 2) + "\";"
-			literal += compiler_source_slice(source, span.expression, cut) + ";\""
-			mut p := cut + 1
-			while p < outer_end
-				literal += lsp_width(source[p]) == 2 ? "  " : " "
-				p += 1
+			while close < doc.words.size() && doc.starts[close] < outer_end
+				if !["}", "[", "]"].include?(doc.words[close]) && doc.kinds[close] != token_kind_number()
+					return block
+				end
+				close += 1
 			end
-			literal += compiler_source_slice(source, outer_end + 1, quote + 1)
-			return lsp_block_body(doc, receiver, dot, span.quote, quote + 1, literal, -1)
 		end
+		quote := interpolation_quote_end(source, source.size(), outer_end + 1, "\"", [false])
+		if quote < 0
+			return block
+		end
+		# Replace #{ with a quote and a statement separator. Borrow one
+		# column from the removed access for the closing separator so
+		# every other interpolation keeps its original UTF-16 columns.
+		mut literal := compiler_source_slice(source, span.quote, span.expression - 2) + "\";"
+		literal += compiler_source_slice(source, span.expression, cut)
+		mut p := cut + 1
+		while p < finish
+			literal += lsp_width(source[p]) == 2 ? "  " : " "
+			p += 1
+		end
+		literal += compiler_source_slice(source, finish, outer_end) + ";\""
+		literal += compiler_source_slice(source, outer_end + 1, quote + 1)
+		split := lsp_block_body(doc, receiver, dot, span.quote, quote + 1, literal, -1)
+		return split == nil ? block : split
 	end
 	return lsp_block_body(doc, receiver, dot, start, finish, "", outer_end)
 end

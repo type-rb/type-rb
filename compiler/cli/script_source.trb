@@ -130,7 +130,7 @@ def ruby_output_helper(m: MirModule): String
 		"    path.delete(value)",
 		"    '[' + items.join(', ') + ']'",
 		"  else",
-		"    return value if path.empty? && value.is_a?(String)",
+		"    return (path.empty? ? value : quoted_element(value)) if value.is_a?(String)",
 		"    value.is_a?(Float) ? decimal(value) : value.inspect",
 		"  end",
 		"end",
@@ -156,8 +156,41 @@ def script_output_numbers(m: MirModule, id: Integer, depth: Integer, mut floats:
 	end
 end
 
+def script_quoted_element(ruby: Boolean): String
+	if ruby
+		return [
+			"def quoted_element(value)",
+			"  text = value.gsub(/[\"\\\\\\u0000-\\u001f\\u007f-\\u00a0\\u200b\\ufeff\\u2028\\u2029]|#(?=\\{)/) do |c|",
+			"    case c",
+			"    when \"\\n\" then '\\n'",
+			"    when \"\\r\" then '\\r'",
+			"    when \"\\t\" then '\\t'",
+			"    when '\"', \"\\\\\", \"#\" then \"\\\\\" + c",
+			"    else \"\\\\u%04x\" % c.ord",
+			"    end",
+			"  end",
+			"  return '\"' + text + '\"'",
+			"end",
+		].join("\n")
+	end
+	return [
+		"function quotedElement(value: string): string {",
+		"  return ('\"' + value.replace(/[\"\\\\\\x00-\\x1f\\x7f-\\xa0\\u200b\\ufeff\\u2028\\u2029]|#(?=\\{)/g, (c: string) => {",
+		"    switch (c) {",
+		"      case \"\\n\": return \"\\\\n\";",
+		"      case \"\\r\": return \"\\\\r\";",
+		"      case \"\\t\": return \"\\\\t\";",
+		"      case '\"': case \"\\\\\": case \"#\": return \"\\\\\" + c;",
+		"      default: return \"\\\\u\" + c.charCodeAt(0).toString(16).padStart(4, \"0\");",
+		"    }",
+		"  }) + '\"');",
+		"}",
+	].join("\n")
+end
+
 def script_dynamic_output(m: MirModule, id: Integer, operand: String, ruby: Boolean, mut functions: ScriptFunctions): String
 	script_string_helper(functions.string_helpers, script_decimal(ruby))
+	script_string_helper(functions.string_helpers, script_quoted_element(ruby))
 	if ruby
 		script_string_helper(functions.string_helpers, ruby_output_helper(m))
 		return "array_text(" + operand + ", '" + script_output_layout(m, id) + "')"
@@ -172,7 +205,7 @@ def script_dynamic_output(m: MirModule, id: Integer, operand: String, ruby: Bool
 			"    path.delete(value);",
 			"    return '[' + items.join(', ') + ']';",
 			"  }",
-			"  if (typeof value === 'string') return depth === 0 ? value : JSON.stringify(value);",
+			"  if (typeof value === 'string') return depth === 0 ? value : quotedElement(value);",
 			"  if (typeof value === 'number' && (!Number.isInteger(value) || floats.includes(depth))) return decimal(value);",
 			"  if (typeof value === 'boolean' || typeof value === 'number') return String(value);",
 			"  if (depth === 0 && value instanceof Uint8Array) return '[' + value.join(' ') + ']';",
@@ -211,10 +244,11 @@ def script_array_text(m: MirModule, id: Integer, operand: String, ruby: Boolean,
 	elsif element == mir_type_float()
 		script_string_helper(functions.string_helpers, script_decimal(ruby))
 		item = "decimal(" + payload + ")"
+	elsif element == mir_type_string()
+		script_string_helper(functions.string_helpers, script_quoted_element(ruby))
+		item = (ruby ? "quoted_element(" : "quotedElement(") + payload + ")"
 	elsif ruby
 		item = payload + ".inspect"
-	elsif element == mir_type_string()
-		item = "JSON.stringify(" + payload + ")"
 	end
 	if ruby
 		if optional > 0

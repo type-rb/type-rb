@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "typeRBRevision": "223048f4f1ce758e414b21a058ce8ca97ee83b65",
+  "typeRBRevision": "fcb959e839e2a98654c9991044ba127e1e29739c",
   "scope": "Portable assertion value and origin observations; unresolved authored Nil Result forms are tracked separately in #1297. No source or expected observation is inferred from Native output.",
   "groups": {
     "values": {
@@ -233,16 +233,16 @@
           "column": 5,
           "file": "<project>/src/sample_test.trb",
           "line": 18,
-          "name": "Origins / quoted unicode byte column",
+          "name": "Origins / quoted unicode scalar column",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_started"
         },
         {
-          "column": 29,
+          "column": 24,
           "file": "<project>/src/sample_test.trb",
           "line": 19,
           "message": "expected \"値😀\" to equal \"other\"",
-          "name": "Origins / quoted unicode byte column",
+          "name": "Origins / quoted unicode scalar column",
           "test_file": "<project>/src/sample_test.trb",
           "type": "test_failed"
         },
@@ -255,7 +255,7 @@
           "type": "test_started"
         },
         {
-          "column": 28,
+          "column": 23,
           "file": "<project>/src/sample_test.trb",
           "line": 22,
           "message": "expected Ok, got Err(\"bad\")",
@@ -354,7 +354,7 @@
         }
       ],
       "stderr": "exit status 1\n",
-      "sourceSha256": "03652a9b65816ac6ac1196c2f4b7b5426531bf64739575438e72adf24a1ab6b5"
+      "sourceSha256": "ee3a198cbe6e96da297ac40e9f5f4111e36226aa46a3bdbd2b15811e8c547e64"
     },
     "dynamic": {
       "code": 0,

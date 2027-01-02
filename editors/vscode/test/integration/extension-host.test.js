@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { access, readFile, rm } = require("node:fs/promises");
+const { access, mkdir, mkdtemp, readFile, rename, rm } = require("node:fs/promises");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -482,15 +482,18 @@ end
 		}
 	});
 
-
-	test("refreshes file-scoped Test Explorer items with identical suite and case names", async () => {
-		const source = 'import { describe, expect, test } from trb/std/test\ndescribe("Totals") do\n\ttest("same") { expect(1).to_equal(1) }\nend\n';
-		const files = ["left_test.trb", "right_test.trb"].map((name) => vscode.Uri.file(
-			path.join(workspaceRoot, "apps", "worker", "src", name)
-		));
+	test("refreshes and runs file-scoped Test Explorer items with identical suite and case names", async function () {
+		this.timeout(90000);
+		const source = 'import { describe, expect, test } from trb/std/test\ndescribe("Totals") do\n\ttest("same") do\n\t\texpect(1).to_equal(1)\n\tend\nend\n';
+		const root = await mkdtemp(path.join(workspaceRoot, "test-items-"));
+		const files = ["left_test.trb", "right_test.trb"].map((name) => vscode.Uri.file(path.join(root, "src", name)));
 		const items = (uri) => vscode.commands.executeCommand("vscode.testing.getTestsInFile", uri);
 		try {
-			for (const file of files) await vscode.workspace.fs.writeFile(file, Buffer.from(source));
+			await mkdir(path.join(root, "src"));
+			const config = await readFile(path.join(workspaceRoot, "apps", "worker", "trbconfig.jsonc"));
+			await vscode.workspace.fs.writeFile(vscode.Uri.file(path.join(root, "trbconfig.jsonc")), config);
+			await vscode.workspace.fs.writeFile(files[0], Buffer.from(source.replace("to_equal(1)", "to_equal(2)")));
+			await vscode.workspace.fs.writeFile(files[1], Buffer.from(source));
 			for (const file of files) {
 				await waitFor(async () => (await items(file)).length === 3, file.fsPath);
 				const [group, suite, leaf] = (await items(file)).sort((a, b) => a.length - b.length);
@@ -499,13 +502,67 @@ end
 				assert.deepEqual(leaf.slice(0, -1), suite);
 				assert.ok(leaf.at(-1).includes(file.fsPath));
 			}
+			const document = await vscode.workspace.openTextDocument(files[1]);
+			try {
+				const editor = await vscode.window.showTextDocument(document);
+				const extra = '\ttest("other") do\n\t\texpect(2).to_equal(3)\n\tend\n';
+				const changed = source.replace('\ttest("same")', extra + '\ttest("same")');
+				await replaceDocument(document, changed);
+				const cursor = document.positionAt(changed.indexOf("expect(1)"));
+				editor.selection = new vscode.Selection(cursor, cursor);
+				assert.equal(await vscode.commands.executeCommand("typerb.runTest"), true);
+				assert.equal(document.isDirty, false);
+				assert.equal(await vscode.commands.executeCommand("typerb.runTestFile"), false);
+				assert.equal(await vscode.commands.executeCommand("typerb.runTest", files[0], "Totals / same"), false);
+			} finally {
+				await closeDocumentAndSave(document);
+			}
 			await vscode.workspace.fs.delete(files[1]);
 			await waitFor(async () => (await items(files[1])).length === 0, "deleted file disappears");
 			assert.equal((await items(files[0])).length, 3);
+			assert.equal(await vscode.commands.executeCommand("typerb.runTestFile", files[1]), false);
+			await vscode.workspace.fs.writeFile(files[1], Buffer.from(source.replace('"same"', '"new case"')));
+			await waitFor(async () => (await items(files[1])).length === 3, "recreated file replaces cached tests");
+			assert.equal(await vscode.commands.executeCommand("typerb.runTest", files[1], "Totals / new case"), true);
+
+			// A change outside VS Code may report only the parent directory.
+			const oldDir = path.join(root, "src", "before");
+			const newDir = path.join(root, "src", "after");
+			const child = (dir) => vscode.Uri.file(path.join(dir, "nested_test.trb"));
+			await mkdir(oldDir);
+			await vscode.workspace.fs.writeFile(child(oldDir), Buffer.from(source));
+			await waitFor(async () => (await items(child(oldDir))).length === 3, "nested tests appear");
+			await rename(oldDir, newDir);
+			await waitFor(async () => (await items(child(oldDir))).length === 0 &&
+				(await items(child(newDir))).length === 3, "moved tests use the new path");
+			await rm(newDir, { recursive: true });
+			await waitFor(async () => (await items(child(newDir))).length === 0 &&
+				(await items(files[0])).length === 3, "removed directory leaves sibling tests intact");
+
+			const src = path.join(root, "src");
+			const moved = path.join(root, "moved");
+			await rename(src, moved);
+			await waitFor(async () => (await items(files[0])).length === 0, "missing source directory");
+			await rename(moved, src);
+			await waitFor(async () => (await items(files[0])).length === 3 &&
+				(await items(files[1])).length === 3, "tests return with their source directory");
+
+			// Move the entire project back without writing its config again.
+			const staging = await mkdtemp(path.join(path.dirname(workspaceRoot), "staged-"));
+			try {
+				const outside = path.join(staging, "project");
+				await rename(root, outside);
+				await waitFor(async () => (await items(files[0])).length === 0, "project leaves workspace");
+				await rename(outside, root);
+				await waitFor(async () => (await items(files[0])).length === 3 &&
+					(await items(files[1])).length === 3, "existing project moves into workspace");
+			} finally {
+				await rm(staging, { recursive: true, force: true });
+			}
 		} finally {
-			for (const file of files) await rm(file.fsPath, { force: true });
-			await waitFor(async () => (await items(files[0])).length === 0, "removed files disappear");
+			await rm(root, { recursive: true, force: true });
 		}
+		await waitFor(async () => (await items(files[0])).length === 0, "removed files disappear");
 	});
 });
 
