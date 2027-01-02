@@ -76,7 +76,8 @@ def close_call(doc: LspDocument, first: Integer, row: Integer, missing_member: B
 	# even when blank lines or comments separate it from the call.
 	following := call_next(doc, i)
 	limit := following < doc.starts.size() ? doc.starts[following] : doc.source.size()
-	if !access || row<start_row || row> (missing_member ? end_row : doc.rows[limit])
+	last_row := missing_member ? end_row : doc.rows[limit]
+	if !access || row > last_row || row < start_row
 		return nil
 	end
 	mut closing := ""
