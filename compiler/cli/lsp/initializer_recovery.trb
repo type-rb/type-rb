@@ -74,7 +74,7 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 	end
 	# The existing literal repair keeps other interpolations in place,
 	# including reads of records that cannot be interpolated by value.
-	if doc.words[binding] != doc.words[receiver] && compiler_source_slice(doc.source, doc.ends[op], doc.starts[receiver]).include?("\#{")
+	if doc.words[binding] != doc.words[receiver] && word(doc, receiver + 1) != "(" && compiler_source_slice(doc.source, doc.ends[op], doc.starts[receiver]).include?("\#{")
 		return nil
 	end
 	# Remove only the failing access. The checker must still accept
@@ -82,15 +82,48 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 	if duplicate && doc.words[binding] != doc.words[receiver] || !duplicate && receiver >= dot
 		return nil
 	end
+	# A block introduces its own parameters and can determine the
+	# element type of a map. Let block recovery check that scope.
+	mut i := receiver
+	while i < dot
+		if doc.words[i] == "{" || doc.words[i] == "do"
+			return nil
+		end
+		i += 1
+	end
 	mut selected := 0
 	while selected < doc.words.size() && doc.starts[selected] <= at
-		if at <= doc.ends[selected] && doc.words[selected] == doc.words[receiver]
+		if at <= doc.ends[selected] && doc.kinds[selected] == token_kind_identifier()
 			break
 		end
 		selected += 1
 	end
-	if selected >= doc.words.size() || doc.starts[selected] > at || selected == binding
+	if selected >= doc.words.size() || doc.starts[selected] > at || selected >= binding && selected <= op
 		return nil
+	end
+	if duplicate
+		if doc.words[selected] != doc.words[receiver]
+			return nil
+		end
+	elsif selected >= receiver && selected < dot
+		# Fields and call arguments before the failing access can be
+		# checked in place. The initializer has not bound its name yet.
+		receiver = selected
+	else
+		# For a later member access, compare the local at the root of
+		# the chain. A matching field name alone cannot identify it.
+		while selected >= 2 &&[".", "&."].include?(word(doc, selected - 1)) && doc.kinds[selected - 2] == token_kind_identifier()
+			selected -= 2
+		end
+		if selected >= receiver && selected <= last
+			return nil
+		end
+		while receiver < dot && (doc.kinds[receiver] != token_kind_identifier() || doc.words[receiver] != doc.words[selected])
+			receiver += 1
+		end
+		if receiver >= dot
+			return nil
+		end
 	end
 	source := doc.source
 	mut text := source

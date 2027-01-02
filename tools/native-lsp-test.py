@@ -2756,6 +2756,33 @@ def unfinished_navigation(executable, configured):
             src = VALID.replace("\nend\n", "\n\trow.\nend\n")
             edit(src)
             assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
+
+            # Only the final member is unfinished. The field and function
+            # in the initializer still have definitions in the open helper.
+            for expr, read, target, declared, name in [
+                ("row.text.upc", "row.text.upc", "text.upc", "text:", "text"),
+                ("(row.text).", "row.text).", "text).", "text:", "text"),
+                ("greeting_text(row).upc", "row).upc", "greeting_text(row)", "greeting_text(", "greeting_text"),
+                ('"📚 #{greeting_text(row).}"', "row).}", "greeting_text(row)", "greeting_text(", "greeting_text"),
+            ]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; puts("📚"); row := ' + expr + '; puts(row.size()); end\n'
+                       '\tputs("outer " + row.text)\n\tputs(greeting_text(row))\nend\n').replace("\n", "\r\n")
+                edit(src)
+                markers = ["row := Greeting", read, "row.text)\r\n", "row))"]
+                expected = [location(main, src, marker, "row") for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (expr, marker)
+                    assert request("typeDefinition", marker) == location(helper, shifted, "Greeting", "Greeting")
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                member = location(helper, shifted, declared, name)
+                assert request("definition", target) == member, expr
+                assert member in request("references", target, context={"includeDeclaration": True})
+                assert request("definition", "row.text)\r\n", 5) == location(helper, shifted, "text:", "text")
+                assert request("definition", "row.size") != expected[0]
+                assert request("typeDefinition", "row.size") is None
+                rejected_rename(client, at(target), "other", "Fix the project before renaming:")
+
             # An editor uses the file list to decide which open buffers to
             # share. Keep complete imports visible even if the body stops
             # parsing. Removing or replacing the import must still take effect.
