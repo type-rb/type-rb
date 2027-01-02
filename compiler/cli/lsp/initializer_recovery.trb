@@ -1,13 +1,16 @@
-import { compiler_source_slice } from frontend/syntax/lexer
+import { compiler_source_slice, interpolation_end } from frontend/syntax/lexer
 import { lsp_problem_dot } from lsp/block_recovery
 import { call_next, call_padding, call_previous } from lsp/call_recovery
 import { LspDocument, document_token, index_document, word } from lsp/document
+import { lsp_offset } from lsp/positions
+import { repl_syntax } from repl/syntax
 import { CheckedScopeQuery } from state/callable_state
 import { CompilerState } from state/state
 import { load_integer, load_string } from support/storage
 import { token_kind_identifier, token_kind_newline } from state/token_kinds
 
 record InitializerRead
+	original: LspDocument
 	text: String
 	inferred: String
 	name: String
@@ -21,11 +24,16 @@ end
 
 # A later use can be outside the shadowing block. Ask the checker
 # which local it read before exposing any result from the draft.
-def same_initializer_binding(read: InitializerRead, state: CompilerState, query: CheckedScopeQuery, path: String): Boolean
-	doc := index_document(path, read.text, -1, true)
-	receiver := document_token(doc, read.receiver)
-	selected := document_token(doc, read.selected)
-	if receiver < 0 || selected < 0
+def same_initializer_binding(read: InitializerRead, state: CompilerState, query: CheckedScopeQuery, path: String, source: String): Boolean
+	# Padding preserves UTF-16 positions. It can change the lexer's
+	# scalar columns when the binding contains a non-BMP character.
+	doc := index_document(path, source, -1, true)
+	original := read.original
+	left := lsp_offset(source, original.rows[read.receiver], original.columns[read.receiver])
+	right := lsp_offset(source, original.rows[read.selected], original.columns[read.selected])
+	receiver := document_token(doc, left)
+	selected := document_token(doc, right)
+	if receiver < 0 || selected < 0 || doc.starts[receiver] != left || doc.starts[selected] != right || doc.words[receiver] != doc.words[selected]
 		return false
 	end
 	mut binding := -1
@@ -34,14 +42,44 @@ def same_initializer_binding(read: InitializerRead, state: CompilerState, query:
 		if use.local && use.declaration >= 0 && load_string(state.module_graph.module_files, use.source_id) == path
 			line := load_integer(state.source_tokens.token_lines, use.origin)
 			column := load_integer(state.source_tokens.token_columns, use.origin)
-			if line == doc.rows[read.receiver] + 1 && column == doc.lexical_columns[receiver]
+			if line == doc.rows[left] + 1 && column == doc.lexical_columns[receiver]
 				binding = use.declaration
-			elsif line == doc.rows[read.selected] + 1 && column == doc.lexical_columns[selected]
+			elsif line == doc.rows[right] + 1 && column == doc.lexical_columns[selected]
 				other = use.declaration
 			end
 		end
 	end
 	return binding >= 0 && binding == other
+end
+
+# A record in "Value: #{row.te}" cannot itself be concatenated with a
+# String. Check row as a statement, then bind the authored name to the
+# rest of the literal. Nothing after that split on the same line can
+# serve as a lookup position in the draft.
+def initializer_literal(doc: LspDocument, first: Integer, op: Integer, receiver: Integer, dot: Integer, last: Integer, selected: Integer): String
+	source := doc.source
+	row := doc.rows[doc.starts[first]]
+	if selected > last && doc.rows[doc.starts[selected]] == row || last + 1 < doc.kinds.size() && doc.kinds[last + 1] != token_kind_newline()
+		return ""
+	end
+	if !compiler_source_slice(source, doc.ends[op], doc.starts[receiver]).include?("\#{")
+		return ""
+	end
+	pending := repl_syntax(compiler_source_slice(source, 0, doc.starts[receiver])).pending
+	if pending.size() != 1
+		return ""
+	end
+	span := pending[0]
+	if span.quote < doc.ends[op] || compiler_source_slice(source, doc.ends[op], span.quote).strip() != "" || compiler_source_slice(source, span.expression, doc.starts[receiver]).strip() != ""
+		return ""
+	end
+	finish := interpolation_end(source, source.size(), span.expression)
+	if finish < doc.ends[last] || compiler_source_slice(source, doc.ends[last], finish).strip() != "" || doc.rows[finish] != row
+		return ""
+	end
+	# Keep the receiver at its original column and outside the new scope.
+	text := compiler_source_slice(source, 0, doc.starts[first]) + call_padding(source, doc.starts[first], doc.ends[op]) + compiler_source_slice(source, doc.ends[op], span.expression - 2) + "\";"
+	return text + compiler_source_slice(source, span.expression, doc.starts[dot]) + ";" + compiler_source_slice(source, doc.starts[first], doc.ends[op]) + "\"" + compiler_source_slice(source, finish + 1, source.size())
 end
 
 # A local only enters scope after its initializer. An incomplete access
@@ -136,6 +174,8 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 			start := doc.ends[binding]
 			finish := doc.starts[op]
 			inferred = compiler_source_slice(source, 0, start) + call_padding(source, start, finish) + compiler_source_slice(text, finish, text.size())
+		elsif doc.words[binding] == doc.words[receiver] && receiver == op + 1 && dot == receiver + 1
+			inferred = initializer_literal(doc, first, op, receiver, dot, last, selected)
 		end
 	end
 	mut end_of_read := receiver
@@ -145,7 +185,7 @@ def initializer_read(doc: LspDocument, op: Integer, dot: Integer, last: Integer,
 	if duplicate && selected > end_of_read
 		return nil
 	end
-	return InitializerRead.new(text: text, inferred: inferred, name: doc.words[binding] == doc.words[receiver] ? doc.words[binding] : "", start: doc.starts[first], row: doc.rows[doc.starts[first]], after: doc.ends[op], limit: doc.ends[end_of_read], receiver: doc.starts[receiver], selected: doc.starts[selected])
+	return InitializerRead.new(original: doc, text: text, inferred: inferred, name: doc.words[binding] == doc.words[receiver] ? doc.words[binding] : "", start: doc.starts[first], row: doc.rows[doc.starts[first]], after: doc.ends[op], limit: doc.ends[end_of_read], receiver: doc.starts[receiver], selected: doc.starts[selected])
 end
 
 def lsp_initializer_read(source: String, row: Integer, code: String, message: String, column: Integer, at: Integer): InitializerRead?

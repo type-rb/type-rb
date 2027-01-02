@@ -2757,6 +2757,25 @@ def unfinished_navigation(executable, configured):
             edit(src)
             assert request("definition", "Greeting.new") == location(helper, shifted, "Greeting", "Greeting")
 
+            # A record cannot be interpolated by value. Even so, the
+            # receiver belongs to the outer binding until the string ends.
+            for name, access in [("row", "."), ("row", ".te"), ("𠀋row", ".te")]:
+                src = (VALID.split("\tputs(", 1)[0] +
+                       '\tif true; row := "📚 #{row' + access + '}!"; puts(row.size()); end\n'
+                       '\tputs(row.text)\n\tputs(greeting_text(row))\nend\n')
+                src = src.replace("row", name).replace("\n", "\r\n")
+                edit(src)
+                markers = [name + suffix for suffix in [" := Greeting", access + "}", ".text)", "))"]]
+                expected = [location(main, src, marker, name) for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (src, marker)
+                    assert request("typeDefinition", marker) == location(helper, shifted, "Greeting", "Greeting")
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                for marker in [name + ' := "', name + ".size"]:
+                    assert request("definition", marker) is None, (src, marker)
+                    assert not request("references", marker, context={"includeDeclaration": True})
+                rejected_rename(client, at(markers[1]), "other", "Fix the project before renaming:")
+
             # Only the final member is unfinished. The field and function
             # in the initializer still have definitions in the open helper.
             for expr, read, target, declared, name in [

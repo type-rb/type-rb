@@ -932,7 +932,7 @@ def lsp_read_scope(mut draft: LspWorkspace, state: CompilerState, path: String, 
 				if !duplicate || read.selected >= read.limit
 					return nil
 				end
-			elsif later && !same_initializer_binding(read, checked, query, path)
+			elsif later && !same_initializer_binding(read, checked, query, path, draft.text[path])
 				return nil
 			end
 		end
@@ -940,7 +940,7 @@ def lsp_read_scope(mut draft: LspWorkspace, state: CompilerState, path: String, 
 			draft.text[path] = compiler_source_slice(read.text, 0, read.start) + call_padding(read.text, read.start, read.after) + compiler_source_slice(read.text, read.after, read.text.size())
 			return read.limit
 		end
-		return read.text.size()
+		return draft.text[path].size()
 	end
 	if lsp_recover_expression(draft, state, path, line, column, owner, navigation)
 		return draft.text[path].size()
