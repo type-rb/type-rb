@@ -12,6 +12,7 @@ import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display, type_display_for } from frontend/resolution/type_resolution
 import { lsp_block_draft } from lsp/block_recovery
+import { lsp_grouped_read, lsp_open_call } from lsp/call_recovery
 import { LspCursor, index_document, literal_name_at, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token } from lsp/document
 import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
@@ -535,6 +536,8 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 	mut blocks: Array<String> := []
 	mut cases: Array<Integer> := []
 	mut following := 0
+	mut inline_end := -1
+	mut inline_closers := ""
 	mut i := 0
 	while i < cursor.offsets.size()
 		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
@@ -543,7 +546,17 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 			if completion_block(blocks, cursor.tokens, cursor.offsets, source, i, cursor.offsets[i] < offset) && cursor.offsets[i] >= offset
 				cases.push(cursor.offsets[i])
 			end
-		elsif kind == token_kind_symbol()
+		elsif kind == token_kind_symbol() || kind == token_kind_newline() && symbol == ";"
+			# A call may stop before the next inline statement or the
+			# surrounding block. Keep its other delimiters in place.
+			if member && inline_end < 0 && cursor.offsets[i] >= offset && cursor.offsets[i] < end_of_line && (symbol == ";" || symbol == "}")
+				while !stack.empty?() && stack[stack.size() - 1] == ")"
+					inline_closers += stack.pop()
+				end
+				if inline_closers != ""
+					inline_end = cursor.offsets[i]
+				end
+			end
 			if cursor.offsets[i] >= end_of_line
 				# A call or array may already close on a subsequent line.
 				if symbol == "(" || symbol == "[" || symbol == "{"
@@ -608,6 +621,10 @@ def lsp_repair_expression(source: String, cursor: LspCursor, offset: Integer, co
 	cases.push(source.size())
 	cases.each do |at|
 		if at >= tail
+			if tail <= inline_end && inline_end <= at
+				repaired += compiler_source_slice(source, tail, inline_end) + inline_closers
+				tail = inline_end
+			end
 			if tail <= end_of_line && at >= end_of_line
 				repaired += compiler_source_slice(source, tail, end_of_line) + closers
 				tail = end_of_line
@@ -861,7 +878,7 @@ def lsp_output_chain(cursor: LspCursor, first: Integer, suffix: Integer, last: I
 	return i == suffix + 1
 end
 
-# A read can retry once on a private copy of this version of the document.
+# Repair delimiters on a private copy before locating a failed member.
 # Keep declarations, assignments, block structure and the requested token
 # intact. The entire projected program must then pass checking. Rename,
 # code actions and published diagnostics always use the original sources.
@@ -874,10 +891,40 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 		return false
 	end
 	mut source := draft.text[path]
-	code := load_string(state.diagnostics.codes, 0)
+	mut code := load_string(state.diagnostics.codes, 0)
 	mut row := load_integer(state.diagnostics.lines, 0) - 1
-	message := load_string(state.diagnostics.messages, 0)
-	block := lsp_block_draft(source, row, code, message, sparse_integer_at(state.diagnostics.columns, 0))
+	mut message := load_string(state.diagnostics.messages, 0)
+	mut diagnostic_column := sparse_integer_at(state.diagnostics.columns, 0)
+	if code == "TRBN4002"
+		call := lsp_open_call(source, row, message)
+		if call != nil
+			source = call.text
+			draft.text[path] = source
+			# A missing parenthesis can hide the actual member error.
+			# Recheck before removing anything from the expression.
+			checked := lsp_analyze(draft, [], false, path)
+			if !has_diagnostic(checked)
+				return true
+			end
+			next_owner := load_integer(checked.diagnostics.modules, 0)
+			row = load_integer(checked.diagnostics.lines, 0) - 1
+			if next_owner < 0 || next_owner >= checked.module_graph.module_count[0] || load_string(checked.module_graph.module_files, next_owner) != path || row < call.first || row > call.last
+				return false
+			end
+			code = load_string(checked.diagnostics.codes, 0)
+			message = load_string(checked.diagnostics.messages, 0)
+			diagnostic_column = sparse_integer_at(checked.diagnostics.columns, 0)
+			if code != "TRBN4004" && (code != "TRBN4002" || message != "expected an identifier")
+				return false
+			end
+		end
+	end
+	grouped := lsp_grouped_read(source, row, code, message, diagnostic_column)
+	if grouped != ""
+		draft.text[path] = grouped
+		return true
+	end
+	block := lsp_block_draft(source, row, code, message, diagnostic_column)
 	if block != nil
 		at := lsp_offset(source, line, column)
 		if at >= block.parameter && (at < block.limit || block.parameter < 0 && line != row)
