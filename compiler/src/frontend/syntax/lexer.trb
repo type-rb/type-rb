@@ -562,7 +562,29 @@ end
 # An editor needs authored scalar offsets to convert the lexer's diagnostic
 # columns to UTF-16. Ordinary compilation retains no offset table.
 def lex_source_offsets(mut state: CompilerState, source: String, terminal_kind: Integer, mut offsets: Array<Integer>, capture: Boolean): Boolean
-	return lex_source_at_line(state, source, terminal_kind, offsets, capture, 1)
+	if !capture
+		return lex_source_at_line(state, source, terminal_kind, offsets, false, 1)
+	end
+	mut positions: Array<Integer> := []
+	ok := lex_source_at_line(state, source, terminal_kind, positions, true, 1)
+	# The terminal can fold the last two literals. Copy only live slots
+	# and leave the terminal itself out of the editor's position table.
+	mut index := 0
+	while index + 1 < state.source_tokens.token_count[0]
+		offsets.push(positions[index])
+		index += 1
+	end
+	return ok
+end
+
+# A string literal fold can reuse a token slot, including for the last
+# token of a braced expression. Index by the emitted token, not by scans.
+def store_token_offset(mut offsets: Array<Integer>, count: Integer, start: Integer)
+	if offsets.size() < count
+		offsets.push(start)
+	else
+		offsets[count - 1] = start
+	end
 end
 
 # Use the enclosing line during scanning. A lexical diagnostic can be
@@ -583,8 +605,11 @@ def lex_source_at_line(mut state: CompilerState, source: String, terminal_kind: 
 		start_line := line
 		state.source_tokens.lexer_column[0] = column
 		character = source[position[0]]
+		mut first := state.source_tokens.token_count[0]
 		if character == "<" && jsx_start(source, start, jsx_previous(state))
 			line = lex_jsx(state, source, position, line, column, offsets, capture)
+			# JSX already recorded each token at its own source position.
+			first = state.source_tokens.token_count[0]
 		elsif character == " "
 			position[0] += 1
 		else
@@ -623,8 +648,14 @@ def lex_source_at_line(mut state: CompilerState, source: String, terminal_kind: 
 			end
 		end
 		if capture
-			while offsets.size() < state.source_tokens.token_count[0]
-				offsets.push(start)
+			count := state.source_tokens.token_count[0]
+			if count < first
+				# A fold reused the operator slot for the new token.
+				store_token_offset(offsets, count, start)
+			end
+			while first < count
+				first += 1
+				store_token_offset(offsets, first, start)
 			end
 		end
 		mut remaining := start

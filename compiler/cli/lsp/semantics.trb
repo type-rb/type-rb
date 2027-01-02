@@ -12,7 +12,7 @@ import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display, type_display_for } from frontend/resolution/type_resolution
 import { lsp_block_draft } from lsp/block_recovery
-import { LspCursor, index_document, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token, quoted_end } from lsp/document
+import { LspCursor, index_document, literal_name_at, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token, quoted_end } from lsp/document
 import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
@@ -25,7 +25,7 @@ import { CompilerState, has_diagnostic } from state/state
 import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_symbol } from state/token_kinds
 import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with } from support/path
-import { load_integer, load_string } from support/storage
+import { load_integer, load_string, sparse_integer_at } from support/storage
 
 def lsp_candidate(mut items: Hash<String, String>, name: String, kind: Integer, detail: String, insertion: String, range: String, prefix: String, additional: String = "")
 	if name != "" && string_starts_with(name, prefix) && !items.key?(name)
@@ -877,7 +877,8 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 	mut source := draft.text[path]
 	code := load_string(state.diagnostics.codes, 0)
 	mut row := load_integer(state.diagnostics.lines, 0) - 1
-	block := lsp_block_draft(source, row, code, load_string(state.diagnostics.messages, 0))
+	message := load_string(state.diagnostics.messages, 0)
+	block := lsp_block_draft(source, row, code, message, sparse_integer_at(state.diagnostics.columns, 0))
 	if block != nil
 		at := lsp_offset(source, line, column)
 		if at >= block.parameter && (at < block.limit || block.parameter < 0 && line != row)
@@ -898,11 +899,12 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 	while finish < source.size() && source[finish] != "\n"
 		finish += 1
 	end
-	# A missing ')' can be reported on the following end. An unfinished
-	# function may be reported at EOF. Keep the edit on the preceding
-	# expression line in either case.
+	# A missing ')' can be reported at the next statement or terminator.
+	# An unfinished function may be reported at EOF. Only trim the
+	# preceding expression when its delimiters support that diagnosis.
 	eof := start == source.size()
-	if code == "TRBN4002" && row > 0 && (eof || compiler_source_slice(source, start, finish).strip() == "end")
+	missing_close := code == "TRBN4002" && message.start_with?("expected ), found ")
+	if code == "TRBN4002" && row > 0 && (eof || missing_close || compiler_source_slice(source, start, finish).strip() == "end")
 		finish = start - 1
 		row -= 1
 		start = lsp_offset(source, row, 0)
@@ -959,31 +961,30 @@ def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String
 		cut = cursor.offsets[suffix]
 		if depth == 1 && limit == finish && code == "TRBN4002" && lsp_syntax_token(cursor, first + 1, "(")
 			closing = ")"
-		elsif depth != 0
+		elsif depth != 0 || missing_close
 			return false
 		end
 		finish = limit
-	elsif depth != 0 || lsp_spelling(cursor, first) == "return" || (first + 1 < i && !lsp_syntax_token(cursor, first + 1, "("))
+	elsif depth != 0 || missing_close || lsp_spelling(cursor, first) == "return" || (first + 1 < i && !lsp_syntax_token(cursor, first + 1, "("))
 		return false
 	end
 	mut prefix := compiler_source_slice(source, 0, cut)
-	if line == row
-		at := lsp_offset(source, line, column)
-		if at < 0 || (at >= cut && at < finish)
-			return false
-		end
-		# A later argument can fail independently. For navigation in
-		# the first chain, recheck just that receiver in its original scope.
-		# Leave the closing parenthesis and the original token positions.
-		mut end_at := limit
-		if navigation && suffix > first && lsp_syntax_token(cursor, suffix + 2, ",") && lsp_syntax_token(cursor, i - 1, ")") && limit == cursor.offsets[suffix + 2]
-			end_at = cursor.offsets[i - 1]
-		end
-		if lsp_output_chain(cursor, first, suffix, i - 1, end_at, closing != "") && at >= cursor.offsets[first + 2] && at < cut
-			finish = end_at
-			open := cursor.offsets[first + 1]
-			prefix = compiler_source_slice(source, 0, start) + completion_blank(source, start, open) + compiler_source_slice(source, open, cut)
-		end
+	at := lsp_offset(source, line, column)
+	if line == row && (at < 0 || at >= cut && at < finish)
+		return false
+	end
+	# For navigation in the first chain, a later argument can fail
+	# independently. Keep the closing parenthesis and token positions.
+	mut end_at := limit
+	if navigation && line == row && suffix > first && lsp_syntax_token(cursor, suffix + 2, ",") && lsp_syntax_token(cursor, i - 1, ")") && limit == cursor.offsets[suffix + 2]
+		end_at = cursor.offsets[i - 1]
+	end
+	# A query from the declaration or another use needs the same
+	# checkable receiver. Never remove the requested output call itself.
+	if lsp_output_chain(cursor, first, suffix, i - 1, end_at, closing != "") && (line != row || at >= cursor.offsets[first + 2] && at < cut)
+		finish = end_at
+		open := cursor.offsets[first + 1]
+		prefix = compiler_source_slice(source, 0, start) + completion_blank(source, start, open) + compiler_source_slice(source, open, cut)
 	end
 	mut projected := prefix + closing + completion_blank(source, cut + closing.size(), finish) + compiler_source_slice(source, finish, source.size())
 	if eof && suffix > first
@@ -1289,6 +1290,9 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 		return lsp_candidates(state, owner, types, member, receiver, target != dot, prefix, range, incomplete, called, cursor, labels, scope)
 	end
 	if cursor.word < 0
+		return "null"
+	end
+	if literal_name_at(state, owner, load_integer(cursor.tokens.source_tokens.token_lines, cursor.word), load_integer(cursor.tokens.source_tokens.token_columns, cursor.word))
 		return "null"
 	end
 	mut detail := ""

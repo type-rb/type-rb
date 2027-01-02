@@ -1,22 +1,22 @@
 import { cli_diagnostic_path } from diagnostics
 import { compiler_file_exists, compiler_read_source } from compiler
 import { cli_error } from main
-import { lsp_token } from lsp/positions
+import { diagnostic_token } from lsp/document
 import { compiler_source_slice } from frontend/syntax/lexer
 import { package_json_quote } from project/package_json
 import { CompilerState, has_diagnostic } from state/state
 import { compiler_string_bytes } from support/compiler_bytes
 import { load_integer, load_string, sparse_integer_at } from support/storage
 
-# The lexer counts non-ASCII identifiers by scalar and quoted text by
-# byte. Resolve the same token as the editor before converting to bytes.
+# Resolve the same token as the editor before converting the lexer's
+# one-based scalar column to a zero-based byte offset.
 def check_byte_offset(path: String, line: Integer, column: Integer): Integer
 	if line < 1 || !compiler_file_exists(path)
 		return 0
 	end
 	source := compiler_read_source(path)
 	if column > 0
-		token := lsp_token(source, -1, line, column, "")
+		token := diagnostic_token(source, line, column)
 		if token.start >= 0
 			return compiler_string_bytes(compiler_source_slice(source, 0, token.start)).size()
 		end

@@ -3,6 +3,7 @@ import { intrinsic_mir_erase } from testing/mir/intrinsics
 import { control_test_output } from testing/mir/control
 import { check, emit_qbe } from compiler
 import { verify_mir } from mir/verify/module
+import { load_integer, load_string } from support/storage
 import { describe, expect, test } from trb/std/test
 
 describe("Object field comparisons") do
@@ -14,5 +15,22 @@ describe("Object field comparisons") do
 		before := control_test_output(emit_qbe(state))
 		intrinsic_mir_erase(state)
 		expect(control_test_output(emit_qbe(state))).to_equal(before)
+	end
+end
+
+describe("Member diagnostic origins") do
+	test("reports the selected field even when its spelling is repeated in an interpolation") do
+		prefix := "record Entry\nname: String\nend\ndef main()\nentry := Entry.new(name: \"Ada\")\n"
+		mut missing := logical_checked_source(prefix + "\tputs(entry.missing)\nend\n")
+		expect(check(missing)).to_be_false()
+		expect(load_string(missing.diagnostics.messages, 0)).to_equal("unknown field missing on Entry")
+		expect(load_integer(missing.diagnostics.lines, 0)).to_equal(6)
+		expect(load_integer(missing.diagnostics.columns, 0)).to_equal(13)
+		mut nested := logical_checked_source(prefix + "\tputs(\"Book \#{entry.name.name} / \#{entry.name}\")\nend\n")
+		expect(check(nested)).to_be_false()
+		expect(load_string(nested.diagnostics.codes, 0)).to_equal("TRBN4004")
+		expect(load_string(nested.diagnostics.messages, 0)).to_equal("field access requires a record value")
+		expect(load_integer(nested.diagnostics.lines, 0)).to_equal(6)
+		expect(load_integer(nested.diagnostics.columns, 0)).to_equal(26)
 	end
 end
