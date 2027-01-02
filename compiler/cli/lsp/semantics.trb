@@ -12,7 +12,8 @@ import { parse_type } from frontend/syntax/syntax_tokens
 import { find_visible_function, find_visible_generic_function, find_visible_record } from frontend/resolution/declaration_lookup
 import { type_display, type_display_for } from frontend/resolution/type_resolution
 import { lsp_block_draft } from lsp/block_recovery
-import { lsp_grouped_read, lsp_open_call } from lsp/call_recovery
+import { call_padding, lsp_grouped_read, lsp_open_call } from lsp/call_recovery
+import { lsp_initializer_read, same_initializer_binding } from lsp/initializer_recovery
 import { LspCursor, index_document, literal_name_at, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token } from lsp/document
 import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
@@ -878,18 +879,67 @@ def lsp_output_chain(cursor: LspCursor, first: Integer, suffix: Integer, last: I
 	return i == suffix + 1
 end
 
+def reference_query(): CheckedScopeQuery
+	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], value_type: [], receiver: [], parameters: [])
+end
+
+# Return the first ambiguous use of a duplicate name, or the length of
+# the checked text if all references are available. An initializer can
+# read an earlier binding even when the new declaration is invalid.
+def lsp_read_scope(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, navigation: Boolean = false): Integer?
+	if !has_diagnostic(state) || !draft.text.key?(path)
+		return nil
+	end
+	owner := load_integer(state.diagnostics.modules, 0)
+	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
+		return nil
+	end
+	source := draft.text[path]
+	code := load_string(state.diagnostics.codes, 0)
+	row := load_integer(state.diagnostics.lines, 0) - 1
+	message := load_string(state.diagnostics.messages, 0)
+	diagnostic_column := sparse_integer_at(state.diagnostics.columns, 0)
+	read := lsp_initializer_read(source, row, code, message, diagnostic_column, lsp_offset(source, line, column))
+	if read != nil
+		draft.text[path] = read.text
+		mut duplicate := code == "TRBN4003"
+		later := read.selected > read.receiver
+		if !duplicate && (read.name != "" || later)
+			# The unfinished access can mask a duplicate declaration.
+			query := reference_query()
+			checked := lsp_analyze(draft, [query], false, path)
+			if has_diagnostic(checked)
+				module_id := load_integer(checked.diagnostics.modules, 0)
+				matches := module_id >= 0 && module_id < checked.module_graph.module_count[0] && load_string(checked.module_graph.module_files, module_id) == path
+				duplicate = matches && load_integer(checked.diagnostics.lines, 0) == row + 1 && load_string(checked.diagnostics.codes, 0) == "TRBN4003" && load_string(checked.diagnostics.messages, 0) == "duplicate local declaration " + read.name
+				if !duplicate || read.selected >= read.limit
+					return nil
+				end
+			elsif later && !same_initializer_binding(read, checked, query, path)
+				return nil
+			end
+		end
+		if duplicate
+			draft.text[path] = compiler_source_slice(read.text, 0, read.start) + call_padding(read.text, read.start, read.after) + compiler_source_slice(read.text, read.after, read.text.size())
+			return read.limit
+		end
+		return read.text.size()
+	end
+	if lsp_recover_expression(draft, state, path, line, column, owner, navigation)
+		return draft.text[path].size()
+	end
+	return nil
+end
+
+def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, navigation: Boolean = false): Boolean
+	return lsp_read_scope(draft, state, path, line, column, navigation) != nil
+end
+
 # Repair delimiters on a private copy before locating a failed member.
 # Keep declarations, assignments, block structure and the requested token
 # intact. The entire projected program must then pass checking. Rename,
 # code actions and published diagnostics always use the original sources.
-def lsp_recover_read(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, navigation: Boolean = false): Boolean
-	if !has_diagnostic(state) || !draft.text.key?(path)
-		return false
-	end
-	owner := load_integer(state.diagnostics.modules, 0)
-	if owner < 0 || owner >= state.module_graph.module_count[0] || load_string(state.module_graph.module_files, owner) != path
-		return false
-	end
+def lsp_recover_expression(mut draft: LspWorkspace, state: CompilerState, path: String, line: Integer, column: Integer, owner: Integer, navigation: Boolean): Boolean
 	mut source := draft.text[path]
 	mut code := load_string(state.diagnostics.codes, 0)
 	mut row := load_integer(state.diagnostics.lines, 0) - 1

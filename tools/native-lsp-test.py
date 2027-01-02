@@ -2681,6 +2681,50 @@ def unfinished_navigation(executable, configured):
                 edit(src)
                 assert not request("references", "row.", context={"includeDeclaration": True})
 
+            # The right-hand side reads the outer local. An annotation
+            # and a later use of the inner name must not change that.
+            for statement, access in [
+                ("if true; name := name.upc; puts(name); end", "name.upc"),
+                ("if true; name := (name.strip()).upc; puts(name); end", "name.strip()).upc"),
+                ("if true\n\t\tname: Integer := name.\n\t\tputs(name)\n\tend", "name."),
+                ("[1].each { |n| puts(n); name := (name.upc); puts(name) }", "name.upc"),
+                ('[1].each do |n|\n\t\tname := "📚 #{name.upc}"\n\t\tputs(name); puts(n)\n\tend',
+                 "name.upc"),
+                ("if true; name: Integer := name.upc.size(); puts(name.positive?()); end", "name.upc"),
+            ]:
+                src = ('def main()\n\tname := "Ada"\n\tputs("📚"); ' + statement +
+                       '\n\tputs(name.downcase())\nend\n').replace("\n", "\r\n")
+                edit(src)
+                markers = ['name := "Ada"', access, "name.downcase"]
+                expected = [location(main, src, marker, "name") for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (statement, marker)
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                    highlights = request("documentHighlight", marker)
+                    assert [h["range"] for h in highlights] == [e["range"] for e in expected]
+                    assert "name: String" in request("hover", marker)["contents"]["value"]
+                items = request("completion", access, len(access))["items"]
+                assert "upcase" in {item["label"] for item in items}, statement
+                inner = "name.positive?" if "positive?" in src else "name)"
+                assert request("definition", inner) != expected[0]
+                rejected_rename(client, at(access), "source", "Fix the project before renaming:")
+
+            # A duplicate binding does not give the outer one any more
+            # references after the initializer. The edit stays invalid.
+            for value in ["name.", "name.upc", "name.upcase().size()"]:
+                src = ('def main()\n\tname := "Ada"\n\tname: Integer := ' + value +
+                       '\n\tputs(name)\nend\n')
+                edit(src)
+                markers = ['name := "Ada"', value]
+                expected = [location(main, src, marker, "name") for marker in markers]
+                for marker in markers:
+                    assert request("definition", marker) == expected[0], (src, marker)
+                    assert request("references", marker, context={"includeDeclaration": True}) == expected
+                for marker in ["name: Integer", "name)"]:
+                    assert request("definition", marker) is None, (src, marker)
+                    assert not request("references", marker, context={"includeDeclaration": True})
+                rejected_rename(client, at(value), "source", "Fix the project before renaming:")
+
             # A second open buffer can move a target during recovery.
             shifted = "# unsaved\n\n" + original
             client.send("textDocument/didOpen", {"textDocument": dict(

@@ -3,7 +3,7 @@ import { compiler_source_slice } from frontend/syntax/lexer
 import { LspDocument, checked_document, document_token, index_document, lsp_keyword, name_range, name_start, restore_columns, word } from lsp/document
 import { outline } from lsp/outline
 import { lsp_offset } from lsp/positions
-import { lsp_recover_read } from lsp/semantics
+import { lsp_read_scope, reference_query } from lsp/semantics
 import { LspWorkspace, lsp_analyze, lsp_document_edit, lsp_document_uri, lsp_draft, lsp_owns, lsp_source, lsp_workspace_edit } from lsp/workspace
 import { package_json_quote } from project/package_json
 import { CheckedScopeQuery } from state/callable_state
@@ -150,20 +150,28 @@ def register_local(mut index: ReferenceIndex, target: String, key: String)
 	index.identities[key] = target
 end
 
-def reference_query(): CheckedScopeQuery
-	return CheckedScopeQuery.new(path: "", line: 0, column: 0, bindings: [], identifiers: [], members: [], count: [0], value_type: [], receiver: [], parameters: [])
-end
-
 def reference_index(mut workspace: LspWorkspace, mut diagnostics: Array<String>, read_path: String = "", line: Integer = -1, column: Integer = -1): ReferenceIndex
 	query := reference_query()
 	mut state := lsp_analyze(workspace, [query], true)
 	if read_path != "" && has_diagnostic(state)
 		mut draft := lsp_draft(workspace)
-		if lsp_recover_read(draft, state, read_path, line, column)
+		limit := lsp_read_scope(draft, state, read_path, line, column)
+		if limit != nil
 			mut result := reference_index(draft, diagnostics)
 			mut i := 0
 			while i < result.documents.size()
 				if result.documents[i].path == read_path
+					doc := result.documents[i]
+					# The checker could see the outer name after an omitted
+					# duplicate declaration. Its later uses are ambiguous.
+					mut token := doc.starts.size() - 1
+					while token >= 0 && doc.starts[token] >= limit
+						key := token_key(doc, token)
+						if result.identities.key?(key)
+							result.identities.delete(key)
+						end
+						token -= 1
+					end
 					restore_columns(result.documents[i], workspace.text[read_path])
 					break
 				end
