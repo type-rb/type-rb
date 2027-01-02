@@ -1075,6 +1075,90 @@ def multiline_closer_checks(query):
         assert any(i["label"] == "upcase" for i in items), (source, items)
 
 
+def unfinished_statement_checks(query):
+    header = 'def main()\n\tname := "Ada"\n\tcount := 1\n\tmut tag := "old"\n\t'
+    for body in [
+        'puts( # )\n\tresult := name.upc‸',
+        'puts((\n\tmut result: String := name.upc‸',
+        'puts(\n\tresult := name.upc‸)',
+        'puts([\n\tresult := [name.upc‸]])',
+        'puts(\n\tresult := :end.upc‸)',
+        'value := [\n\tresult := {end: name.upc‸}]',
+        'value := [\n\tresult := "📚 ] #{name.upc‸}"]',
+        'value := [\n\ttag += :count.upc‸',
+        'puts("📚",\n\ttag = "🍐 #{name.upc‸}"',
+        'puts(; result := :count.upc‸',
+        'puts(\n\tvalue := [\n\tresult := {key: name.upc‸}',
+        'other :=\n\tresult := name.upc‸',
+        'count.\n\tresult := name.upc‸',
+        'other := 1 +\n\tresult := name.upc‸',
+        'puts(\n\treturn :count.upc‸',
+        'values := [\n\t\tcount,\n\t\t# still open\n\tresult := name.upc‸',
+        'name := [\n\tresult := :name.upc‸',
+        'name := [\n\tresult := ["Ada"].map { |name| name.upc‸ }',
+        'name := [\n\tresult := ["Ada"].map do |name|\n\t\t"#{name.upc‸}"\n\tend',
+    ]:
+        marked = (header + body + '\nend\n').replace('\n', '\r\n')
+        result = query(None, declarations=marked, expect_diagnostic=True)
+        source = marked.replace("‸", "")
+        pos = marked.index("‸")
+        expected = {"range": {"start": document_point(source, pos - 3),
+                              "end": document_point(source, pos)}, "newText": "upcase()"}
+        assert [item["textEdit"] for item in result["items"] if item["label"] == "upcase"] == [expected], (body, result)
+    for body in ['puts(\n\tresult := :nam‸', 'value := [\n\ttag = {nam‸: 1}',
+                 'puts(\n\tresult := count.upc‸', 'name := [\n\tresult := name.upc‸',
+                 'name := [\n\tresult := "🍐 #{name.upc‸}"',
+                 'name := [\n\tresult := [1].map { |name| name.upc‸ }',
+                 'puts(\n\tresult := {nam‸: 1})',
+                 'puts(\n\tresult := :nam‸)',
+                 'name := [\n\tresult := [1].map { |name| name }; puts(name.upc‸)']:
+        result = query(None, declarations=header + body + '\nend\n', expect_diagnostic=True)
+        assert not result["items"], (body, result)
+    for before, visible in [('other', True), ('name', False)]:
+        body = before + ' := [\n\tresult := true ? ‸ : "ok"\nend\n'
+        result = query(None, declarations=header + body, expect_diagnostic=True)
+        names = {item["label"] for item in result["items"]}
+        assert ("name" in names) == visible and "count" in names, (before, names)
+
+    # Closing the array restores its binding. An ordinary multiline
+    # argument still sees the outer binding throughout the initializer.
+    for body, method in [('values := [\n\t1\n\t]\n\tvalues[0].pos‸', 'positive?'),
+                         ('name := "Ada"\n\tif true\n\t\tname := [\n\t\t\tname.upc‸\n\t\t]\n\tend', 'upcase')]:
+        result = query(body, expect_diagnostic=True)
+        assert method in {item["label"] for item in result["items"]}, (body, result)
+
+    # A statement repair and an ordinary interpolation both use a
+    # projected buffer. Only the repair needs another completion request.
+    for body, pending in [('puts(\n\tresult := name.upc‸ase()\n\tputs(result)', True),
+                          ('puts("#{name.upc‸ase()}")', False)]:
+        result = query('name := "Ada"\n\t' + body, expect_diagnostic=pending)
+        assert result["isIncomplete"] == pending, result
+        assert [item["textEdit"]["newText"] for item in result["items"]] == ["upcase"], result
+
+    # Signature help uses the same statement boundaries, including for
+    # a Symbol receiver. A literal name itself cannot denote a function.
+    for body in ['puts(\n\tresult := name.replace_all("a", ‸"b")',
+                 'puts(\n\tresult := name.replace_all(")", ‸"b"))',
+                 'value := [\n\tresult := name.replace_all("a", ‸"b")\n\t]',
+                 'name := [\n\ttag = :name.replace_all("a", ‸"b")']:
+        reply = query(None, "signatureHelp", header + body + '\nend\n', expect_diagnostic=True)
+        assert reply and reply["activeParameter"] == 1, (body, reply)
+        assert reply["signatures"][0]["label"].startswith("replace_all("), reply
+
+    function = ('def show(label: String): String\n\treturn label\nend\n'
+                'def identity<T>(input: T): T\n\treturn input\nend\n')
+    for literal in [':show', ':puts', '"show"', ':"show"', ':identity<String>', '"identity"<String>']:
+        for prefix in ['', 'puts(\n\t']:
+            body = prefix + 'result := ' + literal + '(‸)'
+            assert not query(body, "signatureHelp", function, expect_diagnostic=True), body
+    for body in ['result := true ? "" : show(‸"hello")',
+                 'puts(\n\tresult := {label: show(‸"hello")}']:
+        reply = query(body, "signatureHelp", function)
+        assert reply and reply["signatures"][0]["label"].startswith("show("), (body, reply)
+    reply = query('puts(\n\tresult := identity<String>(‸"hello")', "signatureHelp", function, expect_diagnostic=True)
+    assert reply and reply["signatures"][0]["label"].startswith("identity<String>("), reply
+
+
 def unfinished_case_checks(query):
     for header, pattern in [
         ("def show(entry: Integer | String): String\n", "String(label)"),
@@ -1218,6 +1302,7 @@ def member_session(executable, configured):
                 binding_hover_checks(query)
                 guarded_transfer_checks(query)
                 multiline_closer_checks(query)
+                unfinished_statement_checks(query)
                 unfinished_case_checks(query)
                 payload_pattern_checks(query)
                 argument_position_checks(query)
