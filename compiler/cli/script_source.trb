@@ -1,3 +1,7 @@
+import { script_deadline_runtime } from script_deadlines
+import { mir_deadlines_enabled } from mir/model/deadlines
+import { mir_op_deadline_checkpoint } from mir/model/instructions
+import { mir_adapter_runtime_deadline } from mir/model/call_kinds
 import { MirMapRegions, mir_concurrent_guard, mir_map_regions } from mir/analysis/concurrent_maps
 import { script_task_runtime } from script_tasks
 import { mir_global_index } from mir/lowering/globals
@@ -352,7 +356,13 @@ def script_instruction(scoped: Boolean, m: MirModule, op: MirInstruction, ruby: 
 	a := source_operand(op.first)
 	b := source_operand(op.second)
 	mut expression := ""
-	if kind == mir_op_jsx() && !ruby
+	if !ruby && kind == mir_op_deadline_checkpoint()
+		if !functions.owner.empty?()
+			mut unit := functions.owner[0]
+			unit.values["$poll"] = true
+		end
+		return scoped ? "$poll($s)" : "$poll()"
+	elsif kind == mir_op_jsx() && !ruby
 		functions.jsx[0] = true
 		if functions.owner.size() > 0
 			functions.owner[0].jsx[0] = true
@@ -457,7 +467,13 @@ def script_instruction(scoped: Boolean, m: MirModule, op: MirInstruction, ruby: 
 			expression += "(" + arguments.join(", ") + ")"
 			expression = script_scoped_call(expression, scoped, functions.awaited.key?(call.callee))
 		elsif m.signatures[call.callee].kind == mir_signature_standard()
-			if m.signatures[call.callee].adapter == mir_adapter_argv()
+			if !ruby && m.signatures[call.callee].adapter == mir_adapter_runtime_deadline()
+				if !functions.owner.empty?()
+					mut unit := functions.owner[0]
+					unit.values["$deadline"] = true
+				end
+				expression = "await $deadline($s, " + args.join(", ") + ")"
+			elsif m.signatures[call.callee].adapter == mir_adapter_argv()
 				expression = "((globalThis as typeof globalThis & {process?: {argv: string[]}}).process?.argv ?? []).slice(2)"
 				if ruby
 					expression = "ARGV.dup"
@@ -1089,9 +1105,13 @@ def script_generate(mut state: CompilerState, ruby: Boolean, roots: Array<Intege
 	effects := script_awaited(state, grouped, tree.defaults, mapping)
 	cancellation := !ruby && effects.keys().size() > 0
 	if cancellation
-		lines.push(script_cancellation(mapping))
+		deadlines := mir_deadlines_enabled(m)
+		lines.push(script_cancellation(mapping, deadlines))
+		if deadlines
+			lines.push(script_deadline_runtime(mapping))
+		end
 		if mapping
-			lines.push(script_task_runtime())
+			lines.push(script_task_runtime(deadlines))
 		end
 	end
 	mut codecs := PackageCodecs.new(bridges: {}, queue: [], indices: {}, seen: {}, packages: packages, layouts: layouts, awaited: effects)

@@ -1,0 +1,67 @@
+# The outer owner handles ties. Only the timer that owns the earliest
+# deadline can recover an expiry with its fallback response.
+def script_deadline_runtime(mapping: Boolean): String
+	mut joins := "const $joins = new WeakMap<AbortSignal, Set<Promise<void>>>();"
+	mut lease := ""
+	mut release := ""
+	if mapping
+		joins = ""
+		lease = "  const lease = parent && $leases.get(parent);\n  if (lease) $leases.set(signal, lease);"
+		release = "    $leases.delete(signal);"
+	end
+	return [
+		joins,
+		"type $Deadline = { at: number, expire: () => void };",
+		"const $deadlines = new WeakMap<AbortSignal, $Deadline>();",
+		"function $poll(s: $Signal = $active) {",
+		"  if (!s) return;",
+		"  const limit = $deadlines.get(s);",
+		"  if (!limit) return;",
+		"  if (!s.aborted && performance.now() >= limit.at) limit.expire();",
+		"  $check(s);",
+		"}",
+		"async function $deadline<T>(parent: $Signal, action: () => T | Promise<T>, ms: number, fallback: T): Promise<T> {",
+		"  $check(parent);",
+		"  $poll(parent);",
+		"  const outer = parent && $deadlines.get(parent);",
+		"  const at = performance.now() + ms;",
+		"  if (outer && outer.at <= at) return await $call(parent, action);",
+		"  const work = $within(parent, action, at, fallback);",
+		"  if (!parent) return work;",
+		"  const joins = $joins.get(parent) ?? new Set<Promise<void>>();",
+		"  const done = work.then(() => {}, () => {});",
+		"  joins.add(done);",
+		"  $joins.set(parent, joins);",
+		"  try { return await work; } finally { joins.delete(done); }",
+		"}",
+		"async function $within<T>(parent: $Signal, action: () => T | Promise<T>, at: number, fallback: T): Promise<T> {",
+		"  const owner = new AbortController();",
+		"  const signal = parent ? AbortSignal.any([parent, owner.signal]) : owner.signal;",
+		"  const expire = () => owner.abort(new DOMException(\"Deadline exceeded\", \"TimeoutError\"));",
+		"  $deadlines.set(signal, {at, expire});",
+		lease,
+		"  let timer: ReturnType<typeof setTimeout> | undefined;",
+		"  function schedule() {",
+		"    const remaining = at - performance.now();",
+		"    if (remaining <= 0) expire();",
+		"    else timer = setTimeout(schedule, Math.min(2147483647, Math.ceil(remaining)));",
+		"  }",
+		"  schedule();",
+		"  try {",
+		"    const value = await $wait(signal, Promise.resolve($call(signal, action)));",
+		"    $poll(signal);",
+		"    return value;",
+		"  } catch (error) {",
+		"    $check(parent);",
+		"    $poll(parent);",
+		"    if (owner.signal.aborted) return fallback;",
+		"    throw error;",
+		"  } finally {",
+		"    if (timer !== undefined) clearTimeout(timer);",
+		"    if (signal.aborted) await Promise.all($joins.get(signal) ?? []);",
+		"    $deadlines.delete(signal);",
+		release,
+		"  }",
+		"}",
+	].join("\n")
+end

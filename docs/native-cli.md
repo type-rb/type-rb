@@ -668,6 +668,10 @@ ignores cancellation can therefore delay completion. A returned `Result`
 is an ordinary element, including an `Err`. Generated mapping code uses
 `AbortSignal.any` to isolate calls that share a parent signal.
 
+The [Web timeout middleware](native-deadlines.md#typescript-timeout-middleware)
+propagates the earliest deadline into browser requests and map workers.
+Only the middleware that owns the expired deadline returns HTTP 504.
+
 ### MySQL models in generated Go
 
 The [reports project](../tools/fixtures/mysql-reports/trbconfig.jsonc) uses

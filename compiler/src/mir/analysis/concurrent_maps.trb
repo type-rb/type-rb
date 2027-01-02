@@ -1,7 +1,7 @@
 import { mir_scalar_inline_add } from mir/model/scalar_operators
 import { MirBlock, MirFunction, MirModule, mir_block_index } from mir/model/module
 import { mir_terminator_branch, mir_terminator_jump, mir_terminator_trap } from mir/model/control
-import { mir_op_array_load, mir_op_array_new, mir_op_array_push, mir_op_array_size, mir_op_guard, mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
+import { mir_op_array_load, mir_op_array_new, mir_op_array_push, mir_op_array_size, mir_op_deadline_checkpoint, mir_op_guard, mir_op_scalar_binary, mir_op_scalar_literal } from mir/model/instructions
 import { mir_guard_concurrent_limit } from mir/model/operation_modes
 import { binary_add, binary_greater, binary_less } from frontend/types/operators
 
@@ -56,6 +56,15 @@ def mir_map_closed(m: MirModule, first: Integer, last: Integer): Boolean
 	return true
 end
 
+# Verified deadline programs place one checkpoint at each managed block
+# entry. Keep the actual checkpoint in the worker's emitted body.
+def mir_map_prefix(m: MirModule, block: MirBlock): Integer
+	if block.instruction_count > 0 && m.instructions[block.instruction_start].kind == mir_op_deadline_checkpoint()
+		return 1
+	end
+	return 0
+end
+
 def mir_map_region(m: MirModule, f: MirFunction, index: Integer, guard: Integer): MirMapRegion?
 	entry := m.blocks[index]
 	if guard < entry.instruction_start + 2 || guard + 3 != entry.instruction_start + entry.instruction_count || entry.terminator != mir_terminator_jump()
@@ -80,21 +89,23 @@ def mir_map_region(m: MirModule, f: MirFunction, index: Integer, guard: Integer)
 		return nil
 	end
 	head := m.blocks[header]
-	if head.parameter_count != n || head.id != entry.first_target || head.instruction_count != 2 || head.terminator != mir_terminator_branch() || head.first_argument_count != n || head.second_argument_count != n - 2
+	head_prefix := mir_map_prefix(m, head)
+	if head.parameter_count != n || head.id != entry.first_target || head.instruction_count != 2 + head_prefix || head.terminator != mir_terminator_branch() || head.first_argument_count != n || head.second_argument_count != n - 2
 		return nil
 	end
 	array := m.arguments[head.parameter_start + n - 2]
 	cursor := m.arguments[head.parameter_start + n - 1]
-	size := m.instructions[head.instruction_start]
-	before := m.instructions[head.instruction_start + 1]
+	size := m.instructions[head.instruction_start + head_prefix]
+	before := m.instructions[head.instruction_start + head_prefix + 1]
 	if size.kind != mir_op_array_size() || size.first != array || before.kind != mir_op_scalar_binary() || before.payload != binary_less() || before.first != cursor || before.second != size.result || head.condition != before.result
 		return nil
 	end
 	body := m.blocks[header + 1]
-	if body.parameter_count != n || body.id != head.first_target || body.instruction_count == 0
+	body_prefix := mir_map_prefix(m, body)
+	if body.parameter_count != n || body.id != head.first_target || body.instruction_count <= body_prefix
 		return nil
 	end
-	element := m.instructions[body.instruction_start]
+	element := m.instructions[body.instruction_start + body_prefix]
 	if element.kind != mir_op_array_load() || element.first != m.arguments[body.parameter_start + n - 2] || element.second != m.arguments[body.parameter_start + n - 1]
 		return nil
 	end
@@ -103,11 +114,12 @@ def mir_map_region(m: MirModule, f: MirFunction, index: Integer, guard: Integer)
 		return nil
 	end
 	step := m.blocks[latch]
-	if step.first_argument_count != n || step.terminator != mir_terminator_jump() || step.first_target != head.id || step.instruction_count != 2 || step.parameter_count != n
+	step_prefix := mir_map_prefix(m, step)
+	if step.first_argument_count != n || step.terminator != mir_terminator_jump() || step.first_target != head.id || step.instruction_count != 2 + step_prefix || step.parameter_count != n
 		return nil
 	end
-	one := m.instructions[step.instruction_start]
-	increment := m.instructions[step.instruction_start + 1]
+	one := m.instructions[step.instruction_start + step_prefix]
+	increment := m.instructions[step.instruction_start + step_prefix + 1]
 	if one.kind != mir_op_scalar_literal() || m.literal_texts[one.payload] != "1" || increment.kind != mir_op_scalar_binary() || (increment.payload != binary_add() && increment.payload != mir_scalar_inline_add()) || increment.first != m.arguments[step.parameter_start + n - 1] || increment.second != one.result
 		return nil
 	end

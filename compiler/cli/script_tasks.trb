@@ -1,6 +1,12 @@
 # Release an element's shared permit while it joins a nested map.
 # Only active elements have a lease. Later calls start an independent group.
-def script_task_runtime(): String
+def script_task_runtime(deadlines: Boolean): String
+	mut unbind := "        $leases.delete(signal);"
+	mut bind := "      $leases.set(signal, lease);"
+	if deadlines
+		unbind += "\n        $deadlines.delete(signal);"
+		bind += "\n      const limit = s && $deadlines.get(s);\n      if (limit) $deadlines.set(signal, limit);"
+	end
 	return [
 		"type $Pool = { capacity: number, free: number, queue: (() => void)[] };",
 		"type $Lease = { pool: $Pool, held: boolean };",
@@ -43,18 +49,21 @@ def script_task_runtime(): String
 		"      const child = new AbortController();",
 		"      const signal = s ? AbortSignal.any([s, child.signal]) : child.signal;",
 		"      active.add(child);",
-		"      $leases.set(signal, lease);",
+		bind,
 		"      try { await visit(signal, cursor++); }",
 		"      catch (e) { stop(e); }",
 		"      finally {",
-		"        $leases.delete(signal);",
+		unbind,
 		"        active.delete(child);",
 		"        $release(lease);",
 		"      }",
 		"    }",
 		"  }",
 		"  const count = Math.min(limit, size, pool.capacity);",
-		"  const done = Promise.all(Array.from({length:count}, worker)).then(() => {});",
+		"  // A deadline can resume the parent as soon as this join settles.",
+		"  const done = Promise.all(Array.from({length:count}, worker)).then(async () => {",
+		"    if (parent && yielded) await $acquire(parent);",
+		"  });",
 		"  const joins = s && ($joins.get(s) ?? new Set<Promise<void>>());",
 		"  if (s && joins) { joins.add(done); $joins.set(s, joins); }",
 		"  try {",
@@ -63,7 +72,6 @@ def script_task_runtime(): String
 		"  } finally {",
 		"    s?.removeEventListener(\"abort\", abort);",
 		"    joins?.delete(done);",
-		"    if (parent && yielded) await $acquire(parent);",
 		"  }",
 		"}",
 	].join("\n")
