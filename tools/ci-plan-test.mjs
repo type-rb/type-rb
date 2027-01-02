@@ -1832,20 +1832,38 @@ test('compiler preflight joins both paths and stops on either failure', t => {
     plan) echo "\${LANE:-code}" ;;
     key) if [ "$FAIL" = changed ] && [ -f checked ]; then echo changed; else echo original; fi ;;
   esac`);
-  stub('python3', 'if [ "$1" = tools/native-web-compression-test.py ]; then echo gzip; test "$FAIL" != gzip; fi');
+  stub('python3', `if [ "$1" = tools/native-web-compression-test.py ]; then
+    touch compression-started
+    echo gzip
+    test "$FAIL" != gzip
+  fi`);
   stub('reference', 'if [ "$3" = compiler/trbconfig.jsonc ]; then echo types; test "$FAIL" != types; fi');
-  stub('tools/check-native-cli.sh', 'echo cli; test "$FAIL" != cli');
+  // Require progress on the foreground path before allowing the CLI to finish.
+  stub('tools/check-native-cli.sh', `if [ -z "$FAIL" ] || [ "$FAIL" = cli ]; then
+    i=0
+    while [ ! -f compression-started ]; do
+      i=$((i+1))
+      if [ "$i" -gt 200 ]; then echo "CLI ran serially"; exit 2; fi
+      sleep 0.02
+    done
+  fi
+  echo cli
+  test "$FAIL" != cli`);
   stub('tools/check-bootstrap-snapshot.sh', 'echo snapshot; if [ "$FAIL" = changed ]; then touch checked; fi; test "$FAIL" != snapshot');
-  for (const failure of ['', 'metadata', 'types', 'cli', 'snapshot']) {
+  for (const failure of ['', 'metadata', 'types', 'cli', 'snapshot', 'gzip']) {
+    rmSync(join(root, 'compression-started'), { force: true });
     const env = { ...process.env, PATH: root + ':' + process.env.PATH, FAIL: failure };
     const run = () => execFileSync('sh', ['tools/preflight.sh', './reference'],
       { cwd: root, env, stdio: 'pipe', encoding: 'utf8', timeout: 10000 });
     if (!failure) {
       const output = run();
-      for (const name of ['compiler types', 'CLI and core closure', 'bootstrap snapshot v4 closure']) {
+      for (const name of ['compiler types', 'bootstrap snapshot v4 closure']) {
         assert(output.includes(name));
         assert(output.indexOf(name) < output.indexOf('reference formatter observations'));
       }
+      assert(output.includes('gzip response reference contracts'));
+      assert(output.includes('CLI and core closure'));
+      assert(output.indexOf('CLI and core closure') < output.indexOf('browser client reference contracts'));
       assert.match(output, /preflight: passed/);
     } else {
       assert.throws(run, error => {
@@ -1856,7 +1874,11 @@ test('compiler preflight joins both paths and stops on either failure', t => {
         } else {
           assert.match(error.stderr, new RegExp('^' + failure + '$', 'm'));
         }
-        assert.doesNotMatch(error.stdout, /reference formatter observations|preflight: passed/);
+        if (['metadata', 'types', 'snapshot'].includes(failure)) {
+          assert.doesNotMatch(error.stdout, /reference formatter observations/);
+        }
+        if (failure === 'gzip') assert.doesNotMatch(error.stdout, /OIDC reference contracts/);
+        assert.doesNotMatch(error.stdout, /browser client reference contracts|preflight: passed/);
         return true;
       });
     }
