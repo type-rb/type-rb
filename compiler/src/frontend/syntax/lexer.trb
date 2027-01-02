@@ -408,7 +408,7 @@ def scan_string(
 											mut inner_column := 1
 											mut preceding := position[0] + 1 + first
 											while preceding >= 0 && source[preceding] != "\n"
-												inner_column += compiler_string_bytes(source[preceding]).size()
+												inner_column += 1
 												preceding -= 1
 											end
 											lex_source(state, compiler_source_slice(inner, first, last), token_kind_end_of_input())
@@ -669,13 +669,7 @@ def lex_source_at_line(mut state: CompilerState, source: String, terminal_kind: 
 				scanned += 1
 			end
 		end
-		# The pinned lexer advances identifiers by scalar, but quoted tokens and
-		# comments by byte. Preserve that mixed origin contract until it changes.
-		if character == "\"" || character == "'" || character == "#"
-			column += compiler_string_bytes(compiler_source_slice(source, remaining, position[0])).size()
-		else
-			column += position[0] - remaining
-		end
+		column += position[0] - remaining
 	end
 	state.source_tokens.lexer_column[0] = column
 	push_token(state, terminal_kind, "", line)

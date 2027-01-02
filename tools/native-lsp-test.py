@@ -1865,7 +1865,9 @@ end
             def change(version, draft, errors=True):
                 client.send("textDocument/didChange", {"textDocument": dict(doc, version=version),
                                                        "contentChanges": [{"text": draft}]})
-                assert bool(client.diagnostics(main.as_uri(), version)) == errors
+                # A change can clear stale diagnostics before analysis of
+                # the same version publishes its errors.
+                assert bool(client.diagnostics(main.as_uri(), version, nonempty=errors)) == errors
                 return hints(start, document_point(draft, len(draft)))
 
             def at(draft, marker, label):
@@ -1877,7 +1879,9 @@ end
             draft = ('def main()\n names := ["Ada"]\n if names.size() > 0\n  names := missing()\n'
                      '  text := "📚 #{names.map { |item| item.upcase() }[0]}"\n  puts(text)\n end\nend\n')
             outer = at(draft, "names", "Array<String>")
-            assert change(3, draft) == [outer]
+            # The string has a known type, but the failed inner binding
+            # must not give the iterator the outer array's element type.
+            assert change(3, draft) == [outer, at(draft, "text", "String")]
             draft = draft.replace("names := missing", "other := missing")
             assert change(4, draft) == [outer, at(draft, "text", "String"), at(draft, "|item", "String")]
             draft = ('def take(value: Any): Any\n return value\nend\ndef main()\n untyped := take("A")\n'
@@ -2102,7 +2106,7 @@ end
                 source = saved.replace(old, draft)
                 client.send("textDocument/didChange", {
                     "textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": source}]})
-                assert client.diagnostics(uri, version)
+                assert client.diagnostics(uri, version, nonempty=True)
                 chain = receiver + ".author.na"
                 check(chain, receiver, main, "Post")
                 check(chain, "author", helper, "User")
@@ -2116,8 +2120,11 @@ end
             source = saved.replace("puts(item.author.name)", "puts(item.author.na, missing())")
             client.send("textDocument/didChange", {
                 "textDocument": {"uri": uri, "version": 6}, "contentChanges": [{"text": source}]})
-            assert client.diagnostics(uri, 6)
-            check("item.author.na", "author")
+            assert client.diagnostics(uri, 6, nonempty=True)
+            check("item.author.na", "item", main, "Post")
+            check("item.author.na", "author", helper, "User")
+            check("item.author.na", "na")
+            check("missing()", "missing")
             source = saved
             client.send("textDocument/didChange", {
                 "textDocument": {"uri": uri, "version": 7}, "contentChanges": [{"text": source}]})
@@ -2132,12 +2139,12 @@ end
                 client.send("textDocument/didChange", {
                     "textDocument": {"uri": helper.as_uri(), "version": 2},
                     "contentChanges": [{"text": changed}]})
-                assert client.diagnostics(helper.as_uri(), 2)
+                assert client.diagnostics(helper.as_uri(), 2, nonempty=True)
                 check("entry.author", "author", helper, "User", changed)
                 client.send("textDocument/didChange", {
                     "textDocument": {"uri": helper.as_uri(), "version": 3},
                     "contentChanges": [{"text": "record User\n"}]})
-                assert client.diagnostics(helper.as_uri(), 3)
+                assert client.diagnostics(helper.as_uri(), 3, nonempty=True)
                 check("entry.author", "author")
             client.request("shutdown", None, 100)
             client.send("exit", None)

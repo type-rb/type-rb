@@ -108,7 +108,7 @@ describe("Origins") do
     test("helper assertion origin") do
         helper()
     end
-    test("quoted unicode byte column") do
+    test("quoted unicode scalar column") do
         value := "値😀"; expect(value).to_equal("other")
     end
     test("unicode interpolation retains the inner assertion origin") do

@@ -656,6 +656,18 @@ original function synchronously forwards the signal. After the replacement's
 own `await` that propagation is not guaranteed. The same applies to handwritten
 async wrappers. Public function signatures do not include a scope parameter.
 
+In TypeScript output, `Array#concurrent_map` suspends its caller. It limits
+active elements to eight by default and returns values in input order.
+A nested map shares the outer group's capacity. Its parent releases its
+slot while waiting and reacquires it before continuing. A smaller nested
+limit bounds that map's own workers. Browser requests may overlap.
+
+Cancellation or an escaping exception stops admission and signals active
+workers. The map waits for started work to settle. A host function that
+ignores cancellation can therefore delay completion. A returned `Result`
+is an ordinary element, including an `Err`. Generated mapping code uses
+`AbortSignal.any` to isolate calls that share a parent signal.
+
 ### MySQL models in generated Go
 
 The [reports project](../tools/fixtures/mysql-reports/trbconfig.jsonc) uses
@@ -1793,9 +1805,10 @@ inside arrays. An array stored in `Any` uses the same array formatting.
 Hashes and records have no portable array display format. If an `Any`
 element contains one, output fails with `Any value cannot be printed`
 before writing the line.
-For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
-with escapes only for double quotes, backslashes and ASCII control characters
-(including DEL). Other Unicode characters are written unchanged. Compiled
+For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements use
+[double-quoted TypeRB literals](specification.md) so they can be read back
+without evaluating interpolation. This also applies to nested arrays.
+Printing a String directly preserves the original text. Compiled
 programs assemble the full line before writing it through the same output
 routine as scalar values. In the REPL and compiled programs, `puts` prints
 Float elements using the same decimal notation as individual Floats. Arguments are

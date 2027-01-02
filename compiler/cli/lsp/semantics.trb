@@ -14,7 +14,7 @@ import { type_display, type_display_for } from frontend/resolution/type_resoluti
 import { lsp_block_draft } from lsp/block_recovery
 import { call_padding, lsp_grouped_read, lsp_open_call } from lsp/call_recovery
 import { lsp_initializer_read, same_initializer_binding } from lsp/initializer_recovery
-import { LspCursor, index_document, literal_name_at, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token } from lsp/document
+import { LspCursor, index_document, literal_name_at, lsp_cursor, lsp_member_access, lsp_spelling, lsp_syntax_token, quoted_end } from lsp/document
 import { lsp_offset, lsp_range, lsp_width } from lsp/positions
 import { LspWorkspace, lsp_analyze, lsp_draft, lsp_owns, lsp_source } from lsp/workspace
 import { package_json_quote } from project/package_json
@@ -25,7 +25,6 @@ import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/calla
 import { CheckedPresentation } from state/source_state
 import { CompilerState, has_diagnostic } from state/state
 import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_symbol } from state/token_kinds
-import { compiler_string_bytes } from support/compiler_bytes
 import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string, sparse_integer_at } from support/storage
@@ -668,7 +667,7 @@ def lsp_isolated_completion(state: CompilerState, path: String, source: String, 
 	return lsp_without_statement(source, cursor, offset, target, !member)
 end
 
-def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, target: Integer, completing_name: Boolean = false): String
+def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, target: Integer, completing_name: Boolean, hints: Boolean = false): String
 	# Only omit a complete statement. A call can span several lines, but
 	# its last delimiter must close before the line being edited.
 	mut first := 0
@@ -705,6 +704,7 @@ def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, ta
 	# Keep control flow, assignments and potentially shadowing declarations.
 	mut names: Hash<String, Boolean> := {}
 	mut declaration := false
+	mut projected := source
 	i = first
 	while i < cursor.offsets.size() && cursor.offsets[i] < offset
 		kind := load_integer(cursor.tokens.source_tokens.token_kinds, i)
@@ -723,7 +723,19 @@ def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, ta
 				mut nested := 0
 				while nested < doc.words.size()
 					if doc.kinds[nested] == token_kind_identifier() && names.key?(doc.words[nested])
-						return ""
+						# A whole interpolated initializer still yields String.
+						# Hide its contents only for hints so the checker cannot
+						# infer block parameters from a shadowed outer name.
+						if !hints || !lsp_syntax_token(cursor, i - 1, ":=") || i + 1 >= cursor.offsets.size() || load_integer(cursor.tokens.source_tokens.token_kinds, i + 1) != token_kind_newline()
+							return ""
+						end
+						left := cursor.offsets[i] + 1
+						right := quoted_end(source, left - 1, cursor.offsets[i + 1]) - 1
+						if right < left || source[right] != "\"" || compiler_source_slice(source, left, right).include?("\n")
+							return ""
+						end
+						projected = compiler_source_slice(projected, 0, left) + completion_blank(source, left, right) + compiler_source_slice(projected, right, projected.size())
+						break
 					end
 					nested += 1
 				end
@@ -762,7 +774,7 @@ def lsp_without_statement(source: String, cursor: LspCursor, offset: Integer, ta
 		i += 1
 	end
 	start := cursor.offsets[first]
-	return compiler_source_slice(source, 0, start) + completion_blank(source, start, finish) + compiler_source_slice(source, finish, source.size())
+	return compiler_source_slice(source, 0, start) + completion_blank(source, start, finish) + compiler_source_slice(projected, finish, projected.size())
 end
 
 # A syntax error in another editor stops the loader before the receiver
@@ -856,7 +868,7 @@ end
 
 # Removing the last access in puts(post.author.na) leaves a record that
 # puts cannot display. Keep the receiver as a parenthesized expression.
-# Only do this for a single identifier chain with no other arguments.
+# Only use a simple identifier chain as the first argument.
 def lsp_output_chain(cursor: LspCursor, first: Integer, suffix: Integer, last: Integer, limit: Integer, open_call: Boolean): Boolean
 	if lsp_spelling(cursor, first) != "puts" || !lsp_syntax_token(cursor, first + 1, "(")
 		return false
@@ -1074,9 +1086,16 @@ def lsp_recover_expression(mut draft: LspWorkspace, state: CompilerState, path: 
 	if line == row && (at < 0 || at >= cut && at < finish)
 		return false
 	end
+	# For navigation in the first chain, a later argument can fail
+	# independently. Keep the closing parenthesis and token positions.
+	mut end_at := limit
+	if navigation && line == row && suffix > first && lsp_syntax_token(cursor, suffix + 2, ",") && lsp_syntax_token(cursor, i - 1, ")") && limit == cursor.offsets[suffix + 2]
+		end_at = cursor.offsets[i - 1]
+	end
 	# A query from the declaration or another use needs the same
 	# checkable receiver. Never remove the requested output call itself.
-	if lsp_output_chain(cursor, first, suffix, i - 1, limit, closing != "") && (line != row || at >= cursor.offsets[first + 2] && at < cut)
+	if lsp_output_chain(cursor, first, suffix, i - 1, end_at, closing != "") && (line != row || at >= cursor.offsets[first + 2] && at < cut)
+		finish = end_at
 		open := cursor.offsets[first + 1]
 		prefix = compiler_source_slice(source, 0, start) + completion_blank(source, start, open) + compiler_source_slice(source, open, cut)
 	end
@@ -1260,19 +1279,13 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut checked_text := buffer
 	if target >= 0
 		row := load_integer(probe.tokens.source_tokens.token_lines, target)
-		mut byte_column := load_integer(probe.tokens.source_tokens.token_columns, target)
+		source_column := load_integer(probe.tokens.source_tokens.token_columns, target)
 		if !recover_hover && method == "textDocument/hover" && context.source != source
 			# Recheck the complete interpolation. Another expression in
 			# the same string may be the only use of a shadowed variable.
-			# The exposed cursor retains scalar offsets, not byte columns.
-			first := lsp_offset(source, row - 1, 0)
-			if first < 0 || probe.offsets[target] < first || probe.offsets[target] > source.size()
-				return empty
-			end
-			byte_column = compiler_string_bytes(compiler_source_slice(source, first, probe.offsets[target])).size() + 1
 			checked_text = source
 		end
-		queries.push(CheckedScopeQuery.new(path: path, line: row, column: byte_column, bindings: bindings, identifiers: [], members: [], count: count, value_type: [], receiver: receivers, parameters: parameters))
+		queries.push(CheckedScopeQuery.new(path: path, line: row, column: source_column, bindings: bindings, identifiers: [], members: [], count: count, value_type: [], receiver: receivers, parameters: parameters))
 	end
 	mut state := lsp_query_state(workspace, path, original, checked_text, queries, completion)
 	incomplete := has_diagnostic(state)

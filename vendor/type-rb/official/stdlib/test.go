@@ -54,6 +54,9 @@ type Symbol struct {
 	// language-service completion while allowing compiler-owned source to use
 	// the same checked package boundary.
 	CompilerOnly bool
+	// DirectCallOnly marks an operation lowered at its call site with no
+	// standalone function value for a backend to reference.
+	DirectCallOnly bool
 	// trustedResourceOrigin is an internal capability token copied only from
 	// bundled resource acquisition symbols. Declaration and native providers
 	// cannot manufacture it through their public protocols.
