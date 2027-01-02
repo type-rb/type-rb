@@ -299,6 +299,12 @@ and typed IR signatures, and must not create mode-dependent source semantics.
   including `\{` and `\q`, are compile-time errors in every mode, both in plain
   Strings and in literal segments surrounding interpolation. REPL evaluation
   follows the same rule.
+- In printed arrays, including nested arrays, `puts` and `IO.puts` display
+  each String as a double-quoted TypeRB literal. Use `\"`, `\\`, `\n`, `\t`,
+  `\r` and `\#{`. Use four-digit `\uXXXX` escapes with lowercase hexadecimal
+  digits for all remaining C0 and C1 controls, DEL, U+00A0, U+200B, U+FEFF,
+  U+2028 and U+2029. Other characters, including Japanese text, emoji, `#$`
+  and `#@`, remain literal. Direct String output and JSON use their own rules.
 - Portable Symbol spellings such as `:ready`, `:"a b"`, and `:'a b'` produce `String`
   values. Keyword names stay literal: `:if` is the String `"if"` and does not
   open a conditional or extend REPL input. A double-quoted Symbol uses the same
@@ -1262,8 +1268,13 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   a parameter) applies to the final value of each branch of a conditional,
   `if`, or `case`. This gives `nil` a nullable context and `[]` its element
   type. An explicit `Any` accepts branches of different types, as in
-  `item: Any := ready ? 1 : "pending"`. Without an expected type,
-  incompatible branches remain an error.
+  `item: Any := ready ? 1 : "pending"`. With an expected `Any`, a conditional
+  operator, `if` or `case` expression preserves the selected branch's type.
+  This includes elements in an `Array<Any>` literal and values in a
+  `Hash<String, Any>` literal. For example, when `ready` is true,
+  `item: Any := ready ? 1 : 0.5` holds the Integer `1`. With an expected
+  `Float` or an inferred type, the same expression gives the Float `1.0`.
+  Without an expected type, incompatible branches remain an error.
 - Its branch types use the same safe common-type rule as a value-producing
   `if`. The compiler does not choose `Any` or synthesize a union merely to
   combine incompatible alternatives.
@@ -1539,6 +1550,14 @@ The complete public collection receiver API belongs to the
 - The canonical annotated spelling is
   `name: Type = expression @attribute(...)`.
 
+**JSON conversion order.** `JSON.parse`, `JSONC.parse` and `JSON.decode<T>`
+validate the complete document's syntax first. For duplicate object names,
+only the last value participates in conversion. Report the first conversion
+error in depth-first order, visiting array elements by increasing index and
+object members by ascending unsigned UTF-16 code units of the decoded name.
+Apply JSON Pointer escaping after ordering. For example, `/a/0/10` precedes
+`/a/0/2` and `/a/1`. This rule does not specify Hash iteration order.
+
 **JSON number decoding.** Wherever the checked schema for `JSON.decode<T>`
 expects a `Float`, a JSON number may exceed the portable `Integer` range
 even if it has no fractional part. The decoder rounds an inexact value to
@@ -1555,7 +1574,7 @@ the portable range remains a decode error. The same range check applies to
 and property ordering rules of [RFC 8785, section 3.2](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2).
 They emit compact JSON and recursively sort object members by the unsigned
 UTF-16 code units of the unescaped wire name after `@json` renaming. They
-preserve array order. This ordering applies only to JSON output.
+preserve array order.
 
 String keys and values escape quotation marks, backslashes and U+0000
 through U+001F. Other characters, including `<`, `>`, `&`, U+2028 and U+2029,

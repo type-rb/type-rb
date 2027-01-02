@@ -1,5 +1,5 @@
 {
-  "reference_revision": "223048f4f1ce758e414b21a058ce8ca97ee83b65",
+  "reference_revision": "fcb959e839e2a98654c9991044ba127e1e29739c",
   "cases": [
     {
       "id": "compact-binding",
@@ -112,6 +112,14 @@
       "source": "def identity<T>(value:T):T\nreturn value\nend\nputs(identity<Integer>(1))\n",
       "reference_status": 0,
       "formatted": "def identity<T>(value: T): T\n\treturn value\nend\nputs(identity<Integer>(1))\n",
+      "reference_error": "",
+      "native_status": "supported"
+    },
+    {
+      "id": "generic-call-spacing",
+      "source": "puts(pick<Integer?> (nil))\nputs(pick<Array<Integer?>> ([1, nil]))\nputs(pick<Array<Array<Integer>>> ([[1]]))\nputs(a > (b + c))\nputs(LIMIT > (b + c))\nputs(a < b && c > (a + b))\nputs(a < b || c > (a + b))\n",
+      "reference_status": 0,
+      "formatted": "puts(pick<Integer?>(nil))\nputs(pick<Array<Integer?>>([1, nil]))\nputs(pick<Array<Array<Integer>>>([[1]]))\nputs(a > (b + c))\nputs(LIMIT > (b + c))\nputs(a < b && c > (a + b))\nputs(a < b || c > (a + b))\n",
       "reference_error": "",
       "native_status": "supported"
     },

@@ -75,10 +75,52 @@ def go_integer_conversion(op: MirInstruction, mut support: GoSourceSupport): Str
 	return dest + " = typeRBMustInteger(" + value + ")"
 end
 
+def go_quoted_output(mut support: GoSourceSupport)
+	go_require(support.imports, "strings")
+	go_require(support.helpers, [
+			"func typeRBQuoted(value string) string {",
+			"    const hex = \"0123456789abcdef\"",
+			"    var out typeRBStrings.Builder",
+			"    out.Grow(len(value) + 2)",
+			"    out.WriteByte('\"')",
+			"    for i, r := range value {",
+			"        switch r {",
+			"        case '\"', '\\\\':",
+			"            out.WriteByte('\\\\')",
+			"            out.WriteRune(r)",
+			"        case '\\n':",
+			"            out.WriteString(\"\\\\n\")",
+			"        case '\\r':",
+			"            out.WriteString(\"\\\\r\")",
+			"        case '\\t':",
+			"            out.WriteString(\"\\\\t\")",
+			"        case '#':",
+			"            if i+1 < len(value) && value[i+1] == '{' {",
+			"                out.WriteByte('\\\\')",
+			"            }",
+			"            out.WriteByte('#')",
+			"        default:",
+			"            if r < 0x20 || (r >= 0x7f && r <= 0xa0) || r == 0x200b || r == 0xfeff || r == 0x2028 || r == 0x2029 {",
+			"                out.WriteString(\"\\\\u\")",
+			"                for shift := 12; shift >= 0; shift -= 4 {",
+			"                    out.WriteByte(hex[(r>>shift)&15])",
+			"                }",
+			"            } else {",
+			"                out.WriteRune(r)",
+			"            }",
+			"        }",
+			"    }",
+			"    out.WriteByte('\"')",
+			"    return out.String()",
+			"}",
+		].join("\n"))
+end
+
 # Go erases union tags into interface values. Use the same formatter
 # for dynamic elements and for arrays hidden inside a single Any.
 def go_dynamic_array_output(mut support: GoSourceSupport)
 	go_float_display(support)
+	go_quoted_output(support)
 	go_require(support.imports, "reflect")
 	go_require(support.helpers, [
 			"func typeRBArrayText(value any, path map[any]bool) string {",
@@ -96,7 +138,7 @@ def go_dynamic_array_output(mut support: GoSourceSupport)
 			"    }",
 			"    switch v.Kind() {",
 			"    case reflect.Invalid: return \"nil\"",
-			"    case reflect.String: if len(path) == 0 { return v.String() }; return strconv.Quote(v.String())",
+			"    case reflect.String: if len(path) == 0 { return v.String() }; return typeRBQuoted(v.String())",
 			"    case reflect.Float64: return typeRBFloatString(v.Float())",
 			"    case reflect.Bool, reflect.Int, reflect.Int64: return fmt.Sprint(v.Interface())",
 			"    case reflect.Map: if len(path) == 0 { return fmt.Sprint(v.Interface()) }",
@@ -126,7 +168,8 @@ def go_print_array(m: MirModule, id: Integer, operand: String, mut support: GoSo
 	end
 	mut item := "fmt.Print(item)"
 	if element == mir_type_string()
-		item = "fmt.Printf(\"%q\", item)"
+		go_quoted_output(support)
+		item = "fmt.Print(typeRBQuoted(item))"
 	elsif element == mir_type_float()
 		go_float_display(support)
 		item = "fmt.Print(typeRBFloatString(item))"

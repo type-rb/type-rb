@@ -1805,9 +1805,10 @@ inside arrays. An array stored in `Any` uses the same array formatting.
 Hashes and records have no portable array display format. If an `Any`
 element contains one, output fails with `Any value cannot be printed`
 before writing the line.
-For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements are quoted
-with escapes only for double quotes, backslashes and ASCII control characters
-(including DEL). Other Unicode characters are written unchanged. Compiled
+For example, `IO.puts([1, 2])` prints `[1, 2]`. String elements use
+[double-quoted TypeRB literals](specification.md) so they can be read back
+without evaluating interpolation. This also applies to nested arrays.
+Printing a String directly preserves the original text. Compiled
 programs assemble the full line before writing it through the same output
 routine as scalar values. In the REPL and compiled programs, `puts` prints
 Float elements using the same decimal notation as individual Floats. Arguments are

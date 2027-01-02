@@ -88,11 +88,11 @@ def check_json(root):
     entry.write_text('def main()\n  puts("あ🙂" + 2)\nend\n')
     issue, = check_report(binary, root, flag, entry, errors=1)['diagnostics']
     assert issue['location']['span']['start'] == {
-        'offset': entry.read_bytes().index(b'+'), 'line': 2, 'column': 18}, issue
-    # Quoted text uses bytes, identifiers outside and inside it use scalars.
-    for line, token, column in [('  puts("📚 #{name.upc} / #{name}")', 'upc', 21),
-                                ('  表示 := "📚 #{名前.upc} / #{名前}"', 'upc', 20),
-                                ('  puts("📚 #{名前 + 2}")', '+', 19)]:
+        'offset': entry.read_bytes().index(b'+'), 'line': 2, 'column': 13}, issue
+    # Columns count Unicode scalars, including quoted text. Offsets count bytes.
+    for line, token, column in [('  puts("📚 #{name.upc} / #{name}")', 'upc', 18),
+                                ('  表示 := "📚 #{名前.upc} / #{名前}"', 'upc', 17),
+                                ('  puts("📚 #{名前 + 2}")', '+', 16)]:
         entry.write_text('def main()\n  name := "Ada"\n  名前 := name\n' + line + '\nend\n')
         issue, = check_report(binary, root, flag, entry, errors=1)['diagnostics']
         point = {'offset': entry.read_bytes().index(token.encode()), 'line': 4, 'column': column}
