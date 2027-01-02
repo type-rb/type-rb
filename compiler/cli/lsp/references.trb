@@ -263,7 +263,7 @@ def reference_target(index: ReferenceIndex, path: String, line: Integer, column:
 end
 
 def valid_identifier(name: String): Boolean
-	if name == "" || lsp_keyword(name) ||["and", "begin", "defer", "for", "not", "or", "type", "unless", "until"].include?(name)
+	if name == "" || lsp_keyword(name) ||["and", "begin", "defer", "for", "not", "or", "unless", "until"].include?(name)
 		return false
 	end
 	doc := index_document("", name, -1)
