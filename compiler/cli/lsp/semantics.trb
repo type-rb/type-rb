@@ -23,7 +23,6 @@ import { CheckedParameter, CheckedReceiver, CheckedScopeQuery } from state/calla
 import { CheckedPresentation } from state/source_state
 import { CompilerState, has_diagnostic } from state/state
 import { token_kind_identifier, token_kind_interpolation, token_kind_newline, token_kind_symbol } from state/token_kinds
-import { compiler_string_bytes } from support/compiler_bytes
 import { integer_string } from support/literals
 import { path_directory, string_ends_with, string_starts_with } from support/path
 import { load_integer, load_string } from support/storage
@@ -1163,19 +1162,13 @@ def lsp_semantic(mut workspace: LspWorkspace, method: String, path: String, line
 	mut checked_text := buffer
 	if target >= 0
 		row := load_integer(probe.tokens.source_tokens.token_lines, target)
-		mut byte_column := load_integer(probe.tokens.source_tokens.token_columns, target)
+		source_column := load_integer(probe.tokens.source_tokens.token_columns, target)
 		if !recover_hover && method == "textDocument/hover" && context.source != source
 			# Recheck the complete interpolation. Another expression in
 			# the same string may be the only use of a shadowed variable.
-			# The exposed cursor retains scalar offsets, not byte columns.
-			first := lsp_offset(source, row - 1, 0)
-			if first < 0 || probe.offsets[target] < first || probe.offsets[target] > source.size()
-				return empty
-			end
-			byte_column = compiler_string_bytes(compiler_source_slice(source, first, probe.offsets[target])).size() + 1
 			checked_text = source
 		end
-		queries.push(CheckedScopeQuery.new(path: path, line: row, column: byte_column, bindings: bindings, identifiers: [], members: [], count: count, value_type: [], receiver: receivers, parameters: parameters))
+		queries.push(CheckedScopeQuery.new(path: path, line: row, column: source_column, bindings: bindings, identifiers: [], members: [], count: count, value_type: [], receiver: receivers, parameters: parameters))
 	end
 	mut state := lsp_query_state(workspace, path, original, checked_text, queries, completion)
 	incomplete := has_diagnostic(state)
